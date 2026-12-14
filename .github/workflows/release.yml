@@ -214,7 +214,7 @@ jobs:
             exit 1
           fi
 
-          printf '%s' "${ANDROID_KEYSTORE_BASE64}" | tr -d '\r\n ' | base64 --decode > /tmp/release.keystore
+          printf '%s' "${ANDROID_KEYSTORE_BASE64}" | tr -cd 'A-Za-z0-9+/=' | base64 --decode > /tmp/release.keystore
           KS_PATH="/tmp/release.keystore"
           KS_ALIAS="${ANDROID_KEY_ALIAS}"
           KS_PASS="${ANDROID_KEYSTORE_PASS}"
