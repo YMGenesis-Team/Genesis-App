@@ -1,7 +1,7 @@
 {
   "name": "yandex-music-genesis",
   "private": true,
-  "version": "1.7.0-wave-pull-fill-opt",
+  "version": "1.7.1-android-signing-fix",
   "type": "module",
   "scripts": {
     "dev": "vite",

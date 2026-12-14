@@ -188,37 +188,43 @@ jobs:
           ANDROID_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
         run: |
           set -euo pipefail
-          APK_PATH="$(find src-tauri/gen/android/app/build/outputs/apk -type f -name '*.apk' | head -n 1)"
+          APK_PATH="$(find src-tauri/gen/android/app/build/outputs/apk -type f -name '*release*.apk' | sort | head -n 1 || true)"
+          if [[ -z "${APK_PATH}" ]]; then
+            APK_PATH="$(find src-tauri/gen/android/app/build/outputs/apk -type f -name '*.apk' | sort | head -n 1 || true)"
+          fi
           if [[ -z "${APK_PATH}" ]]; then
             echo "Built APK not found!" >&2
             exit 1
           fi
 
-          APKSIGNER="$(find "${ANDROID_HOME}/build-tools" -type f -name 'apksigner' | sort -V | tail -n 1)"
-          if [[ -z "${APKSIGNER}" ]]; then
+          BUILD_TOOLS_DIR="$(find "${ANDROID_HOME}/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          APKSIGNER="${BUILD_TOOLS_DIR}/apksigner"
+          ZIPALIGN="${BUILD_TOOLS_DIR}/zipalign"
+          if [[ ! -x "${APKSIGNER}" ]]; then
             echo "apksigner not found in ${ANDROID_HOME}/build-tools" >&2
             exit 1
           fi
+          if [[ ! -x "${ZIPALIGN}" ]]; then
+            echo "zipalign not found in ${ANDROID_HOME}/build-tools" >&2
+            exit 1
+          fi
+
+          if [[ -z "${ANDROID_KEYSTORE_BASE64}" || -z "${ANDROID_KEY_ALIAS}" || -z "${ANDROID_KEYSTORE_PASS}" ]]; then
+            echo "Missing required Android signing secrets (ANDROID_KEYSTORE_BASE64, ANDROID_KEY_ALIAS, ANDROID_KEYSTORE_PASS). Refusing to generate an ephemeral keystore." >&2
+            exit 1
+          fi
+
+          printf '%s' "${ANDROID_KEYSTORE_BASE64}" | tr -d '\r\n ' | base64 --decode > /tmp/release.keystore
+          KS_PATH="/tmp/release.keystore"
+          KS_ALIAS="${ANDROID_KEY_ALIAS}"
+          KS_PASS="${ANDROID_KEYSTORE_PASS}"
+          KEY_PASS="${ANDROID_KEY_PASS:-${ANDROID_KEYSTORE_PASS}}"
 
           mkdir -p release-out
+          ALIGNED_APK="/tmp/aligned-release.apk"
           OUT_APK="release-out/yandex-music-genesis-signed.apk"
 
-          if [[ -n "${ANDROID_KEYSTORE_BASE64}" ]]; then
-            echo "${ANDROID_KEYSTORE_BASE64}" | base64 --decode > /tmp/release.keystore
-            KS_PATH="/tmp/release.keystore"
-            KS_ALIAS="${ANDROID_KEY_ALIAS}"
-            KS_PASS="${ANDROID_KEYSTORE_PASS}"
-            KEY_PASS="${ANDROID_KEY_PASS:-${ANDROID_KEYSTORE_PASS}}"
-          else
-            KS_PATH="/tmp/debug.keystore"
-            KS_ALIAS="androiddebugkey"
-            KS_PASS="android"
-            KEY_PASS="android"
-            keytool -genkeypair -v -keystore "${KS_PATH}" \
-              -storepass "${KS_PASS}" -alias "${KS_ALIAS}" -keypass "${KEY_PASS}" \
-              -keyalg RSA -keysize 2048 -validity 10000 \
-              -dname "CN=Genesis Debug,O=Genesis,C=US"
-          fi
+          "${ZIPALIGN}" -p -f 4 "${APK_PATH}" "${ALIGNED_APK}"
 
           "${APKSIGNER}" sign \
             --ks "${KS_PATH}" \
@@ -226,7 +232,7 @@ jobs:
             --ks-pass "pass:${KS_PASS}" \
             --key-pass "pass:${KEY_PASS}" \
             --out "${OUT_APK}" \
-            "${APK_PATH}"
+            "${ALIGNED_APK}"
 
           "${APKSIGNER}" verify --print-certs "${OUT_APK}"
           sha256sum "${OUT_APK}" | awk '{print $1}' | tr -d '\n' > "${OUT_APK}.sha256"
