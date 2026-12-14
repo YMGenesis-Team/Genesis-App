@@ -1,0 +1,257 @@
+name: Release Build
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check-version:
+    name: Check version & tag
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      tag: ${{ steps.ver.outputs.tag }}
+      should_release: ${{ steps.ver.outputs.should_release }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify synchronized app version and tag availability
+        id: ver
+        shell: bash
+        run: |
+          set -euo pipefail
+          readarray -t VER_INFO < <(python3 - <<'PY'
+          import json, pathlib, tomllib
+
+          pkg_ver = json.loads(pathlib.Path("package.json").read_text(encoding="utf-8"))["version"].strip()
+          cargo_ver = tomllib.loads(pathlib.Path("Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"]["version"].strip()
+          tauri_ver = json.loads(pathlib.Path("src-tauri/tauri.conf.json").read_text(encoding="utf-8"))["version"].strip()
+
+          if not (pkg_ver == cargo_ver == tauri_ver):
+              raise SystemExit(
+                  f"Version mismatch! package.json={pkg_ver}, Cargo.toml={cargo_ver}, tauri.conf.json={tauri_ver}"
+              )
+
+          print(pkg_ver)
+          print(f"v{pkg_ver}")
+          PY
+          )
+
+          VERSION="${VER_INFO[0]}"
+          TAG="${VER_INFO[1]}"
+          echo "Detected synchronized version: ${VERSION} (tag: ${TAG})"
+
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            SHOULD_RELEASE="true"
+          elif git ls-remote --exit-code --tags origin "refs/tags/${TAG}" >/dev/null 2>&1; then
+            echo "Tag ${TAG} already exists on origin — skipping release build."
+            SHOULD_RELEASE="false"
+          else
+            SHOULD_RELEASE="true"
+          fi
+
+          {
+            echo "version=${VERSION}"
+            echo "tag=${TAG}"
+            echo "should_release=${SHOULD_RELEASE}"
+          } >> "${GITHUB_OUTPUT}"
+
+  build-windows:
+    name: Build Windows (.exe)
+    needs: check-version
+    if: needs.check-version.outputs.should_release == 'true'
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Build Tauri Windows release
+        run: npx tauri build
+
+      - name: Stage Windows executable
+        shell: pwsh
+        run: |
+          $exe = "target\release\yandex-music-genesis.exe"
+          if (-not (Test-Path $exe)) {
+            throw "Windows release binary not found at $exe"
+          }
+          New-Item -ItemType Directory -Force -Path "release-out" | Out-Null
+          Copy-Item -Force $exe "release-out\yandex-music-genesis.exe"
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-release
+          path: release-out/yandex-music-genesis.exe
+          if-no-files-found: error
+
+  build-android:
+    name: Build Android (.apk)
+    needs: check-version
+    if: needs.check-version.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Rust toolchain (aarch64-linux-android)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Configure Android SDK & NDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          export PATH="${SDK_ROOT}/cmdline-tools/latest/bin:${SDK_ROOT}/platform-tools:${PATH}"
+
+          NDK_DIR=""
+          if [[ -n "${ANDROID_NDK_HOME:-}" && -d "${ANDROID_NDK_HOME}" ]]; then
+            NDK_DIR="${ANDROID_NDK_HOME}"
+          elif [[ -d "${SDK_ROOT}/ndk" ]]; then
+            NDK_DIR="$(find "${SDK_ROOT}/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1 || true)"
+          fi
+
+          if [[ -z "${NDK_DIR}" ]]; then
+            yes | sdkmanager --licenses >/dev/null 2>&1 || true
+            sdkmanager "ndk;27.2.12479018"
+            NDK_DIR="${SDK_ROOT}/ndk/27.2.12479018"
+          fi
+
+          {
+            echo "ANDROID_HOME=${SDK_ROOT}"
+            echo "ANDROID_SDK_ROOT=${SDK_ROOT}"
+            echo "NDK_HOME=${NDK_DIR}"
+            echo "ANDROID_NDK_HOME=${NDK_DIR}"
+          } >> "${GITHUB_ENV}"
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Build Android release APK
+        run: npx tauri android build --apk --target aarch64
+
+      - name: Sign Android APK
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          ANDROID_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
+        run: |
+          set -euo pipefail
+          APK_PATH="$(find src-tauri/gen/android/app/build/outputs/apk -type f -name '*.apk' | head -n 1)"
+          if [[ -z "${APK_PATH}" ]]; then
+            echo "Built APK not found!" >&2
+            exit 1
+          fi
+
+          APKSIGNER="$(find "${ANDROID_HOME}/build-tools" -type f -name 'apksigner' | sort -V | tail -n 1)"
+          if [[ -z "${APKSIGNER}" ]]; then
+            echo "apksigner not found in ${ANDROID_HOME}/build-tools" >&2
+            exit 1
+          fi
+
+          mkdir -p release-out
+          OUT_APK="release-out/yandex-music-genesis-signed.apk"
+
+          if [[ -n "${ANDROID_KEYSTORE_BASE64}" ]]; then
+            echo "${ANDROID_KEYSTORE_BASE64}" | base64 --decode > /tmp/release.keystore
+            KS_PATH="/tmp/release.keystore"
+            KS_ALIAS="${ANDROID_KEY_ALIAS}"
+            KS_PASS="${ANDROID_KEYSTORE_PASS}"
+            KEY_PASS="${ANDROID_KEY_PASS:-${ANDROID_KEYSTORE_PASS}}"
+          else
+            KS_PATH="/tmp/debug.keystore"
+            KS_ALIAS="androiddebugkey"
+            KS_PASS="android"
+            KEY_PASS="android"
+            keytool -genkeypair -v -keystore "${KS_PATH}" \
+              -storepass "${KS_PASS}" -alias "${KS_ALIAS}" -keypass "${KEY_PASS}" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Genesis Debug,O=Genesis,C=US"
+          fi
+
+          "${APKSIGNER}" sign \
+            --ks "${KS_PATH}" \
+            --ks-key-alias "${KS_ALIAS}" \
+            --ks-pass "pass:${KS_PASS}" \
+            --key-pass "pass:${KEY_PASS}" \
+            --out "${OUT_APK}" \
+            "${APK_PATH}"
+
+          "${APKSIGNER}" verify --print-certs "${OUT_APK}"
+
+      - name: Upload Android artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-release
+          path: release-out/yandex-music-genesis-signed.apk
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [check-version, build-windows, build-android]
+    if: always() && needs.check-version.outputs.should_release == 'true' && (needs.build-windows.result == 'success' || needs.build-android.result == 'success')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.check-version.outputs.tag }}
+          name: Genesis ${{ needs.check-version.outputs.tag }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            release-assets/*
