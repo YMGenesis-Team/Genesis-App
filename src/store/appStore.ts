@@ -1,0 +1,4816 @@
+import { create } from "zustand";
+import { audioEngine, EQ_FREQUENCIES } from "../audio/audioEngine";
+import { extractCoverPalette } from "../utils/coverPalette";
+import { isMobilePlatform } from "../utils/isMobile";
+import {
+  DEFAULT_WAVE_HISTORY_WINDOW,
+  buildWaveExcludeSets,
+  clampWaveHistoryWindow,
+  countRemainingPlayableTracks,
+  fetchWaveBatchWithFallback,
+  findLastNonLocalTrackId,
+  findNextPlayableQueueIndex,
+  pruneWaveTailForNoRepeat,
+} from "./waveHelpers";
+import {
+  isTauriRuntime,
+  tauriApi,
+  type AccountStatus,
+  type AlbumSummary,
+  type BootstrapInfo,
+  type ForYouFeed,
+  type GlobalHotkeyAction,
+  type GlobalHotkeyBinding,
+  type HotkeyDisplayMode,
+  type HotkeyHudEdge,
+  type HotkeyHudLayout,
+  type HotkeyHudPayload,
+  type LibraryIds,
+  type PlaylistItem,
+  type SearchResult,
+  type StatsSyncStatus,
+  type SyncedLyricsEntry,
+  type SyncPreferences,
+  type TrackItem,
+  type WaveSettingsInput,
+  type YnisonPlayerState,
+  type YnisonSnapshot,
+} from "../api/tauriApi";
+
+export type AppRoute =
+  | { view: "wave" }
+  | { view: "foryou" }
+  | { view: "likes" }
+  | { view: "favorites" }
+  | { view: "playlist"; playlist: PlaylistItem }
+  | { view: "album"; albumId: number; highlightTrackId?: string }
+  | { view: "artist"; artistId: string }
+  | { view: "search"; query?: string }
+  | { view: "playlists" }
+  | { view: "collectionPlaylists" }
+  | { view: "likedAlbums" }
+  | { view: "offline" }
+  | { view: "dislikes" }
+  | { view: "artistTracks"; artistId: string; artistName: string }
+  | {
+      view: "artistAlbums";
+      artistId: string;
+      artistName: string;
+      kind: "albums" | "singles";
+    }
+  | { view: "similarArtists"; artistId: string; artistName: string }
+  | { view: "foryouSection"; section: ForYouSectionId }
+  | { view: "inStyle"; artistId: string; artistName: string }
+  | { view: "local" }
+  | { view: "stats" }
+  | { view: "settings"; tab?: SettingsTabId };
+
+export type SettingsTabId =
+  | "all"
+  | "general"
+  | "audio"
+  | "appearance"
+  | "lyrics"
+  | "hotkeys"
+  | "system";
+
+export interface GenesisTrackSummary {
+  id: string;
+  title: string;
+  artist: string;
+  album: string;
+  durationSec: number;
+  qualityLabel: string;
+}
+
+export type TrackLyricsSyncMode = "default" | "word" | "line";
+
+export interface TrackLyricsOverride {
+  trackId: string;
+  title: string;
+  artist: string;
+  coverUrl?: string | null;
+  offsetSec: number;
+  syncMode: TrackLyricsSyncMode;
+  providerId: LyricsProviderId | null;
+  updatedAt: number;
+}
+
+export interface TrackContextMenuState {
+  track: TrackItem;
+  x: number;
+  y: number;
+  contextTracks?: TrackItem[];
+  playbackSource?: PlaybackSource;
+}
+
+export type RightDrawerTab = "closed" | "queue" | "lyrics";
+export type NowPlayingSideMode = "none" | "queue" | "lyrics";
+export type ForYouSectionId =
+  | "personal"
+  | "newReleases"
+  | "chart"
+  | "stations"
+  | "editorial";
+export interface UiScaleSettings {
+  global: number;
+  text: number | null;
+  cards: number | null;
+  tracks: number | null;
+  chrome: number | null;
+}
+
+export const DEFAULT_UI_SCALE: UiScaleSettings = {
+  global: 1,
+  text: null,
+  cards: null,
+  tracks: null,
+  chrome: null,
+};
+
+export interface PlaybackSource {
+  kind: "track" | "album" | "playlist" | "artist" | "likes" | "offline" | "wave";
+  id?: string;
+  title?: string;
+}
+export type AccentMode = "dynamic" | "tidal" | "custom";
+export type RepeatMode = "off" | "all" | "one";
+export type TimelineWaveMode = "everywhere" | "now_playing" | "off";
+export type PlayerBarStyle = "classic" | "fill";
+export type { HotkeyHudLayout, HotkeyHudEdge };
+
+export const TIDAL_PRIMARY_RGB = "228, 232, 240";
+export const TIDAL_SECONDARY_RGB = "148, 154, 166";
+
+export function resolveEffectiveVisualColors(
+  accentMode: AccentMode,
+  activeCoverRgb: string | null,
+  activeSecondaryRgb: string | null,
+  customAccentRgb: string,
+): { primaryRgb: string | null; secondaryRgb: string | null } {
+  if (accentMode === "custom") {
+    return {
+      primaryRgb: customAccentRgb,
+      secondaryRgb: customAccentRgb,
+    };
+  }
+  if (accentMode === "tidal") {
+    return {
+      primaryRgb: TIDAL_PRIMARY_RGB,
+      secondaryRgb: TIDAL_SECONDARY_RGB,
+    };
+  }
+  return {
+    primaryRgb: activeCoverRgb,
+    secondaryRgb: activeSecondaryRgb ?? activeCoverRgb,
+  };
+}
+export type VolumeDisplayMode =
+  | "icon_only"
+  | "hover_beside_slider"
+  | "hover_replace_icon"
+  | "always_replace_icon"
+  | "always_beside_icon";
+export type StartupMode = "paused" | "autoplay" | "none";
+export type YnisonStartupMode = "off" | "follow_remote" | "takeover_local";
+export type BackdropStyle =
+  | "shader"
+  | "gradient"
+  | "cover_float"
+  | "cover_static"
+  | "off";
+export type BackdropScope = "everywhere" | "wave_and_np" | "np_only";
+export type WaveVisualStyle = "orb" | "original" | "rings" | "none";
+export type QualityMode = "auto" | "lossless" | "high";
+export type LyricsProviderId = "better_lyrics" | "lrcmux" | "lrclib" | "yandex";
+export type SleepTimerMode = "off" | "end_of_track" | "countdown";
+
+export interface LyricsProviderConfig {
+  id: LyricsProviderId;
+  enabled: boolean;
+}
+
+export const DEFAULT_LYRICS_PROVIDERS: LyricsProviderConfig[] = [
+  { id: "better_lyrics", enabled: true },
+  { id: "lrcmux", enabled: true },
+  { id: "lrclib", enabled: true },
+  { id: "yandex", enabled: true },
+];
+
+export type QuickAccessItem =
+  | {
+      kind: "playlist";
+      id: string;
+      title: string;
+      coverUrl: string | null;
+      playlist: PlaylistItem;
+    }
+  | {
+      kind: "album";
+      id: string;
+      title: string;
+      subtitle: string;
+      coverUrl: string | null;
+      albumId: number;
+    }
+  | {
+      kind: "artist";
+      id: string;
+      title: string;
+      coverUrl: string | null;
+      artistId: string;
+    }
+  | {
+      kind: "wave";
+      id: string;
+      title: string;
+      stationId: string;
+      waveSettings?: WaveSettingsInput;
+    };
+
+const SETTINGS_KEY = "genesis_settings_v1";
+const SESSION_KEY = "genesis_session_v1";
+const PINS_KEY = "genesis_pinned_playlists_v1";
+const PINS_V2_KEY = "genesis_pinned_items_v2";
+const RECENTS_KEY = "genesis_recent_quick_access_v1";
+
+const DEFAULT_SYNC_PREFERENCES: SyncPreferences = {
+  syncStats: true,
+  syncLyrics: false,
+  syncPins: false,
+};
+
+let lyricsSyncCache: Record<string, SyncedLyricsEntry> = {};
+let pinnedItemsUpdatedAtMs = 0;
+
+function loadRecents(): QuickAccessItem[] {
+  try {
+    const raw = localStorage.getItem(RECENTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as QuickAccessItem[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveRecents(items: QuickAccessItem[]): void {
+  try {
+    localStorage.setItem(RECENTS_KEY, JSON.stringify(items.slice(0, 20)));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+export function playlistKey(pl: Pick<PlaylistItem, "uid" | "kind">): string {
+  return `${pl.uid}:${pl.kind}`;
+}
+
+export function playlistToQuickAccess(pl: PlaylistItem): QuickAccessItem {
+  return {
+    kind: "playlist",
+    id: `pl:${playlistKey(pl)}`,
+    title: pl.title,
+    coverUrl: pl.coverUrl,
+    playlist: pl,
+  };
+}
+
+function sanitizeQuickAccessItems(raw: unknown): QuickAccessItem[] {
+  if (!Array.isArray(raw)) return [];
+  const out: QuickAccessItem[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const obj = item as Record<string, unknown>;
+    const kind = obj.kind;
+    const id = typeof obj.id === "string" ? obj.id : "";
+    const title = typeof obj.title === "string" ? obj.title : "";
+    if (!id || !title || seen.has(id)) continue;
+    if (
+      kind === "playlist" &&
+      obj.playlist &&
+      typeof obj.playlist === "object"
+    ) {
+      seen.add(id);
+      out.push(item as QuickAccessItem);
+    } else if (kind === "album" && typeof obj.albumId === "number") {
+      seen.add(id);
+      out.push(item as QuickAccessItem);
+    } else if (kind === "artist" && typeof obj.artistId === "string") {
+      seen.add(id);
+      out.push(item as QuickAccessItem);
+    } else if (kind === "wave" && typeof obj.stationId === "string") {
+      seen.add(id);
+      out.push(item as QuickAccessItem);
+    }
+  }
+  return out;
+}
+
+function loadPinnedItemsState(): { items: QuickAccessItem[]; updatedAtMs: number } {
+  try {
+    const rawV2 = localStorage.getItem(PINS_V2_KEY);
+    if (rawV2) {
+      const parsed = JSON.parse(rawV2) as {
+        items?: unknown;
+        updatedAtMs?: unknown;
+      };
+      if (parsed && Array.isArray(parsed.items)) {
+        const items = sanitizeQuickAccessItems(parsed.items);
+        const updatedAtMs =
+          typeof parsed.updatedAtMs === "number" &&
+          Number.isFinite(parsed.updatedAtMs)
+            ? parsed.updatedAtMs
+            : 1;
+        return { items, updatedAtMs };
+      }
+    }
+    const rawLegacy = localStorage.getItem(PINS_KEY);
+    if (rawLegacy) {
+      const parsed = JSON.parse(rawLegacy);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        const items = (parsed as PlaylistItem[]).map(playlistToQuickAccess);
+        const migrated = { items, updatedAtMs: 1 };
+        localStorage.setItem(PINS_V2_KEY, JSON.stringify(migrated));
+        return migrated;
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return { items: [], updatedAtMs: 0 };
+}
+
+function savePinnedItemsLocal(items: QuickAccessItem[], updatedAtMs: number): void {
+  pinnedItemsUpdatedAtMs = updatedAtMs;
+  try {
+    localStorage.setItem(
+      PINS_V2_KEY,
+      JSON.stringify({ items, updatedAtMs }),
+    );
+  } catch {
+    // ignore quota errors
+  }
+}
+
+function syncPinnedItemsToDb(items: QuickAccessItem[], updatedAtMs: number): void {
+  savePinnedItemsLocal(items, updatedAtMs);
+  if (isTauriRuntime()) {
+    void tauriApi
+      .savePinnedItemsSync({ items, updatedAtMs })
+      .catch(() => {});
+  }
+}
+
+function syncLyricsEntriesToDb(): void {
+  if (isTauriRuntime()) {
+    void tauriApi
+      .saveLyricsOverridesSync({ entries: lyricsSyncCache })
+      .catch(() => {});
+  }
+}
+
+function sanitizeTrackLyricsOverrideEntry(
+  trackId: string,
+  raw: unknown,
+): TrackLyricsOverride | null {
+  if (!raw || typeof raw !== "object") return null;
+  const o = raw as Record<string, unknown>;
+  const offsetSec = roundLyricsOffset(Number(o.offsetSec ?? 0));
+  const syncMode: TrackLyricsSyncMode =
+    o.syncMode === "word" || o.syncMode === "line" ? o.syncMode : "default";
+  const providerId: LyricsProviderId | null =
+    o.providerId === "better_lyrics" ||
+    o.providerId === "lrcmux" ||
+    o.providerId === "lrclib" ||
+    o.providerId === "yandex"
+      ? o.providerId
+      : null;
+  if (offsetSec === 0 && syncMode === "default" && providerId === null) {
+    return null;
+  }
+  return {
+    trackId,
+    title: typeof o.title === "string" ? o.title : "Без названия",
+    artist: typeof o.artist === "string" ? o.artist : "",
+    coverUrl: typeof o.coverUrl === "string" ? o.coverUrl : null,
+    offsetSec,
+    syncMode,
+    providerId,
+    updatedAt: typeof o.updatedAt === "number" ? o.updatedAt : Date.now(),
+  };
+}
+
+interface PersistedSettings {
+  accentMode: AccentMode;
+  customAccentRgb: string;
+  customAccentSourceLabel: string | null;
+  fckCensorEnabled: boolean;
+  timelineWaveMode: TimelineWaveMode;
+  timelineAccentColor: boolean;
+  playerBarStyle: PlayerBarStyle;
+  playerBarInset: boolean;
+  volumeDisplayMode: VolumeDisplayMode;
+  hotkeyHudLayout: HotkeyHudLayout;
+  hotkeyHudEdge: HotkeyHudEdge;
+  backdropEnabled: boolean;
+  backdropStyle: BackdropStyle;
+  backdropScope: BackdropScope;
+  waveVisualStyle: WaveVisualStyle;
+  wideLayout: boolean;
+  hideTabLabels: boolean;
+  endlessStream: boolean;
+  waveHistoryWindow: number;
+  waveNoRepeat: boolean;
+  uiScale: UiScaleSettings;
+  autoDownloadLiked: boolean;
+  lyricsProviders: LyricsProviderConfig[];
+  preferWordSync: boolean;
+  simulateWordSync: boolean;
+  lyricsOffsetSec: number;
+  trackLyricsOverrides: Record<string, TrackLyricsOverride>;
+  nowPlayingLyricsOpen: boolean;
+  globalHotkeys: GlobalHotkeyBinding[];
+  closeToTray: boolean;
+  discordRpcEnabled: boolean;
+  discordClientId: string;
+  discordShowButton: boolean;
+  crossfadeSec: number;
+  audioOutputId: string;
+  startupMode: StartupMode;
+  ynisonStartupMode: YnisonStartupMode;
+  hiddenYnisonDeviceIds: string[];
+  qualityMode: QualityMode;
+  preferLossless: boolean;
+  volume: number;
+  eqEnabled: boolean;
+  eqBands: number[];
+}
+
+interface PersistedSession {
+  track: TrackItem;
+  queue: TrackItem[];
+  queueIndex: number;
+  positionSec: number;
+  waveActive: boolean;
+  waveStationId: string;
+  route: AppRoute;
+}
+
+function mergeUiScale(raw?: Partial<UiScaleSettings> | null): UiScaleSettings {
+  const clamp = (v: unknown, fallback: number | null): number | null => {
+    if (v === null || v === undefined) return fallback;
+    const n = Number(v);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.round(Math.max(0.8, Math.min(1.25, n)) * 100) / 100;
+  };
+  return {
+    global: clamp(raw?.global, 1) ?? 1,
+    text: clamp(raw?.text, null),
+    cards: clamp(raw?.cards, null),
+    tracks: clamp(raw?.tracks, null),
+    chrome: clamp(raw?.chrome, null),
+  };
+}
+
+function applyUiScaleCss(scale: UiScaleSettings): void {
+  if (typeof document === "undefined") return;
+  const root = document.documentElement.style;
+  root.setProperty("--scale-global", String(scale.global));
+  root.setProperty("--scale-text", String(scale.text ?? scale.global));
+  root.setProperty("--scale-cards", String(scale.cards ?? scale.global));
+  root.setProperty("--scale-tracks", String(scale.tracks ?? scale.global));
+  root.setProperty("--scale-chrome", String(scale.chrome ?? scale.global));
+}
+
+function roundLyricsOffset(val: number): number {
+  if (!Number.isFinite(val)) return 0;
+  const rounded = Math.round(val * 100) / 100;
+  return Object.is(rounded, -0) ? 0 : rounded;
+}
+
+const VALID_LYRICS_PROVIDERS = new Set<LyricsProviderId>([
+  "better_lyrics",
+  "lrcmux",
+  "lrclib",
+  "yandex",
+]);
+
+function sanitizeTrackLyricsOverrides(
+  raw: unknown,
+): Record<string, TrackLyricsOverride> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const out: Record<string, TrackLyricsOverride> = {};
+  for (const [id, entry] of Object.entries(raw as Record<string, unknown>)) {
+    if (!id || !entry || typeof entry !== "object") continue;
+    const e = entry as Partial<TrackLyricsOverride>;
+    const offsetSec = roundLyricsOffset(Number(e.offsetSec ?? 0));
+    const syncMode: TrackLyricsSyncMode =
+      e.syncMode === "word" || e.syncMode === "line" ? e.syncMode : "default";
+    const providerId: LyricsProviderId | null =
+      typeof e.providerId === "string" &&
+      VALID_LYRICS_PROVIDERS.has(e.providerId as LyricsProviderId)
+        ? (e.providerId as LyricsProviderId)
+        : null;
+    if (offsetSec === 0 && syncMode === "default" && providerId === null) {
+      continue;
+    }
+    out[id] = {
+      trackId: typeof e.trackId === "string" && e.trackId ? e.trackId : id,
+      title: typeof e.title === "string" && e.title ? e.title : "Без названия",
+      artist: typeof e.artist === "string" ? e.artist : "",
+      coverUrl: typeof e.coverUrl === "string" ? e.coverUrl : null,
+      offsetSec,
+      syncMode,
+      providerId,
+      updatedAt:
+        typeof e.updatedAt === "number" && Number.isFinite(e.updatedAt)
+          ? e.updatedAt
+          : Date.now(),
+    };
+  }
+  return out;
+}
+
+function normalizeVolumeDisplayMode(val: unknown): VolumeDisplayMode {
+  if (
+    val === "icon_only" ||
+    val === "hover_beside_slider" ||
+    val === "hover_replace_icon" ||
+    val === "always_replace_icon" ||
+    val === "always_beside_icon"
+  ) {
+    return val;
+  }
+  return "hover_beside_slider";
+}
+
+function normalizeHotkeyHudLayout(val: unknown): HotkeyHudLayout {
+  return val === "edge_vertical" ? "edge_vertical" : "center_horizontal";
+}
+
+function normalizeHotkeyHudEdge(val: unknown): HotkeyHudEdge {
+  return val === "left" ? "left" : "right";
+}
+
+function normalizeYnisonStartupMode(val: unknown): YnisonStartupMode {
+  if (val === "follow_remote" || val === "takeover_local") {
+    return val;
+  }
+  return "off";
+}
+
+function normalizeHiddenDeviceIds(val: unknown): string[] {
+  if (!Array.isArray(val)) return [];
+  return Array.from(
+    new Set(val.filter((v): v is string => typeof v === "string" && v.length > 0)),
+  );
+}
+
+function loadSettings(): PersistedSettings {
+  const mobile = isMobilePlatform();
+  const defaults: PersistedSettings = {
+    accentMode: "dynamic",
+    customAccentRgb: "124, 92, 255",
+    customAccentSourceLabel: null,
+    fckCensorEnabled: true,
+    timelineWaveMode: mobile ? "now_playing" : "everywhere",
+    timelineAccentColor: true,
+    playerBarStyle: "classic",
+    playerBarInset: false,
+    volumeDisplayMode: "hover_beside_slider",
+    hotkeyHudLayout: "center_horizontal",
+    hotkeyHudEdge: "right",
+    backdropEnabled: true,
+    backdropStyle: mobile ? "gradient" : "shader",
+    backdropScope: mobile ? "np_only" : "everywhere",
+    waveVisualStyle: mobile ? "rings" : "orb",
+    wideLayout: false,
+    hideTabLabels: false,
+    endlessStream: true,
+    waveHistoryWindow: DEFAULT_WAVE_HISTORY_WINDOW,
+    waveNoRepeat: false,
+    uiScale: DEFAULT_UI_SCALE,
+    autoDownloadLiked: false,
+    lyricsProviders: DEFAULT_LYRICS_PROVIDERS,
+    preferWordSync: true,
+    simulateWordSync: false,
+    lyricsOffsetSec: 0,
+    trackLyricsOverrides: {},
+    nowPlayingLyricsOpen: false,
+    globalHotkeys: [],
+    closeToTray: true,
+    discordRpcEnabled: true,
+    discordClientId: "",
+    discordShowButton: true,
+    crossfadeSec: 0,
+    audioOutputId: "",
+    startupMode: "paused",
+    ynisonStartupMode: "off",
+    hiddenYnisonDeviceIds: [],
+    qualityMode: mobile ? "auto" : "lossless",
+    preferLossless: true,
+    volume: 0.78,
+    eqEnabled: true,
+    eqBands: Array(EQ_FREQUENCIES.length).fill(0),
+  };
+  try {
+    const raw = localStorage.getItem(SETTINGS_KEY);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw) as Partial<PersistedSettings>;
+    const qualityMode: QualityMode =
+      parsed.qualityMode === "auto" ||
+      parsed.qualityMode === "lossless" ||
+      parsed.qualityMode === "high"
+        ? parsed.qualityMode
+        : parsed.preferLossless === false
+          ? "high"
+          : defaults.qualityMode;
+    return {
+      ...defaults,
+      ...parsed,
+      qualityMode,
+      timelineAccentColor:
+        parsed.timelineAccentColor !== undefined
+          ? Boolean(parsed.timelineAccentColor)
+          : defaults.timelineAccentColor,
+      playerBarInset: Boolean(parsed.playerBarInset),
+      volumeDisplayMode: normalizeVolumeDisplayMode(parsed.volumeDisplayMode),
+      hotkeyHudLayout: normalizeHotkeyHudLayout(parsed.hotkeyHudLayout),
+      hotkeyHudEdge: normalizeHotkeyHudEdge(parsed.hotkeyHudEdge),
+      waveHistoryWindow: clampWaveHistoryWindow(parsed.waveHistoryWindow),
+      waveNoRepeat: Boolean(parsed.waveNoRepeat),
+      lyricsOffsetSec: roundLyricsOffset(Number(parsed.lyricsOffsetSec ?? 0)),
+      trackLyricsOverrides: sanitizeTrackLyricsOverrides(
+        parsed.trackLyricsOverrides,
+      ),
+      nowPlayingLyricsOpen: Boolean(parsed.nowPlayingLyricsOpen),
+      uiScale: mergeUiScale(parsed.uiScale),
+      ynisonStartupMode: normalizeYnisonStartupMode(parsed.ynisonStartupMode),
+      hiddenYnisonDeviceIds: normalizeHiddenDeviceIds(
+        parsed.hiddenYnisonDeviceIds,
+      ),
+      globalHotkeys: Array.isArray(parsed.globalHotkeys)
+        ? parsed.globalHotkeys
+        : defaults.globalHotkeys,
+      eqBands:
+        Array.isArray(parsed.eqBands) &&
+        parsed.eqBands.length === EQ_FREQUENCIES.length
+          ? parsed.eqBands
+          : defaults.eqBands,
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+function saveSettings(s: PersistedSettings): void {
+  try {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(s));
+  } catch {
+    // ignore quota errors
+  }
+  if (isTauriRuntime()) {
+    void tauriApi.saveAppSettings(s).catch(() => {});
+  }
+}
+
+function saveSession(
+  track: TrackItem | null,
+  queue: TrackItem[],
+  queueIndex: number,
+  positionSec: number,
+  waveActive: boolean,
+  waveStationId: string,
+  route: AppRoute,
+): void {
+  if (!track) return;
+  try {
+    // Keep up to 120 tracks around current index so storage stays compact even on 2000+ track queues
+    const half = 60;
+    const start = Math.max(0, queueIndex - half);
+    const end = Math.min(queue.length, start + 120);
+    const windowed = queue.slice(start, end);
+    const adjustedIndex = Math.max(0, queueIndex - start);
+    const payload: PersistedSession = {
+      track,
+      queue: windowed.length > 0 ? windowed : [track],
+      queueIndex: windowed.length > 0 ? adjustedIndex : 0,
+      positionSec,
+      waveActive,
+      waveStationId,
+      route:
+        route.view === "playlist" ||
+        route.view === "likes" ||
+        route.view === "album" ||
+        route.view === "artist" ||
+        route.view === "foryou" ||
+        route.view === "playlists" ||
+        route.view === "dislikes"
+          ? route
+          : { view: "wave" },
+    };
+    localStorage.setItem(SESSION_KEY, JSON.stringify(payload));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+function loadSession(): PersistedSession | null {
+  try {
+    const raw = localStorage.getItem(SESSION_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw) as PersistedSession;
+  } catch {
+    return null;
+  }
+}
+
+interface AppStore {
+  // Navigation & layout
+  route: AppRoute;
+  history: AppRoute[];
+  historyIndex: number;
+  sidebarCollapsed: boolean;
+  drawer: RightDrawerTab;
+  nowPlayingOpen: boolean;
+  nowPlayingSideMode: NowPlayingSideMode;
+  authModalOpen: boolean;
+  waveSettingsOpen: boolean;
+  eqPopoverOpen: boolean;
+  devicesPopoverOpen: boolean;
+  appInBackground: boolean;
+  contextMenu: TrackContextMenuState | null;
+
+  // Appearance & Preferences
+  accentMode: AccentMode;
+  customAccentRgb: string;
+  customAccentSourceLabel: string | null;
+  fckCensorEnabled: boolean;
+  fckCensorIds: Set<string>;
+  timelineWaveMode: TimelineWaveMode;
+  timelineAccentColor: boolean;
+  playerBarStyle: PlayerBarStyle;
+  playerBarInset: boolean;
+  volumeDisplayMode: VolumeDisplayMode;
+  hotkeyHudLayout: HotkeyHudLayout;
+  hotkeyHudEdge: HotkeyHudEdge;
+  backdropEnabled: boolean;
+  backdropStyle: BackdropStyle;
+  backdropScope: BackdropScope;
+  waveVisualStyle: WaveVisualStyle;
+  wideLayout: boolean;
+  hideTabLabels: boolean;
+  endlessStream: boolean;
+  waveHistoryWindow: number;
+  waveNoRepeat: boolean;
+  uiScale: UiScaleSettings;
+  autoDownloadLiked: boolean;
+  lyricsProviders: LyricsProviderConfig[];
+  preferWordSync: boolean;
+  simulateWordSync: boolean;
+  lyricsOffsetSec: number;
+  trackLyricsOverrides: Record<string, TrackLyricsOverride>;
+  globalHotkeys: GlobalHotkeyBinding[];
+  hotkeyErrors: Record<string, string>;
+  closeToTray: boolean;
+  discordRpcEnabled: boolean;
+  discordClientId: string;
+  discordShowButton: boolean;
+  crossfadeSec: number;
+  audioOutputId: string;
+  sleepTimerMode: SleepTimerMode;
+  sleepTimerEndsAt: number | null;
+  startupMode: StartupMode;
+  ynisonStartupMode: YnisonStartupMode;
+  hiddenYnisonDeviceIds: string[];
+  activeCoverRgb: string | null;
+  activeSecondaryRgb: string | null;
+  recentItems: QuickAccessItem[];
+
+  // Audio & playback
+  isPlaying: boolean;
+  isBuffering: boolean;
+  playbackError: string | null;
+  qualityMode: QualityMode;
+  preferLossless: boolean;
+  positionSec: number;
+  volume: number;
+  hotkeyHudVisible: boolean;
+  hotkeyHudPayload: HotkeyHudPayload | null;
+  shuffle: boolean;
+  repeat: RepeatMode;
+  eqEnabled: boolean;
+  eqBands: number[];
+
+  // Current track & queue
+  currentTrack: GenesisTrackSummary;
+  currentTrackRaw: TrackItem | null;
+  currentCoverUrl: string | null;
+  currentAlbumId: number | null;
+  hasPlayedTrack: boolean;
+  queue: TrackItem[];
+  queueIndex: number;
+  userQueueCount: number;
+  playHistory: TrackItem[];
+  playbackSource: PlaybackSource | null;
+
+  // Endless "My Wave" state
+  waveActive: boolean;
+  waveStationId: string;
+  waveStationLabel: string | null;
+  waveBatchId: string | null;
+  waveSettings: WaveSettingsInput;
+  waveFetching: boolean;
+
+  // Catalog & user data
+  bootstrap: BootstrapInfo | null;
+  account: AccountStatus | null;
+  ynisonState: YnisonSnapshot | null;
+  ynisonControlTargetId: string | null;
+  statsSyncStatus: StatsSyncStatus | null;
+  syncPreferences: SyncPreferences;
+  likedTracks: TrackItem[];
+  likedLoading: boolean;
+  offlineTracks: TrackItem[];
+  offlineIds: Set<string>;
+  downloadingIds: Set<string>;
+  playlists: PlaylistItem[];
+  likedPlaylists: PlaylistItem[];
+  likedAlbums: AlbumSummary[];
+  pinnedItems: QuickAccessItem[];
+  playlistVersion: number;
+  likedIds: Set<string>;
+  dislikedIds: Set<string>;
+  likedArtistIds: Set<string>;
+  dislikedArtistIds: Set<string>;
+  forYouFeed: ForYouFeed | null;
+  forYouLoading: boolean;
+  searchQuery: string;
+  searchResult: SearchResult | null;
+  searchLoading: boolean;
+
+  // Actions — Navigation
+  navigate: (route: AppRoute) => void;
+  goBack: () => void;
+  goForward: () => void;
+  toggleSidebar: () => void;
+  toggleDrawer: (tab: Exclude<RightDrawerTab, "closed">) => void;
+  setNowPlayingOpen: (open: boolean) => void;
+  setNowPlayingSideMode: (mode: NowPlayingSideMode) => void;
+  setAuthModalOpen: (open: boolean) => void;
+  setWaveSettingsOpen: (open: boolean) => void;
+  setEqPopoverOpen: (open: boolean) => void;
+  setDevicesPopoverOpen: (open: boolean) => void;
+  setAppInBackground: (bg: boolean) => void;
+  openTrackMenu: (
+    track: TrackItem,
+    x: number,
+    y: number,
+    contextTracks?: TrackItem[],
+    playbackSource?: PlaybackSource,
+  ) => void;
+  closeTrackMenu: () => void;
+
+  // Actions — Appearance & Startup
+  setAccentMode: (mode: AccentMode) => void;
+  setCustomAccentColor: (rgb: string, sourceLabel?: string | null) => void;
+  setAccentFromTrack: (track: TrackItem) => Promise<void>;
+  setFckCensorEnabled: (enabled: boolean) => void;
+  refreshFckCensorIds: () => Promise<number>;
+  setTimelineWaveMode: (mode: TimelineWaveMode) => void;
+  setTimelineAccentColor: (enabled: boolean) => void;
+  setPlayerBarStyle: (style: PlayerBarStyle) => void;
+  setPlayerBarInset: (inset: boolean) => void;
+  setVolumeDisplayMode: (mode: VolumeDisplayMode) => void;
+  setHotkeyHudLayout: (layout: HotkeyHudLayout) => void;
+  setHotkeyHudEdge: (edge: HotkeyHudEdge) => void;
+  setBackdropEnabled: (enabled: boolean) => void;
+  setBackdropStyle: (style: BackdropStyle) => void;
+  setBackdropScope: (scope: BackdropScope) => void;
+  setWaveVisualStyle: (style: WaveVisualStyle) => void;
+  setWideLayout: (wide: boolean) => void;
+  setHideTabLabels: (hide: boolean) => void;
+  setEndlessStream: (enabled: boolean) => void;
+  setWaveHistoryWindow: (count: number) => void;
+  setWaveNoRepeat: (enabled: boolean) => void;
+  setUiScale: (patch: Partial<UiScaleSettings>) => void;
+  resetUiScale: () => void;
+  setAutoDownloadLiked: (enabled: boolean) => void;
+  moveLyricsProvider: (id: LyricsProviderId, dir: -1 | 1) => void;
+  toggleLyricsProvider: (id: LyricsProviderId) => void;
+  setPreferWordSync: (prefer: boolean) => void;
+  setSimulateWordSync: (simulate: boolean) => void;
+  setLyricsOffsetSec: (offsetSec: number) => void;
+  setTrackLyricsOverride: (
+    track: {
+      id: string;
+      title: string;
+      artist: string;
+      coverUrl?: string | null;
+    },
+    patch: {
+      offsetSec?: number;
+      syncMode?: TrackLyricsSyncMode;
+      providerId?: LyricsProviderId | null;
+    },
+  ) => void;
+  resetTrackLyricsOverride: (trackId: string) => void;
+  resetAllTrackLyricsOverrides: () => void;
+  addGlobalHotkey: (binding: GlobalHotkeyBinding) => void;
+  updateGlobalHotkey: (
+    id: string,
+    patch: Partial<Omit<GlobalHotkeyBinding, "id">>,
+  ) => void;
+  removeGlobalHotkey: (id: string) => void;
+  syncGlobalHotkeysToBackend: () => Promise<void>;
+  executeHotkeyAction: (
+    action: GlobalHotkeyAction,
+    value?: number | null,
+    displayMode?: HotkeyDisplayMode | null,
+  ) => void;
+  setCloseToTray: (enabled: boolean) => void;
+  setDiscordRpcEnabled: (enabled: boolean) => void;
+  setDiscordClientId: (clientId: string) => void;
+  setDiscordShowButton: (show: boolean) => void;
+  setCrossfadeSec: (sec: number) => void;
+  setAudioOutputId: (deviceId: string) => void;
+  setSleepTimer: (mode: SleepTimerMode, minutes?: number) => void;
+  setStartupMode: (mode: StartupMode) => void;
+  setYnisonStartupMode: (mode: YnisonStartupMode) => void;
+  hideYnisonDevice: (deviceId: string) => void;
+  unhideAllYnisonDevices: () => void;
+  hydrateSettingsFromDb: () => Promise<void>;
+  pushRecentItem: (item: QuickAccessItem) => void;
+  restoreLastSession: () => Promise<void>;
+
+  // Actions — Audio
+  setQualityMode: (mode: QualityMode) => void;
+  setPreferLossless: (prefer: boolean) => void;
+  toggleShuffle: () => void;
+  cycleRepeat: () => void;
+  setEqEnabled: (enabled: boolean) => void;
+  setEqBand: (index: number, gainDb: number) => void;
+  setEqPreset: (gains: number[]) => void;
+
+  togglePlay: () => void;
+  playTrack: (
+    track: TrackItem,
+    list?: TrackItem[],
+    opts?: {
+      fromWave?: boolean;
+      autoplay?: boolean;
+      startSec?: number;
+      source?: PlaybackSource;
+    },
+  ) => Promise<void>;
+  playNext: () => Promise<void>;
+  playPrev: () => Promise<void>;
+  seekTo: (sec: number) => void;
+  setVolume: (vol: number) => void;
+  triggerHotkeyHud: (
+    payload: HotkeyHudPayload,
+    displayMode?: HotkeyDisplayMode | null,
+  ) => void;
+
+  // Actions — Endless Wave & Queue
+  setYnisonState: (snapshot: YnisonSnapshot) => void;
+  refreshYnisonState: () => Promise<void>;
+  reconcileYnisonSync: () => Promise<void>;
+  selectYnisonDevice: (deviceId: string) => Promise<void>;
+  setRemoteDeviceVolume: (deviceId: string, volume: number) => void;
+  disconnectYnison: () => Promise<void>;
+  reconnectYnison: () => Promise<void>;
+  refreshStatsSyncStatus: () => Promise<void>;
+  syncStatsNow: () => Promise<void>;
+  syncStatsWithAddress: (address: string) => Promise<void>;
+  removeStatsSyncPeer: (peerDeviceId: string) => Promise<void>;
+  setSyncPreferences: (patch: Partial<SyncPreferences>) => Promise<void>;
+  reloadSyncedData: (ev: {
+    lyricsUpdated?: boolean;
+    pinsUpdated?: boolean;
+  }) => Promise<void>;
+  toggleWave: () => Promise<void>;
+  refreshWaveFresh: () => Promise<void>;
+  startWave: (
+    forceRefresh?: boolean,
+    stationOverride?: string,
+    labelOverride?: string | null,
+    opts?: {
+      appendToQueue?: boolean;
+      preserveTrackIds?: string[];
+      freshSeed?: boolean;
+    },
+  ) => Promise<void>;
+  startStationWave: (
+    stationId: string,
+    label?: string,
+    opts?: {
+      appendToQueue?: boolean;
+      preserveTrackIds?: string[];
+    },
+  ) => Promise<void>;
+  applyWaveSettings: (settings: WaveSettingsInput) => Promise<void>;
+  playNextInQueue: (track: TrackItem) => void;
+  addToQueueEnd: (track: TrackItem) => void;
+  addTracksToQueue: (tracks: TrackItem[]) => void;
+  queueFromHere: (
+    track: TrackItem,
+    contextTracks: TrackItem[],
+    source?: PlaybackSource,
+  ) => void;
+
+  // Actions — Search & Data
+  setSearchQuery: (q: string) => void;
+  runSearch: (q: string) => Promise<void>;
+  setBootstrap: (info: BootstrapInfo) => void;
+  setAccount: (account: AccountStatus | null) => void;
+  setLikedTracks: (tracks: TrackItem[]) => void;
+  setLikedLoading: (loading: boolean) => void;
+  setPlaylists: (playlists: PlaylistItem[]) => void;
+  markTrackLiked: (trackId: string, liked: boolean) => void;
+  dislikeTrack: (trackId: string) => Promise<void>;
+  setLibraryIds: (ids: LibraryIds) => void;
+  setLikedPlaylists: (playlists: PlaylistItem[]) => void;
+  setLikedAlbums: (albums: AlbumSummary[]) => void;
+  setOfflineTracks: (tracks: TrackItem[]) => void;
+  downloadTrackOffline: (track: TrackItem) => Promise<void>;
+  removeOfflineTrack: (trackId: string) => Promise<void>;
+  togglePinPlaylist: (pl: PlaylistItem) => void;
+  togglePinItem: (item: QuickAccessItem) => void;
+  reorderPinnedItems: (fromId: string, toId: string) => void;
+  createPlaylist: (
+    title: string,
+    visibility?: "private" | "public",
+  ) => Promise<PlaylistItem | null>;
+  deletePlaylist: (pl: PlaylistItem) => Promise<void>;
+  addTrackToPlaylist: (pl: PlaylistItem, track: TrackItem) => Promise<void>;
+  removeTrackFromPlaylist: (
+    pl: PlaylistItem,
+    track: TrackItem,
+    positionHint?: number,
+  ) => Promise<void>;
+  uploadLocalFilesToPlaylist: (
+    pl: PlaylistItem,
+    files: File[],
+  ) => Promise<{ uploaded: number; failed: string[] }>;
+  renamePlaylist: (pl: PlaylistItem, title: string) => Promise<PlaylistItem | null>;
+  movePlaylistTrack: (
+    pl: PlaylistItem,
+    from: number,
+    to: number,
+  ) => Promise<void>;
+  removePlaylistDuplicates: (pl: PlaylistItem) => Promise<number>;
+  toggleArtistReaction: (
+    artistId: string,
+    reaction: "like" | "dislike",
+  ) => Promise<void>;
+  loadForYouFeed: (force?: boolean) => Promise<void>;
+}
+
+const IDLE_TRACK: GenesisTrackSummary = {
+  id: "idle",
+  title: "Ничего не играет",
+  artist: "Включи Мою волну или трек из медиатеки",
+  album: "",
+  durationSec: 0,
+  qualityLabel: "FLAC",
+};
+
+const DEFAULT_WAVE_SETTINGS: WaveSettingsInput = {
+  language: null,
+  moodEnergy: null,
+  diversity: null,
+  activity: null,
+};
+
+let idlePauseTimer: number | null = null;
+let lastRemoteAppliedTs = 0;
+let lastRemoteVolumeTs = 0;
+let lastFetchedRemoteTrackId: string | null = null;
+let suppressingYnisonReport = false;
+let pendingTargetSwitch: { deviceId: string; until: number } | null = null;
+let localVolSyncTimer: number | null = null;
+let ynisonStartupHandled = false;
+let lastRemoteProgressSig: {
+  deviceId: string;
+  trackId: string;
+  progressMs: number;
+  timestampMs: number;
+  paused: boolean;
+} | null = null;
+
+function computeEffectiveRemotePosSec(
+  ps: YnisonPlayerState,
+  fallbackDurationSec: number,
+): number {
+  const baseSec = Math.max(0, ps.progressMs / 1000);
+  let posSec = baseSec;
+  if (!ps.paused && ps.timestampMs > 0) {
+    const elapsedSec = (Date.now() - ps.timestampMs) / 1000;
+    if (elapsedSec > 0 && elapsedSec < 3600) {
+      const speed = ps.playbackSpeed > 0 ? ps.playbackSpeed : 1;
+      posSec += elapsedSec * speed;
+    }
+  }
+  const maxDur =
+    ps.durationMs > 0
+      ? ps.durationMs / 1000
+      : fallbackDurationSec > 0
+        ? fallbackDurationSec
+        : Infinity;
+  return Math.max(0, Math.min(maxDur, posSec));
+}
+
+function isRemoteControlActive(s: AppStore): boolean {
+  const ourId = s.bootstrap?.deviceId;
+  return Boolean(
+    s.ynisonControlTargetId && ourId && s.ynisonControlTargetId !== ourId,
+  );
+}
+
+function buildLocalYnisonEntity(s: AppStore): {
+  entityId: string;
+  entityType: string;
+} {
+  if (s.waveActive) {
+    return { entityId: s.waveStationId || "user:onyourwave", entityType: "RADIO" };
+  }
+  const src = s.playbackSource;
+  if (src?.kind === "album" && src.id) {
+    return { entityId: src.id, entityType: "ALBUM" };
+  }
+  if (src?.kind === "playlist" && src.id) {
+    return { entityId: src.id, entityType: "PLAYLIST" };
+  }
+  if (src?.kind === "artist" && src.id) {
+    return { entityId: src.id, entityType: "ARTIST" };
+  }
+  return { entityId: s.currentTrack.id || "", entityType: "VARIOUS" };
+}
+
+function reportLocalStateToYnison(
+  s: AppStore,
+  overrides?: { paused?: boolean; progressMs?: number },
+) {
+  if (
+    !isTauriRuntime() ||
+    !s.account ||
+    isRemoteControlActive(s) ||
+    suppressingYnisonReport
+  ) {
+    return;
+  }
+  if (
+    !s.hasPlayedTrack ||
+    s.currentTrack.id === "idle" ||
+    s.currentTrack.id.startsWith("local:")
+  ) {
+    return;
+  }
+  const ourId = s.bootstrap?.deviceId;
+  if (
+    s.ynisonState?.activeDeviceId &&
+    ourId &&
+    s.ynisonState.activeDeviceId !== ourId &&
+    s.ynisonControlTargetId !== ourId
+  ) {
+    return;
+  }
+  const trackIds = s.queue
+    .map((t) => t.id)
+    .filter((id) => id && !id.startsWith("local:"));
+  if (trackIds.length === 0) {
+    trackIds.push(s.currentTrack.id);
+  }
+  const idx = Math.max(0, trackIds.indexOf(s.currentTrack.id));
+  const { entityId, entityType } = buildLocalYnisonEntity(s);
+  void tauriApi
+    .ynisonReportLocalState({
+      trackIds,
+      currentIndex: idx,
+      entityId,
+      entityType,
+      paused: overrides?.paused ?? !s.isPlaying,
+      progressMs: overrides?.progressMs ?? Math.round(s.positionSec * 1000),
+      durationMs: Math.round(s.currentTrack.durationSec * 1000),
+      volume: s.volume,
+    })
+    .catch(() => {});
+}
+
+let hotkeyHudTimer: number | null = null;
+let waveFetchPromise: Promise<void> | null = null;
+let wavePlayedIds = new Set<string>();
+let waveSourceTrackIds = new Set<string>();
+let consecutiveStreamErrors = 0;
+let lastErrorTrackId: string | null = null;
+let isAutoSkippingOnError = false;
+
+function resolvePreferLossless(
+  mode: QualityMode,
+  fallbackPreferLossless: boolean,
+): boolean {
+  if (mode === "lossless") return true;
+  if (mode === "high") return false;
+  if (typeof window !== "undefined" && window.AndroidNetwork?.isWifi) {
+    try {
+      return window.AndroidNetwork.isWifi();
+    } catch {
+      return fallbackPreferLossless;
+    }
+  }
+  return fallbackPreferLossless;
+}
+
+const prefetchedLyricsKeys = new Set<string>();
+
+function syncLyricsCacheWindow(
+  queue: TrackItem[],
+  queueIndex: number,
+  currentTrack: TrackItem | null,
+  lyricsProviders: LyricsProviderConfig[],
+  preferWordSync: boolean,
+  trackLyricsOverrides: Record<string, TrackLyricsOverride>,
+): void {
+  if (!isTauriRuntime()) return;
+
+  const windowTracks: TrackItem[] = [];
+  const seen = new Set<string>();
+  if (currentTrack && currentTrack.id !== "idle" && !currentTrack.id.startsWith("local:")) {
+    seen.add(currentTrack.id);
+    windowTracks.push(currentTrack);
+  }
+  const start = Math.max(0, queueIndex - 1);
+  const end = Math.min(queue.length - 1, queueIndex + 2);
+  for (let i = start; i <= end; i++) {
+    const t = queue[i];
+    if (t && t.id !== "idle" && !t.id.startsWith("local:") && !seen.has(t.id)) {
+      seen.add(t.id);
+      windowTracks.push(t);
+    }
+  }
+
+  const keepIds = Array.from(seen);
+  void tauriApi.pruneLyricsCache(keepIds).catch(() => {});
+
+  const defaultProviders = lyricsProviders
+    .filter((p) => p.enabled)
+    .map((p) => p.id);
+
+  for (const t of windowTracks) {
+    const ov = trackLyricsOverrides[t.id];
+    const providers = ov?.providerId ? [ov.providerId] : defaultProviders;
+    if (providers.length === 0) continue;
+    const syncMode = ov?.syncMode ?? "default";
+    const wantWord =
+      syncMode === "word"
+        ? true
+        : syncMode === "line"
+          ? false
+          : ov?.providerId
+            ? false
+            : preferWordSync;
+    const key = `${t.id}:${providers.join(",")}:${wantWord}`;
+    if (prefetchedLyricsKeys.has(key)) continue;
+    prefetchedLyricsKeys.add(key);
+    if (prefetchedLyricsKeys.size > 64) {
+      prefetchedLyricsKeys.clear();
+      prefetchedLyricsKeys.add(key);
+    }
+
+    void tauriApi
+      .getTrackLyrics({
+        trackId: t.id,
+        title: t.title,
+        artist: t.artist,
+        album: t.album,
+        durationSec: Math.max(1, Math.round(t.durationMs / 1000)),
+        providers,
+        preferWordSync: wantWord,
+      })
+      .catch(() => {
+        prefetchedLyricsKeys.delete(key);
+      });
+  }
+}
+
+function pruneQueueStreamCache(
+  queue: TrackItem[],
+  queueIndex: number,
+  currentTrackId?: string,
+): void {
+  if (!isTauriRuntime()) return;
+  const keep = new Set<string>();
+  if (currentTrackId && !currentTrackId.startsWith("local:")) {
+    keep.add(currentTrackId);
+  }
+  const start = Math.max(0, queueIndex - 1);
+  const end = Math.min(queue.length - 1, queueIndex + 2);
+  for (let i = start; i <= end; i++) {
+    const id = queue[i]?.id;
+    if (id && !id.startsWith("local:")) {
+      keep.add(id);
+    }
+  }
+  void tauriApi.pruneStreamCache(Array.from(keep)).catch(() => {});
+}
+
+function parseHexToRgb(hex: string | null): [number, number, number] | null {
+  if (!hex) return null;
+  const clean = hex.replace("#", "").trim();
+  if (clean.length !== 6) return null;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) return null;
+  return [r, g, b];
+}
+
+function boostForDarkUi([r, g, b]: [number, number, number]): [number, number, number] {
+  const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+  if (lum >= 115) return [r, g, b];
+  const factor = Math.min(2.2, 130 / Math.max(25, lum));
+  return [
+    Math.min(245, Math.round(r * factor)),
+    Math.min(245, Math.round(g * factor)),
+    Math.min(245, Math.round(b * factor)),
+  ];
+}
+
+function applyAccentCss(
+  mode: AccentMode,
+  coverRgb: string | null,
+  resting: boolean,
+  secondaryRgb?: string | null,
+  customAccentRgb?: string | null,
+): void {
+  const root = document.documentElement.style;
+  const { primaryRgb: effectiveRgb, secondaryRgb: effectiveSecondary } =
+    resolveEffectiveVisualColors(
+      mode,
+      coverRgb,
+      secondaryRgb ?? null,
+      customAccentRgb ?? "124, 92, 255",
+    );
+  if (effectiveRgb) {
+    root.setProperty("--cover-rgb", effectiveRgb);
+  } else {
+    root.removeProperty("--cover-rgb");
+  }
+  if (effectiveSecondary) {
+    root.setProperty("--cover-rgb-2", effectiveSecondary);
+  } else {
+    root.removeProperty("--cover-rgb-2");
+  }
+
+  if (
+    mode === "tidal" ||
+    (mode !== "custom" && (resting || !effectiveRgb)) ||
+    !effectiveRgb
+  ) {
+    root.removeProperty("--accent");
+    root.removeProperty("--accent-rgb");
+    root.removeProperty("--accent-fg");
+    root.removeProperty("--surface");
+    root.removeProperty("--surface-2");
+    return;
+  }
+
+  const parts = effectiveRgb.split(",").map((n) => Number(n.trim()));
+  if (parts.length === 3) {
+    const [r, g, b] = boostForDarkUi([parts[0], parts[1], parts[2]]);
+    const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+    root.setProperty("--accent", `rgb(${r}, ${g}, ${b})`);
+    root.setProperty("--accent-rgb", `${r}, ${g}, ${b}`);
+    root.setProperty(
+      "--accent-fg",
+      lum > 150 ? "oklch(11.5% 0.006 265)" : "oklch(96% 0.004 265)",
+    );
+    // Tint surfaces with smoked-glass transparency so the ambient backdrop integrates cleanly
+    root.setProperty(
+      "--surface",
+      `color-mix(in srgb, oklch(12.5% 0.008 265 / 0.74) 86%, rgb(${effectiveRgb} / 0.74) 14%)`,
+    );
+    root.setProperty(
+      "--surface-2",
+      `color-mix(in srgb, oklch(16.5% 0.01 265 / 0.90) 84%, rgb(${effectiveRgb} / 0.90) 16%)`,
+    );
+  }
+}
+
+export const useAppStore = create<AppStore>((set, get) => {
+  const initialSettings = loadSettings();
+  const initialPinsState = loadPinnedItemsState();
+  pinnedItemsUpdatedAtMs = initialPinsState.updatedAtMs;
+  applyUiScaleCss(initialSettings.uiScale);
+  applyAccentCss(
+    initialSettings.accentMode,
+    null,
+    true,
+    null,
+    initialSettings.customAccentRgb,
+  );
+  if (isTauriRuntime()) {
+    void tauriApi
+      .setFckCensorEnabled(initialSettings.fckCensorEnabled)
+      .catch(() => {});
+  }
+  audioEngine.setVolume(initialSettings.volume);
+  audioEngine.setEqAll(initialSettings.eqBands);
+  audioEngine.setEqEnabled(initialSettings.eqEnabled);
+  audioEngine.setCrossfadeSec(initialSettings.crossfadeSec ?? 0);
+  if (initialSettings.audioOutputId) {
+    void audioEngine.setOutputDevice(initialSettings.audioOutputId);
+  }
+
+  function recordLocalPlayStat(
+    track: GenesisTrackSummary,
+    coverUrl: string | null,
+    playedSec: number,
+  ) {
+    if (!isTauriRuntime() || track.id === "idle" || playedSec < 5) return;
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, "0");
+    const d = String(now.getDate()).padStart(2, "0");
+    void tauriApi
+      .recordPlayStat({
+        trackId: track.id,
+        title: track.title,
+        artist: track.artist,
+        album: track.album,
+        coverUrl,
+        playedSec: Math.round(playedSec),
+        dayKey: `${y}-${m}-${d}`,
+        hour: now.getHours(),
+      })
+      .catch(() => {});
+  }
+
+  function persistCurrentSettings() {
+    const s = get();
+    saveSettings({
+      accentMode: s.accentMode,
+      customAccentRgb: s.customAccentRgb,
+      customAccentSourceLabel: s.customAccentSourceLabel,
+      fckCensorEnabled: s.fckCensorEnabled,
+      timelineWaveMode: s.timelineWaveMode,
+      timelineAccentColor: s.timelineAccentColor,
+      playerBarStyle: s.playerBarStyle,
+      playerBarInset: s.playerBarInset,
+      volumeDisplayMode: s.volumeDisplayMode,
+      hotkeyHudLayout: s.hotkeyHudLayout,
+      hotkeyHudEdge: s.hotkeyHudEdge,
+      backdropEnabled: s.backdropEnabled,
+      backdropStyle: s.backdropStyle,
+      backdropScope: s.backdropScope,
+      waveVisualStyle: s.waveVisualStyle,
+      wideLayout: s.wideLayout,
+      hideTabLabels: s.hideTabLabels,
+      endlessStream: s.endlessStream,
+      waveHistoryWindow: s.waveHistoryWindow,
+      waveNoRepeat: s.waveNoRepeat,
+      uiScale: s.uiScale,
+      autoDownloadLiked: s.autoDownloadLiked,
+      lyricsProviders: s.lyricsProviders,
+      preferWordSync: s.preferWordSync,
+      simulateWordSync: s.simulateWordSync,
+      lyricsOffsetSec: s.lyricsOffsetSec,
+      trackLyricsOverrides: s.trackLyricsOverrides,
+      nowPlayingLyricsOpen: s.nowPlayingSideMode === "lyrics",
+      globalHotkeys: s.globalHotkeys,
+      closeToTray: s.closeToTray,
+      discordRpcEnabled: s.discordRpcEnabled,
+      discordClientId: s.discordClientId,
+      discordShowButton: s.discordShowButton,
+      crossfadeSec: s.crossfadeSec,
+      audioOutputId: s.audioOutputId,
+      startupMode: s.startupMode,
+      ynisonStartupMode: s.ynisonStartupMode,
+      hiddenYnisonDeviceIds: s.hiddenYnisonDeviceIds,
+      qualityMode: s.qualityMode,
+      preferLossless: s.preferLossless,
+      volume: s.volume,
+      eqEnabled: s.eqEnabled,
+      eqBands: s.eqBands,
+    });
+  }
+
+  async function ensureWaveBuffer(force = false): Promise<void> {
+    if (waveFetchPromise) {
+      await waveFetchPromise;
+      if (
+        !force ||
+        countRemainingPlayableTracks(
+          get().queue,
+          get().queueIndex,
+          get().dislikedIds,
+        ) > 0
+      ) {
+        return;
+      }
+    }
+
+    const state = get();
+    if (!state.waveActive || !isTauriRuntime() || !state.account) {
+      return;
+    }
+    const remainingPlayable = countRemainingPlayableTracks(
+      state.queue,
+      state.queueIndex,
+      state.dislikedIds,
+    );
+    if (!force && remainingPlayable > 5) return;
+
+    const run = (async () => {
+      set({ waveFetching: true });
+      try {
+        const cur = get();
+        if (!cur.waveActive || !cur.account) return;
+        const lastId = findLastNonLocalTrackId(cur.queue);
+        const { excludeIds, upcomingIds, recentOrderIds } =
+          buildWaveExcludeSets({
+            stationId: cur.waveStationId,
+            queue: cur.queue,
+            queueIndex: cur.queueIndex,
+            currentTrackId: cur.currentTrackRaw?.id ?? null,
+            playHistory: cur.playHistory,
+            dislikedIds: cur.dislikedIds,
+            sourceTrackIds: waveSourceTrackIds,
+            playedInWaveIds: wavePlayedIds,
+            waveHistoryWindow: cur.waveHistoryWindow,
+            waveNoRepeat: cur.waveNoRepeat,
+          });
+
+        const res = await fetchWaveBatchWithFallback({
+          fetchPage: (station, seed) => tauriApi.getWaveTracks(station, seed),
+          stationId: cur.waveStationId,
+          initialSeedId: lastId,
+          excludeIds,
+          dislikedIds: cur.dislikedIds,
+          currentTrackId: cur.currentTrackRaw?.id ?? null,
+          upcomingIds,
+          recentOrderIds,
+          maxPages: 4,
+          allowMyWaveFallback: true,
+        });
+
+        if (res.tracks.length > 0) {
+          set((s) => {
+            const existingUpcoming = new Set(
+              s.queue
+                .slice(Math.max(0, s.queueIndex + 1))
+                .map((t) => t.id),
+            );
+            const deduped = res.tracks.filter(
+              (t) =>
+                !existingUpcoming.has(t.id) && !s.dislikedIds.has(t.id),
+            );
+            const toAppend = deduped.length > 0 ? deduped : res.tracks;
+            const nextStationId = res.stationId || s.waveStationId;
+            const switchedToMyWave =
+              nextStationId === "user:onyourwave" &&
+              s.waveStationId !== "user:onyourwave";
+            return {
+              queue: [...s.queue, ...toAppend],
+              waveBatchId: res.batchId ?? s.waveBatchId,
+              waveStationId: nextStationId,
+              waveStationLabel: switchedToMyWave ? null : s.waveStationLabel,
+            };
+          });
+        }
+      } catch (err) {
+        console.error("Failed to fetch next wave batch:", err);
+      } finally {
+        set({ waveFetching: false });
+      }
+    })();
+
+    waveFetchPromise = run;
+    try {
+      await run;
+    } finally {
+      if (waveFetchPromise === run) {
+        waveFetchPromise = null;
+      }
+    }
+  }
+
+  audioEngine.bindCallbacks({
+    onTimeUpdate: (currentSec, durationSec) => {
+      if (isRemoteControlActive(get())) return;
+      set((state) => ({
+        positionSec: currentSec,
+        currentTrack:
+          durationSec > 0 && Math.abs(state.currentTrack.durationSec - durationSec) > 1
+            ? { ...state.currentTrack, durationSec: Math.round(durationSec) }
+            : state.currentTrack,
+      }));
+    },
+    onPlayStateChange: (playing) => {
+      const state = get();
+      if (isRemoteControlActive(state)) return;
+      if (idlePauseTimer !== null) {
+        window.clearTimeout(idlePauseTimer);
+        idlePauseTimer = null;
+      }
+
+      if (playing) {
+        consecutiveStreamErrors = 0;
+        lastErrorTrackId = null;
+        applyAccentCss(
+          state.accentMode,
+          state.activeCoverRgb,
+          false,
+          state.activeSecondaryRgb,
+          state.customAccentRgb,
+        );
+      } else {
+        saveSession(
+          state.currentTrackRaw,
+          state.queue,
+          state.queueIndex,
+          audioEngine.currentTime(),
+          state.waveActive,
+          state.waveStationId,
+          state.route,
+        );
+        idlePauseTimer = window.setTimeout(() => {
+          const cur = get();
+          if (!cur.isPlaying) {
+            applyAccentCss(
+              cur.accentMode,
+              cur.activeCoverRgb,
+              true,
+              cur.activeSecondaryRgb,
+              cur.customAccentRgb,
+            );
+          }
+        }, 30_000);
+      }
+
+      set({ isPlaying: playing });
+      reportLocalStateToYnison(get(), {
+        paused: !playing,
+        progressMs: Math.round(audioEngine.currentTime() * 1000),
+      });
+    },
+    onEnded: () => {
+      const state = get();
+      if (isTauriRuntime() && state.account && state.currentTrack.id !== "idle") {
+        // Auto-save liked track to offline cache after finishing it
+        if (
+          state.autoDownloadLiked &&
+          state.currentTrackRaw &&
+          state.likedIds.has(state.currentTrackRaw.id) &&
+          !state.offlineIds.has(state.currentTrackRaw.id)
+        ) {
+          void get().downloadTrackOffline(state.currentTrackRaw);
+        }
+        void tauriApi.reportPlayAudio({
+          trackId: state.currentTrack.id,
+          albumId: state.currentAlbumId,
+          playedSeconds: state.currentTrack.durationSec,
+          totalSeconds: state.currentTrack.durationSec,
+          endPositionSeconds: state.currentTrack.durationSec,
+        });
+        recordLocalPlayStat(
+          state.currentTrack,
+          state.currentCoverUrl,
+          state.currentTrack.durationSec,
+        );
+        if (state.waveActive) {
+          void tauriApi.sendWaveFeedback({
+            stationId: state.waveStationId,
+            kind: "trackFinished",
+            batchId: state.waveBatchId,
+            trackId: state.currentTrack.id,
+            totalPlayedSeconds: state.currentTrack.durationSec,
+          });
+        }
+      }
+
+      if (state.sleepTimerMode === "end_of_track") {
+        audioEngine.pause();
+        set({ sleepTimerMode: "off", sleepTimerEndsAt: null, isPlaying: false });
+        return;
+      }
+
+      if (state.repeat === "one") {
+        audioEngine.seek(0);
+        void audioEngine.play();
+        return;
+      }
+      void get().playNext();
+    },
+    onError: (message) => {
+      const cur = get();
+      if (
+        cur.waveActive &&
+        cur.currentTrack.id !== "idle" &&
+        cur.currentTrack.id !== lastErrorTrackId &&
+        consecutiveStreamErrors < 3
+      ) {
+        consecutiveStreamErrors += 1;
+        lastErrorTrackId = cur.currentTrack.id;
+        isAutoSkippingOnError = true;
+        set({ isBuffering: false });
+        void cur.playNext();
+        return;
+      }
+      set({ playbackError: message, isBuffering: false });
+    },
+    onNextTrack: () => void get().playNext(),
+    onPrevTrack: () => void get().playPrev(),
+    onLikeTrack: () => get().executeHotkeyAction("like"),
+    onDislikeTrack: () => get().executeHotkeyAction("dislike"),
+    onRemotePlay: () => {
+      const s = get();
+      if (isRemoteControlActive(s)) {
+        if (!s.isPlaying) s.togglePlay();
+      } else {
+        void audioEngine.play();
+      }
+    },
+    onRemotePause: () => {
+      const s = get();
+      if (isRemoteControlActive(s)) {
+        if (s.isPlaying) s.togglePlay();
+      } else {
+        audioEngine.pause();
+      }
+    },
+    onRemoteSeek: (sec) => {
+      const s = get();
+      if (isRemoteControlActive(s)) {
+        s.seekTo(sec);
+      } else {
+        audioEngine.seek(sec);
+      }
+    },
+  });
+
+  if (typeof window !== "undefined") {
+    const persistSnapshot = () => {
+      const s = get();
+      saveSession(
+        s.currentTrackRaw,
+        s.queue,
+        s.queueIndex,
+        audioEngine.currentTime() || s.positionSec,
+        s.waveActive,
+        s.waveStationId,
+        s.route,
+      );
+    };
+    window.addEventListener("beforeunload", persistSnapshot);
+    document.addEventListener("visibilitychange", () => {
+      const hidden = document.hidden;
+      set({ appInBackground: hidden });
+      if (hidden) persistSnapshot();
+    });
+    (
+      window as unknown as { __genesisSetBackground?: (bg: boolean) => void }
+    ).__genesisSetBackground = (bg: boolean) => {
+      set({ appInBackground: bg });
+      if (bg) persistSnapshot();
+    };
+  }
+
+  return {
+    route: { view: "wave" },
+    history: [{ view: "wave" }],
+    historyIndex: 0,
+    sidebarCollapsed: false,
+    drawer: "closed",
+    nowPlayingOpen: false,
+    nowPlayingSideMode: initialSettings.nowPlayingLyricsOpen ? "lyrics" : "none",
+    authModalOpen: false,
+    waveSettingsOpen: false,
+    eqPopoverOpen: false,
+    devicesPopoverOpen: false,
+    appInBackground: false,
+    contextMenu: null,
+
+    accentMode: initialSettings.accentMode,
+    customAccentRgb: initialSettings.customAccentRgb ?? "124, 92, 255",
+    customAccentSourceLabel: initialSettings.customAccentSourceLabel ?? null,
+    fckCensorEnabled: initialSettings.fckCensorEnabled ?? true,
+    fckCensorIds: new Set<string>(),
+    timelineWaveMode: initialSettings.timelineWaveMode,
+    timelineAccentColor: initialSettings.timelineAccentColor ?? true,
+    playerBarStyle: initialSettings.playerBarStyle ?? "classic",
+    playerBarInset: initialSettings.playerBarInset ?? false,
+    volumeDisplayMode: initialSettings.volumeDisplayMode ?? "hover_beside_slider",
+    hotkeyHudLayout: initialSettings.hotkeyHudLayout ?? "center_horizontal",
+    hotkeyHudEdge: initialSettings.hotkeyHudEdge ?? "right",
+    backdropEnabled: initialSettings.backdropEnabled,
+    backdropStyle: initialSettings.backdropStyle,
+    backdropScope: initialSettings.backdropScope,
+    waveVisualStyle: initialSettings.waveVisualStyle,
+    wideLayout: initialSettings.wideLayout,
+    hideTabLabels: initialSettings.hideTabLabels,
+    endlessStream: initialSettings.endlessStream,
+    waveHistoryWindow: initialSettings.waveHistoryWindow,
+    waveNoRepeat: initialSettings.waveNoRepeat,
+    uiScale: initialSettings.uiScale,
+    autoDownloadLiked: initialSettings.autoDownloadLiked,
+    lyricsProviders:
+      Array.isArray(initialSettings.lyricsProviders) &&
+      initialSettings.lyricsProviders.length > 0
+        ? initialSettings.lyricsProviders
+        : DEFAULT_LYRICS_PROVIDERS,
+    preferWordSync: initialSettings.preferWordSync ?? true,
+    simulateWordSync: initialSettings.simulateWordSync ?? false,
+    lyricsOffsetSec: initialSettings.lyricsOffsetSec ?? 0,
+    trackLyricsOverrides: initialSettings.trackLyricsOverrides ?? {},
+    globalHotkeys: Array.isArray(initialSettings.globalHotkeys)
+      ? initialSettings.globalHotkeys
+      : [],
+    hotkeyErrors: {},
+    closeToTray: initialSettings.closeToTray ?? true,
+    discordRpcEnabled: initialSettings.discordRpcEnabled ?? true,
+    discordClientId: initialSettings.discordClientId ?? "",
+    discordShowButton: initialSettings.discordShowButton ?? true,
+    crossfadeSec: initialSettings.crossfadeSec ?? 0,
+    audioOutputId: initialSettings.audioOutputId ?? "",
+    sleepTimerMode: "off",
+    sleepTimerEndsAt: null,
+    startupMode: initialSettings.startupMode,
+    ynisonStartupMode: initialSettings.ynisonStartupMode,
+    hiddenYnisonDeviceIds: initialSettings.hiddenYnisonDeviceIds,
+    activeCoverRgb: null,
+    activeSecondaryRgb: null,
+    recentItems: loadRecents(),
+
+    isPlaying: false,
+    isBuffering: false,
+    playbackError: null,
+    qualityMode: initialSettings.qualityMode,
+    preferLossless: initialSettings.preferLossless,
+    positionSec: 0,
+    volume: initialSettings.volume,
+    hotkeyHudVisible: false,
+    hotkeyHudPayload: null,
+    shuffle: false,
+    repeat: "off",
+    eqEnabled: initialSettings.eqEnabled,
+    eqBands: initialSettings.eqBands,
+
+    currentTrack: IDLE_TRACK,
+    currentTrackRaw: null,
+    currentCoverUrl: null,
+    currentAlbumId: null,
+    hasPlayedTrack: false,
+    queue: [],
+    queueIndex: -1,
+    userQueueCount: 0,
+    playHistory: [],
+    playbackSource: null,
+
+    waveActive: false,
+    waveStationId: "user:onyourwave",
+    waveStationLabel: null,
+    waveBatchId: null,
+    waveSettings: DEFAULT_WAVE_SETTINGS,
+    waveFetching: false,
+
+    bootstrap: null,
+    account: null,
+    ynisonState: null,
+    ynisonControlTargetId: null,
+    statsSyncStatus: null,
+    syncPreferences: { ...DEFAULT_SYNC_PREFERENCES },
+    likedTracks: [],
+    likedLoading: false,
+    offlineTracks: [],
+    offlineIds: new Set<string>(),
+    downloadingIds: new Set<string>(),
+    playlists: [],
+    likedPlaylists: [],
+    likedAlbums: [],
+    pinnedItems: initialPinsState.items,
+    playlistVersion: 0,
+    likedIds: new Set<string>(),
+    dislikedIds: new Set<string>(),
+    likedArtistIds: new Set<string>(),
+    dislikedArtistIds: new Set<string>(),
+    forYouFeed: null,
+    forYouLoading: false,
+    searchQuery: "",
+    searchResult: null,
+    searchLoading: false,
+
+    navigate: (route) =>
+      set((state) => {
+        const sliced = state.history.slice(0, state.historyIndex + 1);
+        sliced.push(route);
+        return {
+          route,
+          history: sliced,
+          historyIndex: sliced.length - 1,
+        };
+      }),
+
+    goBack: () =>
+      set((state) => {
+        if (state.historyIndex <= 0) return state;
+        const nextIdx = state.historyIndex - 1;
+        return {
+          historyIndex: nextIdx,
+          route: state.history[nextIdx],
+        };
+      }),
+
+    goForward: () =>
+      set((state) => {
+        if (state.historyIndex >= state.history.length - 1) return state;
+        const nextIdx = state.historyIndex + 1;
+        return {
+          historyIndex: nextIdx,
+          route: state.history[nextIdx],
+        };
+      }),
+
+    toggleSidebar: () =>
+      set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed })),
+
+    toggleDrawer: (tab) =>
+      set((state) => ({
+        drawer: state.drawer === tab ? "closed" : tab,
+      })),
+
+    setNowPlayingOpen: (nowPlayingOpen) => set({ nowPlayingOpen }),
+    setNowPlayingSideMode: (nowPlayingSideMode) => {
+      set({ nowPlayingSideMode });
+      persistCurrentSettings();
+    },
+    setAuthModalOpen: (authModalOpen) => set({ authModalOpen }),
+    setWaveSettingsOpen: (waveSettingsOpen) => set({ waveSettingsOpen }),
+    setEqPopoverOpen: (eqPopoverOpen) => set({ eqPopoverOpen }),
+    setDevicesPopoverOpen: (devicesPopoverOpen) => set({ devicesPopoverOpen }),
+    setAppInBackground: (appInBackground) => set({ appInBackground }),
+    openTrackMenu: (track, x, y, contextTracks, playbackSource) =>
+      set({ contextMenu: { track, x, y, contextTracks, playbackSource } }),
+    closeTrackMenu: () => set({ contextMenu: null }),
+
+    setAccentMode: (accentMode) => {
+      const s = get();
+      applyAccentCss(
+        accentMode,
+        s.activeCoverRgb,
+        !s.hasPlayedTrack || !s.isPlaying,
+        s.activeSecondaryRgb,
+        s.customAccentRgb,
+      );
+      set({ accentMode });
+      persistCurrentSettings();
+    },
+
+    setCustomAccentColor: (rgb, sourceLabel = null) => {
+      const s = get();
+      applyAccentCss(
+        "custom",
+        s.activeCoverRgb,
+        !s.hasPlayedTrack || !s.isPlaying,
+        s.activeSecondaryRgb,
+        rgb,
+      );
+      set({
+        accentMode: "custom",
+        customAccentRgb: rgb,
+        customAccentSourceLabel: sourceLabel,
+      });
+      persistCurrentSettings();
+    },
+
+    setAccentFromTrack: async (track) => {
+      let rgbStr: string | null = null;
+      const fromHex = parseHexToRgb(track.accentColor);
+      if (fromHex) {
+        rgbStr = `${fromHex[0]}, ${fromHex[1]}, ${fromHex[2]}`;
+      }
+      if (track.coverUrl) {
+        try {
+          const pal = await extractCoverPalette(track.coverUrl);
+          if (pal) {
+            rgbStr = `${pal.primary[0]}, ${pal.primary[1]}, ${pal.primary[2]}`;
+          }
+        } catch {
+          // fallback to accentColor if available
+        }
+      }
+      if (!rgbStr) {
+        rgbStr = get().activeCoverRgb ?? get().customAccentRgb;
+      }
+      get().setCustomAccentColor(rgbStr, `${track.title} — ${track.artist}`);
+    },
+
+    setFckCensorEnabled: (fckCensorEnabled) => {
+      set({ fckCensorEnabled });
+      persistCurrentSettings();
+      if (isTauriRuntime()) {
+        void tauriApi.setFckCensorEnabled(fckCensorEnabled).catch(() => {});
+      }
+    },
+
+    refreshFckCensorIds: async () => {
+      if (!isTauriRuntime()) return 0;
+      const count = await tauriApi.refreshFckCensorList();
+      const ids = await tauriApi.getFckCensorTrackIds();
+      set({ fckCensorIds: new Set(ids) });
+      return count;
+    },
+
+    setTimelineWaveMode: (timelineWaveMode) => {
+      set({ timelineWaveMode });
+      persistCurrentSettings();
+    },
+
+    setTimelineAccentColor: (timelineAccentColor) => {
+      set({ timelineAccentColor });
+      persistCurrentSettings();
+    },
+
+    setPlayerBarStyle: (playerBarStyle) => {
+      set({ playerBarStyle });
+      persistCurrentSettings();
+    },
+
+    setPlayerBarInset: (playerBarInset) => {
+      set({ playerBarInset });
+      persistCurrentSettings();
+    },
+
+    setVolumeDisplayMode: (volumeDisplayMode) => {
+      set({ volumeDisplayMode });
+      persistCurrentSettings();
+    },
+
+    setHotkeyHudLayout: (hotkeyHudLayout) => {
+      set({ hotkeyHudLayout });
+      persistCurrentSettings();
+    },
+
+    setHotkeyHudEdge: (hotkeyHudEdge) => {
+      set({ hotkeyHudEdge });
+      persistCurrentSettings();
+    },
+
+    setBackdropEnabled: (backdropEnabled) => {
+      set({
+        backdropEnabled,
+        backdropStyle: backdropEnabled ? "shader" : "off",
+      });
+      persistCurrentSettings();
+    },
+
+    setBackdropStyle: (backdropStyle) => {
+      set({ backdropStyle, backdropEnabled: backdropStyle !== "off" });
+      persistCurrentSettings();
+    },
+
+    setBackdropScope: (backdropScope) => {
+      set({ backdropScope });
+      persistCurrentSettings();
+    },
+
+    setWaveVisualStyle: (waveVisualStyle) => {
+      set({ waveVisualStyle });
+      persistCurrentSettings();
+    },
+
+    setWideLayout: (wideLayout) => {
+      set({ wideLayout });
+      persistCurrentSettings();
+    },
+
+    setHideTabLabels: (hideTabLabels) => {
+      set({ hideTabLabels });
+      persistCurrentSettings();
+    },
+
+    setEndlessStream: (endlessStream) => {
+      set({ endlessStream });
+      persistCurrentSettings();
+    },
+
+    setWaveHistoryWindow: (count) => {
+      const waveHistoryWindow = clampWaveHistoryWindow(count);
+      set({ waveHistoryWindow });
+      persistCurrentSettings();
+    },
+
+    setWaveNoRepeat: (waveNoRepeat) => {
+      const prev = get();
+      if (waveNoRepeat && prev.waveActive) {
+        const pruned = pruneWaveTailForNoRepeat(
+          prev.queue,
+          prev.queueIndex,
+          prev.userQueueCount,
+          wavePlayedIds,
+        );
+        set({ waveNoRepeat, queue: pruned });
+        persistCurrentSettings();
+        void ensureWaveBuffer();
+        return;
+      }
+      set({ waveNoRepeat });
+      persistCurrentSettings();
+    },
+
+    setUiScale: (patch) => {
+      const next = mergeUiScale({ ...get().uiScale, ...patch });
+      applyUiScaleCss(next);
+      set({ uiScale: next });
+      persistCurrentSettings();
+    },
+
+    resetUiScale: () => {
+      applyUiScaleCss(DEFAULT_UI_SCALE);
+      set({ uiScale: DEFAULT_UI_SCALE });
+      persistCurrentSettings();
+    },
+
+    setAutoDownloadLiked: (autoDownloadLiked) => {
+      set({ autoDownloadLiked });
+      persistCurrentSettings();
+    },
+
+    moveLyricsProvider: (id, dir) => {
+      set((state) => {
+        const list = [...state.lyricsProviders];
+        const idx = list.findIndex((p) => p.id === id);
+        if (idx < 0) return state;
+        const target = idx + dir;
+        if (target < 0 || target >= list.length) return state;
+        const [item] = list.splice(idx, 1);
+        list.splice(target, 0, item);
+        return { lyricsProviders: list };
+      });
+      persistCurrentSettings();
+    },
+
+    toggleLyricsProvider: (id) => {
+      set((state) => {
+        const next = state.lyricsProviders.map((p) =>
+          p.id === id ? { ...p, enabled: !p.enabled } : p,
+        );
+        // Ensure at least one provider remains enabled
+        if (!next.some((p) => p.enabled)) return state;
+        return { lyricsProviders: next };
+      });
+      persistCurrentSettings();
+    },
+
+    setPreferWordSync: (preferWordSync) => {
+      set({ preferWordSync });
+      persistCurrentSettings();
+    },
+
+    setSimulateWordSync: (simulateWordSync) => {
+      set({ simulateWordSync });
+      persistCurrentSettings();
+    },
+
+    setLyricsOffsetSec: (offsetSec) => {
+      set({ lyricsOffsetSec: roundLyricsOffset(offsetSec) });
+      persistCurrentSettings();
+    },
+
+    setTrackLyricsOverride: (track, patch) => {
+      if (!track.id || track.id === "idle") return;
+      const now = Date.now();
+      set((state) => {
+        const existing = state.trackLyricsOverrides[track.id];
+        const nextOffset =
+          patch.offsetSec !== undefined
+            ? roundLyricsOffset(patch.offsetSec)
+            : (existing?.offsetSec ?? 0);
+        const nextSyncMode =
+          patch.syncMode !== undefined
+            ? patch.syncMode
+            : (existing?.syncMode ?? "default");
+        const nextProviderId =
+          patch.providerId !== undefined
+            ? patch.providerId
+            : (existing?.providerId ?? null);
+
+        const nextMap = { ...state.trackLyricsOverrides };
+        if (
+          nextOffset === 0 &&
+          nextSyncMode === "default" &&
+          nextProviderId === null
+        ) {
+          delete nextMap[track.id];
+          lyricsSyncCache[track.id] = { value: null, updatedAtMs: now };
+        } else {
+          const entry: TrackLyricsOverride = {
+            trackId: track.id,
+            title: track.title || existing?.title || "Без названия",
+            artist: track.artist || existing?.artist || "",
+            coverUrl:
+              track.coverUrl !== undefined
+                ? track.coverUrl
+                : (existing?.coverUrl ?? null),
+            offsetSec: nextOffset,
+            syncMode: nextSyncMode,
+            providerId: nextProviderId,
+            updatedAt: now,
+          };
+          nextMap[track.id] = entry;
+          lyricsSyncCache[track.id] = { value: entry, updatedAtMs: now };
+        }
+        return { trackLyricsOverrides: nextMap };
+      });
+      persistCurrentSettings();
+      syncLyricsEntriesToDb();
+    },
+
+    resetTrackLyricsOverride: (trackId) => {
+      const now = Date.now();
+      set((state) => {
+        if (!state.trackLyricsOverrides[trackId]) return state;
+        const nextMap = { ...state.trackLyricsOverrides };
+        delete nextMap[trackId];
+        return { trackLyricsOverrides: nextMap };
+      });
+      lyricsSyncCache[trackId] = { value: null, updatedAtMs: now };
+      persistCurrentSettings();
+      syncLyricsEntriesToDb();
+    },
+
+    resetAllTrackLyricsOverrides: () => {
+      const now = Date.now();
+      const prevIds = Object.keys(get().trackLyricsOverrides);
+      for (const id of prevIds) {
+        lyricsSyncCache[id] = { value: null, updatedAtMs: now };
+      }
+      set({ trackLyricsOverrides: {} });
+      persistCurrentSettings();
+      syncLyricsEntriesToDb();
+    },
+
+    pushRecentItem: (item) =>
+      set((state) => {
+        const next = [
+          item,
+          ...state.recentItems.filter((r) => r.id !== item.id),
+        ].slice(0, 20);
+        saveRecents(next);
+        return { recentItems: next };
+      }),
+
+    setStartupMode: (startupMode) => {
+      set({ startupMode });
+      persistCurrentSettings();
+    },
+
+    setYnisonStartupMode: (ynisonStartupMode) => {
+      set({ ynisonStartupMode });
+      persistCurrentSettings();
+    },
+
+    hideYnisonDevice: (deviceId) => {
+      const cur = get().hiddenYnisonDeviceIds;
+      if (cur.includes(deviceId)) return;
+      set({ hiddenYnisonDeviceIds: [...cur, deviceId] });
+      persistCurrentSettings();
+    },
+
+    unhideAllYnisonDevices: () => {
+      set({ hiddenYnisonDeviceIds: [] });
+      persistCurrentSettings();
+    },
+
+    setCloseToTray: (closeToTray) => {
+      set({ closeToTray });
+      persistCurrentSettings();
+      if (isTauriRuntime()) {
+        void tauriApi.setTrayBehavior(closeToTray).catch(() => {});
+      }
+    },
+
+    setDiscordRpcEnabled: (discordRpcEnabled) => {
+      set({ discordRpcEnabled });
+      persistCurrentSettings();
+    },
+
+    setDiscordClientId: (discordClientId) => {
+      set({ discordClientId });
+      persistCurrentSettings();
+    },
+
+    setDiscordShowButton: (discordShowButton) => {
+      set({ discordShowButton });
+      persistCurrentSettings();
+    },
+
+    setCrossfadeSec: (sec) => {
+      const crossfadeSec = Math.max(0, Math.min(12, Math.round(sec)));
+      audioEngine.setCrossfadeSec(crossfadeSec);
+      set({ crossfadeSec });
+      persistCurrentSettings();
+    },
+
+    setAudioOutputId: (audioOutputId) => {
+      set({ audioOutputId });
+      void audioEngine.setOutputDevice(audioOutputId);
+      persistCurrentSettings();
+    },
+
+    setSleepTimer: (mode, minutes) => {
+      if (mode === "off") {
+        set({ sleepTimerMode: "off", sleepTimerEndsAt: null });
+      } else if (mode === "end_of_track") {
+        set({ sleepTimerMode: "end_of_track", sleepTimerEndsAt: null });
+      } else {
+        const mins = Math.max(1, minutes ?? 30);
+        set({
+          sleepTimerMode: "countdown",
+          sleepTimerEndsAt: Date.now() + mins * 60_000,
+        });
+      }
+    },
+
+    syncGlobalHotkeysToBackend: async () => {
+      if (!isTauriRuntime()) return;
+      const state = get();
+      if (state.bootstrap?.platform === "android") return;
+      try {
+        const errs = await tauriApi.syncGlobalHotkeys(state.globalHotkeys);
+        const errMap: Record<string, string> = {};
+        for (const e of errs) {
+          errMap[e.id] = e.error;
+        }
+        set({ hotkeyErrors: errMap });
+      } catch {
+        // ignore
+      }
+    },
+
+    addGlobalHotkey: (binding) => {
+      set((state) => ({
+        globalHotkeys: [...state.globalHotkeys, binding],
+      }));
+      persistCurrentSettings();
+      void get().syncGlobalHotkeysToBackend();
+    },
+
+    updateGlobalHotkey: (id, patch) => {
+      set((state) => ({
+        globalHotkeys: state.globalHotkeys.map((b) =>
+          b.id === id ? { ...b, ...patch } : b,
+        ),
+      }));
+      persistCurrentSettings();
+      void get().syncGlobalHotkeysToBackend();
+    },
+
+    removeGlobalHotkey: (id) => {
+      set((state) => ({
+        globalHotkeys: state.globalHotkeys.filter((b) => b.id !== id),
+      }));
+      persistCurrentSettings();
+      void get().syncGlobalHotkeysToBackend();
+    },
+
+    executeHotkeyAction: (action, value, displayMode) => {
+      const state = get();
+      const mode: HotkeyDisplayMode = displayMode ?? "app";
+      const clampStep = (v: number | null | undefined, fallback: number) =>
+        Math.max(1, Math.min(100, Number.isFinite(v) ? Number(v) : fallback));
+
+      const applyHotkeyVolume = (raw: number) => {
+        const next = Math.max(0, Math.min(1, Math.round(raw * 100) / 100));
+        const pct = Math.round(next * 100);
+        state.setVolume(next);
+        state.triggerHotkeyHud(
+          {
+            kind: "volume",
+            title: pct === 0 ? "Звук выключен" : "Громкость",
+            progress: pct,
+            badge: `${pct}%`,
+          },
+          mode,
+        );
+      };
+
+      const emitTrackChangeHud = (
+        beforeId: string,
+        beforeQueueIdx: number,
+        kind: "track_next" | "track_prev",
+        badge: string,
+        promise: Promise<void>,
+      ) => {
+        const showFromState = (s: AppStore) => {
+          if (s.currentTrack.id === "idle") return;
+          s.triggerHotkeyHud(
+            {
+              kind,
+              title: s.currentTrack.title,
+              subtitle: s.currentTrack.artist,
+              badge,
+              coverUrl: s.currentCoverUrl,
+            },
+            mode,
+          );
+        };
+        const syncAfter = get();
+        if (
+          syncAfter.currentTrack.id !== beforeId ||
+          syncAfter.queueIndex !== beforeQueueIdx
+        ) {
+          showFromState(syncAfter);
+        } else {
+          void promise.then(() => {
+            const asyncAfter = get();
+            if (
+              asyncAfter.currentTrack.id !== beforeId ||
+              asyncAfter.queueIndex !== beforeQueueIdx
+            ) {
+              showFromState(asyncAfter);
+            } else if (kind === "track_prev" && asyncAfter.hasPlayedTrack) {
+              showFromState(asyncAfter);
+            }
+          });
+        }
+      };
+
+      switch (action) {
+        case "volume_up": {
+          const step = clampStep(value, 5) / 100;
+          applyHotkeyVolume(state.volume + step);
+          break;
+        }
+        case "volume_down": {
+          const step = clampStep(value, 5) / 100;
+          applyHotkeyVolume(state.volume - step);
+          break;
+        }
+        case "volume_set": {
+          const target = Math.max(
+            0,
+            Math.min(100, Number.isFinite(value) ? Number(value) : 50),
+          );
+          applyHotkeyVolume(target / 100);
+          break;
+        }
+        case "next_track": {
+          const beforeId = state.currentTrack.id;
+          const beforeIdx = state.queueIndex;
+          const p = state.playNext();
+          emitTrackChangeHud(beforeId, beforeIdx, "track_next", "Следующий", p);
+          break;
+        }
+        case "prev_track": {
+          const beforeId = state.currentTrack.id;
+          const beforeIdx = state.queueIndex;
+          const p = state.playPrev();
+          emitTrackChangeHud(beforeId, beforeIdx, "track_prev", "Предыдущий", p);
+          break;
+        }
+        case "play_pause": {
+          state.togglePlay();
+          const cur = get();
+          if (cur.hasPlayedTrack && cur.currentTrack.id !== "idle") {
+            const willPlay = !state.isPlaying;
+            cur.triggerHotkeyHud(
+              {
+                kind: willPlay ? "play" : "pause",
+                title: cur.currentTrack.title,
+                subtitle: cur.currentTrack.artist,
+                badge: willPlay ? "Играет" : "Пауза",
+                coverUrl: cur.currentCoverUrl,
+              },
+              mode,
+            );
+          }
+          break;
+        }
+        case "stop": {
+          if (state.hasPlayedTrack) {
+            audioEngine.pause();
+            state.seekTo(0);
+            state.triggerHotkeyHud(
+              {
+                kind: "stop",
+                title: state.currentTrack.title,
+                subtitle: state.currentTrack.artist,
+                badge: "Стоп",
+                coverUrl: state.currentCoverUrl,
+              },
+              mode,
+            );
+          }
+          break;
+        }
+        case "like": {
+          const track = state.currentTrackRaw;
+          if (!track || track.id === "idle") return;
+          const nextLiked = !state.likedIds.has(track.id);
+          state.markTrackLiked(track.id, nextLiked);
+          state.triggerHotkeyHud(
+            {
+              kind: nextLiked ? "like" : "unlike",
+              title: nextLiked
+                ? "Добавлено в «Мне нравится»"
+                : "Убрано из «Мне нравится»",
+              subtitle: `${track.title} — ${track.artist}`,
+              coverUrl: track.coverUrl,
+            },
+            mode,
+          );
+          if (isTauriRuntime() && state.account) {
+            void tauriApi
+              .toggleTrackLike(track.id, nextLiked)
+              .catch(() => state.markTrackLiked(track.id, !nextLiked));
+          }
+          break;
+        }
+        case "dislike": {
+          const track = state.currentTrackRaw;
+          if (!track || track.id === "idle") return;
+          const wasDisliked = state.dislikedIds.has(track.id);
+          state.triggerHotkeyHud(
+            {
+              kind: wasDisliked ? "undislike" : "dislike",
+              title: wasDisliked ? "Дизлайк снят" : "Трек скрыт",
+              subtitle: `${track.title} — ${track.artist}`,
+              coverUrl: track.coverUrl,
+            },
+            mode,
+          );
+          void state.dislikeTrack(track.id);
+          break;
+        }
+      }
+    },
+
+    hydrateSettingsFromDb: async () => {
+      if (!isTauriRuntime()) return;
+      try {
+        const saved = (await tauriApi.loadAppSettings()) as Partial<PersistedSettings> | null;
+        if (!saved || typeof saved !== "object") return;
+        const eqBands =
+          Array.isArray(saved.eqBands) &&
+          saved.eqBands.length === EQ_FREQUENCIES.length
+            ? saved.eqBands
+            : get().eqBands;
+        const nextVol = typeof saved.volume === "number" ? saved.volume : get().volume;
+        const nextEqEnabled =
+          typeof saved.eqEnabled === "boolean" ? saved.eqEnabled : get().eqEnabled;
+
+        audioEngine.setVolume(nextVol);
+        audioEngine.setEqAll(eqBands);
+        audioEngine.setEqEnabled(nextEqEnabled);
+        if (typeof saved.crossfadeSec === "number") {
+          audioEngine.setCrossfadeSec(saved.crossfadeSec);
+        }
+        if (typeof saved.audioOutputId === "string" && saved.audioOutputId) {
+          void audioEngine.setOutputDevice(saved.audioOutputId);
+        }
+        if (typeof saved.closeToTray === "boolean") {
+          void tauriApi.setTrayBehavior(saved.closeToTray).catch(() => {});
+        }
+
+        set((cur) => ({
+          accentMode: saved.accentMode ?? cur.accentMode,
+          customAccentRgb:
+            typeof saved.customAccentRgb === "string" && saved.customAccentRgb
+              ? saved.customAccentRgb
+              : cur.customAccentRgb,
+          customAccentSourceLabel:
+            saved.customAccentSourceLabel !== undefined
+              ? saved.customAccentSourceLabel
+              : cur.customAccentSourceLabel,
+          fckCensorEnabled:
+            typeof saved.fckCensorEnabled === "boolean"
+              ? saved.fckCensorEnabled
+              : cur.fckCensorEnabled,
+          timelineWaveMode: saved.timelineWaveMode ?? cur.timelineWaveMode,
+          timelineAccentColor:
+            typeof saved.timelineAccentColor === "boolean"
+              ? saved.timelineAccentColor
+              : cur.timelineAccentColor,
+          playerBarStyle: saved.playerBarStyle ?? cur.playerBarStyle,
+          playerBarInset:
+            typeof saved.playerBarInset === "boolean"
+              ? saved.playerBarInset
+              : cur.playerBarInset,
+          volumeDisplayMode:
+            saved.volumeDisplayMode !== undefined
+              ? normalizeVolumeDisplayMode(saved.volumeDisplayMode)
+              : cur.volumeDisplayMode,
+          hotkeyHudLayout:
+            saved.hotkeyHudLayout !== undefined
+              ? normalizeHotkeyHudLayout(saved.hotkeyHudLayout)
+              : cur.hotkeyHudLayout,
+          hotkeyHudEdge:
+            saved.hotkeyHudEdge !== undefined
+              ? normalizeHotkeyHudEdge(saved.hotkeyHudEdge)
+              : cur.hotkeyHudEdge,
+          backdropEnabled:
+            typeof saved.backdropEnabled === "boolean"
+              ? saved.backdropEnabled
+              : cur.backdropEnabled,
+          backdropStyle: saved.backdropStyle ?? cur.backdropStyle,
+          backdropScope: saved.backdropScope ?? cur.backdropScope,
+          waveVisualStyle: saved.waveVisualStyle ?? cur.waveVisualStyle,
+          wideLayout:
+            typeof saved.wideLayout === "boolean" ? saved.wideLayout : cur.wideLayout,
+          hideTabLabels:
+            typeof saved.hideTabLabels === "boolean"
+              ? saved.hideTabLabels
+              : cur.hideTabLabels,
+          endlessStream:
+            typeof saved.endlessStream === "boolean"
+              ? saved.endlessStream
+              : cur.endlessStream,
+          waveHistoryWindow:
+            saved.waveHistoryWindow !== undefined
+              ? clampWaveHistoryWindow(saved.waveHistoryWindow)
+              : cur.waveHistoryWindow,
+          waveNoRepeat:
+            typeof saved.waveNoRepeat === "boolean"
+              ? saved.waveNoRepeat
+              : cur.waveNoRepeat,
+          uiScale: saved.uiScale ? mergeUiScale(saved.uiScale) : cur.uiScale,
+          autoDownloadLiked:
+            typeof saved.autoDownloadLiked === "boolean"
+              ? saved.autoDownloadLiked
+              : cur.autoDownloadLiked,
+          lyricsProviders:
+            Array.isArray(saved.lyricsProviders) &&
+            saved.lyricsProviders.length > 0
+              ? saved.lyricsProviders
+              : cur.lyricsProviders,
+          preferWordSync:
+            typeof saved.preferWordSync === "boolean"
+              ? saved.preferWordSync
+              : cur.preferWordSync,
+          simulateWordSync:
+            typeof saved.simulateWordSync === "boolean"
+              ? saved.simulateWordSync
+              : cur.simulateWordSync,
+          lyricsOffsetSec:
+            typeof saved.lyricsOffsetSec === "number"
+              ? roundLyricsOffset(saved.lyricsOffsetSec)
+              : cur.lyricsOffsetSec,
+          trackLyricsOverrides:
+            saved.trackLyricsOverrides !== undefined
+              ? sanitizeTrackLyricsOverrides(saved.trackLyricsOverrides)
+              : cur.trackLyricsOverrides,
+          nowPlayingSideMode:
+            typeof saved.nowPlayingLyricsOpen === "boolean"
+              ? saved.nowPlayingLyricsOpen
+                ? "lyrics"
+                : "none"
+              : cur.nowPlayingSideMode,
+          globalHotkeys: Array.isArray(saved.globalHotkeys)
+            ? saved.globalHotkeys
+            : cur.globalHotkeys,
+          closeToTray:
+            typeof saved.closeToTray === "boolean"
+              ? saved.closeToTray
+              : cur.closeToTray,
+          discordRpcEnabled:
+            typeof saved.discordRpcEnabled === "boolean"
+              ? saved.discordRpcEnabled
+              : cur.discordRpcEnabled,
+          discordClientId:
+            typeof saved.discordClientId === "string"
+              ? saved.discordClientId
+              : cur.discordClientId,
+          discordShowButton:
+            typeof saved.discordShowButton === "boolean"
+              ? saved.discordShowButton
+              : cur.discordShowButton,
+          crossfadeSec:
+            typeof saved.crossfadeSec === "number"
+              ? saved.crossfadeSec
+              : cur.crossfadeSec,
+          audioOutputId:
+            typeof saved.audioOutputId === "string"
+              ? saved.audioOutputId
+              : cur.audioOutputId,
+          startupMode: saved.startupMode ?? cur.startupMode,
+          ynisonStartupMode:
+            saved.ynisonStartupMode !== undefined
+              ? normalizeYnisonStartupMode(saved.ynisonStartupMode)
+              : cur.ynisonStartupMode,
+          hiddenYnisonDeviceIds:
+            saved.hiddenYnisonDeviceIds !== undefined
+              ? normalizeHiddenDeviceIds(saved.hiddenYnisonDeviceIds)
+              : cur.hiddenYnisonDeviceIds,
+          qualityMode:
+            saved.qualityMode === "auto" ||
+            saved.qualityMode === "lossless" ||
+            saved.qualityMode === "high"
+              ? saved.qualityMode
+              : typeof saved.preferLossless === "boolean"
+                ? saved.preferLossless
+                  ? "lossless"
+                  : "high"
+                : cur.qualityMode,
+          preferLossless:
+            typeof saved.preferLossless === "boolean"
+              ? saved.preferLossless
+              : cur.preferLossless,
+          volume: nextVol,
+          eqEnabled: nextEqEnabled,
+          eqBands,
+        }));
+
+        const nextUiScale = saved.uiScale
+          ? mergeUiScale(saved.uiScale)
+          : get().uiScale;
+        applyUiScaleCss(nextUiScale);
+        const curAfter = get();
+        applyAccentCss(
+          curAfter.accentMode,
+          curAfter.activeCoverRgb,
+          !curAfter.hasPlayedTrack || !curAfter.isPlaying,
+          curAfter.activeSecondaryRgb,
+          curAfter.customAccentRgb,
+        );
+        void tauriApi.setFckCensorEnabled(curAfter.fckCensorEnabled).catch(() => {});
+        void tauriApi
+          .getFckCensorTrackIds()
+          .then((ids) => {
+            if (ids.length > 0) set({ fckCensorIds: new Set(ids) });
+          })
+          .catch(() => {});
+        try {
+          localStorage.setItem(SETTINGS_KEY, JSON.stringify({ ...get(), eqBands }));
+        } catch {
+          // ignore
+        }
+
+        // Hydrate sync preferences, lyrics sync doc, and pinned items sync doc
+        try {
+          const prefs = await tauriApi.getSyncPreferences();
+          set({ syncPreferences: prefs });
+        } catch {
+          // keep default sync preferences
+        }
+
+        try {
+          const dbPins = await tauriApi.loadPinnedItemsSync();
+          const sanitizedDbPins = sanitizeQuickAccessItems(dbPins.items);
+          const curPins = get().pinnedItems;
+          if (dbPins.updatedAtMs > pinnedItemsUpdatedAtMs) {
+            savePinnedItemsLocal(sanitizedDbPins, dbPins.updatedAtMs);
+            set({ pinnedItems: sanitizedDbPins });
+          } else if (curPins.length > 0 && dbPins.updatedAtMs === 0) {
+            const ts = pinnedItemsUpdatedAtMs > 0 ? pinnedItemsUpdatedAtMs : Date.now();
+            savePinnedItemsLocal(curPins, ts);
+            await tauriApi.savePinnedItemsSync({ items: curPins, updatedAtMs: ts });
+          }
+        } catch {
+          // ignore
+        }
+
+        try {
+          const dbLyrics = await tauriApi.loadLyricsOverridesSync();
+          const dbEntries = dbLyrics.entries ?? {};
+          const curOverrides = get().trackLyricsOverrides;
+          if (Object.keys(dbEntries).length > 0) {
+            lyricsSyncCache = { ...dbEntries };
+            const nextMap = { ...curOverrides };
+            for (const [trackId, entry] of Object.entries(dbEntries)) {
+              if (entry.value === null) {
+                delete nextMap[trackId];
+              } else {
+                const parsed = sanitizeTrackLyricsOverrideEntry(trackId, entry.value);
+                if (parsed) nextMap[trackId] = parsed;
+              }
+            }
+            set({ trackLyricsOverrides: nextMap });
+            persistCurrentSettings();
+          } else if (Object.keys(curOverrides).length > 0) {
+            const seeded: Record<string, SyncedLyricsEntry> = {};
+            for (const [trackId, ov] of Object.entries(curOverrides)) {
+              seeded[trackId] = {
+                value: ov,
+                updatedAtMs: ov.updatedAt || Date.now(),
+              };
+            }
+            lyricsSyncCache = seeded;
+            await tauriApi.saveLyricsOverridesSync({ entries: seeded });
+          }
+        } catch {
+          // ignore
+        }
+      } catch {
+        // ignore if not saved yet
+      }
+    },
+
+    restoreLastSession: async () => {
+      const state = get();
+      if (state.startupMode === "none" || state.hasPlayedTrack) return;
+      const saved = loadSession();
+      if (!saved || !saved.track) return;
+
+      const rawSavedRoute = saved.route as AppRoute | { view: "home" } | undefined;
+      const normalizedRoute: AppRoute | null =
+        rawSavedRoute && rawSavedRoute.view === "home"
+          ? { view: "wave" }
+          : (rawSavedRoute as AppRoute | undefined) ?? null;
+
+      if (normalizedRoute && normalizedRoute.view !== "wave") {
+        set({
+          route: normalizedRoute,
+          history: [{ view: "wave" }, normalizedRoute],
+          historyIndex: 1,
+        });
+      }
+      if (saved.waveStationId) {
+        set({ waveStationId: saved.waveStationId });
+      }
+      if (saved.waveActive) {
+        const savedIdx = Math.max(
+          0,
+          saved.queue.findIndex((t) => t.id === saved.track.id),
+        );
+        wavePlayedIds = new Set(
+          saved.queue.slice(0, savedIdx + 1).map((t) => t.id),
+        );
+        wavePlayedIds.add(saved.track.id);
+        waveSourceTrackIds = new Set();
+      }
+
+      const shouldPlay = state.startupMode === "autoplay";
+      await get().playTrack(saved.track, saved.queue, {
+        fromWave: saved.waveActive,
+        autoplay: shouldPlay,
+        startSec: saved.positionSec,
+      });
+    },
+
+    setQualityMode: (qualityMode) => {
+      const prev = get();
+      const nextPreferLossless = qualityMode !== "high";
+      if (
+        prev.qualityMode === qualityMode &&
+        prev.preferLossless === nextPreferLossless
+      ) {
+        return;
+      }
+      set({ qualityMode, preferLossless: nextPreferLossless });
+      persistCurrentSettings();
+
+      const effectiveLossless = resolvePreferLossless(
+        qualityMode,
+        nextPreferLossless,
+      );
+      // Immediately reload the active track stream with the newly selected quality
+      if (isTauriRuntime() && prev.hasPlayedTrack && prev.currentTrackRaw) {
+        const track = prev.currentTrackRaw;
+        const resumeAt = audioEngine.currentTime() || prev.positionSec;
+        const wasPlaying = prev.isPlaying;
+        set({ isBuffering: true, playbackError: null });
+        void tauriApi
+          .prepareTrackStream(track.id, effectiveLossless)
+          .then(async (prepared) => {
+            if (get().currentTrack.id !== track.id) return;
+            const durSec = Math.max(1, Math.round(track.durationMs / 1000));
+            set((state) => ({
+              currentTrack: {
+                ...state.currentTrack,
+                qualityLabel: prepared.qualityBadge,
+              },
+              isBuffering: false,
+            }));
+            await audioEngine.loadSource(
+              prepared.streamUrl,
+              resumeAt,
+              wasPlaying,
+              {
+                title: track.title,
+                artist: track.artist,
+                album: track.album,
+                coverUrl: track.coverUrl,
+                durationSec: durSec,
+              },
+            );
+          })
+          .catch((err) => {
+            set({
+              isBuffering: false,
+              playbackError: `Не удалось переключить качество: ${String(err)}`,
+            });
+          });
+      }
+    },
+
+    setPreferLossless: (preferLossless) => {
+      get().setQualityMode(preferLossless ? "lossless" : "high");
+    },
+
+    toggleShuffle: () => set((s) => ({ shuffle: !s.shuffle })),
+    cycleRepeat: () =>
+      set((s) => {
+        if (s.waveActive) {
+          return {
+            repeat: s.repeat === "one" ? "off" : "one",
+          };
+        }
+        return {
+          repeat: s.repeat === "off" ? "all" : s.repeat === "all" ? "one" : "off",
+        };
+      }),
+
+    setEqEnabled: (eqEnabled) => {
+      audioEngine.setEqEnabled(eqEnabled);
+      set({ eqEnabled });
+      persistCurrentSettings();
+    },
+
+    setEqBand: (index, gainDb) => {
+      audioEngine.setEqBand(index, gainDb);
+      set((state) => {
+        const next = [...state.eqBands];
+        next[index] = gainDb;
+        return { eqBands: next };
+      });
+      persistCurrentSettings();
+    },
+
+    setEqPreset: (gains) => {
+      audioEngine.setEqAll(gains);
+      set({ eqBands: [...gains] });
+      persistCurrentSettings();
+    },
+
+    togglePlay: () => {
+      const state = get();
+      if (isRemoteControlActive(state)) {
+        const nextPaused = state.isPlaying;
+        set({ isPlaying: !nextPaused });
+        void tauriApi
+          .ynisonRemoteControl({
+            type: "set_playing_status",
+            paused: nextPaused,
+            progressMs: Math.round(state.positionSec * 1000),
+            durationMs: Math.round(state.currentTrack.durationSec * 1000),
+          })
+          .catch(() => {});
+        return;
+      }
+      if (!state.hasPlayedTrack) {
+        void state.startWave(false);
+        return;
+      }
+      if (state.isPlaying) {
+        audioEngine.pause();
+      } else {
+        void audioEngine.play().catch((err) => {
+          set({ playbackError: String(err) });
+        });
+      }
+    },
+
+    playTrack: async (track, list, opts) => {
+      const prevState = get();
+      const fromWave = opts?.fromWave ?? false;
+      const autoplay = opts?.autoplay ?? true;
+      const startSec = opts?.startSec ?? 0;
+
+      if (!isAutoSkippingOnError) {
+        consecutiveStreamErrors = 0;
+        lastErrorTrackId = null;
+      }
+      isAutoSkippingOnError = false;
+
+      if (fromWave) {
+        wavePlayedIds.add(track.id);
+      } else {
+        wavePlayedIds.clear();
+        waveSourceTrackIds.clear();
+      }
+
+      if (
+        autoplay &&
+        isTauriRuntime() &&
+        prevState.account &&
+        prevState.currentTrack.id !== "idle" &&
+        prevState.positionSec > 5
+      ) {
+        void tauriApi.reportPlayAudio({
+          trackId: prevState.currentTrack.id,
+          albumId: prevState.currentAlbumId,
+          playedSeconds: prevState.positionSec,
+          totalSeconds: prevState.currentTrack.durationSec,
+          endPositionSeconds: prevState.positionSec,
+        });
+        recordLocalPlayStat(
+          prevState.currentTrack,
+          prevState.currentCoverUrl,
+          prevState.positionSec,
+        );
+        if (
+          prevState.waveActive &&
+          prevState.positionSec < prevState.currentTrack.durationSec * 0.85
+        ) {
+          void tauriApi.sendWaveFeedback({
+            stationId: prevState.waveStationId,
+            kind: "skip",
+            batchId: prevState.waveBatchId,
+            trackId: prevState.currentTrack.id,
+            totalPlayedSeconds: prevState.positionSec,
+          });
+        }
+      }
+
+      const nextQueue = list && list.length > 0 ? list : prevState.queue;
+      const idx = nextQueue.findIndex((t) => t.id === track.id);
+
+      const effectiveLossless = resolvePreferLossless(
+        prevState.qualityMode,
+        prevState.preferLossless,
+      );
+      const summary: GenesisTrackSummary = {
+        id: track.id,
+        title: track.title,
+        artist: track.artist,
+        album: track.album,
+        durationSec: Math.max(1, Math.round(track.durationMs / 1000)),
+        qualityLabel: effectiveLossless ? "FLAC" : "MP3",
+      };
+
+      const rgbTuple = parseHexToRgb(track.accentColor);
+      const coverRgb = rgbTuple
+        ? `${rgbTuple[0]}, ${rgbTuple[1]}, ${rgbTuple[2]}`
+        : null;
+      // Resting accent stays neutral on startup if restored on pause!
+      applyAccentCss(
+        prevState.accentMode,
+        coverRgb,
+        !autoplay,
+        coverRgb,
+        prevState.customAccentRgb,
+      );
+
+      // Extract exact 2-color palette from the actual cover art asynchronously
+      if (track.coverUrl) {
+        void extractCoverPalette(track.coverUrl).then((pal) => {
+          if (!pal || get().currentTrack.id !== track.id) return;
+          const pStr = `${pal.primary[0]}, ${pal.primary[1]}, ${pal.primary[2]}`;
+          const sStr = `${pal.secondary[0]}, ${pal.secondary[1]}, ${pal.secondary[2]}`;
+          const cur = get();
+          applyAccentCss(
+            cur.accentMode,
+            pStr,
+            !cur.isPlaying,
+            sStr,
+            cur.customAccentRgb,
+          );
+          set({ activeCoverRgb: pStr, activeSecondaryRgb: sStr });
+        });
+      }
+
+      set((state) => {
+        const prevItem =
+          autoplay &&
+          state.queueIndex >= 0 &&
+          state.queueIndex < state.queue.length
+            ? state.queue[state.queueIndex]
+            : null;
+        const nextHistory =
+          prevItem && prevItem.id !== track.id
+            ? [
+                prevItem,
+                ...state.playHistory.filter((h) => h.id !== prevItem.id),
+              ].slice(0, 120)
+            : state.playHistory;
+        const resolvedIdx = idx >= 0 ? idx : 0;
+        const sameQueue = !list || list === state.queue;
+        const nextUserQueueCount = sameQueue
+          ? Math.max(
+              0,
+              state.queueIndex + 1 + state.userQueueCount - (resolvedIdx + 1),
+            )
+          : 0;
+
+        return {
+          currentTrack: summary,
+          currentTrackRaw: track,
+          currentCoverUrl: track.coverUrl,
+          currentAlbumId: track.albumId,
+          activeCoverRgb: coverRgb,
+          hasPlayedTrack: true,
+          waveActive: fromWave,
+          waveStationLabel: fromWave ? state.waveStationLabel : null,
+          repeat: fromWave && state.repeat === "all" ? "off" : state.repeat,
+          playbackSource:
+            opts?.source ??
+            (fromWave
+              ? { kind: "wave", title: state.waveStationLabel ?? undefined }
+              : list && list.length > 0
+                ? state.playbackSource
+                : state.playbackSource),
+          queue: nextQueue,
+          queueIndex: resolvedIdx,
+          userQueueCount: nextUserQueueCount,
+          playHistory: nextHistory,
+          positionSec: startSec,
+          isBuffering: autoplay,
+          playbackError: null,
+        };
+      });
+
+      saveSession(
+        track,
+        nextQueue,
+        idx >= 0 ? idx : 0,
+        startSec,
+        fromWave,
+        get().waveStationId,
+        get().route,
+      );
+
+      if (!isTauriRuntime()) {
+        set({ isBuffering: false });
+        return;
+      }
+
+      const isCastTarget = Boolean(
+        prevState.ynisonControlTargetId?.startsWith("dlna:") ||
+          prevState.ynisonControlTargetId?.startsWith("chromecast:"),
+      );
+      if (
+        isRemoteControlActive(prevState) &&
+        (isCastTarget || !track.id.startsWith("local:"))
+      ) {
+        const st = get();
+        const trackIds = st.queue
+          .map((t) => t.id)
+          .filter((id) => id && (isCastTarget || !id.startsWith("local:")));
+        const qIdx = Math.max(0, trackIds.indexOf(track.id));
+        const { entityId, entityType } = buildLocalYnisonEntity(st);
+        set({ isBuffering: false, isPlaying: autoplay });
+        void tauriApi
+          .ynisonRemoteControl({
+            type: "play_queue",
+            trackIds: trackIds.length > 0 ? trackIds : [track.id],
+            currentIndex: qIdx,
+            entityId,
+            entityType,
+            paused: !autoplay,
+            progressMs: Math.round(startSec * 1000),
+          })
+          .catch(() => {});
+        return;
+      }
+
+      try {
+        const curState = get();
+        const wantLossless = resolvePreferLossless(
+          curState.qualityMode,
+          curState.preferLossless,
+        );
+        const prepared = await tauriApi.prepareTrackStream(
+          track.id,
+          wantLossless,
+        );
+        set((state) => ({
+          currentTrack: {
+            ...state.currentTrack,
+            qualityLabel: prepared.qualityBadge,
+          },
+          isBuffering: false,
+        }));
+
+        await audioEngine.loadSource(
+          prepared.streamUrl,
+          startSec,
+          autoplay,
+          {
+            title: track.title,
+            artist: track.artist,
+            album: track.album,
+            coverUrl: track.coverUrl,
+            durationSec: summary.durationSec,
+          },
+        );
+
+        if (autoplay) {
+          const cur = get();
+          // Immediately auto-download liked track as soon as it starts playing
+          if (
+            cur.autoDownloadLiked &&
+            !track.id.startsWith("local:") &&
+            cur.likedIds.has(track.id) &&
+            !cur.offlineIds.has(track.id)
+          ) {
+            void cur.downloadTrackOffline(track);
+          }
+        }
+
+        if (fromWave) {
+          if (autoplay) {
+            void tauriApi.sendWaveFeedback({
+              stationId: get().waveStationId,
+              kind: "trackStarted",
+              batchId: get().waveBatchId,
+              trackId: track.id,
+              totalPlayedSeconds: 0,
+            });
+          }
+          void ensureWaveBuffer();
+        }
+
+        const curAfter = get();
+        reportLocalStateToYnison(curAfter, {
+          paused: !autoplay,
+          progressMs: Math.round(startSec * 1000),
+        });
+        const q = curAfter.queue;
+        const curIdx = curAfter.queueIndex;
+        pruneQueueStreamCache(q, curIdx, track.id);
+        syncLyricsCacheWindow(
+          q,
+          curIdx,
+          track,
+          curAfter.lyricsProviders,
+          curAfter.preferWordSync,
+          curAfter.trackLyricsOverrides,
+        );
+        const nextTrack =
+          curIdx >= 0 && curIdx + 1 < q.length ? q[curIdx + 1] : null;
+        if (nextTrack && !curAfter.offlineIds.has(nextTrack.id)) {
+          const nextLossless = resolvePreferLossless(
+            curAfter.qualityMode,
+            curAfter.preferLossless,
+          );
+          void tauriApi.prepareTrackStream(nextTrack.id, nextLossless);
+        }
+      } catch (err) {
+        const msg = String(err);
+        const curBeforeSkip = get();
+        if (
+          curBeforeSkip.currentTrack.id === track.id &&
+          curBeforeSkip.waveActive &&
+          autoplay &&
+          track.id !== lastErrorTrackId &&
+          consecutiveStreamErrors < 3
+        ) {
+          consecutiveStreamErrors += 1;
+          lastErrorTrackId = track.id;
+          isAutoSkippingOnError = true;
+          set({ isBuffering: false });
+          void curBeforeSkip.playNext();
+          return;
+        }
+        set({
+          isBuffering: false,
+          isPlaying: false,
+          playbackError: `Не удалось подготовить трек: ${msg}`,
+        });
+      }
+    },
+
+    playNext: async () => {
+      const state = get();
+      if (isRemoteControlActive(state)) {
+        const ps = state.ynisonState?.playerState;
+        const remoteIds = ps?.trackIds ?? [];
+        if (remoteIds.length > 0) {
+          const curIdx = ps ? Math.max(0, ps.currentIndex) : 0;
+          const nextIdx =
+            curIdx + 1 < remoteIds.length
+              ? curIdx + 1
+              : state.repeat === "all"
+                ? 0
+                : -1;
+          if (nextIdx >= 0) {
+            void tauriApi
+              .ynisonRemoteControl({
+                type: "play_queue",
+                trackIds: remoteIds,
+                currentIndex: nextIdx,
+                entityId: ps?.entityId || remoteIds[nextIdx],
+                entityType: ps?.entityType || "VARIOUS",
+                paused: false,
+                progressMs: 0,
+              })
+              .catch(() => {});
+          }
+          return;
+        }
+        if (
+          state.ynisonControlTargetId?.startsWith("glagol:") ||
+          state.ynisonControlTargetId?.startsWith("dlna:") ||
+          state.ynisonControlTargetId?.startsWith("chromecast:")
+        ) {
+          void tauriApi.ynisonRemoteControl({ type: "next" }).catch(() => {});
+          return;
+        }
+      }
+      if (state.queue.length === 0) return;
+
+      if (state.waveActive) {
+        // Infinite streams have no playlist loop/shuffle cycling: always advance forward and replenish.
+        let nextWaveIdx = findNextPlayableQueueIndex(
+          state.queue,
+          state.queueIndex,
+          state.dislikedIds,
+        );
+        if (nextWaveIdx === -1) {
+          await ensureWaveBuffer(true);
+          const fresh = get();
+          nextWaveIdx = findNextPlayableQueueIndex(
+            fresh.queue,
+            fresh.queueIndex,
+            fresh.dislikedIds,
+          );
+          if (nextWaveIdx === -1) {
+            await ensureWaveBuffer(true);
+            const retried = get();
+            nextWaveIdx = findNextPlayableQueueIndex(
+              retried.queue,
+              retried.queueIndex,
+              retried.dislikedIds,
+            );
+            if (nextWaveIdx === -1) return;
+            await retried.playTrack(retried.queue[nextWaveIdx], retried.queue, {
+              fromWave: true,
+            });
+            return;
+          }
+          await fresh.playTrack(fresh.queue[nextWaveIdx], fresh.queue, {
+            fromWave: true,
+          });
+          return;
+        }
+        await state.playTrack(state.queue[nextWaveIdx], state.queue, {
+          fromWave: true,
+        });
+        return;
+      }
+
+      const fresh = get();
+      const len = fresh.queue.length;
+      const isDisliked = (i: number) =>
+        fresh.dislikedIds.has(fresh.queue[i]?.id ?? "");
+      let nextIdx = fresh.queueIndex + 1;
+
+      if (fresh.shuffle && fresh.userQueueCount === 0 && len > 1) {
+        const candidates: number[] = [];
+        for (let i = 0; i < len; i++) {
+          if (i !== fresh.queueIndex && !isDisliked(i)) candidates.push(i);
+        }
+        if (candidates.length === 0) return;
+        nextIdx = candidates[Math.floor(Math.random() * candidates.length)];
+      } else {
+        // Auto-advance skips disliked tracks (manual clicks still play them).
+        let steps = 0;
+        while (steps < len) {
+          if (nextIdx >= len) {
+            if (fresh.repeat === "all") {
+              nextIdx = 0;
+            } else if (fresh.endlessStream && isTauriRuntime() && fresh.account) {
+              const src = fresh.playbackSource;
+              const cur = fresh.currentTrackRaw;
+              let stationId = "";
+              let label = "";
+              if (src?.kind === "album" && (src.id || cur?.albumId)) {
+                const aid = src.id || String(cur?.albumId);
+                stationId = `album:${aid}`;
+                label = `По альбому «${src.title || cur?.album || "Альбом"}»`;
+              } else if (src?.kind === "playlist" && src.id) {
+                stationId = `playlist:${src.id}`;
+                label = `По плейлисту «${src.title || "Плейлист"}»`;
+              } else if (src?.kind === "artist" && src.id) {
+                stationId = `artist:${src.id}`;
+                label = `По исполнителю ${src.title || cur?.artist || ""}`.trim();
+              } else if (src?.kind === "likes") {
+                stationId = "user:onyourwave";
+                label = "По коллекции";
+              } else if (cur?.albumId) {
+                stationId = `album:${cur.albumId}`;
+                label = `По альбому «${cur.album || cur.title}»`;
+              } else if (cur && !cur.id.startsWith("local:")) {
+                stationId = `track:${cur.id}`;
+                label = `По треку «${cur.title}»`;
+              } else {
+                stationId = "user:onyourwave";
+                label = "Персональный поток";
+              }
+              const preserveTrackIds = fresh.queue
+                .map((t) => t.id)
+                .filter((id) => id && id !== "idle" && !id.startsWith("local:"));
+              await fresh.startStationWave(stationId, label, {
+                appendToQueue: true,
+                preserveTrackIds,
+              });
+              return;
+            } else {
+              return;
+            }
+          }
+          if (!isDisliked(nextIdx)) break;
+          nextIdx += 1;
+          steps += 1;
+        }
+        if (steps >= len) return;
+      }
+
+      await fresh.playTrack(fresh.queue[nextIdx], fresh.queue, {
+        fromWave: false,
+      });
+    },
+
+    playPrev: async () => {
+      const state = get();
+      const { queue, queueIndex, positionSec, repeat, waveActive, playTrack } =
+        state;
+      if (isRemoteControlActive(state)) {
+        if (positionSec >= 10) {
+          state.seekTo(0);
+          return;
+        }
+        const ps = state.ynisonState?.playerState;
+        const remoteIds = ps?.trackIds ?? [];
+        if (remoteIds.length > 0) {
+          const curIdx = ps ? Math.max(0, ps.currentIndex) : 0;
+          const prevIdx =
+            curIdx - 1 >= 0
+              ? curIdx - 1
+              : repeat === "all" && remoteIds.length > 1
+                ? remoteIds.length - 1
+                : -1;
+          if (prevIdx >= 0) {
+            void tauriApi
+              .ynisonRemoteControl({
+                type: "play_queue",
+                trackIds: remoteIds,
+                currentIndex: prevIdx,
+                entityId: ps?.entityId || remoteIds[prevIdx],
+                entityType: ps?.entityType || "VARIOUS",
+                paused: false,
+                progressMs: 0,
+              })
+              .catch(() => {});
+          } else {
+            state.seekTo(0);
+          }
+          return;
+        }
+        if (
+          state.ynisonControlTargetId?.startsWith("glagol:") ||
+          state.ynisonControlTargetId?.startsWith("dlna:") ||
+          state.ynisonControlTargetId?.startsWith("chromecast:")
+        ) {
+          void tauriApi.ynisonRemoteControl({ type: "prev" }).catch(() => {});
+          return;
+        }
+      }
+      // If >= 10 seconds have elapsed, restart the current track
+      if (positionSec >= 10) {
+        audioEngine.seek(0);
+        set({ positionSec: 0 });
+        return;
+      }
+      if (queue.length === 0) return;
+
+      const prevIdx = queueIndex - 1;
+      if (prevIdx >= 0) {
+        await playTrack(queue[prevIdx], queue, { fromWave: waveActive });
+        return;
+      }
+
+      // First track in queue and < 10s elapsed:
+      // In an active stream there is no playlist wrap-around; otherwise wrap if repeat === "all".
+      if (!waveActive && repeat === "all" && queue.length > 1) {
+        await playTrack(queue[queue.length - 1], queue, {
+          fromWave: false,
+        });
+      } else {
+        audioEngine.seek(0);
+        set({ positionSec: 0 });
+      }
+    },
+
+    seekTo: (sec) => {
+      const state = get();
+      if (isRemoteControlActive(state)) {
+        set({ positionSec: sec });
+        void tauriApi
+          .ynisonRemoteControl({
+            type: "set_playing_status",
+            paused: !state.isPlaying,
+            progressMs: Math.round(sec * 1000),
+            durationMs: Math.round(state.currentTrack.durationSec * 1000),
+          })
+          .catch(() => {});
+        return;
+      }
+      audioEngine.seek(sec);
+      set({ positionSec: sec });
+      reportLocalStateToYnison(get(), { progressMs: Math.round(sec * 1000) });
+    },
+
+    setVolume: (volume) => {
+      const clamped = Math.max(0, Math.min(1, volume));
+      const state = get();
+      if (isRemoteControlActive(state) && state.ynisonControlTargetId) {
+        get().setRemoteDeviceVolume(state.ynisonControlTargetId, clamped);
+        return;
+      }
+      audioEngine.setVolume(clamped);
+      set({ volume: clamped });
+      persistCurrentSettings();
+      const ourId = state.bootstrap?.deviceId;
+      if (isTauriRuntime() && state.account && ourId) {
+        if (localVolSyncTimer !== null) {
+          window.clearTimeout(localVolSyncTimer);
+        }
+        localVolSyncTimer = window.setTimeout(() => {
+          localVolSyncTimer = null;
+          void tauriApi.ynisonSetVolume(ourId, clamped).catch(() => {});
+        }, 120);
+      }
+    },
+
+    setYnisonState: (snapshot) => {
+      const prev = get();
+      const ourId = prev.bootstrap?.deviceId;
+      const wasActiveLocal = !isRemoteControlActive(prev);
+
+      let nextTarget: string | null;
+      const isInitialConnect =
+        snapshot.connectionState === "connected" &&
+        Boolean(ourId) &&
+        !ynisonStartupHandled;
+
+      if (isInitialConnect && ourId) {
+        ynisonStartupHandled = true;
+        pendingTargetSwitch = null;
+        if (prev.ynisonStartupMode === "off") {
+          nextTarget = ourId;
+        } else if (prev.ynisonStartupMode === "follow_remote") {
+          nextTarget = snapshot.activeDeviceId ?? ourId;
+        } else {
+          nextTarget = ourId;
+          if (snapshot.activeDeviceId && snapshot.activeDeviceId !== ourId) {
+            pendingTargetSwitch = { deviceId: ourId, until: Date.now() + 3000 };
+            if (isTauriRuntime()) {
+              void tauriApi.ynisonSetActiveDevice(ourId).catch(() => {});
+              const ps = snapshot.playerState;
+              if (ps?.trackId) {
+                void tauriApi
+                  .getTrackById(ps.trackId)
+                  .then((track) => {
+                    void get().playTrack(track, undefined, {
+                      autoplay: !ps.paused,
+                      startSec: computeEffectiveRemotePosSec(ps, track.durationMs / 1000),
+                    });
+                  })
+                  .catch(() => {});
+              }
+            }
+          }
+        }
+      } else if (pendingTargetSwitch) {
+        if (
+          snapshot.activeDeviceId === pendingTargetSwitch.deviceId ||
+          Date.now() >= pendingTargetSwitch.until
+        ) {
+          pendingTargetSwitch = null;
+          nextTarget =
+            snapshot.activeDeviceId ?? prev.ynisonControlTargetId ?? ourId ?? null;
+        } else {
+          nextTarget = pendingTargetSwitch.deviceId;
+        }
+      } else if (snapshot.activeDeviceId === ourId) {
+        nextTarget = ourId ?? null;
+      } else if (
+        prev.ynisonControlTargetId &&
+        ourId &&
+        prev.ynisonControlTargetId !== ourId
+      ) {
+        nextTarget = snapshot.activeDeviceId ?? prev.ynisonControlTargetId;
+      } else if (
+        prev.ynisonControlTargetId === ourId &&
+        !prev.isPlaying &&
+        !prev.hasPlayedTrack &&
+        prev.ynisonStartupMode === "off"
+      ) {
+        nextTarget = ourId ?? null;
+      } else {
+        nextTarget =
+          snapshot.activeDeviceId ?? prev.ynisonControlTargetId ?? ourId ?? null;
+      }
+
+      set({
+        ynisonState: snapshot,
+        ynisonControlTargetId: nextTarget,
+      });
+
+      const controllingRemote = Boolean(
+        nextTarget && ourId && nextTarget !== ourId,
+      );
+
+      if (controllingRemote) {
+        if (wasActiveLocal && prev.isPlaying) {
+          audioEngine.pause();
+        }
+        const ps = snapshot.playerState;
+        if (!ps) return;
+        const nextPlaying = !ps.paused;
+        const sigTrackId = ps.trackId ?? "";
+        const targetKey = nextTarget ?? "";
+        const prevSig = lastRemoteProgressSig;
+        const isDuplicateSnapshot = Boolean(
+          prevSig &&
+            prevSig.deviceId === targetKey &&
+            prevSig.trackId === sigTrackId &&
+            prevSig.progressMs === ps.progressMs &&
+            prevSig.timestampMs === ps.timestampMs &&
+            prevSig.paused === ps.paused,
+        );
+        const isOlderOutOfOrder = Boolean(
+          prevSig &&
+            prevSig.deviceId === targetKey &&
+            prevSig.trackId === sigTrackId &&
+            !prevSig.paused &&
+            !ps.paused &&
+            ps.timestampMs > 0 &&
+            ps.timestampMs < prevSig.timestampMs,
+        );
+
+        const trackChanged = Boolean(ps.trackId && ps.trackId !== prev.currentTrack.id);
+        const playStateChanged = nextPlaying !== prev.isPlaying;
+        const nextPos = computeEffectiveRemotePosSec(ps, prev.currentTrack.durationSec);
+        const posDrift = Math.abs(nextPos - prev.positionSec);
+
+        let shouldSnapPos = false;
+        if (trackChanged || playStateChanged) {
+          shouldSnapPos = true;
+        } else if (!isDuplicateSnapshot && !isOlderOutOfOrder) {
+          shouldSnapPos = !nextPlaying ? posDrift > 0.25 : posDrift > 1.8;
+        }
+
+        if (!isOlderOutOfOrder) {
+          lastRemoteProgressSig = {
+            deviceId: targetKey,
+            trackId: sigTrackId,
+            progressMs: ps.progressMs,
+            timestampMs: ps.timestampMs,
+            paused: ps.paused,
+          };
+        }
+
+        const remoteIds = ps.trackIds ?? [];
+        let nextRemoteQueue = prev.queue;
+        let nextRemoteIdx = prev.queueIndex;
+        if (
+          remoteIds.length > 0 &&
+          (remoteIds.length !== prev.queue.length ||
+            remoteIds.some((id, i) => prev.queue[i]?.id !== id))
+        ) {
+          const byId = new Map(prev.queue.map((t) => [t.id, t]));
+          const knownTracks: TrackItem[] = [];
+          for (const id of remoteIds) {
+            const found = byId.get(id);
+            if (found) knownTracks.push(found);
+          }
+          if (knownTracks.length > 0) {
+            nextRemoteQueue = knownTracks;
+            const tid = ps.trackId || remoteIds[ps.currentIndex] || "";
+            const mappedIdx = knownTracks.findIndex((t) => t.id === tid);
+            if (mappedIdx >= 0) nextRemoteIdx = mappedIdx;
+          }
+          if (remoteIds.some((id) => !byId.has(id)) && isTauriRuntime()) {
+            void Promise.all(
+              remoteIds.slice(0, 35).map((id) =>
+                byId.has(id)
+                  ? Promise.resolve(byId.get(id)!)
+                  : tauriApi.getTrackById(id).catch(() => null),
+              ),
+            ).then((loaded) => {
+              const cur = get();
+              if (!isRemoteControlActive(cur)) return;
+              const clean = loaded.filter((t): t is TrackItem => t !== null);
+              if (clean.length === 0) return;
+              const activeTid =
+                cur.ynisonState?.playerState?.trackId || cur.currentTrack.id;
+              const activeIdx = Math.max(
+                0,
+                clean.findIndex((t) => t.id === activeTid),
+              );
+              set({ queue: clean, queueIndex: activeIdx });
+            });
+          }
+        } else if (ps.trackId) {
+          const foundIdx = prev.queue.findIndex((t) => t.id === ps.trackId);
+          if (foundIdx >= 0) nextRemoteIdx = foundIdx;
+        }
+
+        set((cur) => ({
+          isPlaying: nextPlaying,
+          positionSec: shouldSnapPos ? nextPos : cur.positionSec,
+          queue: nextRemoteQueue,
+          queueIndex: nextRemoteIdx,
+          hasPlayedTrack: ps.trackId ? true : cur.hasPlayedTrack,
+          currentTrack:
+            ps.durationMs > 0
+              ? {
+                  ...cur.currentTrack,
+                  durationSec: Math.max(1, Math.round(ps.durationMs / 1000)),
+                }
+              : cur.currentTrack,
+        }));
+
+        if (
+          ps.trackId &&
+          ps.trackId !== prev.currentTrack.id &&
+          ps.trackId !== lastFetchedRemoteTrackId &&
+          isTauriRuntime()
+        ) {
+          lastFetchedRemoteTrackId = ps.trackId;
+          const targetTrackId = ps.trackId;
+          void tauriApi
+            .getTrackById(targetTrackId)
+            .then((track) => {
+              const cur = get();
+              if (!isRemoteControlActive(cur)) return;
+              const rgbTuple = parseHexToRgb(track.accentColor);
+              const coverRgb = rgbTuple
+                ? `${rgbTuple[0]}, ${rgbTuple[1]}, ${rgbTuple[2]}`
+                : cur.activeCoverRgb;
+              applyAccentCss(
+                cur.accentMode,
+                coverRgb,
+                !cur.isPlaying,
+                coverRgb,
+                cur.customAccentRgb,
+              );
+              set({
+                currentTrack: {
+                  id: track.id,
+                  title: track.title,
+                  artist: track.artist,
+                  album: track.album,
+                  durationSec: Math.max(1, Math.round(track.durationMs / 1000)),
+                  qualityLabel: "YNISON",
+                },
+                currentTrackRaw: track,
+                currentCoverUrl: track.coverUrl,
+                currentAlbumId: track.albumId,
+                activeCoverRgb: coverRgb,
+                hasPlayedTrack: true,
+              });
+            })
+            .catch(() => {});
+        }
+        return;
+      }
+
+      // Apply incoming volume changes directed at our own device
+      if (ourId) {
+        const selfDev = snapshot.devices.find((d) => d.deviceId === ourId);
+        if (
+          selfDev &&
+          selfDev.volumeFromDeviceId &&
+          selfDev.volumeFromDeviceId !== ourId &&
+          (selfDev.volumeTimestampMs ?? 0) > lastRemoteVolumeTs
+        ) {
+          lastRemoteVolumeTs = selfDev.volumeTimestampMs ?? 0;
+          const remoteVol = Math.max(0, Math.min(1, selfDev.volume));
+          audioEngine.setVolume(remoteVol);
+          set({ volume: remoteVol });
+          persistCurrentSettings();
+          if (prev.bootstrap?.platform === "android") {
+            (
+              window as unknown as {
+                AndroidMedia?: { setSystemVolume?: (v: number) => void };
+              }
+            ).AndroidMedia?.setSystemVolume?.(remoteVol);
+          }
+        }
+      }
+
+      const ps = snapshot.playerState;
+      if (!ps) return;
+
+      const transferredToUs =
+        Boolean(ourId) &&
+        !wasActiveLocal &&
+        snapshot.activeDeviceId === ourId;
+      const remoteCommandForUs =
+        Boolean(ourId) &&
+        snapshot.activeDeviceId === ourId &&
+        Boolean(ps.fromDeviceId) &&
+        ps.fromDeviceId !== ourId &&
+        ps.timestampMs > lastRemoteAppliedTs;
+
+      if (transferredToUs || remoteCommandForUs) {
+        lastRemoteAppliedTs = Math.max(lastRemoteAppliedTs, ps.timestampMs);
+        suppressingYnisonReport = true;
+        window.setTimeout(() => {
+          suppressingYnisonReport = false;
+        }, 900);
+
+        if (
+          ps.trackId &&
+          (ps.trackId !== prev.currentTrack.id || !prev.hasPlayedTrack) &&
+          isTauriRuntime()
+        ) {
+          void tauriApi
+            .getTrackById(ps.trackId)
+            .then((track) => {
+              void get().playTrack(track, undefined, {
+                autoplay: !ps.paused,
+                startSec: computeEffectiveRemotePosSec(ps, track.durationMs / 1000),
+              });
+            })
+            .catch(() => {});
+        } else {
+          const targetSec = computeEffectiveRemotePosSec(ps, prev.currentTrack.durationSec);
+          if (Math.abs(targetSec - prev.positionSec) > 2.0) {
+            audioEngine.seek(targetSec);
+            set({ positionSec: targetSec });
+          }
+          if (ps.paused && prev.isPlaying) {
+            audioEngine.pause();
+          } else if (!ps.paused && !prev.isPlaying && prev.hasPlayedTrack) {
+            void audioEngine.play().catch(() => {});
+          }
+        }
+      }
+    },
+
+    refreshYnisonState: async () => {
+      if (!isTauriRuntime()) return;
+      try {
+        const snap = await tauriApi.refreshDevices();
+        get().setYnisonState(snap);
+      } catch {
+        // ignore
+      }
+    },
+
+    reconcileYnisonSync: async () => {
+      if (!isTauriRuntime()) return;
+      const state = get();
+      if (!state.account) return;
+      if (isRemoteControlActive(state)) {
+        try {
+          const snap = await tauriApi.ynisonSyncNow();
+          get().setYnisonState(snap);
+        } catch {
+          // ignore
+        }
+      } else if (
+        state.ynisonState?.connectionState === "connected" &&
+        state.hasPlayedTrack &&
+        state.currentTrack.id !== "idle"
+      ) {
+        reportLocalStateToYnison(state);
+      }
+    },
+
+    disconnectYnison: async () => {
+      const ourId = get().bootstrap?.deviceId ?? null;
+      pendingTargetSwitch = null;
+      lastRemoteProgressSig = null;
+      set({ ynisonControlTargetId: ourId });
+      if (!isTauriRuntime()) return;
+      try {
+        await tauriApi.ynisonDisconnect();
+      } catch {
+        // ignore
+      }
+    },
+
+    reconnectYnison: async () => {
+      if (!isTauriRuntime()) return;
+      try {
+        await tauriApi.ynisonReconnect();
+        const snap = await tauriApi.refreshDevices();
+        get().setYnisonState(snap);
+      } catch {
+        // ignore
+      }
+    },
+
+    selectYnisonDevice: async (deviceId) => {
+      const state = get();
+      const ourId = state.bootstrap?.deviceId;
+      const wasRemote = isRemoteControlActive(state);
+      const isNowLocal = Boolean(ourId && deviceId === ourId);
+      const wasPlaying = state.isPlaying;
+      const curPosMs = Math.round(state.positionSec * 1000);
+
+      pendingTargetSwitch = { deviceId, until: Date.now() + 3000 };
+      lastRemoteProgressSig = null;
+      set({ ynisonControlTargetId: deviceId });
+
+      if (!isNowLocal && wasPlaying) {
+        audioEngine.pause();
+      }
+
+      if (isTauriRuntime()) {
+        await tauriApi.ynisonSetActiveDevice(deviceId).catch(() => {});
+      }
+
+      if (isNowLocal && wasRemote) {
+        const ps = state.ynisonState?.playerState;
+        if (ps?.trackId && isTauriRuntime()) {
+          try {
+            const track = await tauriApi.getTrackById(ps.trackId);
+            await get().playTrack(track, undefined, {
+              autoplay: !ps.paused,
+              startSec: computeEffectiveRemotePosSec(ps, track.durationMs / 1000),
+            });
+          } catch {
+            // ignore
+          }
+        }
+      } else if (
+        !isNowLocal &&
+        !wasRemote &&
+        state.hasPlayedTrack &&
+        (deviceId.startsWith("dlna:") ||
+          deviceId.startsWith("chromecast:") ||
+          !state.currentTrack.id.startsWith("local:")) &&
+        isTauriRuntime()
+      ) {
+        const allowLocal =
+          deviceId.startsWith("dlna:") || deviceId.startsWith("chromecast:");
+        const trackIds = state.queue
+          .map((t) => t.id)
+          .filter((id) => id && (allowLocal || !id.startsWith("local:")));
+        const qIdx = Math.max(0, trackIds.indexOf(state.currentTrack.id));
+        const { entityId, entityType } = buildLocalYnisonEntity(state);
+        await tauriApi
+          .ynisonRemoteControl({
+            type: "play_queue",
+            trackIds: trackIds.length > 0 ? trackIds : [state.currentTrack.id],
+            currentIndex: qIdx,
+            entityId,
+            entityType,
+            paused: !wasPlaying,
+            progressMs: curPosMs,
+          })
+          .catch(() => {});
+      }
+    },
+
+    setRemoteDeviceVolume: (deviceId, volume) => {
+      const clamped = Math.max(0, Math.min(1, volume));
+      set((s) => {
+        if (!s.ynisonState) return s;
+        return {
+          ynisonState: {
+            ...s.ynisonState,
+            devices: s.ynisonState.devices.map((d) =>
+              d.deviceId === deviceId ? { ...d, volume: clamped } : d,
+            ),
+          },
+        };
+      });
+      if (isTauriRuntime()) {
+        void tauriApi.ynisonSetVolume(deviceId, clamped).catch(() => {});
+      }
+    },
+
+    refreshStatsSyncStatus: async () => {
+      if (!isTauriRuntime()) return;
+      try {
+        const status = await tauriApi.getStatsSyncStatus();
+        set({ statsSyncStatus: status });
+      } catch {
+        // ignore
+      }
+    },
+
+    syncStatsNow: async () => {
+      if (!isTauriRuntime()) return;
+      await tauriApi.syncStatsNow();
+      await get().refreshStatsSyncStatus();
+    },
+
+    syncStatsWithAddress: async (address) => {
+      if (!isTauriRuntime()) return;
+      await tauriApi.syncStatsWithAddress(address);
+      await get().refreshStatsSyncStatus();
+    },
+
+    removeStatsSyncPeer: async (peerDeviceId) => {
+      if (!isTauriRuntime()) return;
+      await tauriApi.removeStatsSyncPeer(peerDeviceId);
+      await get().refreshStatsSyncStatus();
+    },
+
+    setSyncPreferences: async (patch) => {
+      const next: SyncPreferences = {
+        ...get().syncPreferences,
+        ...patch,
+      };
+      set({ syncPreferences: next });
+      if (isTauriRuntime()) {
+        await tauriApi.setSyncPreferences(next).catch(() => {});
+      }
+    },
+
+    reloadSyncedData: async ({ lyricsUpdated, pinsUpdated }) => {
+      if (!isTauriRuntime()) return;
+      if (pinsUpdated) {
+        try {
+          const dbPins = await tauriApi.loadPinnedItemsSync();
+          if (dbPins.updatedAtMs > pinnedItemsUpdatedAtMs) {
+            const items = sanitizeQuickAccessItems(dbPins.items);
+            savePinnedItemsLocal(items, dbPins.updatedAtMs);
+            set({ pinnedItems: items });
+          }
+        } catch {
+          // ignore
+        }
+      }
+      if (lyricsUpdated) {
+        try {
+          const dbLyrics = await tauriApi.loadLyricsOverridesSync();
+          const dbEntries = dbLyrics.entries ?? {};
+          lyricsSyncCache = { ...dbEntries };
+          const nextMap = { ...get().trackLyricsOverrides };
+          for (const [trackId, entry] of Object.entries(dbEntries)) {
+            if (entry.value === null) {
+              delete nextMap[trackId];
+            } else {
+              const parsed = sanitizeTrackLyricsOverrideEntry(trackId, entry.value);
+              if (parsed) nextMap[trackId] = parsed;
+            }
+          }
+          set({ trackLyricsOverrides: nextMap });
+          persistCurrentSettings();
+        } catch {
+          // ignore
+        }
+      }
+    },
+
+    triggerHotkeyHud: (payload, displayMode = "app") => {
+      const mode: HotkeyDisplayMode = displayMode ?? "app";
+      if (mode === "none") return;
+
+      const state = get();
+      const doc = typeof document !== "undefined" ? document.documentElement : null;
+      const computedAccent = doc
+        ? getComputedStyle(doc).getPropertyValue("--accent-rgb").trim()
+        : "";
+      const enriched: HotkeyHudPayload = {
+        ...payload,
+        accentRgb:
+          payload.accentRgb ??
+          (computedAccent || state.activeCoverRgb || state.customAccentRgb),
+        theme:
+          payload.theme ??
+          (doc?.getAttribute("data-theme") || "obsidian"),
+        layout: payload.layout ?? state.hotkeyHudLayout,
+        edge: payload.edge ?? state.hotkeyHudEdge,
+      };
+
+      const appFocused =
+        typeof document !== "undefined" ? document.hasFocus() : true;
+
+      if (
+        mode === "global" &&
+        !appFocused &&
+        isTauriRuntime() &&
+        state.bootstrap?.platform !== "android"
+      ) {
+        if (hotkeyHudTimer !== null) {
+          window.clearTimeout(hotkeyHudTimer);
+          hotkeyHudTimer = null;
+        }
+        set({ hotkeyHudVisible: false });
+        void tauriApi.showGlobalHotkeyHud(enriched).catch(() => {});
+        return;
+      }
+
+      if (hotkeyHudTimer !== null) {
+        window.clearTimeout(hotkeyHudTimer);
+      }
+      set({ hotkeyHudVisible: true, hotkeyHudPayload: enriched });
+      hotkeyHudTimer = window.setTimeout(() => {
+        hotkeyHudTimer = null;
+        set({ hotkeyHudVisible: false });
+      }, 1500);
+    },
+
+    toggleWave: async () => {
+      const state = get();
+      if (!state.account) {
+        set({ authModalOpen: true });
+        return;
+      }
+      if (state.waveActive && state.hasPlayedTrack) {
+        state.togglePlay();
+        return;
+      }
+      await state.startWave(true);
+    },
+
+    startWave: async (
+      forceRefresh = false,
+      stationOverride?: string,
+      labelOverride?: string | null,
+      opts?: {
+        appendToQueue?: boolean;
+        preserveTrackIds?: string[];
+        freshSeed?: boolean;
+      },
+    ) => {
+      const state = get();
+      if (!isTauriRuntime() || !state.account) {
+        set({ authModalOpen: true });
+        return;
+      }
+      const appendToQueue = opts?.appendToQueue ?? false;
+      const freshSeed = opts?.freshSeed ?? false;
+      consecutiveStreamErrors = 0;
+      lastErrorTrackId = null;
+      wavePlayedIds = new Set();
+      waveSourceTrackIds = new Set(
+        opts?.preserveTrackIds ??
+          (appendToQueue
+            ? state.queue
+                .map((t) => t.id)
+                .filter((id) => id && id !== "idle" && !id.startsWith("local:"))
+            : []),
+      );
+
+      const targetStation = stationOverride || state.waveStationId || "user:onyourwave";
+      const nextLabel =
+        labelOverride !== undefined
+          ? labelOverride
+          : stationOverride && stationOverride !== state.waveStationId
+            ? null
+            : state.waveStationLabel;
+      set({
+        isBuffering: true,
+        playbackError: null,
+        waveStationId: targetStation,
+        waveStationLabel: nextLabel,
+        ...(freshSeed ? { waveBatchId: null } : {}),
+      });
+      try {
+        // Notify Rotor that a fresh radio session started so Yandex rotates recommendations
+        if (forceRefresh || freshSeed) {
+          void tauriApi
+            .sendWaveFeedback({
+              stationId: targetStation,
+              kind: "radioStarted",
+              batchId: freshSeed ? null : state.waveBatchId,
+              trackId: null,
+              totalPlayedSeconds: null,
+            })
+            .catch(() => {});
+        }
+
+        const candidateSeed = freshSeed
+          ? null
+          : appendToQueue
+            ? findLastNonLocalTrackId(state.queue)
+            : forceRefresh
+              ? findLastNonLocalTrackId(
+                  state.playHistory[0]
+                    ? [state.playHistory[0]]
+                    : state.currentTrackRaw
+                      ? [state.currentTrackRaw]
+                      : [],
+                )
+              : findLastNonLocalTrackId(state.queue);
+
+        const prevWaveIds = freshSeed
+          ? state.queue
+              .map((t) => t.id)
+              .filter((id) => id && id !== "idle" && !id.startsWith("local:"))
+          : [];
+        const combinedPlayedIds = freshSeed
+          ? new Set([...wavePlayedIds, ...prevWaveIds])
+          : wavePlayedIds;
+
+        const { excludeIds, upcomingIds, recentOrderIds } =
+          buildWaveExcludeSets({
+            stationId: targetStation,
+            queue: appendToQueue ? state.queue : [],
+            queueIndex: appendToQueue ? state.queueIndex : -1,
+            currentTrackId: state.currentTrackRaw?.id ?? null,
+            playHistory: state.playHistory,
+            dislikedIds: state.dislikedIds,
+            sourceTrackIds: waveSourceTrackIds,
+            playedInWaveIds: combinedPlayedIds,
+            waveHistoryWindow: freshSeed
+              ? Math.max(state.waveHistoryWindow, 40)
+              : state.waveHistoryWindow,
+            waveNoRepeat: freshSeed ? true : state.waveNoRepeat,
+          });
+
+        const res = await fetchWaveBatchWithFallback({
+          fetchPage: (station, seed) => tauriApi.getWaveTracks(station, seed),
+          stationId: targetStation,
+          initialSeedId: candidateSeed,
+          excludeIds,
+          dislikedIds: state.dislikedIds,
+          currentTrackId: state.currentTrackRaw?.id ?? null,
+          upcomingIds,
+          recentOrderIds,
+          maxPages: 4,
+          allowMyWaveFallback: true,
+        });
+
+        if (res.tracks.length === 0) {
+          set({ isBuffering: false, playbackError: "Волна не вернула треки." });
+          return;
+        }
+        const resolvedStation = res.stationId || targetStation;
+        const resolvedLabel =
+          resolvedStation === "user:onyourwave" &&
+          targetStation !== "user:onyourwave"
+            ? null
+            : nextLabel;
+        const cur = get();
+        const nextQueue = appendToQueue
+          ? [...cur.queue, ...res.tracks]
+          : res.tracks;
+
+        set({
+          waveActive: true,
+          waveBatchId: res.batchId,
+          waveStationId: resolvedStation,
+          waveStationLabel: resolvedLabel,
+          repeat: cur.repeat === "all" ? "off" : cur.repeat,
+        });
+        await get().playTrack(res.tracks[0], nextQueue, { fromWave: true });
+      } catch (err) {
+        set({ isBuffering: false, playbackError: String(err) });
+      }
+    },
+
+    refreshWaveFresh: async () => {
+      await get().startWave(true, undefined, undefined, { freshSeed: true });
+    },
+
+    startStationWave: async (stationId, label, opts) => {
+      await get().startWave(true, stationId, label ?? null, opts);
+    },
+
+    playNextInQueue: (track) => {
+      const state = get();
+      if (!state.hasPlayedTrack || state.queue.length === 0) {
+        void state.playTrack(track, [track], { fromWave: false });
+        return;
+      }
+      const next = [...state.queue];
+      const insertAt = Math.min(next.length, Math.max(0, state.queueIndex + 1));
+      next.splice(insertAt, 0, track);
+      set({
+        queue: next,
+        userQueueCount: state.userQueueCount + 1,
+      });
+      pruneQueueStreamCache(next, state.queueIndex, state.currentTrack.id);
+      syncLyricsCacheWindow(
+        next,
+        state.queueIndex,
+        state.currentTrackRaw,
+        state.lyricsProviders,
+        state.preferWordSync,
+        state.trackLyricsOverrides,
+      );
+      reportLocalStateToYnison(get());
+    },
+
+    addToQueueEnd: (track) => {
+      get().addTracksToQueue([track]);
+    },
+
+    addTracksToQueue: (tracks) => {
+      if (tracks.length === 0) return;
+      const state = get();
+      if (!state.hasPlayedTrack || state.queue.length === 0) {
+        void state.playTrack(tracks[0], tracks, { fromWave: false });
+        return;
+      }
+      const next = [...state.queue];
+      const insertAt = Math.min(
+        next.length,
+        Math.max(0, state.queueIndex + 1 + state.userQueueCount),
+      );
+      next.splice(insertAt, 0, ...tracks);
+      set({
+        queue: next,
+        userQueueCount: state.userQueueCount + tracks.length,
+      });
+      pruneQueueStreamCache(next, state.queueIndex, state.currentTrack.id);
+      syncLyricsCacheWindow(
+        next,
+        state.queueIndex,
+        state.currentTrackRaw,
+        state.lyricsProviders,
+        state.preferWordSync,
+        state.trackLyricsOverrides,
+      );
+      reportLocalStateToYnison(get());
+    },
+
+    queueFromHere: (track, contextTracks, source) => {
+      const state = get();
+      const idx = contextTracks.findIndex((t) => t.id === track.id);
+      const newContext = idx >= 0 ? contextTracks.slice(idx) : [track];
+      if (!state.hasPlayedTrack || state.queue.length === 0) {
+        void state.playTrack(newContext[0], newContext, {
+          fromWave: false,
+          source,
+        });
+        return;
+      }
+      const keepEnd = Math.min(
+        state.queue.length,
+        Math.max(0, state.queueIndex + 1 + state.userQueueCount),
+      );
+      const head = state.queue.slice(0, keepEnd);
+      const nextQueue = [...head, ...newContext];
+      wavePlayedIds.clear();
+      waveSourceTrackIds.clear();
+      set({
+        queue: nextQueue,
+        waveActive: false,
+        waveStationLabel: null,
+        playbackSource: source ?? state.playbackSource,
+      });
+      pruneQueueStreamCache(nextQueue, state.queueIndex, state.currentTrack.id);
+      syncLyricsCacheWindow(
+        nextQueue,
+        state.queueIndex,
+        state.currentTrackRaw,
+        state.lyricsProviders,
+        state.preferWordSync,
+        state.trackLyricsOverrides,
+      );
+      reportLocalStateToYnison(get());
+    },
+
+    applyWaveSettings: async (settings) => {
+      set({ waveSettings: settings, waveSettingsOpen: false });
+      const parts = [
+        settings.activity,
+        settings.moodEnergy,
+        settings.diversity,
+        settings.language,
+      ].filter(Boolean);
+      if (parts.length > 0) {
+        const labels: Record<string, string> = {
+          "wake-up": "Проснуться",
+          road: "В дороге",
+          work: "Работа",
+          workout: "Тренировка",
+          sleep: "Перед сном",
+          active: "Бодрое",
+          fun: "Весёлое",
+          calm: "Спокойное",
+          sad: "Грустное",
+          favorite: "Любимое",
+          discover: "Новое",
+          popular: "Популярное",
+          russian: "Русский",
+          "not-russian": "Иностранный",
+          "without-words": "Без слов",
+        };
+        const title = parts.map((p) => labels[p!] ?? p!).slice(0, 2).join(" · ");
+        set({ waveStationLabel: title });
+        get().pushRecentItem({
+          kind: "wave",
+          id: `wave:${parts.join("-")}`,
+          title: `Волна: ${title}`,
+          stationId: settings.activity ? `activity:${settings.activity}` : "user:onyourwave",
+          waveSettings: settings,
+        });
+      } else {
+        set({ waveStationLabel: null });
+      }
+      if (!isTauriRuntime() || !get().account) return;
+      try {
+        const stationId = await tauriApi.updateWaveSettings(settings);
+        set({ waveStationId: stationId });
+        await get().startWave(true, stationId, get().waveStationLabel);
+      } catch (err) {
+        set({ playbackError: `Ошибка настройки волны: ${String(err)}` });
+      }
+    },
+
+    setSearchQuery: (searchQuery) => set({ searchQuery }),
+
+    runSearch: async (q) => {
+      set({ searchQuery: q });
+      if (!q.trim()) {
+        set({ searchResult: null, searchLoading: false });
+        return;
+      }
+      if (!isTauriRuntime()) return;
+      set({ searchLoading: true });
+      try {
+        const res = await tauriApi.searchCatalog(q);
+        set({ searchResult: res, searchLoading: false });
+      } catch (err) {
+        set({ searchLoading: false, playbackError: String(err) });
+      }
+    },
+
+    setBootstrap: (bootstrap) => set({ bootstrap }),
+    setAccount: (account) => {
+      if (!account) {
+        ynisonStartupHandled = false;
+        pendingTargetSwitch = null;
+      }
+      set({ account });
+    },
+    setLikedTracks: (likedTracks) =>
+      set({
+        likedTracks,
+        likedLoading: false,
+        likedIds: new Set(likedTracks.map((t) => t.id)),
+      }),
+    setLikedLoading: (likedLoading) => set({ likedLoading }),
+    setPlaylists: (playlists) => set({ playlists }),
+    markTrackLiked: (trackId, liked) => {
+      const before = get();
+      set((state) => {
+        const next = new Set(state.likedIds);
+        if (liked) next.add(trackId);
+        else next.delete(trackId);
+        if (liked && state.dislikedIds.has(trackId)) {
+          const nextDisliked = new Set(state.dislikedIds);
+          nextDisliked.delete(trackId);
+          if (isTauriRuntime() && state.account) {
+            void tauriApi.setTrackDislike(trackId, false).catch(() => {});
+          }
+          return { likedIds: next, dislikedIds: nextDisliked };
+        }
+        return { likedIds: next };
+      });
+      if (liked && before.autoDownloadLiked) {
+        const curTrack = before.currentTrackRaw;
+        if (
+          curTrack &&
+          curTrack.id === trackId &&
+          !curTrack.id.startsWith("local:") &&
+          !before.offlineIds.has(trackId)
+        ) {
+          void get().downloadTrackOffline(curTrack);
+        }
+      }
+    },
+    dislikeTrack: async (trackId) => {
+      const state = get();
+
+      // Second press removes the dislike.
+      if (state.dislikedIds.has(trackId)) {
+        const nextDisliked = new Set(state.dislikedIds);
+        nextDisliked.delete(trackId);
+        set({ dislikedIds: nextDisliked });
+        if (isTauriRuntime() && state.account) {
+          try {
+            await tauriApi.setTrackDislike(trackId, false);
+          } catch {
+            const revert = new Set(get().dislikedIds);
+            revert.add(trackId);
+            set({ dislikedIds: revert });
+          }
+        }
+        return;
+      }
+
+      const nextDisliked = new Set(state.dislikedIds);
+      nextDisliked.add(trackId);
+      const nextLiked = new Set(state.likedIds);
+      nextLiked.delete(trackId);
+      set({
+        dislikedIds: nextDisliked,
+        likedIds: nextLiked,
+        likedTracks: state.likedTracks.filter((t) => t.id !== trackId),
+      });
+
+      if (isTauriRuntime() && state.account) {
+        void tauriApi.setTrackDislike(trackId, true).catch(() => {});
+        if (state.waveActive) {
+          void tauriApi.sendWaveFeedback({
+            stationId: state.waveStationId,
+            kind: "dislike",
+            batchId: state.waveBatchId,
+            trackId,
+            totalPlayedSeconds: state.positionSec,
+          });
+        }
+      }
+
+      if (state.currentTrack.id === trackId) {
+        await get().playNext();
+      }
+    },
+
+    setLibraryIds: (ids) =>
+      set({
+        dislikedIds: new Set(ids.dislikedTrackIds),
+        likedArtistIds: new Set(ids.likedArtistIds),
+        dislikedArtistIds: new Set(ids.dislikedArtistIds),
+      }),
+
+    setLikedPlaylists: (likedPlaylists) => set({ likedPlaylists }),
+    setLikedAlbums: (likedAlbums) => set({ likedAlbums }),
+
+    setOfflineTracks: (offlineTracks) =>
+      set({
+        offlineTracks,
+        offlineIds: new Set(offlineTracks.map((t) => t.id)),
+      }),
+
+    downloadTrackOffline: async (track) => {
+      if (!isTauriRuntime()) return;
+      const state = get();
+      if (state.downloadingIds.has(track.id) || state.offlineIds.has(track.id)) {
+        return;
+      }
+      const nextDl = new Set(state.downloadingIds);
+      nextDl.add(track.id);
+      set({ downloadingIds: nextDl });
+      try {
+        await tauriApi.downloadTrackOffline(
+          track,
+          resolvePreferLossless(state.qualityMode, state.preferLossless),
+        );
+        set((s) => {
+          const off = [track, ...s.offlineTracks.filter((t) => t.id !== track.id)];
+          const dl = new Set(s.downloadingIds);
+          dl.delete(track.id);
+          return {
+            offlineTracks: off,
+            offlineIds: new Set(off.map((t) => t.id)),
+            downloadingIds: dl,
+          };
+        });
+      } catch (err) {
+        set((s) => {
+          const dl = new Set(s.downloadingIds);
+          dl.delete(track.id);
+          return {
+            downloadingIds: dl,
+            playbackError: `Не удалось скачать трек: ${String(err)}`,
+          };
+        });
+      }
+    },
+
+    removeOfflineTrack: async (trackId) => {
+      if (!isTauriRuntime()) return;
+      await tauriApi.removeOfflineTrack(trackId);
+      set((s) => {
+        const off = s.offlineTracks.filter((t) => t.id !== trackId);
+        return {
+          offlineTracks: off,
+          offlineIds: new Set(off.map((t) => t.id)),
+        };
+      });
+    },
+
+    togglePinItem: (item) => {
+      const cur = get().pinnedItems;
+      const next = cur.some((p) => p.id === item.id)
+        ? cur.filter((p) => p.id !== item.id)
+        : [...cur, item];
+      const ts = Date.now();
+      syncPinnedItemsToDb(next, ts);
+      set({ pinnedItems: next });
+    },
+
+    reorderPinnedItems: (fromId, toId) => {
+      if (fromId === toId) return;
+      const cur = get().pinnedItems;
+      const fromIdx = cur.findIndex((p) => p.id === fromId);
+      const toIdx = cur.findIndex((p) => p.id === toId);
+      if (fromIdx === -1 || toIdx === -1) return;
+      const next = [...cur];
+      const [moved] = next.splice(fromIdx, 1);
+      next.splice(toIdx, 0, moved);
+      const ts = Date.now();
+      syncPinnedItemsToDb(next, ts);
+      set({ pinnedItems: next });
+    },
+
+    togglePinPlaylist: (pl) => {
+      get().togglePinItem(playlistToQuickAccess(pl));
+    },
+
+    createPlaylist: async (title, visibility = "private") => {
+      if (!isTauriRuntime() || !get().account) return null;
+      const created = await tauriApi.createPlaylist(title, visibility);
+      set((s) => ({
+        playlists: [
+          created,
+          ...s.playlists.filter((p) => playlistKey(p) !== playlistKey(created)),
+        ],
+        playlistVersion: s.playlistVersion + 1,
+      }));
+      return created;
+    },
+
+    deletePlaylist: async (pl) => {
+      if (!isTauriRuntime() || !get().account) return;
+      await tauriApi.deletePlaylist(pl.kind);
+      const key = playlistKey(pl);
+      const pinId = `pl:${key}`;
+      const curPins = get().pinnedItems;
+      const nextPins = curPins.filter((p) => p.id !== pinId);
+      if (nextPins.length !== curPins.length) {
+        syncPinnedItemsToDb(nextPins, Date.now());
+      }
+      set((s) => {
+        const viewingDeleted =
+          s.route.view === "playlist" && playlistKey(s.route.playlist) === key;
+        return {
+          playlists: s.playlists.filter((p) => playlistKey(p) !== key),
+          pinnedItems: nextPins,
+          playlistVersion: s.playlistVersion + 1,
+          route: viewingDeleted ? { view: "playlists" } : s.route,
+        };
+      });
+    },
+
+    addTrackToPlaylist: async (pl, track) => {
+      if (!isTauriRuntime() || !get().account) return;
+      if (track.id.startsWith("local:")) {
+        await tauriApi.uploadLocalIdToPlaylist(pl.kind, track.id);
+        const refreshed = await tauriApi.getUserPlaylists().catch(() => null);
+        set((s) => ({
+          playlists: refreshed ?? s.playlists,
+          playlistVersion: s.playlistVersion + 1,
+        }));
+      } else {
+        const updated = await tauriApi.addTrackToPlaylist(
+          pl.kind,
+          track.id,
+          track.albumId,
+        );
+        const key = playlistKey(updated);
+        set((s) => ({
+          playlists: s.playlists.map((p) =>
+            playlistKey(p) === key ? updated : p,
+          ),
+          playlistVersion: s.playlistVersion + 1,
+        }));
+      }
+    },
+
+    removeTrackFromPlaylist: async (pl, track, positionHint) => {
+      if (!isTauriRuntime() || !get().account) return;
+      const updated = await tauriApi.removeTrackFromPlaylist(
+        pl.kind,
+        track.id,
+        positionHint,
+      );
+      const key = playlistKey(updated);
+      set((s) => ({
+        playlists: s.playlists.map((p) =>
+          playlistKey(p) === key ? updated : p,
+        ),
+        playlistVersion: s.playlistVersion + 1,
+      }));
+    },
+
+    uploadLocalFilesToPlaylist: async (pl, files) => {
+      if (!isTauriRuntime() || !get().account || files.length === 0) {
+        return { uploaded: 0, failed: [] };
+      }
+      let uploaded = 0;
+      const failed: string[] = [];
+      for (const file of files) {
+        try {
+          const buf = await file.arrayBuffer();
+          const bytes = Array.from(new Uint8Array(buf));
+          await tauriApi.uploadLocalTrackToPlaylist(pl.kind, file.name, bytes);
+          uploaded += 1;
+        } catch (err) {
+          failed.push(`${file.name}: ${String(err)}`);
+        }
+      }
+      if (uploaded > 0) {
+        const refreshed = await tauriApi.getUserPlaylists().catch(() => null);
+        set((s) => ({
+          playlists: refreshed ?? s.playlists,
+          playlistVersion: s.playlistVersion + 1,
+        }));
+      }
+      return { uploaded, failed };
+    },
+
+    renamePlaylist: async (pl, title) => {
+      if (!isTauriRuntime() || !get().account) return null;
+      const updated = await tauriApi.renamePlaylist(pl.kind, title);
+      const key = playlistKey(updated);
+      const pinId = `pl:${key}`;
+      const curPins = get().pinnedItems;
+      const changedPin = curPins.some((p) => p.id === pinId);
+      const nextPins = changedPin
+        ? curPins.map((p) => (p.id === pinId ? playlistToQuickAccess(updated) : p))
+        : curPins;
+      if (changedPin) {
+        syncPinnedItemsToDb(nextPins, Date.now());
+      }
+      set((s) => ({
+        playlists: s.playlists.map((p) =>
+          playlistKey(p) === key ? updated : p,
+        ),
+        pinnedItems: nextPins,
+        route:
+          s.route.view === "playlist" && playlistKey(s.route.playlist) === key
+            ? { view: "playlist", playlist: updated }
+            : s.route,
+        playlistVersion: s.playlistVersion + 1,
+      }));
+      return updated;
+    },
+
+    movePlaylistTrack: async (pl, from, to) => {
+      if (!isTauriRuntime() || !get().account || from === to) return;
+      const updated = await tauriApi.movePlaylistTrack(pl.kind, from, to);
+      const key = playlistKey(updated);
+      set((s) => ({
+        playlists: s.playlists.map((p) =>
+          playlistKey(p) === key ? updated : p,
+        ),
+        playlistVersion: s.playlistVersion + 1,
+      }));
+    },
+
+    removePlaylistDuplicates: async (pl) => {
+      if (!isTauriRuntime() || !get().account) return 0;
+      const [updated, removed] = await tauriApi.removePlaylistDuplicates(pl.kind);
+      const key = playlistKey(updated);
+      set((s) => ({
+        playlists: s.playlists.map((p) =>
+          playlistKey(p) === key ? updated : p,
+        ),
+        playlistVersion: s.playlistVersion + 1,
+      }));
+      return removed;
+    },
+
+    toggleArtistReaction: async (artistId, reaction) => {
+      const state = get();
+      const liked = new Set(state.likedArtistIds);
+      const disliked = new Set(state.dislikedArtistIds);
+      const target = reaction === "like" ? liked : disliked;
+      const other = reaction === "like" ? disliked : liked;
+      const enable = !target.has(artistId);
+      const hadOther = other.has(artistId);
+
+      if (enable) {
+        target.add(artistId);
+        other.delete(artistId);
+      } else {
+        target.delete(artistId);
+      }
+      set({ likedArtistIds: liked, dislikedArtistIds: disliked });
+
+      if (!isTauriRuntime() || !state.account) return;
+      try {
+        await tauriApi.setArtistReaction(artistId, reaction, enable);
+        if (enable && hadOther) {
+          await tauriApi.setArtistReaction(
+            artistId,
+            reaction === "like" ? "dislike" : "like",
+            false,
+          );
+        }
+      } catch (err) {
+        set({
+          likedArtistIds: state.likedArtistIds,
+          dislikedArtistIds: state.dislikedArtistIds,
+          playbackError: `Не удалось обновить реакцию на исполнителя: ${String(err)}`,
+        });
+      }
+    },
+
+    loadForYouFeed: async (force = false) => {
+      const state = get();
+      if (!isTauriRuntime() || !state.account || state.forYouLoading) return;
+      if (state.forYouFeed && !force) return;
+      set({ forYouLoading: true });
+      try {
+        const feed = await tauriApi.getForYouFeed();
+        set({ forYouFeed: feed });
+      } catch (err) {
+        console.error("Failed to load For You feed:", err);
+      } finally {
+        set({ forYouLoading: false });
+      }
+    },
+  };
+});

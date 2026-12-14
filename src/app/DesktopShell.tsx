@@ -1,0 +1,993 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
+import {
+  Check,
+  CopySimple,
+  Disc,
+  ListPlus,
+  MagnifyingGlass,
+  PencilSimple,
+  Play,
+  Playlist,
+  PushPin,
+  Shuffle,
+  Trash,
+  UploadSimple,
+  User,
+  X,
+} from "@phosphor-icons/react";
+import {
+  isTauriRuntime,
+  tauriApi,
+  type TrackItem,
+} from "../api/tauriApi";
+import { AuthModal } from "../features/auth/AuthModal";
+import { MarqueeText } from "../components/MarqueeText";
+import { AlbumView } from "../features/catalog/AlbumView";
+import {
+  ArtistAlbumsView,
+  ArtistTracksView,
+  SimilarArtistsView,
+} from "../features/catalog/ArtistAllViews";
+import { ArtistView } from "../features/catalog/ArtistView";
+import {
+  ForYouSectionView,
+  InStyleView,
+} from "../features/foryou/ForYouSectionView";
+import { ForYouView } from "../features/foryou/ForYouView";
+import { HomeView } from "../features/home/HomeView";
+import { LocalFilesView } from "../features/local/LocalFilesView";
+import { LyricsView } from "../features/lyrics/LyricsView";
+import { NowPlayingOverlay } from "../features/player/NowPlayingOverlay";
+import { PlayerBar } from "../features/player/PlayerBar";
+import { PlaylistsView } from "../features/playlists/PlaylistsView";
+import { SettingsView } from "../features/settings/SettingsView";
+import { StatsView } from "../features/stats/StatsView";
+import { AudioBackdrop3D } from "../features/three/AudioBackdrop3D";
+import { DislikedTracksView } from "../features/tracks/DislikedTracksView";
+import { FavoriteTracksView } from "../features/tracks/FavoriteTracksView";
+import { LikedTracksView } from "../features/tracks/LikedTracksView";
+import { TrackContextMenu } from "../features/tracks/TrackContextMenu";
+import { TrackList } from "../features/tracks/TrackList";
+import { WaveSettingsModal } from "../features/wave/WaveSettingsModal";
+import {
+  playlistKey,
+  resolveEffectiveVisualColors,
+  useAppStore,
+} from "../store/appStore";
+import { Sidebar } from "./Sidebar";
+import { TitleBar } from "./TitleBar";
+
+function formatTotalDuration(tracks: TrackItem[]): string {
+  const totalSec = Math.floor(
+    tracks.reduce((acc, t) => acc + (t.durationMs || 0), 0) / 1000,
+  );
+  const hours = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  if (hours > 0) return `${hours} ч ${mins} мин`;
+  return `${mins} мин`;
+}
+
+export function DesktopShell() {
+  const {
+    route,
+    drawer,
+    backdropStyle,
+    backdropScope,
+    wideLayout,
+    playerBarInset,
+    accentMode,
+    customAccentRgb,
+    isPlaying,
+    activeCoverRgb,
+    activeSecondaryRgb,
+    currentCoverUrl,
+    playbackError,
+    waveActive,
+    queue,
+    queueIndex,
+    playHistory,
+    account,
+    offlineTracks,
+    pinnedItems,
+    playlistVersion,
+    searchQuery,
+    searchResult,
+    searchLoading,
+    setLikedTracks,
+    setLikedLoading,
+    setPlaylists,
+    setLikedPlaylists,
+    setOfflineTracks,
+    setLibraryIds,
+    togglePinPlaylist,
+    deletePlaylist,
+    renamePlaylist,
+    movePlaylistTrack,
+    removePlaylistDuplicates,
+    uploadLocalFilesToPlaylist,
+    pushRecentItem,
+    loadForYouFeed,
+    playTrack,
+    addTracksToQueue,
+    navigate,
+  } = useAppStore(
+    useShallow((s) => ({
+      route: s.route,
+      drawer: s.drawer,
+      backdropStyle: s.backdropStyle,
+      backdropScope: s.backdropScope,
+      wideLayout: s.wideLayout,
+      playerBarInset: s.playerBarInset,
+      accentMode: s.accentMode,
+      customAccentRgb: s.customAccentRgb,
+      isPlaying: s.isPlaying,
+      activeCoverRgb: s.activeCoverRgb,
+      activeSecondaryRgb: s.activeSecondaryRgb,
+      currentCoverUrl: s.currentCoverUrl,
+      playbackError: s.playbackError,
+      waveActive: s.waveActive,
+      queue: s.queue,
+      queueIndex: s.queueIndex,
+      playHistory: s.playHistory,
+      account: s.account,
+      offlineTracks: s.offlineTracks,
+      pinnedItems: s.pinnedItems,
+      playlistVersion: s.playlistVersion,
+      searchQuery: s.searchQuery,
+      searchResult: s.searchResult,
+      searchLoading: s.searchLoading,
+      setLikedTracks: s.setLikedTracks,
+      setLikedLoading: s.setLikedLoading,
+      setPlaylists: s.setPlaylists,
+      setLikedPlaylists: s.setLikedPlaylists,
+      setOfflineTracks: s.setOfflineTracks,
+      setLibraryIds: s.setLibraryIds,
+      togglePinPlaylist: s.togglePinPlaylist,
+      deletePlaylist: s.deletePlaylist,
+      renamePlaylist: s.renamePlaylist,
+      movePlaylistTrack: s.movePlaylistTrack,
+      removePlaylistDuplicates: s.removePlaylistDuplicates,
+      uploadLocalFilesToPlaylist: s.uploadLocalFilesToPlaylist,
+      pushRecentItem: s.pushRecentItem,
+      loadForYouFeed: s.loadForYouFeed,
+      playTrack: s.playTrack,
+      addTracksToQueue: s.addTracksToQueue,
+      navigate: s.navigate,
+    })),
+  );
+
+  const mainScrollRef = useRef<HTMLElement>(null);
+  const uploadInputRef = useRef<HTMLInputElement>(null);
+  const [playlistTracks, setPlaylistTracks] = useState<TrackItem[]>([]);
+  const [playlistLoading, setPlaylistLoading] = useState(false);
+  const [listFilter, setListFilter] = useState("");
+  const [uploadingLocal, setUploadingLocal] = useState(false);
+  const [uploadStatus, setUploadStatus] = useState<string | null>(null);
+  const [confirmDeletePl, setConfirmDeletePl] = useState(false);
+  const [renamingPl, setRenamingPl] = useState(false);
+  const [renameValue, setRenameValue] = useState("");
+  const [dedupingPl, setDedupingPl] = useState(false);
+
+  useEffect(() => {
+    setListFilter("");
+    mainScrollRef.current?.scrollTo({ top: 0 });
+  }, [route]);
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    void tauriApi.getOfflineTracks().then(setOfflineTracks).catch(() => {});
+  }, [setOfflineTracks]);
+
+  useEffect(() => {
+    if (!account || !isTauriRuntime()) return;
+    setLikedLoading(true);
+    void Promise.allSettled([
+      tauriApi.getLikedTracks(null).then(setLikedTracks),
+      tauriApi.getUserPlaylists().then(setPlaylists),
+      tauriApi.getLikedPlaylists().then(setLikedPlaylists),
+      tauriApi.getLibraryIds().then(setLibraryIds),
+      loadForYouFeed(),
+    ]).finally(() => setLikedLoading(false));
+  }, [
+    account,
+    setLikedTracks,
+    setLikedLoading,
+    setPlaylists,
+    setLikedPlaylists,
+    setLibraryIds,
+    loadForYouFeed,
+  ]);
+
+  // Silently refresh "Для вас" every 10 minutes while the user is NOT on that tab
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    void tauriApi.getOfflineTracks().then(setOfflineTracks).catch(() => {});
+  }, [setOfflineTracks]);
+
+  useEffect(() => {
+    if (!account || !isTauriRuntime()) return;
+    const timer = window.setInterval(() => {
+      const curView = useAppStore.getState().route.view;
+      if (curView !== "foryou" && curView !== "foryouSection" && curView !== "inStyle") {
+        void loadForYouFeed(true);
+      }
+    }, 10 * 60 * 1000);
+    return () => window.clearInterval(timer);
+  }, [account, loadForYouFeed]);
+
+  useEffect(() => {
+    if (route.view !== "playlist" || !isTauriRuntime()) return;
+    pushRecentItem({
+      kind: "playlist",
+      id: `pl:${playlistKey(route.playlist)}`,
+      title: route.playlist.title,
+      coverUrl: route.playlist.coverUrl,
+      playlist: route.playlist,
+    });
+    let cancelled = false;
+    setPlaylistLoading(true);
+    tauriApi
+      .getPlaylistTracks(route.playlist.uid, route.playlist.kind)
+      .then((tracks) => {
+        if (!cancelled) setPlaylistTracks(tracks);
+      })
+      .finally(() => {
+        if (!cancelled) setPlaylistLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [route, playlistVersion]);
+
+  useEffect(() => {
+    setConfirmDeletePl(false);
+    setRenamingPl(false);
+    setUploadStatus(null);
+  }, [route]);
+
+  const filteredPlaylistTracks = useMemo(() => {
+    const q = listFilter.trim().toLowerCase();
+    if (!q) return playlistTracks;
+    return playlistTracks.filter(
+      (t) =>
+        t.title.toLowerCase().includes(q) ||
+        t.artist.toLowerCase().includes(q) ||
+        t.album.toLowerCase().includes(q),
+    );
+  }, [playlistTracks, listFilter]);
+
+  function playShuffled(tracks: TrackItem[]) {
+    if (tracks.length === 0) return;
+    const idx = Math.floor(Math.random() * tracks.length);
+    void playTrack(tracks[idx], tracks, { fromWave: false });
+  }
+
+  const showMainBackdrop =
+    backdropStyle !== "off" &&
+    (backdropScope === "everywhere" ||
+      (backdropScope === "wave_and_np" && route.view === "wave"));
+
+  const containerMax = wideLayout ? "max-w-none" : "max-w-6xl";
+  const { primaryRgb: effectiveCoverRgb, secondaryRgb: effectiveSecondaryRgb } =
+    resolveEffectiveVisualColors(
+      accentMode,
+      activeCoverRgb,
+      activeSecondaryRgb,
+      customAccentRgb,
+    );
+
+  const mainAndDrawer = (
+    <>
+      <div className="relative flex min-w-0 flex-1 overflow-hidden">
+          <main
+            ref={mainScrollRef}
+            className={`relative z-10 flex-1 ${
+              route.view === "wave" ? "overflow-hidden" : "overflow-y-auto"
+            }`}
+          >
+            {playbackError && (
+              <div className="mx-8 mt-4 rounded-xl bg-danger/12 px-4 py-3 text-xs text-danger">
+                {playbackError}
+              </div>
+            )}
+
+            <div
+              key={
+                route.view === "playlist"
+                  ? `pl-${playlistKey(route.playlist)}`
+                  : route.view === "album"
+                    ? `alb-${route.albumId}`
+                    : route.view === "artist"
+                      ? `art-${route.artistId}`
+                      : route.view
+              }
+              className={`animate-page-enter ${
+                route.view === "wave" ? "h-full" : ""
+              }`}
+            >
+
+            {/* MY WAVE (Full-screen centered 3D orb + scrollable bottom Quick Access) */}
+            {route.view === "wave" && <HomeView />}
+
+            {/* FOR YOU & TRENDS */}
+            {route.view === "foryou" && (
+              <ForYouView scrollContainerRef={mainScrollRef} />
+            )}
+
+            {/* FOR YOU FULL SECTION */}
+            {route.view === "foryouSection" && (
+              <ForYouSectionView section={route.section} />
+            )}
+
+            {/* IN STYLE FULL SECTION */}
+            {route.view === "inStyle" && (
+              <InStyleView
+                artistId={route.artistId}
+                artistName={route.artistName}
+              />
+            )}
+
+            {/* MY PLAYLISTS */}
+            {route.view === "playlists" && <PlaylistsView />}
+
+            {/* OFFLINE TRACKS */}
+            {route.view === "offline" && (
+              <div className={`mx-auto ${containerMax} space-y-8 px-8 py-10 pb-16 lg:px-12`}>
+                <div className="flex flex-wrap items-end justify-between gap-4">
+                  <div className="space-y-1">
+                    <h1 className="font-display text-3xl font-extrabold tracking-tight text-fg sm:text-4xl">
+                      Скачанные треки
+                    </h1>
+                    <p className="text-xs text-muted">
+                      {offlineTracks.length} треков · хранятся локально и
+                      доступны без интернета
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2.5">
+                    <button
+                      disabled={offlineTracks.length === 0}
+                      onClick={() =>
+                        offlineTracks[0] &&
+                        void playTrack(offlineTracks[0], offlineTracks, {
+                          fromWave: false,
+                        })
+                      }
+                      className="flex items-center gap-2 rounded-full bg-accent px-5 py-2 text-xs font-bold text-accent-fg transition-transform hover:scale-105 disabled:opacity-40"
+                    >
+                      <Play size={14} weight="fill" />
+                      Слушать
+                    </button>
+                    <button
+                      disabled={offlineTracks.length === 0}
+                      onClick={() => playShuffled(offlineTracks)}
+                      className="flex items-center gap-2 rounded-full bg-surface/85 px-4 py-2 text-xs font-semibold text-fg transition-colors hover:bg-surface-2 disabled:opacity-40"
+                    >
+                      <Shuffle size={14} weight="bold" />
+                      Перемешать
+                    </button>
+                  </div>
+                </div>
+                <TrackList
+                  tracks={offlineTracks}
+                  scrollContainerRef={mainScrollRef}
+                  emptyText="Нет скачанных треков. Нажми правой кнопкой по любому треку → «Скачать оффлайн»."
+                />
+              </div>
+            )}
+
+            {/* DISLIKED TRACKS */}
+            {route.view === "dislikes" && (
+              <DislikedTracksView scrollContainerRef={mainScrollRef} />
+            )}
+
+            {/* ALBUM */}
+            {route.view === "album" && (
+              <AlbumView
+                albumId={route.albumId}
+                scrollContainerRef={mainScrollRef}
+              />
+            )}
+
+            {/* ARTIST PROFILE & FULL SUB-VIEWS */}
+            {route.view === "artist" && (
+              <ArtistView
+                artistId={route.artistId}
+                scrollContainerRef={mainScrollRef}
+              />
+            )}
+            {route.view === "artistTracks" && (
+              <ArtistTracksView
+                artistId={route.artistId}
+                artistName={route.artistName}
+                scrollContainerRef={mainScrollRef}
+              />
+            )}
+            {route.view === "artistAlbums" && (
+              <ArtistAlbumsView
+                artistId={route.artistId}
+                artistName={route.artistName}
+                kind={route.kind}
+              />
+            )}
+            {route.view === "similarArtists" && (
+              <SimilarArtistsView
+                artistId={route.artistId}
+                artistName={route.artistName}
+              />
+            )}
+
+            {/* LIKED TRACKS */}
+            {route.view === "likes" && (
+              <LikedTracksView scrollContainerRef={mainScrollRef} />
+            )}
+
+            {/* PLAYLIST */}
+            {route.view === "playlist" && (
+              <div className="pb-14">
+                <section className="relative overflow-hidden px-8 pb-8 pt-10 lg:px-12">
+                  {route.playlist.coverUrl && (
+                    <img
+                      src={route.playlist.coverUrl}
+                      alt=""
+                      aria-hidden="true"
+                      style={{
+                        maskImage:
+                          "linear-gradient(to bottom, rgba(0,0,0,0.85) 0%, rgba(0,0,0,0.35) 55%, transparent 100%)",
+                        WebkitMaskImage:
+                          "linear-gradient(to bottom, rgba(0,0,0,0.85) 0%, rgba(0,0,0,0.35) 55%, transparent 100%)",
+                      }}
+                      className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-35 blur-3xl"
+                    />
+                  )}
+
+                  <div className="relative mx-auto flex max-w-6xl flex-col gap-6 sm:flex-row sm:items-end">
+                    <div className="h-44 w-44 shrink-0 overflow-hidden rounded-2xl bg-surface shadow-2xl">
+                      {route.playlist.coverUrl ? (
+                        <img
+                          src={route.playlist.coverUrl}
+                          alt={route.playlist.title}
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <div className="flex h-full w-full items-center justify-center text-subtle">
+                          <Playlist size={52} weight="duotone" />
+                        </div>
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1 space-y-3">
+                      {renamingPl &&
+                      account &&
+                      route.playlist.uid === account.account.uid ? (
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            const trimmed = renameValue.trim();
+                            if (!trimmed) return;
+                            setRenamingPl(false);
+                            void renamePlaylist(route.playlist, trimmed).catch(
+                              (err) => setUploadStatus(String(err)),
+                            );
+                          }}
+                          className="flex flex-wrap items-center gap-2"
+                        >
+                          <input
+                            autoFocus
+                            value={renameValue}
+                            onChange={(e) => setRenameValue(e.target.value)}
+                            aria-label="Новое название плейлиста"
+                            className="min-w-[220px] rounded-xl bg-surface-2 px-3.5 py-2 font-display text-xl font-bold text-fg focus-visible:ring-2 focus-visible:ring-accent"
+                          />
+                          <button
+                            type="submit"
+                            aria-label="Сохранить название"
+                            className="flex h-9 w-9 items-center justify-center rounded-xl bg-accent text-accent-fg"
+                          >
+                            <Check size={16} weight="bold" />
+                          </button>
+                          <button
+                            type="button"
+                            aria-label="Отменить переименование"
+                            onClick={() => setRenamingPl(false)}
+                            className="flex h-9 w-9 items-center justify-center rounded-xl bg-surface-2 text-muted hover:text-fg"
+                          >
+                            <X size={16} weight="bold" />
+                          </button>
+                        </form>
+                      ) : (
+                        <div className="flex items-center gap-3">
+                          <h1 className="font-display min-w-0 flex-1 text-4xl font-extrabold tracking-tight text-fg sm:text-5xl">
+                            <MarqueeText>{route.playlist.title}</MarqueeText>
+                          </h1>
+                          {account &&
+                            route.playlist.uid === account.account.uid && (
+                              <button
+                                onClick={() => {
+                                  setRenameValue(route.playlist.title);
+                                  setRenamingPl(true);
+                                }}
+                                title="Переименовать плейлист"
+                                aria-label="Переименовать плейлист"
+                                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-surface/80 text-muted transition-colors hover:bg-surface-2 hover:text-fg"
+                              >
+                                <PencilSimple size={16} weight="bold" />
+                              </button>
+                            )}
+                        </div>
+                      )}
+                      {route.playlist.description && (
+                        <p className="max-w-2xl line-clamp-2 text-xs leading-relaxed text-muted">
+                          {route.playlist.description}
+                        </p>
+                      )}
+                      <div className="text-sm text-muted">
+                        {playlistLoading
+                          ? `${route.playlist.trackCount} треков`
+                          : `${playlistTracks.length} треков · ${formatTotalDuration(playlistTracks)}`}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-3 pt-1">
+                        <button
+                          disabled={filteredPlaylistTracks.length === 0}
+                          onClick={() =>
+                            filteredPlaylistTracks[0] &&
+                            void playTrack(
+                              filteredPlaylistTracks[0],
+                              filteredPlaylistTracks,
+                              { fromWave: false },
+                            )
+                          }
+                          className="flex items-center gap-2 rounded-full bg-accent px-6 py-2.5 text-xs font-bold text-accent-fg transition-transform hover:scale-105 disabled:opacity-40"
+                        >
+                          <Play size={14} weight="fill" />
+                          Слушать
+                        </button>
+                        <button
+                          disabled={filteredPlaylistTracks.length === 0}
+                          onClick={() => playShuffled(filteredPlaylistTracks)}
+                          className="flex items-center gap-2 rounded-full bg-surface/85 px-5 py-2.5 text-xs font-semibold text-fg transition-colors hover:bg-surface-2 disabled:opacity-40"
+                        >
+                          <Shuffle size={15} weight="bold" />
+                          Перемешать
+                        </button>
+                        <button
+                          disabled={filteredPlaylistTracks.length === 0}
+                          onClick={() => addTracksToQueue(filteredPlaylistTracks)}
+                          className="flex items-center gap-2 rounded-full bg-surface/85 px-5 py-2.5 text-xs font-semibold text-fg transition-colors hover:bg-surface-2 disabled:opacity-40"
+                        >
+                          <ListPlus size={15} weight="bold" />
+                          Добавить в очередь
+                        </button>
+                        {(() => {
+                          const pinId = `pl:${playlistKey(route.playlist)}`;
+                          const isPinned = pinnedItems.some(
+                            (p) => p.id === pinId,
+                          );
+                          return (
+                            <button
+                              aria-label={
+                                isPinned
+                                  ? "Открепить плейлист"
+                                  : "Закрепить плейлист"
+                              }
+                              title={
+                                isPinned
+                                  ? "Открепить из боковой панели"
+                                  : "Закрепить в боковой панели"
+                              }
+                              onClick={() => togglePinPlaylist(route.playlist)}
+                              className={`flex items-center gap-2 rounded-full px-4 py-2.5 text-xs font-semibold transition-colors ${
+                                isPinned
+                                  ? "bg-accent/20 text-accent"
+                                  : "bg-surface/85 text-muted hover:bg-surface-2 hover:text-fg"
+                              }`}
+                            >
+                              <PushPin
+                                size={15}
+                                weight={isPinned ? "fill" : "regular"}
+                              />
+                              {isPinned ? "Закреплён" : "Закрепить"}
+                            </button>
+                          );
+                        })()}
+
+                        {account &&
+                          route.playlist.uid === account.account.uid && (
+                            <>
+                              <input
+                                ref={uploadInputRef}
+                                type="file"
+                                accept="audio/*,.mp3,.flac,.wav,.m4a,.ogg,.aac,.opus"
+                                multiple
+                                className="hidden"
+                                onChange={(e) => {
+                                  const files = Array.from(
+                                    e.target.files ?? [],
+                                  );
+                                  e.target.value = "";
+                                  if (files.length === 0) return;
+                                  setUploadingLocal(true);
+                                  setUploadStatus(
+                                    `Загрузка (${files.length})...`,
+                                  );
+                                  void uploadLocalFilesToPlaylist(
+                                    route.playlist,
+                                    files,
+                                  )
+                                    .then((res) => {
+                                      if (res.failed.length > 0) {
+                                        setUploadStatus(
+                                          `Загружено: ${res.uploaded}, ошибки: ${res.failed[0]}`,
+                                        );
+                                      } else {
+                                        setUploadStatus(
+                                          `Загружено треков: ${res.uploaded}`,
+                                        );
+                                      }
+                                    })
+                                    .finally(() => setUploadingLocal(false));
+                                }}
+                              />
+                              <button
+                                disabled={uploadingLocal}
+                                onClick={() => uploadInputRef.current?.click()}
+                                className="flex items-center gap-2 rounded-full bg-surface/85 px-4 py-2.5 text-xs font-semibold text-fg transition-colors hover:bg-surface-2 disabled:opacity-50"
+                              >
+                                <UploadSimple size={15} weight="bold" />
+                                {uploadingLocal
+                                  ? "Загрузка..."
+                                  : "Загрузить локальный трек"}
+                              </button>
+                              <button
+                                disabled={dedupingPl || playlistTracks.length < 2}
+                                onClick={() => {
+                                  setDedupingPl(true);
+                                  setUploadStatus("Ищем дубликаты...");
+                                  void removePlaylistDuplicates(route.playlist)
+                                    .then((removed) => {
+                                      setUploadStatus(
+                                        removed > 0
+                                          ? `Удалено дубликатов: ${removed}`
+                                          : "Дубликатов не найдено",
+                                      );
+                                    })
+                                    .catch((err) =>
+                                      setUploadStatus(
+                                        `Ошибка очистки дубликатов: ${String(err)}`,
+                                      ),
+                                    )
+                                    .finally(() => setDedupingPl(false));
+                                }}
+                                className="flex items-center gap-2 rounded-full bg-surface/85 px-4 py-2.5 text-xs font-semibold text-muted transition-colors hover:bg-surface-2 hover:text-fg disabled:opacity-40"
+                              >
+                                <CopySimple size={15} weight="bold" />
+                                {dedupingPl ? "Очистка..." : "Дубликаты"}
+                              </button>
+                              <button
+                                onClick={() => {
+                                  if (!confirmDeletePl) {
+                                    setConfirmDeletePl(true);
+                                    return;
+                                  }
+                                  setConfirmDeletePl(false);
+                                  void deletePlaylist(route.playlist);
+                                }}
+                                className={`flex items-center gap-2 rounded-full px-4 py-2.5 text-xs font-semibold transition-colors ${
+                                  confirmDeletePl
+                                    ? "bg-danger text-white"
+                                    : "bg-surface/85 text-muted hover:bg-danger/15 hover:text-danger"
+                                }`}
+                              >
+                                <Trash size={15} weight="bold" />
+                                {confirmDeletePl
+                                  ? "Точно удалить?"
+                                  : "Удалить"}
+                              </button>
+                            </>
+                          )}
+
+                        <div className="ml-auto flex w-full items-center gap-2 rounded-full bg-surface/80 px-3.5 py-2 sm:w-64">
+                          <MagnifyingGlass
+                            size={15}
+                            weight="regular"
+                            className="text-subtle"
+                          />
+                          <input
+                            aria-label="Фильтр плейлиста"
+                            value={listFilter}
+                            onChange={(e) => setListFilter(e.target.value)}
+                            placeholder="Фильтр в плейлисте..."
+                            className="w-full bg-transparent text-xs text-fg placeholder:text-subtle focus-visible:outline-none"
+                          />
+                        </div>
+                      </div>
+                      {uploadStatus && (
+                        <div className="pt-1 text-xs text-muted">
+                          {uploadStatus}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </section>
+
+                <div className={`mx-auto ${containerMax} px-8 lg:px-12`}>
+                  <TrackList
+                    tracks={filteredPlaylistTracks}
+                    scrollContainerRef={mainScrollRef}
+                    onReorderTrack={
+                      account &&
+                      route.playlist.uid === account.account.uid &&
+                      !listFilter.trim()
+                        ? (from, to) => {
+                            setPlaylistTracks((prev) => {
+                              const next = [...prev];
+                              const [moved] = next.splice(from, 1);
+                              if (!moved) return prev;
+                              next.splice(to, 0, moved);
+                              return next;
+                            });
+                            void movePlaylistTrack(
+                              route.playlist,
+                              from,
+                              to,
+                            ).catch((err) => setUploadStatus(String(err)));
+                          }
+                        : undefined
+                    }
+                    emptyText={
+                      playlistLoading ? "Загружаем треки..." : "Плейлист пуст."
+                    }
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* SEARCH — Artists, Albums, Tracks, Playlists */}
+            {route.view === "search" && (
+              <div className={`mx-auto ${containerMax} space-y-10 px-8 py-10 pb-16 lg:px-12`}>
+                <h1 className="font-display text-3xl font-extrabold tracking-tight text-fg">
+                  {searchQuery ? `Поиск: ${searchQuery}` : "Поиск по каталогу"}
+                </h1>
+
+                {searchLoading ? (
+                  <div className="py-12 text-center text-sm text-muted">
+                    Ищем в каталоге Яндекс Музыки...
+                  </div>
+                ) : searchResult ? (
+                  <div className="space-y-12">
+                    {/* Artists */}
+                    {searchResult.artists.length > 0 && (
+                      <section className="space-y-4">
+                        <h2 className="font-display text-base font-bold text-fg">
+                          Исполнители
+                        </h2>
+                        <div className="grid grid-cols-3 gap-6 sm:grid-cols-4 md:grid-cols-6">
+                          {searchResult.artists.slice(0, 6).map((art) => (
+                            <button
+                              key={`sa-${art.id}`}
+                              onClick={() =>
+                                navigate({ view: "artist", artistId: art.id })
+                              }
+                              className="group flex flex-col items-center gap-2.5 text-center"
+                            >
+                              <div className="aspect-square w-full overflow-hidden rounded-full bg-surface shadow-md">
+                                {art.coverUrl ? (
+                                  <img
+                                    src={art.coverUrl}
+                                    alt={art.name}
+                                    className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                                    loading="lazy"
+                                  />
+                                ) : (
+                                  <div className="flex h-full w-full items-center justify-center text-subtle">
+                                    <User size={28} weight="duotone" />
+                                  </div>
+                                )}
+                              </div>
+                              <div className="w-full truncate text-xs font-semibold text-fg group-hover:text-accent">
+                                {art.name}
+                              </div>
+                            </button>
+                          ))}
+                        </div>
+                      </section>
+                    )}
+
+                    {/* Tracks */}
+                    <section className="space-y-3">
+                      <h2 className="font-display text-base font-bold text-fg">
+                        Треки
+                      </h2>
+                      <TrackList
+                        tracks={searchResult.tracks}
+                        scrollContainerRef={mainScrollRef}
+                        emptyText="Треки не найдены."
+                      />
+                    </section>
+
+                    {/* Albums */}
+                    {searchResult.albums.length > 0 && (
+                      <section className="space-y-4">
+                        <h2 className="font-display text-base font-bold text-fg">
+                          Альбомы и синглы
+                        </h2>
+                        <div className="grid grid-cols-2 gap-6 sm:grid-cols-4 lg:grid-cols-5">
+                          {searchResult.albums.slice(0, 10).map((alb) => (
+                            <button
+                              key={`salb-${alb.id}`}
+                              onClick={() =>
+                                navigate({ view: "album", albumId: alb.id })
+                              }
+                              className="group space-y-2.5 text-left"
+                            >
+                              <div className="aspect-square overflow-hidden rounded-xl bg-surface shadow-md">
+                                {alb.coverUrl ? (
+                                  <img
+                                    src={alb.coverUrl}
+                                    alt={alb.title}
+                                    className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                                  />
+                                ) : (
+                                  <div className="flex h-full w-full items-center justify-center text-subtle">
+                                    <Disc size={32} weight="duotone" />
+                                  </div>
+                                )}
+                              </div>
+                              <div>
+                                <div className="truncate text-sm font-semibold text-fg group-hover:text-accent">
+                                  {alb.title}
+                                </div>
+                                <div className="truncate text-xs text-muted">
+                                  {alb.artist}
+                                </div>
+                              </div>
+                            </button>
+                          ))}
+                        </div>
+                      </section>
+                    )}
+
+                    {/* Playlists */}
+                    {searchResult.playlists.length > 0 && (
+                      <section className="space-y-4">
+                        <h2 className="font-display text-base font-bold text-fg">
+                          Плейлисты
+                        </h2>
+                        <div className="grid grid-cols-2 gap-6 sm:grid-cols-4 lg:grid-cols-5">
+                          {searchResult.playlists.slice(0, 10).map((pl) => (
+                            <button
+                              key={`sr-${pl.uid}-${pl.kind}`}
+                              onClick={() =>
+                                navigate({ view: "playlist", playlist: pl })
+                              }
+                              className="group space-y-2.5 text-left"
+                            >
+                              <div className="aspect-square overflow-hidden rounded-xl bg-surface">
+                                {pl.coverUrl ? (
+                                  <img
+                                    src={pl.coverUrl}
+                                    alt={pl.title}
+                                    className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                                  />
+                                ) : (
+                                  <div className="flex h-full w-full items-center justify-center text-subtle">
+                                    <Playlist size={32} weight="duotone" />
+                                  </div>
+                                )}
+                              </div>
+                              <div>
+                                <div className="truncate text-sm font-semibold text-fg">
+                                  {pl.title}
+                                </div>
+                                <div className="text-xs tabular-nums text-muted">
+                                  {pl.trackCount} треков
+                                </div>
+                              </div>
+                            </button>
+                          ))}
+                        </div>
+                      </section>
+                    )}
+                  </div>
+                ) : null}
+              </div>
+            )}
+
+            {/* SETTINGS */}
+            {route.view === "settings" && <SettingsView />}
+
+            {/* LOCAL FILES */}
+            {route.view === "local" && (
+              <LocalFilesView scrollContainerRef={mainScrollRef} />
+            )}
+
+            {/* LISTENING STATS */}
+            {route.view === "stats" && <StatsView />}
+
+            {/* FAVORITE TOP TRACKS */}
+            {route.view === "favorites" && <FavoriteTracksView />}
+            </div>
+          </main>
+        </div>
+
+        {/* Right Drawer */}
+        {drawer !== "closed" && (
+          <aside className="relative z-20 flex w-76 shrink-0 flex-col bg-bg/65 p-4 backdrop-blur-md">
+            <h2 className="mb-3 text-xs font-bold text-muted">
+              {drawer === "queue" ? "Очередь" : "Тексты"}
+            </h2>
+
+            {drawer === "queue" ? (
+              queue.length > 0 || playHistory.length > 0 ? (
+                <div className="flex-1 space-y-0.5 overflow-y-auto">
+                  {queue.slice(Math.max(0, queueIndex + 1)).map((t, i) => (
+                    <button
+                      key={`q-${t.id}-${i}`}
+                      onClick={() =>
+                        void playTrack(t, queue, { fromWave: waveActive })
+                      }
+                      className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs transition-colors hover:bg-hover"
+                    >
+                      <span className="w-5 text-right font-mono tabular-nums text-subtle">
+                        {i + 1}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate font-medium text-fg">
+                          {t.title}
+                        </div>
+                        <div className="truncate text-xs text-muted">
+                          {t.artist}
+                        </div>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <div className="flex flex-1 items-center justify-center p-6 text-center text-xs text-muted">
+                  Очередь пуста.
+                </div>
+              )
+            ) : (
+              <LyricsView compact />
+            )}
+          </aside>
+        )}
+    </>
+  );
+
+  return (
+    <div className="relative isolate flex h-full flex-col overflow-hidden bg-bg text-fg">
+      {/* Unified Live Backdrop covering TopBar, Sidebar, Main & PlayerBar */}
+      <AudioBackdrop3D
+        isPlaying={isPlaying}
+        coverRgb={effectiveCoverRgb}
+        secondaryRgb={effectiveSecondaryRgb}
+        coverUrl={currentCoverUrl}
+        style={showMainBackdrop ? backdropStyle : "off"}
+        intensity={route.view === "wave" ? 0.52 : 0.32}
+      />
+
+      <TitleBar />
+      <AuthModal />
+      <WaveSettingsModal />
+      <NowPlayingOverlay />
+      <TrackContextMenu />
+
+      <div className="relative z-10 flex min-h-0 flex-1 overflow-hidden">
+        <Sidebar />
+
+        {playerBarInset ? (
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+            <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+              {mainAndDrawer}
+            </div>
+            <PlayerBar />
+          </div>
+        ) : (
+          mainAndDrawer
+        )}
+      </div>
+
+      {!playerBarInset && <PlayerBar />}
+    </div>
+  );
+}

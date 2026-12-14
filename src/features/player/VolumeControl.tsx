@@ -1,0 +1,244 @@
+import { useRef, useState } from "react";
+import { DynamicSpeakerIcon } from "../../components/SpeakerIcon";
+import { useAppStore } from "../../store/appStore";
+
+interface VolumeControlProps {
+  direction?: "up" | "down";
+  variant?: "popover" | "inline";
+}
+
+export function VolumeControl({
+  direction = "up",
+  variant = "popover",
+}: VolumeControlProps) {
+  const { volume, setVolume, volumeDisplayMode } = useAppStore();
+  const [open, setOpen] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const trackRef = useRef<HTMLDivElement>(null);
+  const lastNonZeroRef = useRef(0.78);
+  const closeTimerRef = useRef<number | null>(null);
+
+  const pct = Math.round(volume * 100);
+  const expanded = open || dragging;
+
+  function clearCloseTimer() {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  }
+
+  function handleEnter() {
+    clearCloseTimer();
+    setOpen(true);
+  }
+
+  function handleLeave() {
+    if (dragging) return;
+    clearCloseTimer();
+    closeTimerRef.current = window.setTimeout(() => {
+      setOpen(false);
+    }, 200);
+  }
+
+  function toggleMute() {
+    if (volume > 0) {
+      lastNonZeroRef.current = volume;
+      setVolume(0);
+    } else {
+      setVolume(lastNonZeroRef.current || 0.78);
+    }
+  }
+
+  function updateFromPointer(clientX: number) {
+    const el = trackRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const ratio = (clientX - rect.left) / Math.max(1, rect.width);
+    const clamped = Math.max(0, Math.min(1, ratio));
+    if (clamped > 0) lastNonZeroRef.current = clamped;
+    setVolume(clamped);
+  }
+
+  function handleWheel(e: React.WheelEvent) {
+    e.preventDefault();
+    const delta = e.deltaY < 0 ? 0.05 : -0.05;
+    const next = Math.max(0, Math.min(1, volume + delta));
+    if (next > 0) lastNonZeroRef.current = next;
+    setVolume(next);
+    handleEnter();
+  }
+
+  const showPercentInButton =
+    volumeDisplayMode === "always_replace_icon" ||
+    (volumeDisplayMode === "hover_replace_icon" && expanded);
+  const showPercentBesideIcon = volumeDisplayMode === "always_beside_icon";
+  const showPercentBesideSlider = volumeDisplayMode === "hover_beside_slider";
+
+  const sliderElement = (
+    <div
+      ref={trackRef}
+      role="slider"
+      tabIndex={expanded ? 0 : -1}
+      aria-label="Громкость"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={pct}
+      onKeyDown={(e) => {
+        if (e.key === "ArrowRight" || e.key === "ArrowUp") {
+          e.preventDefault();
+          setVolume(Math.min(1, volume + 0.05));
+        } else if (e.key === "ArrowLeft" || e.key === "ArrowDown") {
+          e.preventDefault();
+          setVolume(Math.max(0, volume - 0.05));
+        }
+      }}
+      onPointerDown={(e) => {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        setDragging(true);
+        updateFromPointer(e.clientX);
+      }}
+      onPointerMove={(e) => {
+        if (dragging) updateFromPointer(e.clientX);
+      }}
+      onPointerUp={(e) => {
+        if (dragging) {
+          updateFromPointer(e.clientX);
+          setDragging(false);
+        }
+      }}
+      onPointerCancel={() => setDragging(false)}
+      className={`group flex h-7 cursor-pointer items-center select-none touch-none ${
+        variant === "inline" ? "min-w-0 flex-1" : "w-[104px]"
+      }`}
+    >
+      <div className="relative h-1 w-full rounded-full bg-fg/20">
+        <div
+          style={{ width: `${pct}%` }}
+          className="absolute inset-y-0 left-0 rounded-full bg-accent"
+        />
+        <span
+          style={{ left: `calc(${pct}% - 5px)` }}
+          className="absolute top-1/2 h-2.5 w-2.5 -translate-y-1/2 rounded-full bg-accent shadow-sm transition-transform duration-150 group-hover:scale-125"
+        />
+      </div>
+    </div>
+  );
+
+  const buttonRadius = variant === "inline" ? "rounded-full" : "rounded-lg";
+
+  const triggerButton = (
+    <button
+      type="button"
+      aria-label={pct === 0 ? "Включить звук" : `Громкость ${pct}%`}
+      title={`Громкость ${pct}%`}
+      onClick={toggleMute}
+      onWheel={handleWheel}
+      className={`flex h-9 shrink-0 items-center justify-center ${buttonRadius} text-muted transition-colors hover:bg-hover hover:text-fg ${
+        showPercentBesideIcon ? "w-[66px] justify-between gap-1 px-2" : "w-9"
+      }`}
+    >
+      {showPercentInButton ? (
+        <span
+          className={`font-mono text-[11px] font-bold tabular-nums leading-none ${
+            pct === 0 ? "text-muted" : "text-fg"
+          }`}
+        >
+          {pct}%
+        </span>
+      ) : (
+        <DynamicSpeakerIcon volume={volume} />
+      )}
+
+      {showPercentBesideIcon && (
+        <span
+          className={`w-[30px] text-right font-mono text-[11px] font-semibold tabular-nums leading-none ${
+            pct === 0 ? "text-muted" : "text-fg/85"
+          }`}
+        >
+          {pct}%
+        </span>
+      )}
+    </button>
+  );
+
+  if (variant === "inline") {
+    return (
+      <div
+        className={`flex items-center rounded-full transition-colors ${
+          expanded ? "bg-fg/[0.06]" : ""
+        }`}
+        onMouseEnter={handleEnter}
+        onMouseLeave={handleLeave}
+        onFocus={handleEnter}
+        onBlur={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+            setOpen(false);
+          }
+        }}
+      >
+        {triggerButton}
+
+        <div
+          onWheel={handleWheel}
+          className={`flex items-center overflow-hidden transition-[width,opacity,padding] duration-200 ease-out ${
+            expanded
+              ? showPercentBesideSlider
+                ? "w-[132px] gap-2 pl-2 pr-2.5 opacity-100"
+                : "w-[96px] pl-2 pr-2.5 opacity-100"
+              : "pointer-events-none w-0 opacity-0"
+          }`}
+        >
+          {sliderElement}
+          {showPercentBesideSlider && (
+            <span className="w-[30px] shrink-0 text-right font-mono text-[11px] font-semibold tabular-nums text-fg/85 select-none">
+              {pct}%
+            </span>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className="relative flex items-center"
+      onMouseEnter={handleEnter}
+      onMouseLeave={handleLeave}
+      onFocus={handleEnter}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          setOpen(false);
+        }
+      }}
+    >
+      {triggerButton}
+
+      {/* Floating horizontal popover centered over the button so nothing shifts */}
+      <div
+        className={`absolute left-1/2 z-50 -translate-x-1/2 transition-[opacity,transform] duration-150 ease-out ${
+          direction === "up" ? "bottom-full pb-2" : "top-full pt-2"
+        } ${
+          expanded
+            ? "pointer-events-auto translate-y-0 opacity-100"
+            : `pointer-events-none opacity-0 ${
+                direction === "up" ? "translate-y-1.5" : "-translate-y-1.5"
+              }`
+        }`}
+      >
+        <div
+          onWheel={handleWheel}
+          className="flex items-center gap-2 rounded-full bg-bg/92 px-3 py-1.5 shadow-2xl ring-1 ring-border-strong backdrop-blur-xl"
+        >
+          <div className="px-1.5">{sliderElement}</div>
+
+          {showPercentBesideSlider && (
+            <span className="w-[32px] shrink-0 text-right font-mono text-[11px] font-semibold tabular-nums text-fg/85 select-none">
+              {pct}%
+            </span>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

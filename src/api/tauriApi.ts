@@ -1,0 +1,687 @@
+import { invoke } from "@tauri-apps/api/core";
+
+export interface BootstrapInfo {
+  version: string;
+  platform: string;
+  deviceId: string;
+  clientHeader: string;
+  cacheDir: string;
+  themesDir: string;
+  streamProxyPort: number;
+  authenticated: boolean;
+}
+
+export interface PreparedTrackStream {
+  trackId: string;
+  streamUrl: string;
+  codec: string;
+  bitrate: number;
+  qualityBadge: string;
+  fromCache: boolean;
+}
+
+export interface AccountStatus {
+  account: {
+    uid: number;
+    login: string;
+    displayName: string;
+    fullName: string;
+    avatarUrl?: string | null;
+  };
+  plus: {
+    hasPlus: boolean;
+  };
+}
+
+export interface ArtistRef {
+  id: string;
+  name: string;
+  coverUrl: string | null;
+}
+
+export interface TrackItem {
+  id: string;
+  albumId: number | null;
+  title: string;
+  artist: string;
+  artists?: ArtistRef[];
+  album: string;
+  durationMs: number;
+  coverUrl: string | null;
+  available: boolean;
+  accentColor: string | null;
+}
+
+export interface AlbumSummary {
+  id: number;
+  title: string;
+  artist: string;
+  artists: ArtistRef[];
+  year: number | null;
+  releaseType: string | null;
+  coverUrl: string | null;
+  trackCount: number | null;
+}
+
+export interface AlbumDetails {
+  id: number;
+  title: string;
+  artist: string;
+  artists: ArtistRef[];
+  year: number | null;
+  genre: string | null;
+  description?: string | null;
+  coverUrl: string | null;
+  tracks: TrackItem[];
+}
+
+export interface ArtistProfile {
+  id: string;
+  name: string;
+  description?: string | null;
+  coverUrl: string | null;
+  likesCount: number | null;
+  tracksTotal: number | null;
+  albumsTotal: number | null;
+  popularTracks: TrackItem[];
+  albums: AlbumSummary[];
+  singles: AlbumSummary[];
+  similarArtists: ArtistRef[];
+}
+
+export interface ArtistTracksPage {
+  tracks: TrackItem[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+export interface LyricWord {
+  startSec: number;
+  endSec: number;
+  text: string;
+}
+
+export interface LyricLine {
+  timeSec: number;
+  endSec?: number | null;
+  text: string;
+  words: LyricWord[];
+}
+
+export interface TrackLyrics {
+  trackId: string;
+  hasSync: boolean;
+  hasWordSync: boolean;
+  lines: LyricLine[];
+  plainText: string;
+  writers: string[];
+  source: string | null;
+  providerId: string;
+}
+
+export interface YnisonDevice {
+  deviceId: string;
+  title: string;
+  deviceType: string;
+  appName: string;
+  isCurrent: boolean;
+  isActive: boolean;
+  canBePlayer: boolean;
+  canBeRemoteController: boolean;
+  volume: number;
+  isOffline: boolean;
+  volumeTimestampMs?: number;
+  volumeFromDeviceId?: string | null;
+}
+
+export type YnisonConnectionState = "disconnected" | "connecting" | "connected";
+
+export interface YnisonPlayerState {
+  trackId: string | null;
+  durationMs: number;
+  progressMs: number;
+  paused: boolean;
+  playbackSpeed: number;
+  entityId: string;
+  entityType: string;
+  currentIndex: number;
+  trackIds: string[];
+  timestampMs: number;
+  fromDeviceId: string | null;
+}
+
+export interface YnisonSnapshot {
+  connectionState: YnisonConnectionState;
+  activeDeviceId: string | null;
+  devices: YnisonDevice[];
+  playerState: YnisonPlayerState | null;
+  lastError: string | null;
+}
+
+export interface YnisonLocalStateUpdate {
+  trackIds: string[];
+  currentIndex: number;
+  entityId: string;
+  entityType: string;
+  paused: boolean;
+  progressMs: number;
+  durationMs: number;
+  volume: number;
+}
+
+export type YnisonRemoteCommand =
+  | { type: "set_active_device"; deviceId: string }
+  | {
+      type: "set_playing_status";
+      paused: boolean;
+      progressMs: number;
+      durationMs: number;
+    }
+  | {
+      type: "play_queue";
+      trackIds: string[];
+      currentIndex: number;
+      entityId: string;
+      entityType: string;
+      paused: boolean;
+      progressMs: number;
+    }
+  | { type: "set_volume"; deviceId: string; volume: number }
+  | { type: "next" }
+  | { type: "prev" };
+
+export interface DiscoveredPeer {
+  deviceId: string;
+  deviceName: string;
+  platform: string;
+  address: string;
+  lastSeenAt: number;
+}
+
+export interface SyncPeerRecord {
+  peerDeviceId: string;
+  peerName: string;
+  peerPlatform: string;
+  lastAddr: string;
+  lastSyncAt: number;
+  lastSentLocalId: number;
+  lastReceivedRemoteId: number;
+  totalSyncedIn: number;
+  totalSyncedOut: number;
+}
+
+export interface StatsSyncStatus {
+  deviceId: string;
+  deviceName: string;
+  platform: string;
+  localAddr: string;
+  localPort: number;
+  accountLinked: boolean;
+  lastSyncAt: number | null;
+  discoveredPeers: DiscoveredPeer[];
+  syncedPeers: SyncPeerRecord[];
+}
+
+export interface StatsSyncResult {
+  peerDeviceId: string;
+  peerName: string;
+  address: string;
+  importedCount: number;
+  sentCount: number;
+  syncedAt: number;
+}
+
+export interface LibraryIds {
+  dislikedTrackIds: string[];
+  likedArtistIds: string[];
+  dislikedArtistIds: string[];
+}
+
+export interface PlaylistItem {
+  uid: number;
+  kind: number;
+  title: string;
+  description?: string | null;
+  trackCount: number;
+  likesCount?: number | null;
+  coverUrl: string | null;
+}
+
+export interface WaveStation {
+  id: string;
+  name: string;
+  category: string;
+  subtitle: string;
+  iconUrl: string | null;
+  bgColor: string | null;
+}
+
+export interface ForYouFeed {
+  personalPlaylists: PlaylistItem[];
+  newReleases: AlbumSummary[];
+  stations: WaveStation[];
+  chartTracks: TrackItem[];
+  editorialPlaylists: PlaylistItem[];
+}
+
+export interface WaveBatch {
+  batchId: string | null;
+  stationId: string;
+  tracks: TrackItem[];
+}
+
+export interface WaveSettingsInput {
+  language: string | null;
+  moodEnergy: string | null;
+  diversity: string | null;
+  activity: string | null;
+}
+
+export interface SearchResult {
+  tracks: TrackItem[];
+  albums: AlbumSummary[];
+  artists: ArtistRef[];
+  playlists: PlaylistItem[];
+}
+
+export interface DeviceCodeResponse {
+  device_code: string;
+  user_code: string;
+  verification_url: string;
+  interval: number;
+  expires_in: number;
+}
+
+export type DevicePollUiResult =
+  | { status: "pending" }
+  | { status: "slow_down" }
+  | { status: "expired" }
+  | { status: "denied" }
+  | { status: "authorized"; account: AccountStatus };
+
+export function isTauriRuntime(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+export const tauriApi = {
+  getBootstrapInfo: () => invoke<BootstrapInfo>("get_bootstrap_info"),
+  authOpenOAuthWindow: () => invoke<void>("auth_open_oauth_window"),
+  authStartDeviceFlow: () =>
+    invoke<DeviceCodeResponse>("auth_start_device_flow"),
+  authPollDeviceFlow: (deviceCode: string) =>
+    invoke<DevicePollUiResult>("auth_poll_device_flow", { deviceCode }),
+  authLoginWithToken: (token: string) =>
+    invoke<AccountStatus>("auth_login_with_token", { token }),
+  authLogout: () => invoke<void>("auth_logout"),
+  getAccountStatus: () => invoke<AccountStatus>("get_account_status"),
+  getWaveTracks: (stationId?: string | null, lastTrackId?: string | null) =>
+    invoke<WaveBatch>("get_wave_tracks", {
+      stationId: stationId ?? null,
+      lastTrackId: lastTrackId ?? null,
+    }),
+  updateWaveSettings: (settings: WaveSettingsInput) =>
+    invoke<string>("update_wave_settings", { settings }),
+  getLikedTracks: (limit?: number | null) =>
+    invoke<TrackItem[]>("get_liked_tracks", { limit: limit ?? null }),
+  getUserPlaylists: () => invoke<PlaylistItem[]>("get_user_playlists"),
+  getPlaylistTracks: (uid: number, kind: number) =>
+    invoke<TrackItem[]>("get_playlist_tracks", { uid, kind }),
+  createPlaylist: (title: string, visibility: "private" | "public" = "private") =>
+    invoke<PlaylistItem>("create_playlist", { title, visibility }),
+  deletePlaylist: (kind: number) => invoke<void>("delete_playlist", { kind }),
+  addTrackToPlaylist: (kind: number, trackId: string, albumId: number | null) =>
+    invoke<PlaylistItem>("add_track_to_playlist", { kind, trackId, albumId }),
+  removeTrackFromPlaylist: (
+    kind: number,
+    trackId: string,
+    positionHint?: number,
+  ) =>
+    invoke<PlaylistItem>("remove_track_from_playlist", {
+      kind,
+      trackId,
+      positionHint,
+    }),
+  renamePlaylist: (kind: number, title: string) =>
+    invoke<PlaylistItem>("rename_playlist", { kind, title }),
+  movePlaylistTrack: (kind: number, from: number, to: number) =>
+    invoke<PlaylistItem>("move_playlist_track", { kind, from, to }),
+  removePlaylistDuplicates: (kind: number) =>
+    invoke<[PlaylistItem, number]>("remove_playlist_duplicates", { kind }),
+  recordPlayStat: (params: {
+    trackId: string;
+    title: string;
+    artist: string;
+    album: string;
+    coverUrl: string | null;
+    playedSec: number;
+    dayKey: string;
+    hour: number;
+  }) => invoke<void>("record_play_stat", params),
+  getListeningStats: (period: "week" | "month" | "year" | "all") =>
+    invoke<ListeningStats>("get_listening_stats", { period }),
+  clearListeningStats: () => invoke<void>("clear_listening_stats"),
+  uploadLocalTrackToPlaylist: (
+    kind: number,
+    filename: string,
+    bytes: number[],
+  ) =>
+    invoke<string>("upload_local_track_to_playlist", {
+      kind,
+      filename,
+      bytes,
+    }),
+  uploadLocalIdToPlaylist: (kind: number, localTrackId: string) =>
+    invoke<string>("upload_local_id_to_playlist", { kind, localTrackId }),
+  searchCatalog: (query: string) =>
+    invoke<SearchResult>("search_catalog", { query }),
+  getAlbumDetails: (albumId: number) =>
+    invoke<AlbumDetails>("get_album_details", { albumId }),
+  getArtistProfile: (artistId: string) =>
+    invoke<ArtistProfile>("get_artist_profile", { artistId }),
+  getForYouFeed: () => invoke<ForYouFeed>("get_for_you_feed"),
+  getInStyleAlbums: (artistId: string) =>
+    invoke<AlbumSummary[]>("get_in_style_albums", { artistId }),
+  toggleTrackLike: (trackId: string, liked: boolean) =>
+    invoke<void>("toggle_track_like", { trackId, liked }),
+  dislikeTrack: (trackId: string) =>
+    invoke<void>("dislike_track", { trackId }),
+  setTrackDislike: (trackId: string, disliked: boolean) =>
+    invoke<void>("set_track_dislike", { trackId, disliked }),
+  getDislikedTracks: () => invoke<TrackItem[]>("get_disliked_tracks"),
+  getLibraryIds: () => invoke<LibraryIds>("get_library_ids"),
+  setArtistReaction: (
+    artistId: string,
+    reaction: "like" | "dislike",
+    enabled: boolean,
+  ) => invoke<void>("set_artist_reaction", { artistId, reaction, enabled }),
+  getLikedPlaylists: () => invoke<PlaylistItem[]>("get_liked_playlists"),
+  getLikedAlbums: () => invoke<AlbumSummary[]>("get_liked_albums"),
+  getArtistTracks: (artistId: string, page: number, pageSize: number) =>
+    invoke<ArtistTracksPage>("get_artist_tracks", { artistId, page, pageSize }),
+  getArtistAlbums: (artistId: string) =>
+    invoke<AlbumSummary[]>("get_artist_albums", { artistId }),
+  getSimilarArtists: (artistId: string) =>
+    invoke<ArtistRef[]>("get_similar_artists", { artistId }),
+  getTrackLyrics: (params: {
+    trackId: string;
+    title?: string;
+    artist?: string;
+    album?: string;
+    durationSec?: number;
+    providers?: string[];
+    preferWordSync?: boolean;
+    forceRefresh?: boolean;
+  }) => invoke<TrackLyrics>("get_track_lyrics", params),
+  getOfflineTracks: () => invoke<TrackItem[]>("get_offline_tracks"),
+  downloadTrackOffline: (track: TrackItem, preferLossless = true) =>
+    invoke<PreparedTrackStream>("download_track_offline", {
+      track,
+      preferLossless,
+    }),
+  removeOfflineTrack: (trackId: string) =>
+    invoke<void>("remove_offline_track", { trackId }),
+  saveAppSettings: (settings: unknown) =>
+    invoke<void>("save_app_settings", { settings }),
+  loadAppSettings: () => invoke<unknown>("load_app_settings"),
+  scanLocalFolder: (folderPath: string) =>
+    invoke<TrackItem[]>("scan_local_folder", { folderPath }),
+  getLocalLibrary: () => invoke<[string[], TrackItem[]]>("get_local_library"),
+  removeLocalFolder: (folderPath: string) =>
+    invoke<[string[], TrackItem[]]>("remove_local_folder", { folderPath }),
+  getYnisonDevices: () => invoke<YnisonDevice[]>("get_ynison_devices"),
+  getYnisonState: () => invoke<YnisonSnapshot>("get_ynison_state"),
+  refreshDevices: () => invoke<YnisonSnapshot>("refresh_devices"),
+  ynisonSyncNow: () => invoke<YnisonSnapshot>("ynison_sync_now"),
+  ynisonDisconnect: () => invoke<void>("ynison_disconnect"),
+  ynisonReconnect: () => invoke<void>("ynison_reconnect"),
+  ynisonSetActiveDevice: (deviceId: string) =>
+    invoke<void>("ynison_set_active_device", { deviceId }),
+  ynisonRemoteControl: (command: YnisonRemoteCommand) =>
+    invoke<void>("ynison_remote_control", { command }),
+  ynisonSetVolume: (deviceId: string, volume: number) =>
+    invoke<void>("ynison_set_volume", { deviceId, volume }),
+  ynisonReportLocalState: (update: YnisonLocalStateUpdate) =>
+    invoke<void>("ynison_report_local_state", { update }),
+  getStatsSyncStatus: () => invoke<StatsSyncStatus>("get_stats_sync_status"),
+  syncStatsNow: () => invoke<StatsSyncResult[]>("sync_stats_now"),
+  syncStatsWithAddress: (address: string) =>
+    invoke<StatsSyncResult>("sync_stats_with_address", { address }),
+  removeStatsSyncPeer: (peerDeviceId: string) =>
+    invoke<void>("remove_stats_sync_peer", { peerDeviceId }),
+  getSyncPreferences: () => invoke<SyncPreferences>("get_sync_preferences"),
+  setSyncPreferences: (prefs: SyncPreferences) =>
+    invoke<void>("set_sync_preferences", { prefs }),
+  loadLyricsOverridesSync: () =>
+    invoke<LyricsOverridesSyncDoc>("load_lyrics_overrides_sync"),
+  saveLyricsOverridesSync: (doc: LyricsOverridesSyncDoc) =>
+    invoke<void>("save_lyrics_overrides_sync", { doc }),
+  loadPinnedItemsSync: () => invoke<PinsSyncDoc>("load_pinned_items_sync"),
+  savePinnedItemsSync: (doc: PinsSyncDoc) =>
+    invoke<void>("save_pinned_items_sync", { doc }),
+  prepareTrackStream: (trackId: string, preferLossless = true) =>
+    invoke<PreparedTrackStream>("prepare_track_stream", {
+      trackId,
+      preferLossless,
+    }),
+  pruneStreamCache: (keepTrackIds: string[]) =>
+    invoke<void>("prune_stream_cache", { keepTrackIds }),
+  pruneLyricsCache: (keepTrackIds: string[]) =>
+    invoke<void>("prune_lyrics_cache", { keepTrackIds }),
+  getTopPlayedTracks: (
+    period: "week" | "month" | "year" | "all",
+    limit?: number,
+  ) => invoke<StatTopTrack[]>("get_top_played_tracks", { period, limit }),
+  setFckCensorEnabled: (enabled: boolean) =>
+    invoke<void>("set_fck_censor_enabled", { enabled }),
+  getFckCensorTrackIds: () => invoke<string[]>("get_fck_censor_track_ids"),
+  refreshFckCensorList: () => invoke<number>("refresh_fck_censor_list"),
+  getTrackById: (trackId: string) =>
+    invoke<TrackItem>("get_track_by_id", { trackId }),
+  getPlaylistByOwnerKind: (owner: string, kind: number) =>
+    invoke<PlaylistItem>("get_playlist_by_owner_kind", { owner, kind }),
+  reportPlayAudio: (params: {
+    trackId: string;
+    albumId: number | null;
+    playedSeconds: number;
+    totalSeconds: number;
+    endPositionSeconds: number;
+  }) => invoke<void>("report_play_audio", params),
+  sendWaveFeedback: (params: {
+    stationId?: string | null;
+    kind: string;
+    batchId: string | null;
+    trackId: string | null;
+    totalPlayedSeconds: number | null;
+  }) => invoke<void>("send_wave_feedback", params),
+  hotkeyHudReady: () => invoke<HotkeyHudShowEvent | null>("hotkey_hud_ready"),
+  showGlobalHotkeyHud: (payload: HotkeyHudPayload) =>
+    invoke<boolean>("show_global_hotkey_hud", { payload }),
+  hideGlobalHotkeyHud: () => invoke<void>("hide_global_hotkey_hud"),
+  syncGlobalHotkeys: (bindings: GlobalHotkeyBinding[]) =>
+    invoke<HotkeyError[]>("sync_global_hotkeys", { bindings }),
+  setGlobalHotkeysSuspended: (suspended: boolean) =>
+    invoke<void>("set_global_hotkeys_suspended", { suspended }),
+  updateWindowsMediaState: (update: WindowsMediaUpdate) =>
+    invoke<void>("update_windows_media_state", { update }),
+  setTrayBehavior: (closeToTray: boolean) =>
+    invoke<void>("set_tray_behavior", { closeToTray }),
+  getAutostartStatus: () => invoke<AutostartStatus>("get_autostart_status"),
+  setAutostartStatus: (enabled: boolean, minimized: boolean) =>
+    invoke<AutostartStatus>("set_autostart_status", { enabled, minimized }),
+  updateDiscordRpc: (update: DiscordRpcUpdate) =>
+    invoke<void>("update_discord_rpc", { update }),
+};
+
+export type HotkeyDisplayMode = "app" | "global" | "none";
+
+export type HotkeyHudLayout = "center_horizontal" | "edge_vertical";
+export type HotkeyHudEdge = "left" | "right";
+
+export type HotkeyHudKind =
+  | "volume"
+  | "track_next"
+  | "track_prev"
+  | "play"
+  | "pause"
+  | "stop"
+  | "like"
+  | "unlike"
+  | "dislike"
+  | "undislike";
+
+export interface HotkeyHudPayload {
+  kind: HotkeyHudKind;
+  title: string;
+  subtitle?: string | null;
+  badge?: string | null;
+  progress?: number | null;
+  coverUrl?: string | null;
+  accentRgb?: string | null;
+  theme?: string | null;
+  layout?: HotkeyHudLayout | null;
+  edge?: HotkeyHudEdge | null;
+}
+
+export interface HotkeyHudShowEvent {
+  seq: number;
+  payload: HotkeyHudPayload;
+}
+
+export type GlobalHotkeyAction =
+  | "volume_up"
+  | "volume_down"
+  | "volume_set"
+  | "next_track"
+  | "prev_track"
+  | "stop"
+  | "play_pause"
+  | "like"
+  | "dislike";
+
+export interface GlobalHotkeyBinding {
+  id: string;
+  enabled: boolean;
+  ctrl: boolean;
+  alt: boolean;
+  shift: boolean;
+  meta: boolean;
+  code: string;
+  action: GlobalHotkeyAction;
+  value?: number;
+  displayMode?: HotkeyDisplayMode;
+}
+
+export interface HotkeyError {
+  id: string;
+  error: string;
+}
+
+export interface HotkeyTriggeredEvent {
+  id: string;
+  action: GlobalHotkeyAction;
+  value?: number | null;
+  displayMode?: HotkeyDisplayMode | null;
+}
+
+export interface WindowsMediaUpdate {
+  trackId: string;
+  title: string;
+  artist: string;
+  album: string;
+  coverUrl: string | null;
+  isPlaying: boolean;
+  isLiked: boolean;
+  isDisliked: boolean;
+  positionSec: number;
+  durationSec: number;
+}
+
+export interface WindowsMediaActionEvent {
+  action: string;
+  seekSec?: number | null;
+}
+
+export interface AutostartStatus {
+  enabled: boolean;
+  minimized: boolean;
+}
+
+export interface DiscordRpcUpdate {
+  enabled: boolean;
+  clientId: string | null;
+  showButton: boolean;
+  trackId: string;
+  albumId: number | null;
+  title: string;
+  artist: string;
+  album: string;
+  coverUrl: string | null;
+  isPlaying: boolean;
+  positionSec: number;
+  durationSec: number;
+}
+
+export interface StatTopTrack {
+  trackId: string;
+  title: string;
+  artist: string;
+  coverUrl: string | null;
+  plays: number;
+  seconds: number;
+}
+
+export interface StatTopArtist {
+  artist: string;
+  coverUrl: string | null;
+  plays: number;
+  seconds: number;
+}
+
+export interface StatDayBucket {
+  dayKey: string;
+  seconds: number;
+  plays: number;
+}
+
+export interface StatHourBucket {
+  hour: number;
+  seconds: number;
+}
+
+export interface ListeningStats {
+  totalSeconds: number;
+  totalPlays: number;
+  uniqueTracks: number;
+  uniqueArtists: number;
+  streakDays: number;
+  topTracks: StatTopTrack[];
+  topArtists: StatTopArtist[];
+  dailyActivity: StatDayBucket[];
+  hourlyActivity: StatHourBucket[];
+}
+
+export interface SyncPreferences {
+  syncStats: boolean;
+  syncLyrics: boolean;
+  syncPins: boolean;
+}
+
+export interface SyncedLyricsEntry {
+  value: unknown | null;
+  updatedAtMs: number;
+}
+
+export interface LyricsOverridesSyncDoc {
+  entries: Record<string, SyncedLyricsEntry>;
+}
+
+export interface PinsSyncDoc {
+  items: unknown[];
+  updatedAtMs: number;
+}
+
+export interface AppSyncDataUpdatedEvent {
+  lyricsUpdated: boolean;
+  pinsUpdated: boolean;
+}

@@ -1,0 +1,3 @@
+[target.x86_64-pc-windows-gnu]
+# Prevents MinGW ld.exe from hitting the 65,535 PE export ordinal limit when building cdylib on Windows GNU
+rustflags = ["-C", "link-arg=-Wl,--exclude-all-symbols"]

@@ -1,0 +1,448 @@
+package app.genesis.yandexmusic
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.Dialog
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.Build
+import android.os.Bundle
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import android.view.HapticFeedbackConstants
+import android.view.KeyEvent
+import android.view.ViewGroup
+import kotlin.math.roundToInt
+import android.webkit.JavascriptInterface
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import android.widget.ImageButton
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.enableEdgeToEdge
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
+import java.lang.ref.WeakReference
+
+class MainActivity : TauriActivity() {
+  companion object {
+    private var instanceRef: WeakReference<MainActivity>? = null
+
+    @Volatile
+    var isActivityVisible: Boolean = false
+
+    fun dispatchMediaAction(action: String, seekSec: Double) {
+      val act = instanceRef?.get() ?: return
+      act.runOnUiThread {
+        act.mainWebView?.evaluateJavascript(
+          "window.__genesisMediaAction && window.__genesisMediaAction('$action', $seekSec)",
+          null
+        )
+      }
+    }
+
+    fun dispatchNativeAudioEvent(eventType: String, jsonPayload: String) {
+      val act = instanceRef?.get() ?: return
+      act.runOnUiThread {
+        act.mainWebView?.evaluateJavascript(
+          "window.__genesisNativeAudioEvent && window.__genesisNativeAudioEvent('$eventType', $jsonPayload)",
+          null
+        )
+      }
+    }
+  }
+
+  private var mainWebView: WebView? = null
+  private var oauthDialog: Dialog? = null
+
+  @Volatile
+  private var remoteControlActive: Boolean = false
+
+  @Volatile
+  private var pendingDeepLinkUrl: String? = null
+
+  override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    if (
+      remoteControlActive &&
+      (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP || event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)
+    ) {
+      if (event.action == KeyEvent.ACTION_DOWN) {
+        val delta = if (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP) 0.05 else -0.05
+        mainWebView?.evaluateJavascript(
+          "window.__genesisRemoteVolumeStep && window.__genesisRemoteVolumeStep($delta)",
+          null
+        )
+      }
+      return true
+    }
+    return super.dispatchKeyEvent(event)
+  }
+
+  private fun captureDeepLink(intent: Intent?) {
+    val raw = intent?.dataString?.trim()
+    if (!raw.isNullOrEmpty() && (raw.contains("music.yandex.") || raw.startsWith("yandexmusic://"))) {
+      pendingDeepLinkUrl = raw
+      val wv = mainWebView ?: return
+      val quoted = org.json.JSONObject.quote(raw)
+      runOnUiThread {
+        wv.evaluateJavascript(
+          "window.__genesisOpenExternalUrl && window.__genesisOpenExternalUrl($quoted)",
+          null
+        )
+      }
+    }
+  }
+
+  override fun onCreate(savedInstanceState: Bundle?) {
+    enableEdgeToEdge()
+    super.onCreate(savedInstanceState)
+    instanceRef = WeakReference(this)
+    captureDeepLink(intent)
+
+    // Request runtime notification permission on Android 13+ so the media player widget can appear
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      if (
+        ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+        != PackageManager.PERMISSION_GRANTED
+      ) {
+        ActivityCompat.requestPermissions(
+          this,
+          arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+          101
+        )
+      }
+    }
+
+    onBackPressedDispatcher.addCallback(
+      this,
+      object : OnBackPressedCallback(true) {
+        override fun handleOnBackPressed() {
+          val wv = mainWebView
+          if (wv == null) {
+            moveTaskToBack(true)
+            return
+          }
+          wv.evaluateJavascript(
+            "(function(){try{return !!(window.__genesisHandleBack && window.__genesisHandleBack());}catch(e){return false;}})()"
+          ) { result ->
+            val handled = result == "true" || result == "\"true\""
+            if (!handled) {
+              moveTaskToBack(true)
+            }
+          }
+        }
+      }
+    )
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+    captureDeepLink(intent)
+  }
+
+  override fun onStart() {
+    super.onStart()
+    isActivityVisible = true
+    mainWebView?.evaluateJavascript(
+      "window.__genesisSetBackground && window.__genesisSetBackground(false)",
+      null
+    )
+    MediaPlaybackService.pushPositionSnapshotToJs()
+  }
+
+  override fun onResume() {
+    super.onResume()
+    isActivityVisible = true
+    MediaPlaybackService.pushPositionSnapshotToJs()
+  }
+
+  override fun onPause() {
+    super.onPause()
+    // Keep JS microtasks alive when audio playback service is active so queue auto-advance works screen-off
+    if (MediaPlaybackService.isServiceAlive()) {
+      mainWebView?.onResume()
+    }
+  }
+
+  override fun onStop() {
+    isActivityVisible = false
+    mainWebView?.evaluateJavascript(
+      "window.__genesisSetBackground && window.__genesisSetBackground(true)",
+      null
+    )
+    super.onStop()
+  }
+
+  override fun onWebViewCreate(webView: WebView) {
+    super.onWebViewCreate(webView)
+    mainWebView = webView
+    webView.addJavascriptInterface(AndroidAuthBridge(), "AndroidAuth")
+    webView.addJavascriptInterface(AndroidMediaBridge(), "AndroidMedia")
+    webView.addJavascriptInterface(AndroidHapticsBridge(), "AndroidHaptics")
+    webView.addJavascriptInterface(AndroidNetworkBridge(), "AndroidNetwork")
+    webView.addJavascriptInterface(AndroidLinksBridge(), "AndroidLinks")
+  }
+
+  inner class AndroidLinksBridge {
+    @JavascriptInterface
+    fun consumePendingUrl(): String? {
+      val url = pendingDeepLinkUrl
+      pendingDeepLinkUrl = null
+      return url
+    }
+  }
+
+  inner class AndroidAuthBridge {
+    @JavascriptInterface
+    fun openOAuth() {
+      runOnUiThread { showOAuthDialog() }
+    }
+  }
+
+  inner class AndroidMediaBridge {
+    @JavascriptInterface
+    fun isNativePlayer(): Boolean = true
+
+    @JavascriptInterface
+    fun loadSource(
+      url: String,
+      startMs: Long,
+      autoplay: Boolean,
+      title: String,
+      artist: String,
+      album: String,
+      coverUrl: String,
+      durationMs: Long,
+      isLiked: Boolean,
+      isDisliked: Boolean
+    ) {
+      val intent = Intent(this@MainActivity, MediaPlaybackService::class.java).apply {
+        action = MediaPlaybackService.ACTION_LOAD
+        putExtra(MediaPlaybackService.EXTRA_URL, url)
+        putExtra(MediaPlaybackService.EXTRA_START_MS, startMs)
+        putExtra(MediaPlaybackService.EXTRA_AUTOPLAY, autoplay)
+        putExtra(MediaPlaybackService.EXTRA_TITLE, title)
+        putExtra(MediaPlaybackService.EXTRA_ARTIST, artist)
+        putExtra(MediaPlaybackService.EXTRA_ALBUM, album)
+        putExtra(MediaPlaybackService.EXTRA_COVER_URL, coverUrl)
+        putExtra(MediaPlaybackService.EXTRA_DURATION_MS, durationMs)
+        putExtra(MediaPlaybackService.EXTRA_IS_LIKED, isLiked)
+        putExtra(MediaPlaybackService.EXTRA_IS_DISLIKED, isDisliked)
+      }
+      MediaPlaybackService.startOrDispatch(this@MainActivity, intent)
+    }
+
+    @JavascriptInterface
+    fun play() {
+      MediaPlaybackService.playDirect()
+    }
+
+    @JavascriptInterface
+    fun pause() {
+      MediaPlaybackService.pauseDirect()
+    }
+
+    @JavascriptInterface
+    fun seek(positionMs: Long) {
+      MediaPlaybackService.seekDirect(positionMs)
+    }
+
+    @JavascriptInterface
+    fun setVolume(volume: Float) {
+      MediaPlaybackService.setVolumeDirect(volume)
+    }
+
+    @JavascriptInterface
+    fun setRemoteControlActive(active: Boolean) {
+      remoteControlActive = active
+      MediaPlaybackService.setRemoteMode(active)
+    }
+
+    @JavascriptInterface
+    fun setSystemVolume(fraction: Float) {
+      val clamped = fraction.coerceIn(0f, 1f)
+      val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+      val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+      if (maxVol > 0) {
+        val target = (clamped * maxVol).roundToInt().coerceIn(0, maxVol)
+        am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+      }
+    }
+
+    @JavascriptInterface
+    fun update(
+      title: String,
+      artist: String,
+      album: String,
+      coverUrl: String,
+      isPlaying: Boolean,
+      positionMs: Long,
+      durationMs: Long,
+      isLiked: Boolean,
+      isDisliked: Boolean
+    ) {
+      val intent = Intent(this@MainActivity, MediaPlaybackService::class.java).apply {
+        action = MediaPlaybackService.ACTION_UPDATE
+        putExtra(MediaPlaybackService.EXTRA_TITLE, title)
+        putExtra(MediaPlaybackService.EXTRA_ARTIST, artist)
+        putExtra(MediaPlaybackService.EXTRA_ALBUM, album)
+        putExtra(MediaPlaybackService.EXTRA_COVER_URL, coverUrl)
+        putExtra(MediaPlaybackService.EXTRA_IS_PLAYING, isPlaying)
+        putExtra(MediaPlaybackService.EXTRA_POSITION_MS, positionMs)
+        putExtra(MediaPlaybackService.EXTRA_DURATION_MS, durationMs)
+        putExtra(MediaPlaybackService.EXTRA_IS_LIKED, isLiked)
+        putExtra(MediaPlaybackService.EXTRA_IS_DISLIKED, isDisliked)
+      }
+      MediaPlaybackService.startOrDispatch(this@MainActivity, intent)
+    }
+  }
+
+  inner class AndroidHapticsBridge {
+    @JavascriptInterface
+    fun trigger(kind: String) {
+      runOnUiThread {
+        val wv = mainWebView
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && wv != null) {
+          val flag = when (kind) {
+            "threshold_activate" -> HapticFeedbackConstants.GESTURE_THRESHOLD_ACTIVATE
+            "threshold_deactivate" -> HapticFeedbackConstants.GESTURE_THRESHOLD_DEACTIVATE
+            "confirm" -> HapticFeedbackConstants.CONFIRM
+            "long_press" -> HapticFeedbackConstants.LONG_PRESS
+            else -> HapticFeedbackConstants.CLOCK_TICK
+          }
+          if (wv.performHapticFeedback(flag)) {
+            return@runOnUiThread
+          }
+        }
+        vibrateFallback(kind)
+      }
+    }
+
+    private fun vibrateFallback(kind: String) {
+      val vibrator: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        val vm = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+        vm?.defaultVibrator
+      } else {
+        @Suppress("DEPRECATION")
+        getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+      }
+      if (vibrator == null || !vibrator.hasVibrator()) return
+
+      val (ms, amp) = when (kind) {
+        "threshold_activate" -> 14L to 165
+        "threshold_deactivate" -> 8L to 75
+        "confirm" -> 12L to 130
+        "long_press" -> 24L to 180
+        else -> 6L to 65
+      }
+
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        vibrator.vibrate(VibrationEffect.createOneShot(ms, amp))
+      } else {
+        @Suppress("DEPRECATION")
+        vibrator.vibrate(ms)
+      }
+    }
+  }
+
+  inner class AndroidNetworkBridge {
+    @JavascriptInterface
+    fun isWifi(): Boolean {
+      return try {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
+        val net = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(net) ?: return false
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+          caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+      } catch (_: Exception) {
+        true
+      }
+    }
+  }
+
+  @SuppressLint("SetJavaScriptEnabled")
+  private fun showOAuthDialog() {
+    oauthDialog?.dismiss()
+
+    val dialog = Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+    val root = FrameLayout(this)
+    root.setBackgroundColor(Color.parseColor("#141519"))
+
+    val authWebView = WebView(this)
+    authWebView.settings.javaScriptEnabled = true
+    authWebView.settings.domStorageEnabled = true
+
+    fun checkUrlForToken(url: String?): Boolean {
+      if (url == null) return false
+      val marker = "access_token="
+      val idx = url.indexOf(marker)
+      if (idx == -1) return false
+      val rest = url.substring(idx + marker.length)
+      val end = rest.indexOf('&').let { if (it == -1) rest.length else it }
+      val token = rest.substring(0, end).trim()
+      if (token.isEmpty()) return false
+
+      val escaped = token.replace("\\", "\\\\").replace("'", "\\'")
+      runOnUiThread {
+        dialog.dismiss()
+        oauthDialog = null
+        mainWebView?.evaluateJavascript(
+          "window.__genesisAndroidOAuthToken && window.__genesisAndroidOAuthToken('$escaped')",
+          null
+        )
+      }
+      return true
+    }
+
+    authWebView.webViewClient = object : WebViewClient() {
+      override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+        return checkUrlForToken(request?.url?.toString())
+      }
+
+      override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+        super.onPageStarted(view, url, favicon)
+        checkUrlForToken(url)
+      }
+    }
+
+    root.addView(
+      authWebView,
+      FrameLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT,
+        ViewGroup.LayoutParams.MATCH_PARENT
+      )
+    )
+
+    val closeBtn = ImageButton(this).apply {
+      setImageResource(android.R.drawable.ic_menu_close_clear_cancel)
+      setBackgroundColor(Color.argb(180, 20, 21, 25))
+      setColorFilter(Color.WHITE)
+      setOnClickListener {
+        dialog.dismiss()
+        oauthDialog = null
+      }
+    }
+    val btnLp = FrameLayout.LayoutParams(120, 120).apply {
+      topMargin = 96
+      marginStart = 24
+    }
+    root.addView(closeBtn, btnLp)
+
+    dialog.setContentView(root)
+    dialog.show()
+    oauthDialog = dialog
+
+    authWebView.loadUrl(
+      "https://oauth.yandex.ru/authorize?response_type=token&client_id=23cabbbdc6cd418abb4b39c32c41195d"
+    )
+  }
+}

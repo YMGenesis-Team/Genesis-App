@@ -1,0 +1,721 @@
+export const EQ_FREQUENCIES = [
+  32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000,
+] as const;
+
+export const EQ_PRESETS: Record<string, number[]> = {
+  Flat: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+  "Bass Boost": [6, 5, 3.5, 1.5, 0, 0, 0, 0.5, 1, 1.5],
+  Vocal: [-2, -1, 0, 2, 4, 4, 2.5, 1, 0, -1],
+  Electronic: [4.5, 3.5, 1, 0, -1.5, 1, 2.5, 3.5, 4, 4.5],
+  Rock: [4, 3, 1.5, -1, -1.5, 0.5, 2.5, 3.5, 3.5, 3],
+};
+
+export interface MediaMetadataInput {
+  title: string;
+  artist: string;
+  album: string;
+  coverUrl: string | null;
+  durationSec?: number;
+}
+
+export interface AudioEngineCallbacks {
+  onTimeUpdate: (currentSec: number, durationSec: number) => void;
+  onPlayStateChange: (playing: boolean) => void;
+  onEnded: () => void;
+  onError: (message: string) => void;
+  onNextTrack: () => void;
+  onPrevTrack: () => void;
+  onLikeTrack?: () => void;
+  onDislikeTrack?: () => void;
+  onRemotePlay?: () => void;
+  onRemotePause?: () => void;
+  onRemoteSeek?: (sec: number) => void;
+}
+
+export interface AudioEnergy {
+  bass: number;
+  mid: number;
+  treble: number;
+  level: number;
+}
+
+export interface AudioOutputDevice {
+  deviceId: string;
+  label: string;
+}
+
+declare global {
+  interface Window {
+    AndroidMedia?: {
+      isNativePlayer?: () => boolean;
+      loadSource?: (
+        url: string,
+        startMs: number,
+        autoplay: boolean,
+        title: string,
+        artist: string,
+        album: string,
+        coverUrl: string,
+        durationMs: number,
+        isLiked: boolean,
+        isDisliked: boolean,
+      ) => void;
+      play?: () => void;
+      pause?: () => void;
+      seek?: (positionMs: number) => void;
+      setVolume?: (volume: number) => void;
+      setRemoteControlActive?: (active: boolean) => void;
+      setSystemVolume?: (fraction: number) => void;
+      update: (
+        title: string,
+        artist: string,
+        album: string,
+        coverUrl: string,
+        isPlaying: boolean,
+        positionMs: number,
+        durationMs: number,
+        isLiked: boolean,
+        isDisliked: boolean,
+      ) => void;
+    };
+    __genesisMediaAction?: (action: string, seekSec: number) => void;
+    __genesisNativeAudioEvent?: (
+      eventType: string,
+      payload: Record<string, unknown>,
+    ) => void;
+  }
+}
+
+class GenesisAudioEngine {
+  private audio: HTMLAudioElement;
+  private lastMeta: MediaMetadataInput | null = null;
+  private ctx: AudioContext | null = null;
+  private filters: BiquadFilterNode[] = [];
+  private gainNode: GainNode | null = null;
+  private analyser: AnalyserNode | null = null;
+  private freqBins: Uint8Array<ArrayBuffer> = new Uint8Array(new ArrayBuffer(64));
+  private eqGains: number[] = Array(EQ_FREQUENCIES.length).fill(0);
+  private eqEnabled = true;
+  private volume = 0.78;
+  private crossfadeSec = 0;
+  private fadeOutTriggered = false;
+  private outputDeviceId = "";
+  private isLiked = false;
+  private isDisliked = false;
+  private callbacks: AudioEngineCallbacks | null = null;
+
+  private nativePlaying = false;
+  private nativePositionSec = 0;
+  private nativePositionStampMs = 0;
+  private nativeDurationSec = 0;
+  private stallRecoveryTimer: number | null = null;
+
+  private nowMs(): number {
+    return typeof performance !== "undefined" ? performance.now() : Date.now();
+  }
+
+  constructor() {
+    this.audio = new Audio();
+    this.audio.crossOrigin = "anonymous";
+    this.audio.preload = "auto";
+    this.audio.volume = this.volume;
+
+    this.audio.addEventListener("timeupdate", () => {
+      if (this.useNativeAndroid()) return;
+      const dur = Number.isFinite(this.audio.duration) ? this.audio.duration : 0;
+      const cur = this.audio.currentTime;
+      this.callbacks?.onTimeUpdate(cur, dur);
+      if (
+        this.crossfadeSec > 0 &&
+        !this.audio.paused &&
+        !this.fadeOutTriggered &&
+        dur > this.crossfadeSec + 4 &&
+        dur - cur <= this.crossfadeSec
+      ) {
+        this.fadeOutTriggered = true;
+        this.rampGain(0.02, Math.max(0.4, dur - cur));
+      }
+    });
+    this.audio.addEventListener("play", () => {
+      if (this.useNativeAndroid()) return;
+      this.callbacks?.onPlayStateChange(true);
+      this.updateMediaSessionState("playing");
+    });
+    this.audio.addEventListener("pause", () => {
+      if (this.useNativeAndroid()) return;
+      this.callbacks?.onPlayStateChange(false);
+      this.updateMediaSessionState("paused");
+    });
+    this.audio.addEventListener("ended", () => {
+      if (this.useNativeAndroid()) return;
+      this.callbacks?.onEnded();
+    });
+    this.audio.addEventListener("stalled", () => {
+      if (this.useNativeAndroid() || this.audio.paused || !this.audio.src) return;
+      if (this.stallRecoveryTimer !== null) return;
+      this.stallRecoveryTimer = window.setTimeout(() => {
+        this.stallRecoveryTimer = null;
+        if (!this.audio.paused && this.audio.readyState < 3 && this.audio.src) {
+          const t = this.audio.currentTime;
+          this.audio.load();
+          this.audio.currentTime = t;
+          void this.audio.play().catch(() => {});
+        }
+      }, 4000);
+    });
+    this.audio.addEventListener("playing", () => {
+      if (this.stallRecoveryTimer !== null) {
+        window.clearTimeout(this.stallRecoveryTimer);
+        this.stallRecoveryTimer = null;
+      }
+    });
+    this.audio.addEventListener("error", () => {
+      if (this.useNativeAndroid()) return;
+      const code = this.audio.error?.code;
+      this.callbacks?.onError(`Ошибка декодирования аудио (код ${code ?? "unknown"})`);
+    });
+  }
+
+  private useNativeAndroid(): boolean {
+    return (
+      typeof window !== "undefined" &&
+      typeof window.AndroidMedia?.isNativePlayer === "function" &&
+      window.AndroidMedia.isNativePlayer()
+    );
+  }
+
+  bindCallbacks(cb: AudioEngineCallbacks): void {
+    this.callbacks = cb;
+    this.audio.addEventListener("loadedmetadata", () => {
+      if (!this.useNativeAndroid()) {
+        this.syncAndroidMedia(!this.audio.paused);
+      }
+    });
+    this.installMediaSessionHandlers();
+    this.installAndroidMediaBridge();
+  }
+
+  private ensureGraph(): void {
+    if (this.useNativeAndroid()) return;
+    if (this.ctx) {
+      if (this.ctx.state === "suspended") {
+        void this.ctx.resume();
+      }
+      return;
+    }
+
+    const AudioCtx = window.AudioContext;
+    if (!AudioCtx) return;
+
+    const ctx = new AudioCtx();
+    const source = ctx.createMediaElementSource(this.audio);
+    let prev: AudioNode = source;
+
+    this.filters = EQ_FREQUENCIES.map((freq, idx) => {
+      const filter = ctx.createBiquadFilter();
+      filter.type =
+        idx === 0
+          ? "lowshelf"
+          : idx === EQ_FREQUENCIES.length - 1
+            ? "highshelf"
+            : "peaking";
+      filter.frequency.value = freq;
+      filter.Q.value = 1.4;
+      filter.gain.value = this.eqEnabled ? this.eqGains[idx] : 0;
+      prev.connect(filter);
+      prev = filter;
+      return filter;
+    });
+
+    const gain = ctx.createGain();
+    gain.gain.value = this.volume;
+
+    // Soft brickwall limiter prevents digital clipping/hiss when EQ bands are boosted
+    const limiter = ctx.createDynamicsCompressor();
+    limiter.threshold.value = -1.0;
+    limiter.knee.value = 6.0;
+    limiter.ratio.value = 12.0;
+    limiter.attack.value = 0.003;
+    limiter.release.value = 0.15;
+
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 128;
+    analyser.smoothingTimeConstant = 0.82;
+
+    prev.connect(gain);
+    gain.connect(limiter);
+    limiter.connect(analyser);
+    analyser.connect(ctx.destination);
+
+    this.audio.volume = 1.0;
+    this.gainNode = gain;
+    this.analyser = analyser;
+    this.freqBins = new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount));
+    this.ctx = ctx;
+
+    if (this.outputDeviceId) {
+      void this.applySinkId(this.outputDeviceId);
+    }
+  }
+
+  private rampGain(target: number, durationSec: number): void {
+    if (!this.gainNode || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    try {
+      this.gainNode.gain.cancelScheduledValues(now);
+      this.gainNode.gain.setValueAtTime(this.gainNode.gain.value, now);
+      this.gainNode.gain.linearRampToValueAtTime(
+        Math.max(0, Math.min(1, target)),
+        now + Math.max(0.05, durationSec),
+      );
+    } catch {
+      this.gainNode.gain.value = target;
+    }
+  }
+
+  setCrossfadeSec(sec: number): void {
+    this.crossfadeSec = Math.max(0, Math.min(12, sec));
+  }
+
+  async listAudioOutputs(): Promise<AudioOutputDevice[]> {
+    if (
+      this.useNativeAndroid() ||
+      typeof navigator === "undefined" ||
+      !navigator.mediaDevices?.enumerateDevices
+    ) {
+      return [];
+    }
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const outputs = devices.filter((d) => d.kind === "audiooutput");
+      return outputs.map((d, idx) => ({
+        deviceId: d.deviceId,
+        label:
+          d.label ||
+          (d.deviceId === "default"
+            ? "Системное устройство по умолчанию"
+            : `Аудиовыход ${idx + 1}`),
+      }));
+    } catch {
+      return [];
+    }
+  }
+
+  private async applySinkId(deviceId: string): Promise<void> {
+    const id = deviceId || "default";
+    const audioAny = this.audio as HTMLAudioElement & {
+      setSinkId?: (sinkId: string) => Promise<void>;
+    };
+    const ctxAny = this.ctx as (AudioContext & {
+      setSinkId?: (sinkId: string) => Promise<void>;
+    }) | null;
+    try {
+      if (ctxAny && typeof ctxAny.setSinkId === "function") {
+        await ctxAny.setSinkId(id === "default" ? "" : id);
+      } else if (typeof audioAny.setSinkId === "function") {
+        await audioAny.setSinkId(id);
+      }
+    } catch {
+      // ignore unsupported sinkId errors
+    }
+  }
+
+  async setOutputDevice(deviceId: string): Promise<void> {
+    this.outputDeviceId = deviceId;
+    if (!this.useNativeAndroid()) {
+      await this.applySinkId(deviceId);
+    }
+  }
+
+  async loadAndPlay(url: string, meta?: MediaMetadataInput): Promise<void> {
+    await this.loadSource(url, 0, true, meta);
+  }
+
+  async loadSource(
+    url: string,
+    startSec: number,
+    autoplay: boolean,
+    meta?: MediaMetadataInput,
+  ): Promise<void> {
+    if (this.useNativeAndroid() && window.AndroidMedia?.loadSource) {
+      if (meta) {
+        this.lastMeta = meta;
+        if (typeof meta.durationSec === "number" && meta.durationSec > 0) {
+          this.nativeDurationSec = meta.durationSec;
+        }
+      }
+      this.nativePositionSec = Math.max(0, startSec);
+      this.nativePositionStampMs = this.nowMs();
+      this.nativePlaying = autoplay;
+      const m = this.lastMeta ?? {
+        title: "Genesis",
+        artist: "",
+        album: "",
+        coverUrl: null,
+      };
+      window.AndroidMedia.setVolume?.(this.volume);
+      window.AndroidMedia.loadSource(
+        url,
+        Math.max(0, Math.round(startSec * 1000)),
+        autoplay,
+        m.title,
+        m.artist,
+        m.album || "",
+        m.coverUrl || "",
+        Math.max(0, Math.round((m.durationSec ?? this.nativeDurationSec ?? 0) * 1000)),
+        this.isLiked,
+        this.isDisliked,
+      );
+      return;
+    }
+
+    if (autoplay) {
+      this.ensureGraph();
+    }
+    this.fadeOutTriggered = false;
+    this.audio.src = url;
+    if (startSec > 0) {
+      const applySeek = () => {
+        const dur = Number.isFinite(this.audio.duration) ? this.audio.duration : 0;
+        const safeTime = dur > 2 ? Math.min(startSec, dur - 1.5) : startSec;
+        this.audio.currentTime = Math.max(0, safeTime);
+      };
+      if (this.audio.readyState >= 1) {
+        applySeek();
+      } else {
+        this.audio.addEventListener("loadedmetadata", applySeek, { once: true });
+      }
+    } else {
+      this.audio.currentTime = 0;
+    }
+
+    if (meta) {
+      this.updateMediaSessionMetadata(meta);
+    }
+
+    if (autoplay) {
+      if (this.crossfadeSec > 0 && startSec === 0 && this.gainNode && this.ctx) {
+        const now = this.ctx.currentTime;
+        this.gainNode.gain.cancelScheduledValues(now);
+        this.gainNode.gain.setValueAtTime(0.02, now);
+        await this.audio.play();
+        this.rampGain(this.volume, Math.min(this.crossfadeSec, 4));
+      } else {
+        if (this.gainNode && this.ctx) {
+          this.gainNode.gain.cancelScheduledValues(this.ctx.currentTime);
+          this.gainNode.gain.setValueAtTime(this.volume, this.ctx.currentTime);
+        }
+        await this.audio.play();
+      }
+    } else {
+      this.audio.load();
+      this.updateMediaSessionState("paused");
+    }
+  }
+
+  async play(): Promise<void> {
+    if (this.useNativeAndroid() && window.AndroidMedia?.play) {
+      window.AndroidMedia.play();
+      return;
+    }
+    this.ensureGraph();
+    if (!this.audio.src) return;
+    await this.audio.play();
+  }
+
+  pause(): void {
+    if (this.useNativeAndroid() && window.AndroidMedia?.pause) {
+      window.AndroidMedia.pause();
+      return;
+    }
+    this.audio.pause();
+  }
+
+  seek(seconds: number): void {
+    const clamped = Math.max(0, seconds);
+    if (this.useNativeAndroid() && window.AndroidMedia?.seek) {
+      this.nativePositionSec = clamped;
+      this.nativePositionStampMs = this.nowMs();
+      window.AndroidMedia.seek(Math.round(clamped * 1000));
+      return;
+    }
+    if (!this.audio.src) return;
+    this.audio.currentTime = clamped;
+    this.fadeOutTriggered = false;
+    if (this.gainNode && this.ctx) {
+      this.gainNode.gain.cancelScheduledValues(this.ctx.currentTime);
+      this.gainNode.gain.setValueAtTime(this.volume, this.ctx.currentTime);
+    }
+    this.syncAndroidMedia(!this.audio.paused);
+  }
+
+  setVolume(vol: number): void {
+    this.volume = Math.max(0, Math.min(1, vol));
+    if (this.useNativeAndroid() && window.AndroidMedia?.setVolume) {
+      window.AndroidMedia.setVolume(this.volume);
+      return;
+    }
+    if (this.gainNode && this.ctx) {
+      this.gainNode.gain.cancelScheduledValues(this.ctx.currentTime);
+      this.gainNode.gain.setValueAtTime(this.volume, this.ctx.currentTime);
+    } else if (this.gainNode) {
+      this.gainNode.gain.value = this.volume;
+    } else {
+      this.audio.volume = this.volume;
+    }
+  }
+
+  setEqBand(index: number, gainDb: number): void {
+    if (index < 0 || index >= this.eqGains.length) return;
+    const clamped = Math.max(-12, Math.min(12, gainDb));
+    this.eqGains[index] = clamped;
+    if (this.filters[index] && this.eqEnabled) {
+      this.filters[index].gain.value = clamped;
+    }
+  }
+
+  setEqAll(gains: number[]): void {
+    gains.forEach((g, idx) => this.setEqBand(idx, g));
+  }
+
+  setEqEnabled(enabled: boolean): void {
+    this.eqEnabled = enabled;
+    this.filters.forEach((f, idx) => {
+      f.gain.value = enabled ? this.eqGains[idx] : 0;
+    });
+  }
+
+  currentTime(): number {
+    if (this.useNativeAndroid()) {
+      if (this.nativePlaying && this.nativePositionStampMs > 0) {
+        const elapsed = Math.max(0, (this.nowMs() - this.nativePositionStampMs) / 1000);
+        const interpolated = this.nativePositionSec + elapsed;
+        return this.nativeDurationSec > 0
+          ? Math.min(this.nativeDurationSec, interpolated)
+          : interpolated;
+      }
+      return this.nativePositionSec;
+    }
+    return this.audio.currentTime || 0;
+  }
+
+  /** Real-time normalized frequency bands (0..1) for 3D audio-reactive scenes. */
+  getAudioEnergy(): AudioEnergy {
+    if (this.useNativeAndroid()) {
+      if (!this.nativePlaying) {
+        return { bass: 0, mid: 0, treble: 0, level: 0 };
+      }
+      const t = (typeof performance !== "undefined" ? performance.now() : 0) * 0.004;
+      const bass = 0.28 + Math.sin(t) * 0.12;
+      const mid = 0.22 + Math.cos(t * 1.4) * 0.08;
+      const treble = 0.16 + Math.sin(t * 2.1) * 0.06;
+      return { bass, mid, treble, level: bass * 0.5 + mid * 0.35 + treble * 0.15 };
+    }
+    if (!this.analyser || this.audio.paused) {
+      return { bass: 0, mid: 0, treble: 0, level: 0 };
+    }
+    this.analyser.getByteFrequencyData(this.freqBins);
+    const n = this.freqBins.length;
+    if (n === 0) return { bass: 0, mid: 0, treble: 0, level: 0 };
+
+    let bassSum = 0;
+    let midSum = 0;
+    let trebleSum = 0;
+    const bassEnd = Math.max(1, Math.floor(n * 0.16));
+    const midEnd = Math.max(bassEnd + 1, Math.floor(n * 0.55));
+
+    for (let i = 0; i < n; i++) {
+      const v = this.freqBins[i] / 255;
+      if (i < bassEnd) bassSum += v;
+      else if (i < midEnd) midSum += v;
+      else trebleSum += v;
+    }
+
+    const bass = bassSum / bassEnd;
+    const mid = midSum / (midEnd - bassEnd);
+    const treble = trebleSum / Math.max(1, n - midEnd);
+    const level = bass * 0.5 + mid * 0.35 + treble * 0.15;
+    return { bass, mid, treble, level };
+  }
+
+  private isWindowsDesktopTauri(): boolean {
+    if (typeof window === "undefined") return false;
+    const hasTauri = "__TAURI_INTERNALS__" in window;
+    const isWin = /Windows/i.test(navigator.userAgent);
+    return hasTauri && isWin;
+  }
+
+  private installMediaSessionHandlers(): void {
+    if (this.useNativeAndroid() || this.isWindowsDesktopTauri() || !("mediaSession" in navigator)) {
+      return;
+    }
+    const ms = navigator.mediaSession;
+    ms.setActionHandler("play", () => void this.play());
+    ms.setActionHandler("pause", () => this.pause());
+    ms.setActionHandler("previoustrack", () => this.callbacks?.onPrevTrack());
+    ms.setActionHandler("nexttrack", () => this.callbacks?.onNextTrack());
+    ms.setActionHandler("seekto", (details) => {
+      if (typeof details.seekTime === "number") {
+        this.seek(details.seekTime);
+      }
+    });
+  }
+
+  private installAndroidMediaBridge(): void {
+    if (typeof window === "undefined") return;
+    window.__genesisMediaAction = (action: string, seekSec: number) => {
+      if (action === "play") {
+        if (this.callbacks?.onRemotePlay) this.callbacks.onRemotePlay();
+        else void this.play();
+      } else if (action === "pause") {
+        if (this.callbacks?.onRemotePause) this.callbacks.onRemotePause();
+        else this.pause();
+      } else if (action === "next") this.callbacks?.onNextTrack();
+      else if (action === "prev") this.callbacks?.onPrevTrack();
+      else if (action === "like") this.callbacks?.onLikeTrack?.();
+      else if (action === "dislike") this.callbacks?.onDislikeTrack?.();
+      else if (action === "seek" && Number.isFinite(seekSec)) {
+        if (this.callbacks?.onRemoteSeek) this.callbacks.onRemoteSeek(seekSec);
+        else this.seek(seekSec);
+      }
+    };
+
+    window.__genesisNativeAudioEvent = (
+      eventType: string,
+      payload: Record<string, unknown>,
+    ) => {
+      if (eventType === "playState") {
+        const playing = Boolean(payload?.playing);
+        if (!playing && this.nativePlaying) {
+          this.nativePositionSec = this.currentTime();
+        }
+        this.nativePlaying = playing;
+        this.nativePositionStampMs = this.nowMs();
+        this.callbacks?.onPlayStateChange(playing);
+      } else if (eventType === "timeUpdate") {
+        const cur = Number(payload?.currentSec ?? 0);
+        const dur = Number(payload?.durationSec ?? 0);
+        if (Number.isFinite(cur)) {
+          this.nativePositionSec = cur;
+          this.nativePositionStampMs = this.nowMs();
+        }
+        if (Number.isFinite(dur) && dur > 0) this.nativeDurationSec = dur;
+        this.callbacks?.onTimeUpdate(this.nativePositionSec, this.nativeDurationSec);
+      } else if (eventType === "ended") {
+        this.nativePlaying = false;
+        this.nativePositionStampMs = this.nowMs();
+        this.callbacks?.onEnded();
+      } else if (eventType === "error") {
+        this.nativePlaying = false;
+        this.nativePositionStampMs = this.nowMs();
+        const message =
+          typeof payload?.message === "string" && payload.message
+            ? payload.message
+            : "Ошибка нативного аудиоплеера";
+        this.callbacks?.onError(message);
+      }
+    };
+  }
+
+  setReactionState(isLiked: boolean, isDisliked: boolean): void {
+    this.isLiked = isLiked;
+    this.isDisliked = isDisliked;
+    this.syncAndroidMedia(this.useNativeAndroid() ? this.nativePlaying : !this.audio.paused);
+  }
+
+  syncRemoteAndroidMedia(meta: {
+    title: string;
+    artist: string;
+    album: string;
+    coverUrl: string;
+    durationSec: number;
+    positionSec: number;
+    isPlaying: boolean;
+    isLiked: boolean;
+    isDisliked: boolean;
+  }): void {
+    this.lastMeta = {
+      title: meta.title,
+      artist: meta.artist,
+      album: meta.album,
+      coverUrl: meta.coverUrl,
+    };
+    this.isLiked = meta.isLiked;
+    this.isDisliked = meta.isDisliked;
+    if (typeof window === "undefined" || !window.AndroidMedia) return;
+    try {
+      window.AndroidMedia.update(
+        meta.title,
+        meta.artist,
+        meta.album || "",
+        meta.coverUrl || "",
+        meta.isPlaying,
+        Math.max(0, Math.round(meta.positionSec * 1000)),
+        Math.max(0, Math.round(meta.durationSec * 1000)),
+        meta.isLiked,
+        meta.isDisliked,
+      );
+    } catch {
+      // ignore bridge errors
+    }
+  }
+
+  private syncAndroidMedia(playing: boolean): void {
+    if (typeof window === "undefined" || !window.AndroidMedia || !this.lastMeta) {
+      return;
+    }
+    const posMs = Math.max(0, Math.round(this.currentTime() * 1000));
+    const durSec = this.useNativeAndroid()
+      ? this.nativeDurationSec
+      : Number.isFinite(this.audio.duration)
+        ? this.audio.duration
+        : 0;
+    const durMs = Math.max(0, Math.round(durSec * 1000));
+    try {
+      window.AndroidMedia.update(
+        this.lastMeta.title,
+        this.lastMeta.artist,
+        this.lastMeta.album || "",
+        this.lastMeta.coverUrl || "",
+        playing,
+        posMs,
+        durMs,
+        this.isLiked,
+        this.isDisliked,
+      );
+    } catch {
+      // ignore bridge errors
+    }
+  }
+
+  private updateMediaSessionMetadata(meta: MediaMetadataInput): void {
+    this.lastMeta = meta;
+    this.syncAndroidMedia(this.useNativeAndroid() ? this.nativePlaying : !this.audio.paused);
+    if (
+      this.useNativeAndroid() ||
+      this.isWindowsDesktopTauri() ||
+      !("mediaSession" in navigator) ||
+      typeof MediaMetadata === "undefined"
+    ) {
+      return;
+    }
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: meta.title,
+      artist: meta.artist,
+      album: meta.album,
+      artwork: meta.coverUrl
+        ? [{ src: meta.coverUrl, sizes: "400x400", type: "image/jpeg" }]
+        : [],
+    });
+  }
+
+  private updateMediaSessionState(state: "playing" | "paused"): void {
+    this.syncAndroidMedia(state === "playing");
+    if (this.useNativeAndroid() || this.isWindowsDesktopTauri() || !("mediaSession" in navigator)) {
+      return;
+    }
+    navigator.mediaSession.playbackState = state;
+  }
+}
+
+export const audioEngine = new GenesisAudioEngine();

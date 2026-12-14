@@ -1,0 +1,696 @@
+package app.genesis.yandexmusic
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.MediaMetadata
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import androidx.core.content.ContextCompat
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionParameters
+import androidx.media3.exoplayer.ExoPlayer
+import org.json.JSONObject
+import java.lang.ref.WeakReference
+import java.net.URL
+import java.util.concurrent.Executors
+
+class MediaPlaybackService : Service() {
+  companion object {
+    const val CHANNEL_ID = "genesis_media_playback"
+    const val NOTIF_ID = 1001
+
+    const val ACTION_LOAD = "app.genesis.yandexmusic.ACTION_LOAD"
+    const val ACTION_UPDATE = "app.genesis.yandexmusic.ACTION_UPDATE"
+    const val ACTION_PLAY = "app.genesis.yandexmusic.ACTION_PLAY"
+    const val ACTION_PAUSE = "app.genesis.yandexmusic.ACTION_PAUSE"
+    const val ACTION_NEXT = "app.genesis.yandexmusic.ACTION_NEXT"
+    const val ACTION_PREV = "app.genesis.yandexmusic.ACTION_PREV"
+    const val ACTION_LIKE = "app.genesis.yandexmusic.ACTION_LIKE"
+    const val ACTION_DISLIKE = "app.genesis.yandexmusic.ACTION_DISLIKE"
+
+    const val CUSTOM_ACTION_LIKE = "genesis_like"
+    const val CUSTOM_ACTION_DISLIKE = "genesis_dislike"
+
+    const val EXTRA_URL = "url"
+    const val EXTRA_START_MS = "startMs"
+    const val EXTRA_AUTOPLAY = "autoplay"
+    const val EXTRA_TITLE = "title"
+    const val EXTRA_ARTIST = "artist"
+    const val EXTRA_ALBUM = "album"
+    const val EXTRA_COVER_URL = "coverUrl"
+    const val EXTRA_IS_PLAYING = "isPlaying"
+    const val EXTRA_POSITION_MS = "positionMs"
+    const val EXTRA_DURATION_MS = "durationMs"
+    const val EXTRA_IS_LIKED = "isLiked"
+    const val EXTRA_IS_DISLIKED = "isDisliked"
+
+    @Volatile
+    private var activeRef: WeakReference<MediaPlaybackService>? = null
+
+    fun isServiceAlive(): Boolean = activeRef?.get()?.let { !it.isDestroyed } == true
+
+    fun isCurrentlyPlaying(): Boolean = activeRef?.get()?.let { !it.isDestroyed && it.curPlaying } == true
+
+    fun startOrDispatch(context: Context, intent: Intent) {
+      val svc = activeRef?.get()
+      if (svc != null && !svc.isDestroyed) {
+        svc.mainHandler.post {
+          if (!svc.isDestroyed) {
+            svc.handleCommandIntent(intent)
+          }
+        }
+        return
+      }
+      try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+          ContextCompat.startForegroundService(context, intent)
+        } else {
+          context.startService(intent)
+        }
+      } catch (_: Exception) {
+        // Avoid crashing with ForegroundServiceStartNotAllowedException on Android 12+
+      }
+    }
+
+    fun playDirect() {
+      val svc = activeRef?.get() ?: return
+      svc.mainHandler.post {
+        if (!svc.isDestroyed && svc.exoPlayer.mediaItemCount > 0) {
+          svc.exoPlayer.play()
+        }
+      }
+    }
+
+    fun pauseDirect() {
+      val svc = activeRef?.get() ?: return
+      svc.mainHandler.post {
+        if (!svc.isDestroyed) {
+          svc.exoPlayer.pause()
+        }
+      }
+    }
+
+    fun seekDirect(positionMs: Long) {
+      val svc = activeRef?.get() ?: return
+      svc.mainHandler.post {
+        if (!svc.isDestroyed && svc.exoPlayer.mediaItemCount > 0) {
+          val clamped = positionMs.coerceAtLeast(0L)
+          svc.exoPlayer.seekTo(clamped)
+          svc.curPositionMs = clamped
+          svc.updateSessionAndNotification()
+          svc.dispatchTimeUpdateToJs()
+        }
+      }
+    }
+
+    fun setVolumeDirect(volume: Float) {
+      val svc = activeRef?.get() ?: return
+      svc.mainHandler.post {
+        if (!svc.isDestroyed) {
+          svc.exoPlayer.volume = volume.coerceIn(0f, 1f)
+        }
+      }
+    }
+
+    @Volatile
+    private var remoteModeFlag: Boolean = false
+
+    fun setRemoteMode(enabled: Boolean) {
+      remoteModeFlag = enabled
+      val svc = activeRef?.get() ?: return
+      svc.mainHandler.post {
+        if (!svc.isDestroyed) {
+          svc.remoteMode = enabled
+          if (enabled && svc.exoPlayer.isPlaying) {
+            svc.exoPlayer.pause()
+          }
+          svc.updateSessionAndNotification()
+        }
+      }
+    }
+
+    fun pushPositionSnapshotToJs() {
+      val svc = activeRef?.get() ?: return
+      svc.mainHandler.post {
+        if (!svc.isDestroyed && svc.exoPlayer.mediaItemCount > 0) {
+          svc.dispatchTimeUpdateToJs()
+        }
+      }
+    }
+  }
+
+  private val mainHandler = Handler(Looper.getMainLooper())
+  private lateinit var mediaSession: MediaSession
+  private lateinit var exoPlayer: ExoPlayer
+  private val ioPool = Executors.newSingleThreadExecutor()
+
+  @Volatile
+  private var isDestroyed = false
+  private var isForeground = false
+  @Volatile
+  private var remoteMode = false
+
+  private var curTitle: String = "Genesis"
+  private var curArtist: String = ""
+  private var curAlbum: String = ""
+  private var curCoverUrl: String = ""
+  private var curBitmap: Bitmap? = null
+  private var curPlaying: Boolean = false
+  private var curPositionMs: Long = 0L
+  private var curDurationMs: Long = 0L
+  private var curLiked: Boolean = false
+  private var curDisliked: Boolean = false
+  private var currentMediaUrl: String = ""
+
+  private val progressTicker = object : Runnable {
+    override fun run() {
+      if (isDestroyed) return
+      if (exoPlayer.isPlaying && MainActivity.isActivityVisible) {
+        dispatchTimeUpdateToJs()
+      }
+      if (exoPlayer.isPlaying) {
+        mainHandler.postDelayed(this, 500L)
+      }
+    }
+  }
+
+  override fun onCreate() {
+    super.onCreate()
+    isDestroyed = false
+    remoteMode = remoteModeFlag
+    activeRef = WeakReference(this)
+    createChannel()
+
+    val audioAttrs = AudioAttributes.Builder()
+      .setUsage(C.USAGE_MEDIA)
+      .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+      .build()
+
+    exoPlayer = ExoPlayer.Builder(this)
+      .setAudioAttributes(audioAttrs, /* handleAudioFocus = */ true)
+      .setHandleAudioBecomingNoisy(true)
+      .setWakeMode(C.WAKE_MODE_NETWORK)
+      .build()
+
+    val offloadPrefs = TrackSelectionParameters.AudioOffloadPreferences.Builder()
+      .setAudioOffloadMode(TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED)
+      .setIsGaplessSupportRequired(false)
+      .setIsSpeedChangeSupportRequired(false)
+      .build()
+
+    exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+      .buildUpon()
+      .setAudioOffloadPreferences(offloadPrefs)
+      .build()
+
+    exoPlayer.addListener(object : Player.Listener {
+      override fun onIsPlayingChanged(isPlaying: Boolean) {
+        if (isDestroyed) return
+        curPlaying = isPlaying
+        curPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+        if (exoPlayer.duration > 0) {
+          curDurationMs = exoPlayer.duration
+        }
+        updateSessionAndNotification()
+
+        val payload = JSONObject().put("playing", isPlaying).toString()
+        MainActivity.dispatchNativeAudioEvent("playState", payload)
+        dispatchTimeUpdateToJs()
+
+        mainHandler.removeCallbacks(progressTicker)
+        if (isPlaying) {
+          mainHandler.postDelayed(progressTicker, 500L)
+        }
+      }
+
+      override fun onPlaybackStateChanged(playbackState: Int) {
+        if (isDestroyed) return
+        if (playbackState == Player.STATE_READY) {
+          if (exoPlayer.duration > 0) {
+            curDurationMs = exoPlayer.duration
+          }
+          curPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+          updateSessionAndNotification()
+          dispatchTimeUpdateToJs()
+        } else if (playbackState == Player.STATE_ENDED) {
+          curPlaying = false
+          mainHandler.removeCallbacks(progressTicker)
+          updateSessionAndNotification()
+          MainActivity.dispatchNativeAudioEvent("ended", "{}")
+        }
+      }
+
+      override fun onPlayerError(error: PlaybackException) {
+        if (isDestroyed) return
+        curPlaying = false
+        mainHandler.removeCallbacks(progressTicker)
+        updateSessionAndNotification()
+        val msg = error.message ?: "Ошибка воспроизведения (${error.errorCodeName})"
+        val payload = JSONObject().put("message", msg).toString()
+        MainActivity.dispatchNativeAudioEvent("error", payload)
+      }
+    })
+
+    mediaSession = MediaSession(this, "GenesisMediaSession").apply {
+      setCallback(object : MediaSession.Callback() {
+        override fun onPlay() {
+          mainHandler.post {
+            if (!isDestroyed) {
+              if (!remoteMode && exoPlayer.mediaItemCount > 0) {
+                exoPlayer.play()
+              } else {
+                MainActivity.dispatchMediaAction("play", 0.0)
+              }
+            }
+          }
+        }
+
+        override fun onPause() {
+          mainHandler.post {
+            if (!isDestroyed) {
+              if (!remoteMode && exoPlayer.mediaItemCount > 0) {
+                exoPlayer.pause()
+              } else {
+                MainActivity.dispatchMediaAction("pause", 0.0)
+              }
+            }
+          }
+        }
+
+        override fun onSkipToNext() {
+          MainActivity.dispatchMediaAction("next", 0.0)
+        }
+
+        override fun onSkipToPrevious() {
+          MainActivity.dispatchMediaAction("prev", 0.0)
+        }
+
+        override fun onSeekTo(pos: Long) {
+          if (remoteMode || exoPlayer.mediaItemCount == 0) {
+            curPositionMs = pos.coerceAtLeast(0L)
+            updateSessionAndNotification()
+            MainActivity.dispatchMediaAction("seek", pos.coerceAtLeast(0L) / 1000.0)
+          } else {
+            seekDirect(pos)
+          }
+        }
+
+        override fun onCustomAction(action: String, extras: android.os.Bundle?) {
+          when (action) {
+            CUSTOM_ACTION_LIKE -> MainActivity.dispatchMediaAction("like", 0.0)
+            CUSTOM_ACTION_DISLIKE -> MainActivity.dispatchMediaAction("dislike", 0.0)
+          }
+        }
+      })
+      isActive = true
+    }
+  }
+
+  override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    if (isDestroyed) return START_NOT_STICKY
+
+    // Satisfy Android 8+ startForeground contract on every start command
+    ensureForeground()
+
+    if (intent == null) {
+      if (exoPlayer.mediaItemCount == 0 && !curPlaying) {
+        stopForegroundCompat()
+        stopSelf(startId)
+      }
+      return START_NOT_STICKY
+    }
+
+    handleCommandIntent(intent)
+    return START_NOT_STICKY
+  }
+
+  private fun handleCommandIntent(intent: Intent) {
+    when (intent.action) {
+      ACTION_PLAY -> {
+        if (!remoteMode && exoPlayer.mediaItemCount > 0) {
+          exoPlayer.play()
+        } else {
+          MainActivity.dispatchMediaAction("play", 0.0)
+        }
+      }
+      ACTION_PAUSE -> {
+        if (!remoteMode && exoPlayer.mediaItemCount > 0) {
+          exoPlayer.pause()
+        } else {
+          MainActivity.dispatchMediaAction("pause", 0.0)
+        }
+      }
+      ACTION_NEXT -> MainActivity.dispatchMediaAction("next", 0.0)
+      ACTION_PREV -> MainActivity.dispatchMediaAction("prev", 0.0)
+      ACTION_LIKE -> MainActivity.dispatchMediaAction("like", 0.0)
+      ACTION_DISLIKE -> MainActivity.dispatchMediaAction("dislike", 0.0)
+      ACTION_LOAD -> {
+        val url = intent.getStringExtra(EXTRA_URL) ?: return
+        val startMs = intent.getLongExtra(EXTRA_START_MS, 0L).coerceAtLeast(0L)
+        val autoplay = intent.getBooleanExtra(EXTRA_AUTOPLAY, true)
+        applyMetadataFromIntent(intent)
+        curPlaying = autoplay
+        curPositionMs = startMs
+
+        if (url != currentMediaUrl || exoPlayer.mediaItemCount == 0) {
+          currentMediaUrl = url
+          exoPlayer.setMediaItem(MediaItem.fromUri(url), startMs)
+          exoPlayer.prepare()
+        } else if (startMs > 0L) {
+          exoPlayer.seekTo(startMs)
+        }
+        exoPlayer.playWhenReady = autoplay
+        updateSessionAndNotification()
+      }
+      ACTION_UPDATE -> {
+        applyMetadataFromIntent(intent)
+        if (remoteMode || exoPlayer.mediaItemCount == 0) {
+          curPlaying = intent.getBooleanExtra(EXTRA_IS_PLAYING, curPlaying)
+          curPositionMs = intent.getLongExtra(EXTRA_POSITION_MS, curPositionMs)
+          curDurationMs = intent.getLongExtra(EXTRA_DURATION_MS, curDurationMs)
+        } else {
+          curPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+          if (exoPlayer.duration > 0) {
+            curDurationMs = exoPlayer.duration
+          }
+        }
+        updateSessionAndNotification()
+      }
+    }
+  }
+
+  private fun applyMetadataFromIntent(intent: Intent) {
+    curTitle = intent.getStringExtra(EXTRA_TITLE)?.ifEmpty { curTitle } ?: curTitle
+    curArtist = intent.getStringExtra(EXTRA_ARTIST) ?: curArtist
+    curAlbum = intent.getStringExtra(EXTRA_ALBUM) ?: curAlbum
+    curLiked = intent.getBooleanExtra(EXTRA_IS_LIKED, curLiked)
+    curDisliked = intent.getBooleanExtra(EXTRA_IS_DISLIKED, curDisliked)
+    val durExtra = intent.getLongExtra(EXTRA_DURATION_MS, 0L)
+    if (durExtra > 0L) curDurationMs = durExtra
+
+    val newCover = intent.getStringExtra(EXTRA_COVER_URL) ?: ""
+    if (newCover != curCoverUrl) {
+      curCoverUrl = newCover
+      curBitmap = null
+      if (newCover.startsWith("http")) {
+        val targetUrl = newCover
+        ioPool.execute {
+          val bmp = try {
+            URL(targetUrl).openStream().use { BitmapFactory.decodeStream(it) }
+          } catch (_: Exception) {
+            null
+          }
+          if (bmp != null && !isDestroyed) {
+            mainHandler.post {
+              if (!isDestroyed && targetUrl == curCoverUrl) {
+                curBitmap = bmp
+                updateSessionAndNotification()
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  private fun dispatchTimeUpdateToJs() {
+    if (isDestroyed) return
+    val posSec = (exoPlayer.currentPosition.coerceAtLeast(0L)) / 1000.0
+    val durMs = if (exoPlayer.duration > 0) exoPlayer.duration else curDurationMs
+    val durSec = durMs.coerceAtLeast(0L) / 1000.0
+    val payload = JSONObject()
+      .put("currentSec", posSec)
+      .put("durationSec", durSec)
+      .toString()
+    MainActivity.dispatchNativeAudioEvent("timeUpdate", payload)
+  }
+
+  private fun ensureForeground() {
+    if (isForeground || isDestroyed) return
+    val notification = buildNotification()
+    try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        startForeground(
+          NOTIF_ID,
+          notification,
+          ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+        )
+      } else {
+        startForeground(NOTIF_ID, notification)
+      }
+      isForeground = true
+    } catch (_: Exception) {
+      // Ignored if system restricts foreground promotion
+    }
+  }
+
+  private fun stopForegroundCompat() {
+    if (!isForeground) return
+    try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+        stopForeground(STOP_FOREGROUND_REMOVE)
+      } else {
+        @Suppress("DEPRECATION")
+        stopForeground(true)
+      }
+    } catch (_: Exception) {
+    }
+    isForeground = false
+  }
+
+  private fun updateSessionAndNotification() {
+    if (isDestroyed) return
+
+    val posMs = if (!remoteMode && exoPlayer.mediaItemCount > 0) {
+      exoPlayer.currentPosition.coerceAtLeast(0L)
+    } else {
+      curPositionMs
+    }
+    val durMs = if (!remoteMode && exoPlayer.mediaItemCount > 0 && exoPlayer.duration > 0) {
+      exoPlayer.duration
+    } else {
+      curDurationMs
+    }
+
+    val metaBuilder = MediaMetadata.Builder()
+      .putString(MediaMetadata.METADATA_KEY_TITLE, curTitle)
+      .putString(MediaMetadata.METADATA_KEY_ARTIST, curArtist)
+      .putString(MediaMetadata.METADATA_KEY_ALBUM, curAlbum)
+      .putLong(MediaMetadata.METADATA_KEY_DURATION, durMs)
+
+    curBitmap?.let {
+      metaBuilder.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it)
+      metaBuilder.putBitmap(MediaMetadata.METADATA_KEY_ART, it)
+    }
+    mediaSession.setMetadata(metaBuilder.build())
+
+    val actions = PlaybackState.ACTION_PLAY or
+      PlaybackState.ACTION_PAUSE or
+      PlaybackState.ACTION_PLAY_PAUSE or
+      PlaybackState.ACTION_SKIP_TO_NEXT or
+      PlaybackState.ACTION_SKIP_TO_PREVIOUS or
+      PlaybackState.ACTION_SEEK_TO
+
+    val dislikeIcon = if (curDisliked) R.drawable.ic_media_dislike_filled else R.drawable.ic_media_dislike
+    val likeIcon = if (curLiked) R.drawable.ic_media_like_filled else R.drawable.ic_media_like
+
+    val state = PlaybackState.Builder()
+      .setActions(actions)
+      .setState(
+        if (curPlaying) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
+        posMs,
+        if (curPlaying) 1.0f else 0.0f
+      )
+      .addCustomAction(
+        PlaybackState.CustomAction.Builder(
+          CUSTOM_ACTION_DISLIKE,
+          if (curDisliked) "Убрать дизлайк" else "Не нравится",
+          dislikeIcon
+        ).build()
+      )
+      .addCustomAction(
+        PlaybackState.CustomAction.Builder(
+          CUSTOM_ACTION_LIKE,
+          if (curLiked) "Убрать лайк" else "Мне нравится",
+          likeIcon
+        ).build()
+      )
+      .build()
+    mediaSession.setPlaybackState(state)
+
+    val notification = buildNotification()
+    if (!isForeground) {
+      try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+          startForeground(
+            NOTIF_ID,
+            notification,
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+          )
+        } else {
+          startForeground(NOTIF_ID, notification)
+        }
+        isForeground = true
+      } catch (_: Exception) {
+        val nm = getSystemService(NotificationManager::class.java)
+        nm?.notify(NOTIF_ID, notification)
+      }
+    } else {
+      val nm = getSystemService(NotificationManager::class.java)
+      nm?.notify(NOTIF_ID, notification)
+    }
+  }
+
+  private fun buildNotification(): Notification {
+    val openIntent = Intent(this, MainActivity::class.java).apply {
+      flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+    }
+    val contentPi = PendingIntent.getActivity(
+      this,
+      0,
+      openIntent,
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+
+    val dislikePi = servicePendingIntent(ACTION_DISLIKE, 4)
+    val prevPi = servicePendingIntent(ACTION_PREV, 1)
+    val playPausePi = servicePendingIntent(
+      if (curPlaying) ACTION_PAUSE else ACTION_PLAY,
+      2
+    )
+    val nextPi = servicePendingIntent(ACTION_NEXT, 3)
+    val likePi = servicePendingIntent(ACTION_LIKE, 5)
+
+    val dislikeIcon = if (curDisliked) R.drawable.ic_media_dislike_filled else R.drawable.ic_media_dislike
+    val likeIcon = if (curLiked) R.drawable.ic_media_like_filled else R.drawable.ic_media_like
+
+    val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      Notification.Builder(this, CHANNEL_ID)
+    } else {
+      @Suppress("DEPRECATION")
+      Notification.Builder(this)
+    }
+
+    builder
+      .setContentTitle(curTitle)
+      .setContentText(curArtist)
+      .setSubText(curAlbum.ifEmpty { null })
+      .setSmallIcon(R.drawable.ic_media_genesis)
+      .setContentIntent(contentPi)
+      .setOngoing(curPlaying)
+      .setVisibility(Notification.VISIBILITY_PUBLIC)
+      .addAction(
+        Notification.Action.Builder(
+          dislikeIcon,
+          if (curDisliked) "Убрать дизлайк" else "Не нравится",
+          dislikePi
+        ).build()
+      )
+      .addAction(
+        Notification.Action.Builder(
+          android.R.drawable.ic_media_previous,
+          "Назад",
+          prevPi
+        ).build()
+      )
+      .addAction(
+        Notification.Action.Builder(
+          if (curPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
+          if (curPlaying) "Пауза" else "Играть",
+          playPausePi
+        ).build()
+      )
+      .addAction(
+        Notification.Action.Builder(
+          android.R.drawable.ic_media_next,
+          "Вперёд",
+          nextPi
+        ).build()
+      )
+      .addAction(
+        Notification.Action.Builder(
+          likeIcon,
+          if (curLiked) "Убрать лайк" else "Мне нравится",
+          likePi
+        ).build()
+      )
+      .setStyle(
+        Notification.MediaStyle()
+          .setMediaSession(mediaSession.sessionToken)
+          .setShowActionsInCompactView(1, 2, 3)
+      )
+
+    curBitmap?.let { builder.setLargeIcon(it) }
+    return builder.build()
+  }
+
+  private fun servicePendingIntent(action: String, code: Int): PendingIntent {
+    val intent = Intent(this, MediaPlaybackService::class.java).apply {
+      this.action = action
+    }
+    return PendingIntent.getService(
+      this,
+      code,
+      intent,
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+  }
+
+  private fun createChannel() {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      val channel = NotificationChannel(
+        CHANNEL_ID,
+        "Воспроизведение музыки",
+        NotificationManager.IMPORTANCE_LOW
+      ).apply {
+        description = "Плеер и управление на экране блокировки"
+        setShowBadge(false)
+      }
+      val nm = getSystemService(NotificationManager::class.java)
+      nm?.createNotificationChannel(channel)
+    }
+  }
+
+  override fun onTaskRemoved(rootIntent: Intent?) {
+    if (!curPlaying) {
+      stopForegroundCompat()
+      stopSelf()
+    }
+    super.onTaskRemoved(rootIntent)
+  }
+
+  override fun onBind(intent: Intent?): IBinder? = null
+
+  override fun onDestroy() {
+    isDestroyed = true
+    mainHandler.removeCallbacksAndMessages(null)
+    activeRef = null
+    try {
+      exoPlayer.release()
+    } catch (_: Exception) {
+    }
+    try {
+      mediaSession.isActive = false
+      mediaSession.release()
+    } catch (_: Exception) {
+    }
+    ioPool.shutdownNow()
+    super.onDestroy()
+  }
+}

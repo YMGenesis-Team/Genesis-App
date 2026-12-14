@@ -1,0 +1,25 @@
+# Rust / Cargo
+/target
+**/*.rs.bk
+Cargo.lock
+
+# Node / Frontend
+/node_modules
+/dist
+/dist-ssr
+*.local
+
+# Tauri / Android / iOS
+/src-tauri/target
+/src-tauri/gen/android/app/build
+/src-tauri/gen/android/.gradle
+/src-tauri/gen/schemas
+
+# IDE / OS
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+Thumbs.db
+*.log
+*.ps1

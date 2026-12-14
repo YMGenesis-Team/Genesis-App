@@ -1,0 +1,20 @@
+[package]
+name = "ym-stream"
+version = "0.1.1"
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+aes.workspace = true
+axum.workspace = true
+ctr.workspace = true
+futures-util.workspace = true
+hex.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+ym-api = { path = "../ym-api" }

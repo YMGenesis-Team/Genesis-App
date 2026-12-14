@@ -1,0 +1,1384 @@
+import { useEffect, useRef, useState, type ComponentType } from "react";
+import { useShallow } from "zustand/react/shallow";
+import {
+  ArrowLeft,
+  Books,
+  CircleNotch,
+  Disc,
+  GearSix,
+  ListPlus,
+  MagnifyingGlass,
+  Pause,
+  Play,
+  Playlist,
+  SkipForward,
+  Sparkle,
+  SpeakerHigh,
+  User,
+  X,
+} from "@phosphor-icons/react";
+import { isTauriRuntime, tauriApi, type TrackItem } from "../api/tauriApi";
+import { ExpandableDescription } from "../components/ExpandableDescription";
+import {
+  claimGesture,
+  isGestureBlockedFor,
+  isInteractiveSliderTarget,
+  releaseGestureDeferred,
+} from "../utils/gestureLock";
+import { WaveIcon } from "../components/GenesisIcons";
+import { ImageLightbox } from "../components/ImageLightbox";
+import { MarqueeText } from "../components/MarqueeText";
+import { AuthModal } from "../features/auth/AuthModal";
+import { AlbumView } from "../features/catalog/AlbumView";
+import {
+  ArtistAlbumsView,
+  ArtistTracksView,
+  SimilarArtistsView,
+} from "../features/catalog/ArtistAllViews";
+import { ArtistView } from "../features/catalog/ArtistView";
+import { MobileCollectionView } from "../features/collection/MobileCollectionView";
+import { AlbumCard } from "../features/common/Cards";
+import { DevicesDrawer } from "../features/devices/DevicesDrawer";
+import {
+  ForYouSectionView,
+  InStyleView,
+} from "../features/foryou/ForYouSectionView";
+import { ForYouView } from "../features/foryou/ForYouView";
+import { HomeView } from "../features/home/HomeView";
+import { LocalFilesView } from "../features/local/LocalFilesView";
+import { NowPlayingOverlay } from "../features/player/NowPlayingOverlay";
+import { PlaylistsView } from "../features/playlists/PlaylistsView";
+import { SettingsView } from "../features/settings/SettingsView";
+import { StatsView } from "../features/stats/StatsView";
+import { AudioBackdrop3D } from "../features/three/AudioBackdrop3D";
+import { DislikedTracksView } from "../features/tracks/DislikedTracksView";
+import { FavoriteTracksView } from "../features/tracks/FavoriteTracksView";
+import { LikedTracksView } from "../features/tracks/LikedTracksView";
+import { TrackContextMenu } from "../features/tracks/TrackContextMenu";
+import { TrackList } from "../features/tracks/TrackList";
+import { WaveSettingsModal } from "../features/wave/WaveSettingsModal";
+import {
+  resolveEffectiveVisualColors,
+  useAppStore,
+  type AppRoute,
+} from "../store/appStore";
+import { createThresholdHaptic, triggerHaptic } from "../utils/haptics";
+import { openYandexMusicUrl, parseYandexMusicUrl } from "../utils/yandexLinks";
+
+declare global {
+  interface Window {
+    __genesisHandleBack?: () => boolean;
+  }
+}
+
+const MOBILE_TABS: {
+  route: AppRoute;
+  label: string;
+  Icon: ComponentType<{
+    size?: number;
+    weight?: "regular" | "fill" | "duotone" | "bold";
+    className?: string;
+  }>;
+}[] = [
+  { route: { view: "foryou" }, label: "Для вас", Icon: Sparkle },
+  { route: { view: "wave" }, label: "Волна", Icon: WaveIcon },
+  { route: { view: "playlists" }, label: "Коллекция", Icon: Books },
+];
+
+function MiniPlayerProgressBar() {
+  const { hasPlayedTrack, positionSec, durationSec, timelineAccentColor } =
+    useAppStore(
+      useShallow((s) => ({
+        hasPlayedTrack: s.hasPlayedTrack,
+        positionSec: s.positionSec,
+        durationSec: s.currentTrack.durationSec,
+        timelineAccentColor: s.timelineAccentColor,
+      })),
+    );
+  const ratio =
+    hasPlayedTrack && durationSec > 0
+      ? Math.max(0, Math.min(1, positionSec / durationSec))
+      : 0;
+
+  return (
+    <div
+      aria-hidden="true"
+      style={{
+        transform: `scaleX(${ratio})`,
+        background: timelineAccentColor
+          ? "linear-gradient(90deg, rgba(var(--cover-rgb), 0.18) 0%, rgba(var(--cover-rgb), 0.4) 100%)"
+          : "linear-gradient(90deg, color-mix(in oklch, var(--fg) 7%, transparent) 0%, color-mix(in oklch, var(--fg) 16%, transparent) 100%)",
+      }}
+      className="pointer-events-none absolute inset-0 z-0 origin-left transition-transform duration-150 ease-linear"
+    />
+  );
+}
+
+export function MobileShell() {
+  const {
+    route,
+    historyIndex,
+    nowPlayingOpen,
+    hideTabLabels,
+    backdropStyle,
+    backdropScope,
+    isPlaying,
+    hasPlayedTrack,
+    currentTrackTitle,
+    currentTrackArtist,
+    currentCoverUrl,
+    queue,
+    queueIndex,
+    playHistory,
+    activeCoverRgb,
+    activeSecondaryRgb,
+    accentMode,
+    customAccentRgb,
+    bootstrap,
+    ynisonState,
+    ynisonControlTargetId,
+    devicesPopoverOpen,
+    setDevicesPopoverOpen,
+    account,
+    likedAlbums,
+    offlineTracks,
+    playlistVersion,
+    searchQuery,
+    searchResult,
+    searchLoading,
+    navigate,
+    goBack,
+    togglePlay,
+    playTrack,
+    addTracksToQueue,
+    playNext,
+    playPrev,
+    runSearch,
+    setSearchQuery,
+    setNowPlayingOpen,
+    setLikedTracks,
+    setLikedLoading,
+    setPlaylists,
+    setLikedPlaylists,
+    setLikedAlbums,
+    setOfflineTracks,
+    setLibraryIds,
+    loadForYouFeed,
+  } = useAppStore(
+    useShallow((s) => ({
+      route: s.route,
+      historyIndex: s.historyIndex,
+      nowPlayingOpen: s.nowPlayingOpen,
+      hideTabLabels: s.hideTabLabels,
+      backdropStyle: s.backdropStyle,
+      backdropScope: s.backdropScope,
+      isPlaying: s.isPlaying,
+      hasPlayedTrack: s.hasPlayedTrack,
+      currentTrackTitle: s.currentTrack.title,
+      currentTrackArtist: s.currentTrack.artist,
+      currentCoverUrl: s.currentCoverUrl,
+      queue: s.queue,
+      queueIndex: s.queueIndex,
+      playHistory: s.playHistory,
+      activeCoverRgb: s.activeCoverRgb,
+      activeSecondaryRgb: s.activeSecondaryRgb,
+      accentMode: s.accentMode,
+      customAccentRgb: s.customAccentRgb,
+      bootstrap: s.bootstrap,
+      ynisonState: s.ynisonState,
+      ynisonControlTargetId: s.ynisonControlTargetId,
+      devicesPopoverOpen: s.devicesPopoverOpen,
+      setDevicesPopoverOpen: s.setDevicesPopoverOpen,
+      account: s.account,
+      likedAlbums: s.likedAlbums,
+      offlineTracks: s.offlineTracks,
+      playlistVersion: s.playlistVersion,
+      searchQuery: s.searchQuery,
+      searchResult: s.searchResult,
+      searchLoading: s.searchLoading,
+      navigate: s.navigate,
+      goBack: s.goBack,
+      togglePlay: s.togglePlay,
+      playTrack: s.playTrack,
+      addTracksToQueue: s.addTracksToQueue,
+      playNext: s.playNext,
+      playPrev: s.playPrev,
+      runSearch: s.runSearch,
+      setSearchQuery: s.setSearchQuery,
+      setNowPlayingOpen: s.setNowPlayingOpen,
+      setLikedTracks: s.setLikedTracks,
+      setLikedLoading: s.setLikedLoading,
+      setPlaylists: s.setPlaylists,
+      setLikedPlaylists: s.setLikedPlaylists,
+      setLikedAlbums: s.setLikedAlbums,
+      setOfflineTracks: s.setOfflineTracks,
+      setLibraryIds: s.setLibraryIds,
+      loadForYouFeed: s.loadForYouFeed,
+    })),
+  );
+
+  const scrollRef = useRef<HTMLElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const lastLiveQueryRef = useRef("");
+  const pullBarRef = useRef<HTMLDivElement>(null);
+  const pullLabelRef = useRef<HTMLSpanElement>(null);
+  const tabClearTimerRef = useRef<number | null>(null);
+  const miniCardRef = useRef<HTMLDivElement>(null);
+  const miniNextPeekRef = useRef<HTMLDivElement>(null);
+  const miniPrevPeekRef = useRef<HTMLDivElement>(null);
+
+  const [playlistTracks, setPlaylistTracks] = useState<TrackItem[]>([]);
+  const [playlistLoading, setPlaylistLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [playlistCoverZoomOpen, setPlaylistCoverZoomOpen] = useState(false);
+
+  const miniHapticRef = useRef(createThresholdHaptic());
+  const tabHapticRef = useRef(createThresholdHaptic());
+  const pullHapticRef = useRef(createThresholdHaptic());
+
+  const miniTouchRef = useRef({
+    startX: 0,
+    startY: 0,
+    dx: 0,
+    dy: 0,
+    mode: "none" as "none" | "x" | "y" | "blocked",
+  });
+  const navTouchRef = useRef({
+    startX: 0,
+    startY: 0,
+    pullY: 0,
+    mode: "none" as "none" | "pull" | "tabSwipe" | "blocked",
+    blockedHorizontal: false,
+  });
+
+  // Android system back handler
+  useEffect(() => {
+    window.__genesisHandleBack = () => {
+      if (window.__genesisCloseImageLightbox?.()) {
+        return true;
+      }
+      const s = useAppStore.getState();
+      if (s.contextMenu) {
+        s.closeTrackMenu();
+        return true;
+      }
+      if (s.authModalOpen) {
+        s.setAuthModalOpen(false);
+        return true;
+      }
+      if (s.waveSettingsOpen) {
+        s.setWaveSettingsOpen(false);
+        return true;
+      }
+      if (s.eqPopoverOpen) {
+        s.setEqPopoverOpen(false);
+        return true;
+      }
+      if (s.devicesPopoverOpen) {
+        s.setDevicesPopoverOpen(false);
+        return true;
+      }
+      if (s.nowPlayingOpen) {
+        if (window.__genesisCloseNowPlayingLayer?.()) {
+          return true;
+        }
+        s.setNowPlayingOpen(false);
+        return true;
+      }
+      if (s.historyIndex > 0) {
+        s.goBack();
+        return true;
+      }
+      return false;
+    };
+    return () => {
+      delete window.__genesisHandleBack;
+    };
+  }, []);
+
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ top: 0 });
+    if (route.view === "search") {
+      window.setTimeout(() => searchInputRef.current?.focus(), 60);
+    }
+  }, [route]);
+
+  // Dynamic live search on mobile without dismissing the soft keyboard
+  useEffect(() => {
+    if (route.view !== "search") return;
+    const trimmed = searchQuery.trim();
+    if (!trimmed) {
+      lastLiveQueryRef.current = "";
+      return;
+    }
+    if (parseYandexMusicUrl(trimmed) || trimmed.length < 2) return;
+    if (trimmed === lastLiveQueryRef.current) return;
+    const timer = window.setTimeout(() => {
+      lastLiveQueryRef.current = trimmed;
+      void runSearch(trimmed);
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [route.view, searchQuery, runSearch]);
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    void tauriApi.getOfflineTracks().then(setOfflineTracks).catch(() => {});
+  }, [setOfflineTracks]);
+
+  useEffect(() => {
+    if (!account || !isTauriRuntime()) return;
+    setLikedLoading(true);
+    void Promise.allSettled([
+      tauriApi
+        .getLikedTracks(null)
+        .then(setLikedTracks)
+        .finally(() => setLikedLoading(false)),
+      tauriApi.getUserPlaylists().then(setPlaylists),
+      tauriApi.getLikedPlaylists().then(setLikedPlaylists),
+      tauriApi.getLikedAlbums().then(setLikedAlbums),
+      tauriApi.getLibraryIds().then(setLibraryIds),
+      loadForYouFeed(),
+    ]);
+  }, [
+    account,
+    setLikedTracks,
+    setLikedLoading,
+    setPlaylists,
+    setLikedPlaylists,
+    setLikedAlbums,
+    setLibraryIds,
+    loadForYouFeed,
+  ]);
+
+  useEffect(() => {
+    if (route.view !== "playlist" || !isTauriRuntime()) return;
+    let cancelled = false;
+    setPlaylistLoading(true);
+    tauriApi
+      .getPlaylistTracks(route.playlist.uid, route.playlist.kind)
+      .then((tracks) => {
+        if (!cancelled) setPlaylistTracks(tracks);
+      })
+      .finally(() => {
+        if (!cancelled) setPlaylistLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [route, playlistVersion]);
+
+  const showBackdrop =
+    backdropStyle !== "off" &&
+    (backdropScope === "everywhere" ||
+      (backdropScope === "wave_and_np" && route.view === "wave"));
+
+  const topTabIndex = MOBILE_TABS.findIndex((t) => t.route.view === route.view);
+  const isTopTab = topTabIndex >= 0;
+  const canPullRefresh = route.view === "foryou" || route.view === "likes";
+
+  const nextPreviewTrack =
+    queueIndex >= 0 && queueIndex + 1 < queue.length
+      ? queue[queueIndex + 1]
+      : null;
+  const prevPreviewTrack =
+    queueIndex > 0 ? queue[queueIndex - 1] : playHistory[0] ?? null;
+
+  async function triggerRefresh() {
+    if (refreshing || !isTauriRuntime() || !account) return;
+    setRefreshing(true);
+    try {
+      if (route.view === "foryou") {
+        await loadForYouFeed(true);
+      } else if (route.view === "likes") {
+        const tracks = await tauriApi.getLikedTracks(null);
+        setLikedTracks(tracks);
+      }
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
+  function hasHorizontalScroller(el: EventTarget | null): boolean {
+    let cur = el instanceof HTMLElement ? el : null;
+    while (cur && cur !== scrollRef.current) {
+      if (cur.dataset.swipeRow === "true") {
+        return true;
+      }
+      if (cur.scrollWidth > cur.clientWidth + 4) {
+        const style = window.getComputedStyle(cur);
+        if (style.overflowX === "auto" || style.overflowX === "scroll") {
+          return true;
+        }
+      }
+      cur = cur.parentElement;
+    }
+    return false;
+  }
+
+  function applyTabTransform(dx: number, animating: boolean) {
+    const el = scrollRef.current;
+    if (!el) return;
+    if (tabClearTimerRef.current !== null) {
+      window.clearTimeout(tabClearTimerRef.current);
+      tabClearTimerRef.current = null;
+    }
+    if (!animating) {
+      el.style.transition = "none";
+      el.style.transform = dx !== 0 ? `translate3d(${dx}px, 0, 0)` : "";
+      return;
+    }
+    el.style.transition = "transform 200ms cubic-bezier(0.22, 1, 0.36, 1)";
+    el.style.transform = "translate3d(0, 0, 0)";
+    tabClearTimerRef.current = window.setTimeout(() => {
+      tabClearTimerRef.current = null;
+      if (scrollRef.current) {
+        scrollRef.current.style.transition = "";
+        scrollRef.current.style.transform = "";
+      }
+    }, 210);
+  }
+
+  function applyPullDom(py: number) {
+    const bar = pullBarRef.current;
+    const lbl = pullLabelRef.current;
+    if (bar) {
+      const visible = py > 0 || refreshing;
+      bar.style.transform = visible ? `translate3d(0, ${Math.min(18, py * 0.22)}px, 0)` : "translate3d(0, -100%, 0)";
+      bar.style.opacity = visible ? "1" : "0";
+      bar.style.marginBottom = visible ? "0px" : "-40px";
+    }
+    if (lbl && !refreshing) {
+      lbl.textContent = py >= 56 ? "Отпусти для обновления" : "Потяни вниз";
+    }
+  }
+
+  function onMainTouchStart(e: React.TouchEvent) {
+    const t = e.touches[0];
+    tabHapticRef.current.reset();
+    pullHapticRef.current.reset();
+    const blocked =
+      isInteractiveSliderTarget(e.target) || isGestureBlockedFor("main-nav");
+    navTouchRef.current = {
+      startX: t.clientX,
+      startY: t.clientY,
+      pullY: 0,
+      mode: blocked ? "blocked" : "none",
+      blockedHorizontal: hasHorizontalScroller(e.target),
+    };
+  }
+
+  function onMainTouchMove(e: React.TouchEvent) {
+    const t = e.touches[0];
+    const s = navTouchRef.current;
+
+    if (s.mode === "blocked" || isGestureBlockedFor("main-nav")) {
+      if (s.mode === "tabSwipe") {
+        applyTabTransform(0, true);
+      } else if (s.mode === "pull") {
+        s.pullY = 0;
+        applyPullDom(0);
+      }
+      s.mode = "blocked";
+      return;
+    }
+
+    const dx = t.clientX - s.startX;
+    const dy = t.clientY - s.startY;
+
+    if (s.mode === "none") {
+      const canStartPull =
+        canPullRefresh &&
+        (scrollRef.current?.scrollTop ?? 0) <= 0 &&
+        dy > 16 &&
+        dy > Math.abs(dx) * 1.5;
+
+      if (canStartPull) {
+        if (claimGesture("main-nav")) {
+          s.mode = "pull";
+        } else {
+          s.mode = "blocked";
+          return;
+        }
+      } else if (Math.abs(dy) > 10 && Math.abs(dy) >= Math.abs(dx)) {
+        // Vertical scroll: never turn into horizontal tab swipe later
+        s.mode = "blocked";
+        return;
+      } else if (
+        isTopTab &&
+        !s.blockedHorizontal &&
+        s.startX > 24 &&
+        Math.abs(dx) > 20 &&
+        Math.abs(dx) > Math.abs(dy) * 1.5
+      ) {
+        if (claimGesture("main-nav")) {
+          s.mode = "tabSwipe";
+        } else {
+          s.mode = "blocked";
+          return;
+        }
+      }
+    }
+
+    if (s.mode === "pull" && dy > 0) {
+      const py = Math.min(84, dy * 0.5);
+      s.pullY = py;
+      pullHapticRef.current.update(py >= 56);
+      applyPullDom(py);
+    } else if (s.mode === "tabSwipe") {
+      const canLeft = topTabIndex < MOBILE_TABS.length - 1;
+      const canRight = topTabIndex > 0;
+      const resist =
+        (dx < 0 && !canLeft) || (dx > 0 && !canRight) ? 0.18 : 0.45;
+      const visualDx = Math.max(-96, Math.min(96, dx * resist));
+      const willSwitch = (dx < -60 && canLeft) || (dx > 60 && canRight);
+      tabHapticRef.current.update(willSwitch);
+      applyTabTransform(visualDx, false);
+    }
+  }
+
+  function onMainTouchEnd(e: React.TouchEvent) {
+    const s = navTouchRef.current;
+    const dx = e.changedTouches[0].clientX - s.startX;
+    tabHapticRef.current.reset();
+    pullHapticRef.current.reset();
+
+    const blocked = s.mode === "blocked" || isGestureBlockedFor("main-nav");
+    if (!blocked && s.mode === "pull") {
+      if (s.pullY >= 56) {
+        void triggerRefresh();
+      }
+      s.pullY = 0;
+      applyPullDom(0);
+    } else if (!blocked && s.mode === "tabSwipe") {
+      if (dx < -60 && topTabIndex >= 0 && topTabIndex < MOBILE_TABS.length - 1) {
+        navigate(MOBILE_TABS[topTabIndex + 1].route);
+      } else if (dx > 60 && topTabIndex > 0) {
+        navigate(MOBILE_TABS[topTabIndex - 1].route);
+      }
+      applyTabTransform(0, true);
+    } else {
+      s.pullY = 0;
+      applyPullDom(0);
+      applyTabTransform(0, true);
+    }
+    if (s.mode === "pull" || s.mode === "tabSwipe") {
+      releaseGestureDeferred("main-nav");
+    }
+    s.mode = "none";
+  }
+
+  function applyMiniDragDom(dx: number, animating: boolean) {
+    const card = miniCardRef.current;
+    const nextEl = miniNextPeekRef.current;
+    const prevEl = miniPrevPeekRef.current;
+    if (card) {
+      card.style.transition = animating
+        ? "transform 200ms cubic-bezier(0.22, 1, 0.36, 1)"
+        : "none";
+      card.style.transform = dx !== 0 ? `translate3d(${dx}px, 0, 0)` : "";
+    }
+    if (nextEl) {
+      nextEl.style.opacity = dx < -10 ? String(Math.min(1, Math.abs(dx) / 60)) : "0";
+    }
+    if (prevEl) {
+      prevEl.style.opacity = dx > 10 ? String(Math.min(1, Math.abs(dx) / 60)) : "0";
+    }
+  }
+
+  function onMiniTouchStart(e: React.TouchEvent) {
+    if (!hasPlayedTrack) return;
+    const t = e.touches[0];
+    miniHapticRef.current.reset();
+    const blocked =
+      isInteractiveSliderTarget(e.target) ||
+      isGestureBlockedFor("mini-player");
+    miniTouchRef.current = {
+      startX: t.clientX,
+      startY: t.clientY,
+      dx: 0,
+      dy: 0,
+      mode: blocked ? "blocked" : "none",
+    };
+  }
+
+  function onMiniTouchMove(e: React.TouchEvent) {
+    if (!hasPlayedTrack) return;
+    const t = e.touches[0];
+    const s = miniTouchRef.current;
+    if (s.mode === "blocked" || isGestureBlockedFor("mini-player")) {
+      if (s.mode === "x") applyMiniDragDom(0, true);
+      s.mode = "blocked";
+      return;
+    }
+    const dx = t.clientX - s.startX;
+    const dy = t.clientY - s.startY;
+    s.dy = dy;
+
+    if (s.mode === "none") {
+      if (Math.abs(dy) > 14 && Math.abs(dy) > Math.abs(dx) * 1.2) {
+        s.mode = claimGesture("mini-player") ? "y" : "blocked";
+      } else if (Math.abs(dx) > 14 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+        s.mode = claimGesture("mini-player") ? "x" : "blocked";
+      }
+    }
+    if (s.mode === "x") {
+      e.stopPropagation();
+      const clamped = Math.max(-96, Math.min(96, dx));
+      s.dx = clamped;
+      miniHapticRef.current.update(Math.abs(clamped) > 55);
+      applyMiniDragDom(clamped, false);
+    } else if (s.mode === "y") {
+      e.stopPropagation();
+      miniHapticRef.current.update(dy < -32);
+    }
+  }
+
+  function onMiniTouchEnd(e: React.TouchEvent) {
+    if (!hasPlayedTrack) return;
+    const t = e.changedTouches[0];
+    const s = miniTouchRef.current;
+    const dy = t.clientY - s.startY;
+    miniHapticRef.current.reset();
+
+    if (s.mode === "y" && dy < -32) {
+      setNowPlayingOpen(true);
+    } else if (s.mode === "x") {
+      if (s.dx < -55) void playNext();
+      else if (s.dx > 55) void playPrev();
+      applyMiniDragDom(0, true);
+    }
+    if (s.mode === "x" || s.mode === "y") {
+      releaseGestureDeferred("mini-player");
+    }
+    s.mode = "none";
+    s.dx = 0;
+    s.dy = 0;
+  }
+
+  const showHeaderSearchCapsule = route.view !== "search";
+  const ourDeviceId = bootstrap?.deviceId;
+  const isRemoteControlling = Boolean(
+    ynisonControlTargetId && ourDeviceId && ynisonControlTargetId !== ourDeviceId,
+  );
+  const remoteTargetDevice = isRemoteControlling
+    ? ynisonState?.devices.find((d) => d.deviceId === ynisonControlTargetId) ??
+      null
+    : null;
+  const { primaryRgb: effectiveCoverRgb, secondaryRgb: effectiveSecondaryRgb } =
+    resolveEffectiveVisualColors(
+      accentMode,
+      activeCoverRgb,
+      activeSecondaryRgb,
+      customAccentRgb,
+    );
+
+  return (
+    <div
+      style={{ paddingTop: "env(safe-area-inset-top)" }}
+      className="relative isolate flex h-full flex-col overflow-hidden bg-bg text-fg"
+    >
+      <AudioBackdrop3D
+        isPlaying={isPlaying}
+        coverRgb={effectiveCoverRgb}
+        secondaryRgb={effectiveSecondaryRgb}
+        coverUrl={currentCoverUrl}
+        style={showBackdrop ? backdropStyle : "off"}
+        intensity={route.view === "wave" ? 0.48 : 0.3}
+        paused={nowPlayingOpen}
+      />
+
+      <AuthModal />
+      <WaveSettingsModal />
+      <NowPlayingOverlay />
+      <TrackContextMenu />
+
+      {/* Mobile Top Bar: Brand/Back + Compact Search Capsule + Settings */}
+      <header
+        style={{ minHeight: "calc(48px * var(--scale-chrome, 1))" }}
+        className="relative z-20 flex shrink-0 items-center justify-between gap-2.5 bg-bg/25 px-4 py-1.5"
+      >
+        <div className="shrink-0">
+          {!isTopTab && historyIndex > 0 ? (
+            <button
+              aria-label="Назад"
+              onClick={goBack}
+              className="flex h-11 w-11 items-center justify-center rounded-full bg-bg/45 text-fg ring-1 ring-border/50 active:bg-bg/70"
+            >
+              <ArrowLeft size={18} weight="bold" />
+            </button>
+          ) : (
+            <span className="font-display text-base font-extrabold tracking-tight text-fg">
+              {route.view === "foryou"
+                ? "Для вас"
+                : route.view === "wave"
+                  ? "Волна"
+                  : route.view === "playlists"
+                    ? "Коллекция"
+                    : "Поиск"}
+            </span>
+          )}
+        </div>
+
+        {showHeaderSearchCapsule ? (
+          <button
+            type="button"
+            aria-label="Поиск"
+            onClick={() => navigate({ view: "search" })}
+            className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-full bg-bg/45 px-4 text-left text-xs text-fg/70 ring-1 ring-border/50 transition-colors active:bg-bg/70"
+          >
+            <MagnifyingGlass size={15} weight="bold" className="shrink-0" />
+            <span className="truncate">
+              {searchQuery.trim() ? searchQuery : "Поиск..."}
+            </span>
+          </button>
+        ) : (
+          <div className="flex-1" />
+        )}
+
+        <button
+          aria-label="Настройки"
+          onClick={() => navigate({ view: "settings" })}
+          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors ${
+            route.view === "settings"
+              ? "bg-accent text-accent-fg"
+              : "bg-bg/45 text-fg/75 ring-1 ring-border/50 active:bg-bg/70"
+          }`}
+        >
+          <GearSix
+            size={19}
+            weight={route.view === "settings" ? "fill" : "regular"}
+          />
+        </button>
+      </header>
+
+      {/* Main Content */}
+      <main
+        ref={scrollRef}
+        onTouchStart={onMainTouchStart}
+        onTouchMove={onMainTouchMove}
+        onTouchEnd={onMainTouchEnd}
+        onTouchCancel={() => {
+          tabHapticRef.current.reset();
+          pullHapticRef.current.reset();
+          if (
+            navTouchRef.current.mode === "pull" ||
+            navTouchRef.current.mode === "tabSwipe"
+          ) {
+            releaseGestureDeferred("main-nav");
+          }
+          navTouchRef.current.mode = "none";
+          navTouchRef.current.pullY = 0;
+          applyPullDom(0);
+          applyTabTransform(0, true);
+        }}
+        className={`relative z-10 flex-1 ${
+          route.view === "wave" ? "overflow-hidden" : "overflow-y-auto"
+        }`}
+      >
+        <div
+          ref={pullBarRef}
+          style={{
+            height: "40px",
+            marginBottom: refreshing ? "0px" : "-40px",
+            transform: refreshing ? "translate3d(0, 0, 0)" : "translate3d(0, -100%, 0)",
+            opacity: refreshing ? 1 : 0,
+          }}
+          className="pointer-events-none flex items-center justify-center overflow-hidden text-xs font-medium text-muted transition-[transform,opacity] duration-150"
+        >
+          <CircleNotch
+            size={18}
+            weight="bold"
+            className={`mr-2 text-accent ${refreshing ? "animate-spin" : ""}`}
+          />
+          <span ref={pullLabelRef}>
+            {refreshing ? "Обновляем..." : "Потяни вниз"}
+          </span>
+        </div>
+
+        {route.view === "wave" && <HomeView />}
+        {route.view === "foryou" && (
+          <ForYouView scrollContainerRef={scrollRef} />
+        )}
+        {route.view === "foryouSection" && (
+          <ForYouSectionView section={route.section} />
+        )}
+        {route.view === "inStyle" && (
+          <InStyleView
+            artistId={route.artistId}
+            artistName={route.artistName}
+          />
+        )}
+
+        {/* MOBILE SEARCH */}
+        {route.view === "search" && (
+          <div className="space-y-6 px-4 pb-12 pt-2">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const trimmed = searchQuery.trim();
+                if (parseYandexMusicUrl(trimmed)) {
+                  void openYandexMusicUrl(trimmed);
+                  return;
+                }
+                lastLiveQueryRef.current = trimmed;
+                void runSearch(searchQuery);
+              }}
+              className="sticky top-2 z-20 flex items-center gap-2.5 rounded-full bg-surface-2 px-4 py-3 shadow-lg ring-1 ring-border/50"
+            >
+              <MagnifyingGlass
+                size={18}
+                weight="bold"
+                className="shrink-0 text-subtle"
+              />
+              <input
+                ref={searchInputRef}
+                aria-label="Поиск"
+                value={searchQuery}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setSearchQuery(val);
+                  if (parseYandexMusicUrl(val.trim())) {
+                    void openYandexMusicUrl(val.trim());
+                  }
+                }}
+                placeholder="Треки, артисты, альбомы или ссылка..."
+                className="w-full bg-transparent text-base text-fg placeholder:text-subtle"
+              />
+              {searchQuery.length > 0 && (
+                <button
+                  type="button"
+                  aria-label="Очистить поиск"
+                  onClick={() => setSearchQuery("")}
+                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-surface-2 text-muted"
+                >
+                  <X size={13} weight="bold" />
+                </button>
+              )}
+            </form>
+
+            {searchLoading ? (
+              <div className="py-12 text-center text-sm text-muted">
+                Ищем в каталоге...
+              </div>
+            ) : searchResult ? (
+              <div className="space-y-8">
+                {searchResult.artists.length > 0 && (
+                  <section className="space-y-3">
+                    <h2 className="font-display text-sm font-bold text-fg">
+                      Исполнители
+                    </h2>
+                    <div className="flex gap-4 overflow-x-auto pb-1 [scrollbar-width:none]">
+                      {searchResult.artists.slice(0, 8).map((art) => (
+                        <button
+                          key={art.id}
+                          onClick={() =>
+                            navigate({ view: "artist", artistId: art.id })
+                          }
+                          className="flex w-20 shrink-0 flex-col items-center gap-1.5 text-center"
+                        >
+                          <div className="h-20 w-20 overflow-hidden rounded-full bg-surface">
+                            {art.coverUrl ? (
+                              <img
+                                src={art.coverUrl}
+                                alt={art.name}
+                                className="h-full w-full object-cover"
+                              />
+                            ) : (
+                              <div className="flex h-full w-full items-center justify-center text-subtle">
+                                <User size={24} />
+                              </div>
+                            )}
+                          </div>
+                          <span className="w-full truncate text-xs font-semibold text-fg">
+                            {art.name}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                )}
+
+                <section className="space-y-2">
+                  <h2 className="font-display text-sm font-bold text-fg">
+                    Треки
+                  </h2>
+                  <TrackList
+                    tracks={searchResult.tracks}
+                    scrollContainerRef={scrollRef}
+                    emptyText="Треки не найдены."
+                  />
+                </section>
+
+                {searchResult.albums.length > 0 && (
+                  <section className="space-y-3">
+                    <h2 className="font-display text-sm font-bold text-fg">
+                      Альбомы
+                    </h2>
+                    <div className="grid grid-cols-2 gap-4">
+                      {searchResult.albums.slice(0, 6).map((alb) => (
+                        <button
+                          key={alb.id}
+                          onClick={() =>
+                            navigate({ view: "album", albumId: alb.id })
+                          }
+                          className="space-y-1.5 text-left"
+                        >
+                          <div className="aspect-square overflow-hidden rounded-xl bg-surface">
+                            {alb.coverUrl ? (
+                              <img
+                                src={alb.coverUrl}
+                                alt={alb.title}
+                                className="h-full w-full object-cover"
+                              />
+                            ) : (
+                              <div className="flex h-full w-full items-center justify-center text-subtle">
+                                <Disc size={28} />
+                              </div>
+                            )}
+                          </div>
+                          <div className="truncate text-xs font-semibold text-fg">
+                            {alb.title}
+                          </div>
+                          <div className="truncate text-xs text-muted">
+                            {alb.artist}
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                )}
+              </div>
+            ) : (
+              <div className="py-16 text-center text-xs text-muted">
+                Введи запрос и нажми «Найти» на клавиатуре
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* MOBILE COLLECTION (Official YM layout) */}
+        {route.view === "playlists" && <MobileCollectionView />}
+
+        {route.view === "collectionPlaylists" && <PlaylistsView />}
+
+        {route.view === "likedAlbums" && (
+          <div className="space-y-5 px-4 pb-12 pt-2">
+            <div>
+              <h1 className="font-display text-2xl font-extrabold text-fg">
+                Альбомы
+              </h1>
+              <p className="mt-1 text-xs text-muted">
+                {likedAlbums.length} понравившихся альбомов
+              </p>
+            </div>
+            {likedAlbums.length === 0 ? (
+              <div className="rounded-2xl bg-surface/65 p-8 text-center text-xs text-muted">
+                Лайкнутых альбомов пока нет.
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-4">
+                {likedAlbums.map((alb) => (
+                  <AlbumCard
+                    key={`liked-alb-${alb.id}`}
+                    album={alb}
+                    subtitle="artist"
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {route.view === "playlist" && (
+          <div className="space-y-5 px-4 pb-12 pt-2">
+            <div className="flex items-center gap-4">
+              <div
+                role={route.playlist.coverUrl ? "button" : undefined}
+                tabIndex={route.playlist.coverUrl ? 0 : undefined}
+                onClick={() => {
+                  if (route.playlist.coverUrl) setPlaylistCoverZoomOpen(true);
+                }}
+                className={`h-24 w-24 shrink-0 overflow-hidden rounded-2xl bg-surface shadow-lg ${
+                  route.playlist.coverUrl ? "cursor-zoom-in active:scale-[0.98] transition-transform" : ""
+                }`}
+              >
+                {route.playlist.coverUrl ? (
+                  <img
+                    src={route.playlist.coverUrl}
+                    alt={route.playlist.title}
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <div className="flex h-full w-full items-center justify-center text-subtle">
+                    <Playlist size={32} />
+                  </div>
+                )}
+              </div>
+              <div className="min-w-0 flex-1 space-y-2">
+                <div>
+                  <h1 className="font-display text-xl font-extrabold text-fg">
+                    <MarqueeText>{route.playlist.title}</MarqueeText>
+                  </h1>
+                  <div className="mt-0.5 text-xs text-muted">
+                    {playlistLoading
+                      ? "Загружаем..."
+                      : `${playlistTracks.length} треков`}
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={playlistTracks.length === 0}
+                    onClick={() =>
+                      playlistTracks[0] &&
+                      void playTrack(playlistTracks[0], playlistTracks, {
+                        fromWave: false,
+                        source: {
+                          kind: "playlist",
+                          id: `${route.playlist.uid}_${route.playlist.kind}`,
+                          title: route.playlist.title,
+                        },
+                      })
+                    }
+                    className="flex min-h-[38px] items-center gap-1.5 rounded-full bg-accent px-4 py-1.5 text-xs font-bold text-accent-fg disabled:opacity-40"
+                  >
+                    <Play size={13} weight="fill" />
+                    Слушать
+                  </button>
+                  <button
+                    type="button"
+                    disabled={playlistTracks.length === 0}
+                    onClick={() => addTracksToQueue(playlistTracks)}
+                    className="flex min-h-[38px] items-center gap-1.5 rounded-full bg-surface/90 px-4 py-1.5 text-xs font-semibold text-fg active:bg-surface-2 disabled:opacity-40"
+                  >
+                    <ListPlus size={14} weight="bold" />
+                    В очередь
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <ExpandableDescription text={route.playlist.description} />
+
+            <TrackList
+              tracks={playlistTracks}
+              scrollContainerRef={scrollRef}
+              playbackSource={{
+                kind: "playlist",
+                id: `${route.playlist.uid}_${route.playlist.kind}`,
+                title: route.playlist.title,
+              }}
+              emptyText={playlistLoading ? "Загружаем..." : "Плейлист пуст."}
+            />
+
+            <ImageLightbox
+              open={playlistCoverZoomOpen}
+              src={route.playlist.coverUrl}
+              alt={route.playlist.title}
+              onClose={() => setPlaylistCoverZoomOpen(false)}
+            />
+          </div>
+        )}
+
+        {route.view === "dislikes" && (
+          <DislikedTracksView scrollContainerRef={scrollRef} />
+        )}
+        {route.view === "album" && (
+          <AlbumView albumId={route.albumId} scrollContainerRef={scrollRef} />
+        )}
+        {route.view === "artist" && (
+          <ArtistView artistId={route.artistId} scrollContainerRef={scrollRef} />
+        )}
+        {route.view === "artistTracks" && (
+          <ArtistTracksView
+            artistId={route.artistId}
+            artistName={route.artistName}
+            scrollContainerRef={scrollRef}
+          />
+        )}
+        {route.view === "artistAlbums" && (
+          <ArtistAlbumsView
+            artistId={route.artistId}
+            artistName={route.artistName}
+            kind={route.kind}
+          />
+        )}
+        {route.view === "similarArtists" && (
+          <SimilarArtistsView
+            artistId={route.artistId}
+            artistName={route.artistName}
+          />
+        )}
+        {route.view === "likes" && (
+          <LikedTracksView scrollContainerRef={scrollRef} />
+        )}
+        {route.view === "favorites" && <FavoriteTracksView />}
+        {route.view === "offline" && (
+          <div className="space-y-4 px-4 pb-12 pt-2">
+            <h1 className="font-display text-2xl font-extrabold text-fg">
+              Скачанные
+            </h1>
+            <TrackList
+              tracks={offlineTracks}
+              scrollContainerRef={scrollRef}
+              playbackSource={{ kind: "offline", title: "Скачанные" }}
+              emptyText="Нет скачанных треков. Удерживай трек или нажми ••• → «Скачать оффлайн»."
+            />
+          </div>
+        )}
+        {route.view === "stats" && <StatsView />}
+        {route.view === "local" && <LocalFilesView scrollContainerRef={scrollRef} />}
+        {route.view === "settings" && <SettingsView />}
+      </main>
+
+      {/* Gesture-Enabled Floating Mini-Player (always visible on mobile) */}
+      <div className="relative z-20 px-3 pb-2">
+        <div className="relative overflow-hidden rounded-2xl">
+          {nextPreviewTrack && (
+            <div
+              ref={miniNextPeekRef}
+              style={{ opacity: 0 }}
+              className="pointer-events-none absolute inset-0 flex items-center justify-end gap-2.5 rounded-2xl bg-surface-2 px-3.5"
+            >
+              <div className="min-w-0 text-right">
+                <div className="text-xs font-semibold text-accent">
+                  Далее
+                </div>
+                <div className="max-w-[160px] truncate text-xs font-bold text-fg">
+                  {nextPreviewTrack.title}
+                </div>
+              </div>
+              <div className="h-10 w-10 shrink-0 overflow-hidden rounded-lg bg-surface">
+                {nextPreviewTrack.coverUrl ? (
+                  <img
+                    src={nextPreviewTrack.coverUrl}
+                    alt=""
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <div className="flex h-full w-full items-center justify-center text-subtle">
+                    <Disc size={18} weight="duotone" />
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+          {prevPreviewTrack && (
+            <div
+              ref={miniPrevPeekRef}
+              style={{ opacity: 0 }}
+              className="pointer-events-none absolute inset-0 flex items-center justify-start gap-2.5 rounded-2xl bg-surface-2 px-3.5"
+            >
+              <div className="h-10 w-10 shrink-0 overflow-hidden rounded-lg bg-surface">
+                {prevPreviewTrack.coverUrl ? (
+                  <img
+                    src={prevPreviewTrack.coverUrl}
+                    alt=""
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <div className="flex h-full w-full items-center justify-center text-subtle">
+                    <Disc size={18} weight="duotone" />
+                  </div>
+                )}
+              </div>
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-accent">
+                  Назад
+                </div>
+                <div className="max-w-[160px] truncate text-xs font-bold text-fg">
+                  {prevPreviewTrack.title}
+                </div>
+              </div>
+            </div>
+          )}
+
+          <div
+            ref={miniCardRef}
+            onTouchStart={onMiniTouchStart}
+            onTouchMove={onMiniTouchMove}
+            onTouchEnd={onMiniTouchEnd}
+            onTouchCancel={() => {
+              miniHapticRef.current.reset();
+              if (
+                miniTouchRef.current.mode === "x" ||
+                miniTouchRef.current.mode === "y"
+              ) {
+                releaseGestureDeferred("mini-player");
+              }
+              miniTouchRef.current.mode = "none";
+              miniTouchRef.current.dx = 0;
+              miniTouchRef.current.dy = 0;
+              applyMiniDragDom(0, true);
+            }}
+            style={{
+              padding: "calc(8px * var(--scale-chrome, 1))",
+            }}
+            className="relative flex items-center gap-3 overflow-hidden rounded-2xl bg-bg/65 shadow-xl ring-1 ring-border/50"
+          >
+            <MiniPlayerProgressBar />
+
+            <button
+              type="button"
+              onClick={() => {
+                if (hasPlayedTrack) setNowPlayingOpen(true);
+              }}
+              className="relative z-10 flex min-w-0 flex-1 items-center gap-3 text-left"
+            >
+              <div
+                style={{
+                  width: "calc(44px * var(--scale-chrome, 1))",
+                  height: "calc(44px * var(--scale-chrome, 1))",
+                }}
+                className="shrink-0 overflow-hidden rounded-xl bg-surface-2 shadow"
+              >
+                {hasPlayedTrack && currentCoverUrl ? (
+                  <img
+                    src={currentCoverUrl}
+                    alt={currentTrackTitle}
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <div className="flex h-full w-full items-center justify-center text-subtle">
+                    <Disc size={20} weight="duotone" />
+                  </div>
+                )}
+              </div>
+              <div className="min-w-0 flex-1">
+                <MarqueeText className="text-xs font-bold text-fg">
+                  {hasPlayedTrack ? currentTrackTitle : "Ничего не играет"}
+                </MarqueeText>
+                <MarqueeText className="text-xs text-muted">
+                  {hasPlayedTrack
+                    ? currentTrackArtist
+                    : "Нажми ▶ чтобы включить"}
+                </MarqueeText>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              aria-label="Устройства Ynison"
+              onClick={() => setDevicesPopoverOpen(true)}
+              className={`relative z-10 flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-colors ${
+                isRemoteControlling ? "text-accent" : "text-fg/75"
+              }`}
+            >
+              <SpeakerHigh
+                size={19}
+                weight={isRemoteControlling ? "fill" : "regular"}
+              />
+            </button>
+
+            <button
+              type="button"
+              aria-label={isPlaying ? "Пауза" : "Играть"}
+              onClick={togglePlay}
+              className="relative z-10 flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-accent text-accent-fg shadow"
+            >
+              {isPlaying ? (
+                <Pause size={17} weight="fill" />
+              ) : (
+                <Play size={17} weight="fill" className="ml-0.5" />
+              )}
+            </button>
+            <button
+              type="button"
+              aria-label="Следующий трек"
+              disabled={!hasPlayedTrack && !isRemoteControlling}
+              onClick={() => void playNext()}
+              className="relative z-10 flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-fg/85 disabled:opacity-35"
+            >
+              <SkipForward size={19} weight="fill" />
+            </button>
+          </div>
+          {isRemoteControlling && (
+            <button
+              type="button"
+              onClick={() => setDevicesPopoverOpen(true)}
+              className="mt-1 flex w-full items-center justify-center gap-1.5 rounded-xl bg-accent px-3 py-1 text-[11px] font-semibold text-accent-fg shadow"
+            >
+              <SpeakerHigh size={12} weight="fill" />
+              <span className="truncate">
+                {remoteTargetDevice?.title ?? "Устройство"}
+              </span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Mobile Ynison Devices Bottom Sheet */}
+      {devicesPopoverOpen && (
+        <div
+          className="fixed inset-0 z-[60] flex flex-col justify-end bg-bg/65 backdrop-blur-sm"
+          onClick={() => setDevicesPopoverOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              paddingBottom: "calc(env(safe-area-inset-bottom) + 1rem)",
+              backgroundColor: "color-mix(in oklch, var(--bg) 96%, var(--fg) 4%)",
+            }}
+            className="flex max-h-[78dvh] flex-col rounded-t-3xl border-t border-border-strong/70 px-5 pt-3 shadow-2xl"
+          >
+            <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-fg/25" />
+            <div className="mb-3 flex items-center justify-between">
+              <h2 className="font-display text-sm font-bold text-fg">
+                Устройства Ynison
+              </h2>
+              <button
+                type="button"
+                aria-label="Закрыть"
+                onClick={() => setDevicesPopoverOpen(false)}
+                className="flex h-8 w-8 items-center justify-center rounded-full text-muted hover:bg-hover hover:text-fg"
+              >
+                <X size={16} weight="bold" />
+              </button>
+            </div>
+            <DevicesDrawer onSelected={() => setDevicesPopoverOpen(false)} />
+          </div>
+        </div>
+      )}
+
+      {/* 3-Tab Bottom Navigation: Для вас (left) | Волна (center) | Коллекция (right) */}
+      <nav
+        style={{
+          paddingBottom: "env(safe-area-inset-bottom)",
+        }}
+        className="relative z-20 flex shrink-0 items-center justify-around bg-bg/55 px-2 pt-1.5"
+      >
+        {MOBILE_TABS.map(({ route: tabRoute, label, Icon }) => {
+          const active =
+            route.view === tabRoute.view ||
+            (tabRoute.view === "playlists" &&
+              (route.view === "likes" ||
+                route.view === "favorites" ||
+                route.view === "offline" ||
+                route.view === "collectionPlaylists" ||
+                route.view === "likedAlbums" ||
+                route.view === "dislikes"));
+          return (
+            <button
+              key={tabRoute.view}
+              aria-label={label}
+              onClick={() => {
+                triggerHaptic("light");
+                navigate(tabRoute);
+              }}
+              style={{
+                paddingTop: "calc(8px * var(--scale-chrome, 1))",
+                paddingBottom: "calc(8px * var(--scale-chrome, 1))",
+              }}
+              className={`flex min-h-[44px] flex-1 flex-col items-center justify-center gap-1 text-xs font-medium transition-colors ${
+                active ? "text-accent" : "text-muted"
+              }`}
+            >
+              <Icon size={22} weight={active ? "fill" : "regular"} />
+              {!hideTabLabels && <span>{label}</span>}
+            </button>
+          );
+        })}
+      </nav>
+    </div>
+  );
+}

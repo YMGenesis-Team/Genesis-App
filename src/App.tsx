@@ -1,0 +1,553 @@
+import { useEffect, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
+import { listen } from "@tauri-apps/api/event";
+import {
+  isTauriRuntime,
+  tauriApi,
+  type AccountStatus,
+  type AppSyncDataUpdatedEvent,
+  type HotkeyTriggeredEvent,
+  type StatsSyncResult,
+  type WindowsMediaActionEvent,
+  type YnisonSnapshot,
+} from "./api/tauriApi";
+import { DesktopShell } from "./app/DesktopShell";
+import { MobileShell } from "./app/MobileShell";
+import { audioEngine } from "./audio/audioEngine";
+import { HotkeyHud } from "./features/player/HotkeyHud";
+import { useAppStore } from "./store/appStore";
+import { openYandexMusicUrl } from "./utils/yandexLinks";
+
+declare global {
+  interface Window {
+    AndroidLinks?: {
+      consumePendingUrl?: () => string | null;
+    };
+    __genesisOpenExternalUrl?: (url: string) => void;
+    __genesisRemoteVolumeStep?: (delta: number) => void;
+  }
+}
+
+export function App() {
+  const {
+    bootstrap,
+    account,
+    ynisonState,
+    currentTrack,
+    currentCoverUrl,
+    currentAlbumId,
+    isPlaying,
+    ynisonControlTargetId,
+    likedIds,
+    dislikedIds,
+    closeToTray,
+    discordRpcEnabled,
+    discordClientId,
+    discordShowButton,
+    sleepTimerMode,
+    sleepTimerEndsAt,
+    setBootstrap,
+    setAccount,
+    setAuthModalOpen,
+    hydrateSettingsFromDb,
+    restoreLastSession,
+  } = useAppStore(
+    useShallow((s) => ({
+      bootstrap: s.bootstrap,
+      account: s.account,
+      ynisonState: s.ynisonState,
+      currentTrack: s.currentTrack,
+      currentCoverUrl: s.currentCoverUrl,
+      currentAlbumId: s.currentAlbumId,
+      isPlaying: s.isPlaying,
+      ynisonControlTargetId: s.ynisonControlTargetId,
+      likedIds: s.likedIds,
+      dislikedIds: s.dislikedIds,
+      closeToTray: s.closeToTray,
+      discordRpcEnabled: s.discordRpcEnabled,
+      discordClientId: s.discordClientId,
+      discordShowButton: s.discordShowButton,
+      sleepTimerMode: s.sleepTimerMode,
+      sleepTimerEndsAt: s.sleepTimerEndsAt,
+      setBootstrap: s.setBootstrap,
+      setAccount: s.setAccount,
+      setAuthModalOpen: s.setAuthModalOpen,
+      hydrateSettingsFromDb: s.hydrateSettingsFromDb,
+      restoreLastSession: s.restoreLastSession,
+    })),
+  );
+
+  const [isNarrow, setIsNarrow] = useState(
+    () => typeof window !== "undefined" && window.innerWidth < 768,
+  );
+
+  useEffect(() => {
+    const onResize = () => setIsNarrow(window.innerWidth < 768);
+    window.addEventListener("resize", onResize, { passive: true });
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", "obsidian");
+
+    const onContextMenu = (e: MouseEvent) => {
+      // Allow native context menu inside text inputs (copy/paste), block browser debug menu everywhere else
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) {
+        return;
+      }
+      e.preventDefault();
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      const key = e.key.toLowerCase();
+      const ctrl = e.ctrlKey || e.metaKey;
+      // Block browser DevTools, reload, view-source, print, and save shortcuts
+      if (
+        e.key === "F12" ||
+        e.key === "F5" ||
+        (ctrl && e.shiftKey && (key === "i" || key === "j" || key === "c" || key === "r")) ||
+        (ctrl && (key === "r" || key === "u" || key === "p" || key === "s"))
+      ) {
+        e.preventDefault();
+      }
+    };
+
+    const onWindowFocus = () => {
+      if (isTauriRuntime()) {
+        void tauriApi.hideGlobalHotkeyHud().catch(() => {});
+      }
+    };
+
+    window.addEventListener("contextmenu", onContextMenu);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("focus", onWindowFocus);
+    window.__genesisOpenExternalUrl = (url: string) => {
+      void openYandexMusicUrl(url);
+    };
+
+    if (!isTauriRuntime()) {
+      return () => {
+        window.removeEventListener("contextmenu", onContextMenu);
+        window.removeEventListener("keydown", onKeyDown);
+        window.removeEventListener("focus", onWindowFocus);
+      };
+    }
+
+    void hydrateSettingsFromDb();
+
+    tauriApi
+      .getBootstrapInfo()
+      .then(async (info) => {
+        setBootstrap(info);
+        await hydrateSettingsFromDb();
+        await useAppStore.getState().syncGlobalHotkeysToBackend();
+        void tauriApi
+          .setTrayBehavior(useAppStore.getState().closeToTray)
+          .catch(() => {});
+        void tauriApi
+          .setFckCensorEnabled(useAppStore.getState().fckCensorEnabled)
+          .catch(() => {});
+        void tauriApi
+          .getFckCensorTrackIds()
+          .then((ids) => {
+            if (ids.length > 0) {
+              useAppStore.setState({ fckCensorIds: new Set(ids) });
+            }
+          })
+          .catch(() => {});
+        if (info.authenticated) {
+          let loadedAcc: AccountStatus | null = null;
+          let lastErr: unknown = null;
+          const retryDelays = [0, 800, 1800];
+          for (const delay of retryDelays) {
+            if (delay > 0) {
+              await new Promise((r) => window.setTimeout(r, delay));
+            }
+            try {
+              loadedAcc = await tauriApi.getAccountStatus();
+              break;
+            } catch (err) {
+              lastErr = err;
+              const msg = String(err).toLowerCase();
+              if (
+                msg.includes("unauthorized") ||
+                msg.includes("401") ||
+                msg.includes("expired") ||
+                msg.includes("invalid")
+              ) {
+                break;
+              }
+            }
+          }
+          if (loadedAcc) {
+            setAccount(loadedAcc);
+            await restoreLastSession();
+          } else {
+            console.warn("Auto-login failed:", lastErr);
+            setAuthModalOpen(true);
+          }
+        } else {
+          setAuthModalOpen(true);
+        }
+        void useAppStore.getState().refreshYnisonState();
+        void useAppStore.getState().refreshStatsSyncStatus();
+        const pendingUrl = window.AndroidLinks?.consumePendingUrl?.();
+        if (pendingUrl) {
+          void openYandexMusicUrl(pendingUrl);
+        }
+      })
+      .catch((err) => console.error("Bootstrap error:", err));
+
+    const unlistenPromise = listen<AccountStatus>("auth:success", (event) => {
+      setAccount(event.payload);
+      setAuthModalOpen(false);
+      void useAppStore.getState().refreshYnisonState();
+      void useAppStore.getState().refreshStatsSyncStatus();
+    });
+
+    const unlistenYnisonPromise = listen<YnisonSnapshot>(
+      "ynison:state",
+      (event) => {
+        useAppStore.getState().setYnisonState(event.payload);
+      },
+    );
+
+    const unlistenStatsSyncPromise = listen<StatsSyncResult>(
+      "stats-sync:updated",
+      () => {
+        void useAppStore.getState().refreshStatsSyncStatus();
+      },
+    );
+
+    const unlistenAppSyncDataPromise = listen<AppSyncDataUpdatedEvent>(
+      "app-sync:data-updated",
+      (event) => {
+        void useAppStore.getState().reloadSyncedData(event.payload);
+      },
+    );
+
+    const unlistenHotkeyPromise = listen<HotkeyTriggeredEvent>(
+      "hotkey:triggered",
+      (event) => {
+        useAppStore
+          .getState()
+          .executeHotkeyAction(
+            event.payload.action,
+            event.payload.value,
+            event.payload.displayMode,
+          );
+      },
+    );
+
+    const unlistenWinMediaPromise = listen<WindowsMediaActionEvent>(
+      "windows:media-action",
+      (event) => {
+        const s = useAppStore.getState();
+        switch (event.payload.action) {
+          case "play":
+            if (!s.isPlaying) s.togglePlay();
+            break;
+          case "pause":
+            if (s.isPlaying) s.togglePlay();
+            break;
+          case "play_pause":
+            s.togglePlay();
+            break;
+          case "stop":
+            s.executeHotkeyAction("stop", undefined, "none");
+            break;
+          case "next":
+            s.executeHotkeyAction("next_track", undefined, "none");
+            break;
+          case "prev":
+            s.executeHotkeyAction("prev_track", undefined, "none");
+            break;
+          case "like":
+            s.executeHotkeyAction("like", undefined, "none");
+            break;
+          case "dislike":
+            s.executeHotkeyAction("dislike", undefined, "none");
+            break;
+          case "seek":
+            if (typeof event.payload.seekSec === "number") {
+              s.seekTo(event.payload.seekSec);
+            }
+            break;
+        }
+      },
+    );
+
+    const unlistenTrayPromise = listen<string>("tray:action", (event) => {
+      const s = useAppStore.getState();
+      switch (event.payload) {
+        case "play_pause":
+          s.togglePlay();
+          break;
+        case "next":
+          s.executeHotkeyAction("next_track", undefined, "none");
+          break;
+        case "prev":
+          s.executeHotkeyAction("prev_track", undefined, "none");
+          break;
+        case "like":
+          s.executeHotkeyAction("like", undefined, "none");
+          break;
+      }
+    });
+
+    return () => {
+      window.removeEventListener("contextmenu", onContextMenu);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("focus", onWindowFocus);
+      delete window.__genesisOpenExternalUrl;
+      unlistenPromise.then((unlisten) => unlisten());
+      unlistenYnisonPromise.then((unlisten) => unlisten());
+      unlistenStatsSyncPromise.then((unlisten) => unlisten());
+      unlistenAppSyncDataPromise.then((unlisten) => unlisten());
+      unlistenHotkeyPromise.then((unlisten) => unlisten());
+      unlistenWinMediaPromise.then((unlisten) => unlisten());
+      unlistenTrayPromise.then((unlisten) => unlisten());
+    };
+  }, [
+    setBootstrap,
+    setAccount,
+    setAuthModalOpen,
+    hydrateSettingsFromDb,
+    restoreLastSession,
+  ]);
+
+  // Sync native Windows SMTC & Taskbar Thumbnail Preview + ThumbBar buttons
+  useEffect(() => {
+    if (!isTauriRuntime() || bootstrap?.platform !== "windows") return;
+    const syncNow = () => {
+      const s = useAppStore.getState();
+      void tauriApi
+        .updateWindowsMediaState({
+          trackId: s.currentTrack.id,
+          title: s.currentTrack.title,
+          artist: s.currentTrack.artist,
+          album: s.currentTrack.album,
+          coverUrl: s.currentCoverUrl,
+          isPlaying: s.isPlaying,
+          isLiked: s.likedIds.has(s.currentTrack.id),
+          isDisliked: s.dislikedIds.has(s.currentTrack.id),
+          positionSec: s.positionSec,
+          durationSec: s.currentTrack.durationSec,
+        })
+        .catch(() => {});
+    };
+    syncNow();
+    if (!isPlaying) return;
+    const timer = window.setInterval(syncNow, 2500);
+    return () => window.clearInterval(timer);
+  }, [
+    bootstrap?.platform,
+    currentTrack.id,
+    currentTrack.title,
+    currentTrack.artist,
+    currentTrack.album,
+    currentTrack.durationSec,
+    currentCoverUrl,
+    isPlaying,
+    likedIds,
+    dislikedIds,
+  ]);
+
+  // Sync Like/Dislike state to Android media notification
+  useEffect(() => {
+    if (bootstrap?.platform !== "android") return;
+    if (
+      ynisonControlTargetId &&
+      bootstrap?.deviceId &&
+      ynisonControlTargetId !== bootstrap.deviceId
+    ) {
+      return;
+    }
+    audioEngine.setReactionState(
+      likedIds.has(currentTrack.id),
+      dislikedIds.has(currentTrack.id),
+    );
+  }, [
+    bootstrap?.platform,
+    bootstrap?.deviceId,
+    ynisonControlTargetId,
+    currentTrack.id,
+    likedIds,
+    dislikedIds,
+  ]);
+
+  // Keep tray close behavior synced
+  useEffect(() => {
+    if (!isTauriRuntime() || bootstrap?.platform === "android") return;
+    void tauriApi.setTrayBehavior(closeToTray).catch(() => {});
+  }, [bootstrap?.platform, closeToTray]);
+
+  // Sync Discord Rich Presence
+  useEffect(() => {
+    if (!isTauriRuntime() || bootstrap?.platform !== "windows") return;
+    const syncRpc = () => {
+      const s = useAppStore.getState();
+      void tauriApi
+        .updateDiscordRpc({
+          enabled: s.discordRpcEnabled,
+          clientId: s.discordClientId.trim() || null,
+          showButton: s.discordShowButton,
+          trackId: s.currentTrack.id,
+          albumId: s.currentAlbumId,
+          title: s.currentTrack.title,
+          artist: s.currentTrack.artist,
+          album: s.currentTrack.album,
+          coverUrl: s.currentCoverUrl,
+          isPlaying: s.isPlaying,
+          positionSec: s.positionSec,
+          durationSec: s.currentTrack.durationSec,
+        })
+        .catch(() => {});
+    };
+    syncRpc();
+    if (!discordRpcEnabled || !isPlaying) return;
+    const timer = window.setInterval(syncRpc, 15_000);
+    return () => window.clearInterval(timer);
+  }, [
+    bootstrap?.platform,
+    discordRpcEnabled,
+    discordClientId,
+    discordShowButton,
+    currentTrack.id,
+    currentTrack.title,
+    currentTrack.artist,
+    currentTrack.album,
+    currentTrack.durationSec,
+    currentAlbumId,
+    currentCoverUrl,
+    isPlaying,
+  ]);
+
+  // Advance remote progress bar smoothly while controlling another device via Ynison
+  const isRemoteControlling = Boolean(
+    ynisonControlTargetId &&
+      bootstrap?.deviceId &&
+      ynisonControlTargetId !== bootstrap.deviceId,
+  );
+
+  // Bridge Android hardware Volume+/− keys to control the active remote device
+  useEffect(() => {
+    window.AndroidMedia?.setRemoteControlActive?.(isRemoteControlling);
+    window.__genesisRemoteVolumeStep = (delta: number) => {
+      const s = useAppStore.getState();
+      const ourId = s.bootstrap?.deviceId;
+      const targetId = s.ynisonControlTargetId;
+      if (!targetId || !ourId || targetId === ourId) return;
+      const dev = s.ynisonState?.devices.find((d) => d.deviceId === targetId);
+      const curVol = dev?.volume ?? 0.5;
+      const nextVol = Math.max(0, Math.min(1, Math.round((curVol + delta) * 100) / 100));
+      s.setRemoteDeviceVolume(targetId, nextVol);
+      s.triggerHotkeyHud(
+        {
+          kind: "volume",
+          title: dev?.title ?? "Громкость",
+          progress: Math.round(nextVol * 100),
+        },
+        "app",
+      );
+    };
+    return () => {
+      window.AndroidMedia?.setRemoteControlActive?.(false);
+      delete window.__genesisRemoteVolumeStep;
+    };
+  }, [isRemoteControlling]);
+
+  useEffect(() => {
+    if (!isRemoteControlling || !isPlaying) return;
+    const id = window.setInterval(() => {
+      useAppStore.setState((s) => {
+        const next = Math.min(s.currentTrack.durationSec, s.positionSec + 1);
+        return { positionSec: next };
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [isRemoteControlling, isPlaying]);
+
+  // 5-second Ynison reconciliation loop to prevent drift between primary and connected devices
+  const ynisonConnected = ynisonState?.connectionState === "connected";
+  const glagolRemoteActive = Boolean(
+    isRemoteControlling && ynisonControlTargetId?.startsWith("glagol:"),
+  );
+  useEffect(() => {
+    if (!isTauriRuntime() || !account || (!ynisonConnected && !glagolRemoteActive)) {
+      return;
+    }
+    const id = window.setInterval(() => {
+      void useAppStore.getState().reconcileYnisonSync();
+    }, 5000);
+    return () => window.clearInterval(id);
+  }, [account, ynisonConnected, glagolRemoteActive]);
+
+  // Keep Android system media notification active & interactive while controlling another device
+  useEffect(() => {
+    if (
+      bootstrap?.platform !== "android" ||
+      !isRemoteControlling ||
+      currentTrack.id === "idle"
+    ) {
+      return;
+    }
+    const syncRemoteNotif = () => {
+      const s = useAppStore.getState();
+      if (s.currentTrack.id === "idle") return;
+      audioEngine.syncRemoteAndroidMedia({
+        title: s.currentTrack.title,
+        artist: s.currentTrack.artist,
+        album: s.currentTrack.album,
+        coverUrl: s.currentCoverUrl ?? "",
+        durationSec: s.currentTrack.durationSec,
+        positionSec: s.positionSec,
+        isPlaying: s.isPlaying,
+        isLiked: s.likedIds.has(s.currentTrack.id),
+        isDisliked: s.dislikedIds.has(s.currentTrack.id),
+      });
+    };
+    syncRemoteNotif();
+    if (!isPlaying) return;
+    const id = window.setInterval(syncRemoteNotif, 2500);
+    return () => window.clearInterval(id);
+  }, [
+    bootstrap?.platform,
+    isRemoteControlling,
+    currentTrack.id,
+    currentTrack.title,
+    currentTrack.artist,
+    currentTrack.album,
+    currentTrack.durationSec,
+    currentCoverUrl,
+    isPlaying,
+    likedIds,
+    dislikedIds,
+  ]);
+
+  // Sleep Timer countdown checker
+  useEffect(() => {
+    if (sleepTimerMode !== "countdown" || !sleepTimerEndsAt) return;
+    const id = window.setInterval(() => {
+      const s = useAppStore.getState();
+      if (
+        s.sleepTimerMode === "countdown" &&
+        s.sleepTimerEndsAt &&
+        Date.now() >= s.sleepTimerEndsAt
+      ) {
+        if (s.isPlaying) s.togglePlay();
+        s.setSleepTimer("off");
+      }
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [sleepTimerMode, sleepTimerEndsAt]);
+
+  const isMobile = bootstrap?.platform === "android" || isNarrow;
+  return (
+    <>
+      {isMobile ? <MobileShell /> : <DesktopShell />}
+      <HotkeyHud />
+    </>
+  );
+}

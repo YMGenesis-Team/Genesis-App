@@ -1,0 +1,486 @@
+@import "tailwindcss";
+
+:root,
+[data-theme="obsidian"] {
+  interpolate-size: allow-keywords;
+  --scale-global: 1;
+  --scale-text: 1;
+  --scale-cards: 1;
+  --scale-tracks: 1;
+  --scale-chrome: 1;
+  color-scheme: dark;
+  --bg: oklch(9.5% 0.008 264);
+  --surface: oklch(15% 0.011 264 / 0.78);
+  --surface-2: oklch(17.5% 0.012 264 / 0.92);
+  --hover: oklch(98% 0.004 264 / 0.065);
+  --active: oklch(98% 0.004 264 / 0.115);
+  --border: oklch(98% 0.004 264 / 0.11);
+  --border-strong: oklch(98% 0.004 264 / 0.18);
+  --fg: oklch(96% 0.005 264);
+  --muted: oklch(69% 0.014 264);
+  --subtle: oklch(52% 0.014 264);
+
+  /* Refined resting accent (overridden dynamically by cover art when playing) */
+  --accent: oklch(95% 0.006 264);
+  --accent-rgb: 238, 240, 248;
+  --accent-fg: oklch(11% 0.008 264);
+
+  /* Cohesive Obsidian + Slate-Indigo resting ambient palette (never muddy yellow) */
+  --cover-rgb: 112, 134, 214;
+  --cover-rgb-2: 76, 94, 168;
+  --hifi: oklch(83% 0.16 86);
+  --danger: oklch(68% 0.19 22);
+}
+
+[data-theme="midnight"] {
+  color-scheme: dark;
+  --bg: oklch(11% 0.02 258);
+  --surface: oklch(14.5% 0.026 258);
+  --surface-2: oklch(19% 0.032 258);
+  --hover: oklch(82% 0.08 255 / 0.08);
+  --active: oklch(82% 0.08 255 / 0.14);
+  --border: oklch(82% 0.06 255 / 0.11);
+  --border-strong: oklch(82% 0.06 255 / 0.22);
+  --fg: oklch(96% 0.01 255);
+  --muted: oklch(70% 0.03 255);
+  --subtle: oklch(54% 0.03 255);
+  --accent: oklch(74% 0.14 252);
+  --accent-rgb: 108, 174, 255;
+  --accent-fg: oklch(11% 0.02 258);
+  --cover-rgb: 108, 174, 255;
+  --hifi: oklch(83% 0.16 86);
+  --danger: oklch(68% 0.19 22);
+}
+
+[data-theme="crimson"] {
+  color-scheme: dark;
+  --bg: oklch(11.5% 0.018 12);
+  --surface: oklch(15% 0.024 12);
+  --surface-2: oklch(20% 0.03 12);
+  --hover: oklch(82% 0.08 12 / 0.08);
+  --active: oklch(82% 0.08 12 / 0.14);
+  --border: oklch(82% 0.06 12 / 0.11);
+  --border-strong: oklch(82% 0.06 12 / 0.22);
+  --fg: oklch(96% 0.008 12);
+  --muted: oklch(72% 0.025 12);
+  --subtle: oklch(55% 0.025 12);
+  --accent: oklch(72% 0.17 14);
+  --accent-rgb: 248, 118, 140;
+  --accent-fg: oklch(12% 0.02 12);
+  --cover-rgb: 248, 118, 140;
+  --hifi: oklch(83% 0.16 86);
+  --danger: oklch(68% 0.19 22);
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --bg: oklch(97% 0.004 265);
+  --surface: oklch(99.5% 0.002 265);
+  --surface-2: oklch(93.5% 0.006 265);
+  --hover: oklch(15% 0.01 265 / 0.05);
+  --active: oklch(15% 0.01 265 / 0.09);
+  --border: oklch(15% 0.01 265 / 0.09);
+  --border-strong: oklch(15% 0.01 265 / 0.18);
+  --fg: oklch(15% 0.01 265);
+  --muted: oklch(44% 0.015 265);
+  --subtle: oklch(56% 0.012 265);
+  --accent: oklch(16% 0.01 265);
+  --accent-rgb: 20, 21, 26;
+  --accent-fg: oklch(99% 0 0);
+  --cover-rgb: 215, 152, 12;
+  --hifi: oklch(58% 0.15 78);
+  --danger: oklch(55% 0.2 24);
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-hover: var(--hover);
+  --color-active: var(--active);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-subtle: var(--subtle);
+  --color-accent: var(--accent);
+  --color-accent-fg: var(--accent-fg);
+  --color-hifi: var(--hifi);
+  --color-danger: var(--danger);
+}
+
+@theme {
+  --font-display: "Unbounded", "Manrope", system-ui, sans-serif;
+  --font-body: "Manrope", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
+  --text-xs: calc(0.75rem * var(--scale-text, 1));
+  --text-sm: calc(0.875rem * var(--scale-text, 1));
+  --text-base: calc(1rem * var(--scale-text, 1));
+  --text-lg: calc(1.125rem * var(--scale-text, 1));
+  --text-xl: calc(1.25rem * var(--scale-text, 1));
+  --text-2xl: calc(1.5rem * var(--scale-text, 1));
+  --text-3xl: calc(1.875rem * var(--scale-text, 1));
+  --text-4xl: calc(2.25rem * var(--scale-text, 1));
+  --text-5xl: calc(3rem * var(--scale-text, 1));
+  --text-6xl: calc(3.75rem * var(--scale-text, 1));
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-body);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  overflow: hidden;
+  overscroll-behavior-y: none;
+}
+
+button,
+a,
+[role="button"] {
+  touch-action: manipulation;
+}
+
+::selection {
+  background-color: rgba(var(--accent-rgb), 0.26);
+  color: var(--fg);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+input:focus,
+input:focus-visible,
+textarea:focus,
+textarea:focus-visible {
+  outline: none;
+}
+
+/* Thin dark-theme scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 999px;
+}
+
+/* Custom styled range sliders (no OS blue controls) */
+input[type="range"].genesis-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+input[type="range"].genesis-slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--border-strong);
+}
+input[type="range"].genesis-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  background: var(--accent);
+  margin-top: -4px;
+  transition: transform 140ms var(--ease-out-soft);
+}
+input[type="range"].genesis-slider:hover::-webkit-slider-thumb {
+  transform: scale(1.22);
+}
+
+/* Custom styled checkboxes (no OS neon blue controls) */
+input[type="checkbox"].genesis-check {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 5px;
+  border: 1.5px solid var(--border-strong);
+  background: var(--surface-2);
+  display: inline-grid;
+  place-content: center;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+input[type="checkbox"].genesis-check:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+input[type="checkbox"].genesis-check:checked::after {
+  content: "";
+  width: 8px;
+  height: 5px;
+  border-left: 2px solid var(--accent-fg);
+  border-bottom: 2px solid var(--accent-fg);
+  transform: rotate(-45deg) translate(1px, -1px);
+}
+
+/* Animated active-track sound bars */
+@keyframes eqPulse {
+  0%, 100% { transform: scaleY(0.28); }
+  50% { transform: scaleY(1); }
+}
+.eq-bar {
+  transform-origin: bottom;
+  animation: eqPulse 0.85s ease-in-out infinite;
+}
+.eq-bar:nth-child(2) {
+  animation-delay: 0.22s;
+}
+.eq-bar:nth-child(3) {
+  animation-delay: 0.44s;
+}
+
+/* Smooth page & overlay transitions */
+@keyframes pageEnter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.animate-page-enter {
+  animation: pageEnter 220ms var(--ease-out-soft) both;
+}
+
+@keyframes slideInRight {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+.animate-slide-right {
+  animation: slideInRight 240ms var(--ease-out-soft) both;
+}
+
+@keyframes overlayEnter {
+  from {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+.animate-overlay-enter {
+  animation: overlayEnter 260ms var(--ease-out-soft) both;
+}
+
+@keyframes coverFloat {
+  0% {
+    transform: scale(1.22) translate3d(-2.5%, -1.8%, 0);
+  }
+  33% {
+    transform: scale(1.3) translate3d(2.2%, -1.2%, 0);
+  }
+  66% {
+    transform: scale(1.26) translate3d(1.5%, 2.4%, 0);
+  }
+  100% {
+    transform: scale(1.22) translate3d(-2.5%, -1.8%, 0);
+  }
+}
+.animate-cover-float {
+  animation: coverFloat 28s ease-in-out infinite;
+  will-change: transform;
+}
+
+@keyframes genesisMarquee {
+  0%,
+  18% {
+    transform: translate3d(0, 0, 0);
+  }
+  48%,
+  68% {
+    transform: translate3d(var(--marquee-dist, 0px), 0, 0);
+  }
+  98%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+.animate-marquee {
+  animation: genesisMarquee var(--marquee-dur, 8s) ease-in-out infinite;
+  will-change: transform;
+}
+
+/* Branded customizable <select> unified with SettingsSegmented well & borderless active item */
+.genesis-select {
+  color-scheme: dark;
+  min-height: 38px;
+  border-radius: 0.75rem;
+  border: 1px solid color-mix(in oklch, var(--border) 45%, transparent);
+  background: color-mix(in oklch, var(--bg) 55%, transparent);
+  padding: 0.375rem 0.75rem;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  font-weight: 600;
+  color: var(--fg);
+  cursor: pointer;
+  transition:
+    border-color 150ms ease,
+    background-color 150ms ease,
+    color 150ms ease;
+}
+
+.genesis-select:hover {
+  border-color: var(--border);
+  background: color-mix(in oklch, var(--bg) 70%, transparent);
+}
+
+.genesis-select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.genesis-select option {
+  background-color: color-mix(in oklch, var(--bg) 96%, var(--fg) 4%);
+  color: var(--fg);
+}
+
+@supports (appearance: base-select) {
+  .genesis-select,
+  .genesis-select::picker(select) {
+    appearance: base-select;
+  }
+
+  .genesis-select {
+    display: inline-flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+
+  .genesis-select:open {
+    border-color: var(--border-strong);
+    background: color-mix(in oklch, var(--bg) 96%, var(--fg) 4%);
+  }
+
+  .genesis-select::picker-icon {
+    content: "";
+    width: 0.42rem;
+    height: 0.42rem;
+    margin-right: 0.1rem;
+    border-right: 1.5px solid currentColor;
+    border-bottom: 1.5px solid currentColor;
+    transform: translateY(-1.5px) rotate(45deg);
+    color: color-mix(in oklch, var(--fg) 55%, transparent);
+    transition:
+      transform 180ms cubic-bezier(0.16, 1, 0.3, 1),
+      color 150ms ease;
+  }
+
+  .genesis-select:open::picker-icon {
+    transform: translateY(1.5px) rotate(-135deg);
+    color: var(--fg);
+  }
+
+  .genesis-select::picker(select) {
+    background: color-mix(in oklch, var(--bg) 96%, var(--fg) 4%);
+    color: var(--fg);
+    border: 1px solid color-mix(in oklch, var(--border) 65%, transparent);
+    border-radius: 0.75rem;
+    padding: 0.25rem;
+    margin-top: 0.25rem;
+    min-width: anchor-size(width);
+    max-height: 280px;
+    overflow: auto;
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.48);
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+    transition:
+      display 180ms ease,
+      overlay 180ms ease,
+      opacity 180ms cubic-bezier(0.16, 1, 0.3, 1),
+      transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+    transition-behavior: allow-discrete;
+  }
+
+  .genesis-select:open::picker(select) {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+
+  .genesis-select option {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.45rem 0.65rem;
+    border: none;
+    border-radius: 0.5rem;
+    background: transparent;
+    color: color-mix(in oklch, var(--fg) 72%, transparent);
+    font-size: 0.75rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition:
+      background-color 120ms ease,
+      color 120ms ease;
+  }
+
+  .genesis-select option:hover,
+  .genesis-select option:focus-visible {
+    background: color-mix(in oklch, var(--fg) 6%, transparent);
+    color: var(--fg);
+    outline: none;
+  }
+
+  .genesis-select option:checked {
+    background: rgba(var(--accent-rgb), 0.18);
+    color: var(--fg);
+    font-weight: 600;
+  }
+
+  .genesis-select option::checkmark {
+    display: none;
+  }
+}
+
+@starting-style {
+  .genesis-select:open::picker(select) {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-marquee,
+  .animate-cover-float,
+  .animate-page-enter,
+  .animate-slide-right,
+  .animate-overlay-enter,
+  .eq-bar,
+  .genesis-select::picker(select),
+  .genesis-select::picker-icon {
+    animation: none !important;
+    transition: none !important;
+  }
+}

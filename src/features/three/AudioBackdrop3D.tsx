@@ -1,0 +1,261 @@
+import { useEffect, useRef } from "react";
+import * as THREE from "three";
+import { audioEngine } from "../../audio/audioEngine";
+import { useAppStore, type BackdropStyle } from "../../store/appStore";
+import { isMobilePlatform } from "../../utils/isMobile";
+
+interface AudioBackdrop3DProps {
+  isPlaying: boolean;
+  coverRgb: string | null;
+  secondaryRgb?: string | null;
+  coverUrl?: string | null;
+  style?: BackdropStyle;
+  intensity?: number;
+  paused?: boolean;
+}
+
+function parseColor(rgb: string | null, fallbackHue = 0.7): THREE.Color {
+  const fallback = new THREE.Color().setHSL(fallbackHue, 0.55, 0.42);
+  if (!rgb) return fallback;
+  const parts = rgb
+    .split(",")
+    .map((n) => Math.max(0, Math.min(255, Number(n.trim()))));
+  if (parts.length !== 3 || parts.some(Number.isNaN)) {
+    return fallback;
+  }
+  const col = new THREE.Color(parts[0] / 255, parts[1] / 255, parts[2] / 255);
+  const hsl = { h: 0, s: 0, l: 0 };
+  col.getHSL(hsl);
+  // Keep exact hue and saturation (including gray/silver/white); lift pitch-black slightly.
+  const safeSat = hsl.s < 0.08 ? hsl.s : Math.min(0.92, hsl.s * 1.08);
+  const safeLight = Math.max(0.24, Math.min(0.72, hsl.l));
+  return new THREE.Color().setHSL(hsl.h, safeSat, safeLight);
+}
+
+const VERT = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = vec4(position.xy, 0.0, 1.0);
+  }
+`;
+
+const FRAG = /* glsl */ `
+  uniform float uTime;
+  uniform float uEnergy;
+  uniform float uBass;
+  uniform float uOpacity;
+  uniform vec3 uColorA;
+  uniform vec3 uColorB;
+
+  varying vec2 vUv;
+
+  void main() {
+    vec2 uv = vUv;
+    float t = uTime * 0.28;
+
+    float w1 = sin(uv.x * 3.1 + t + sin(uv.y * 2.4 - t * 0.7));
+    float w2 = cos(uv.x * 2.2 - t * 0.8 + cos(uv.y * 3.2 + t * 0.5));
+    float w3 = sin((uv.x + uv.y) * 4.0 + t * 1.15);
+
+    float flow = smoothstep(-0.6, 1.1, (w1 * 0.45 + w2 * 0.35 + w3 * 0.2));
+    float waveBand = exp(-pow((uv.y - 0.52 + w1 * (0.14 + uBass * 0.1)) * 3.2, 2.0));
+
+    vec3 col = mix(uColorA, uColorB, flow);
+    float glow = (flow * 0.32 + waveBand * (0.45 + uEnergy * 0.42));
+
+    float vig = 1.0 - smoothstep(0.18, 0.94, distance(uv, vec2(0.54, 0.42)));
+    float alpha = glow * vig * uOpacity;
+
+    gl_FragColor = vec4(col * 0.95, clamp(alpha, 0.0, 0.44));
+  }
+`;
+
+export function AudioBackdrop3D({
+  isPlaying,
+  coverRgb,
+  secondaryRgb = null,
+  coverUrl = null,
+  style = "shader",
+  intensity = 0.42,
+  paused = false,
+}: AudioBackdrop3DProps) {
+  const appInBackground = useAppStore((s) => s.appInBackground);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const playingRef = useRef(isPlaying);
+  const pausedRef = useRef(paused || appInBackground);
+  const targetColorARef = useRef(parseColor(coverRgb, 0.7));
+  const targetColorBRef = useRef(parseColor(secondaryRgb ?? coverRgb, 0.82));
+  const intensityRef = useRef(intensity);
+
+  useEffect(() => {
+    playingRef.current = isPlaying;
+  }, [isPlaying]);
+
+  useEffect(() => {
+    pausedRef.current = paused || appInBackground;
+  }, [paused, appInBackground]);
+
+  useEffect(() => {
+    targetColorARef.current = parseColor(coverRgb, 0.7);
+  }, [coverRgb]);
+
+  useEffect(() => {
+    targetColorBRef.current = parseColor(secondaryRgb ?? coverRgb, 0.82);
+  }, [secondaryRgb, coverRgb]);
+
+  useEffect(() => {
+    intensityRef.current = intensity;
+  }, [intensity]);
+
+  useEffect(() => {
+    if (style !== "shader") return;
+    const container = containerRef.current;
+    const canvas = canvasRef.current;
+    if (!container || !canvas) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+
+    const mobile = isMobilePlatform();
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        canvas,
+        antialias: false,
+        alpha: true,
+        powerPreference: mobile ? "default" : "high-performance",
+      });
+    } catch {
+      return;
+    }
+
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, mobile ? 1.25 : 1.5));
+    const scene = new THREE.Scene();
+    const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+
+    const geo = new THREE.PlaneGeometry(2, 2);
+    const uniforms = {
+      uTime: { value: 0 },
+      uEnergy: { value: 0 },
+      uBass: { value: 0 },
+      uOpacity: { value: 0 },
+      uColorA: { value: targetColorARef.current.clone() },
+      uColorB: { value: targetColorBRef.current.clone() },
+    };
+
+    const mat = new THREE.ShaderMaterial({
+      vertexShader: VERT,
+      fragmentShader: FRAG,
+      uniforms,
+      transparent: true,
+      depthWrite: false,
+    });
+
+    scene.add(new THREE.Mesh(geo, mat));
+
+    const updateSize = () => {
+      const w = Math.max(1, container.clientWidth);
+      const h = Math.max(1, container.clientHeight);
+      renderer.setSize(w, h, false);
+    };
+    updateSize();
+
+    const ro = new ResizeObserver(updateSize);
+    ro.observe(container);
+
+    let hidden = document.hidden;
+    const onVis = () => {
+      hidden = document.hidden;
+    };
+    document.addEventListener("visibilitychange", onVis);
+
+    const clock = new THREE.Clock();
+    renderer.setAnimationLoop(() => {
+      if (hidden || pausedRef.current) return;
+      const dt = Math.min(clock.getDelta(), 0.05);
+      const energy = audioEngine.getAudioEnergy();
+      const targetOp = playingRef.current ? intensityRef.current : 0.0;
+
+      uniforms.uOpacity.value += (targetOp - uniforms.uOpacity.value) * 0.04;
+      if (uniforms.uOpacity.value < 0.002 && !playingRef.current) {
+        renderer.clear();
+        return;
+      }
+
+      uniforms.uTime.value += dt * (1.0 + energy.bass * 1.4);
+      uniforms.uEnergy.value += (energy.level - uniforms.uEnergy.value) * 0.1;
+      uniforms.uBass.value += (energy.bass - uniforms.uBass.value) * 0.1;
+
+      uniforms.uColorA.value.lerp(targetColorARef.current, 0.04);
+      uniforms.uColorB.value.lerp(targetColorBRef.current, 0.04);
+
+      renderer.render(scene, camera);
+    });
+
+    return () => {
+      renderer.setAnimationLoop(null);
+      ro.disconnect();
+      document.removeEventListener("visibilitychange", onVis);
+      geo.dispose();
+      mat.dispose();
+      renderer.dispose();
+    };
+  }, [style]);
+
+  if (style === "off") return null;
+
+  if (style === "gradient") {
+    const rgbA = coverRgb || "112, 134, 214";
+    const rgbB = secondaryRgb || rgbA;
+    const alphaA = isPlaying ? Math.min(0.42, intensity * 0.95) : 0.14;
+    const alphaB = isPlaying ? Math.min(0.28, intensity * 0.65) : 0.08;
+    return (
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 z-0 overflow-hidden transition-opacity duration-700"
+        style={{
+          background: `radial-gradient(120% 85% at 25% 18%, rgba(${rgbA}, ${alphaA}) 0%, transparent 62%), radial-gradient(110% 80% at 80% 72%, rgba(${rgbB}, ${alphaB}) 0%, transparent 66%)`,
+        }}
+      />
+    );
+  }
+
+  if (style === "cover_float" || style === "cover_static") {
+    if (!coverUrl) return null;
+    const opacity = Math.min(0.65, intensity * 1.15);
+    return (
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 z-0 overflow-hidden"
+      >
+        <img
+          src={coverUrl}
+          alt=""
+          style={{ opacity: isPlaying ? opacity : opacity * 0.45 }}
+          className={`h-full w-full object-cover blur-3xl saturate-150 transition-opacity duration-700 ${
+            style === "cover_float" && isPlaying
+              ? "animate-cover-float"
+              : "scale-125"
+          }`}
+        />
+        <div
+          className="absolute inset-0"
+          style={{
+            background:
+              "radial-gradient(circle at 50% 42%, transparent 10%, rgba(10,11,15,0.72) 100%)",
+          }}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div
+      ref={containerRef}
+      aria-hidden="true"
+      className="pointer-events-none absolute inset-0 z-0 overflow-hidden"
+    >
+      <canvas ref={canvasRef} className="block h-full w-full" />
+    </div>
+  );
+}
