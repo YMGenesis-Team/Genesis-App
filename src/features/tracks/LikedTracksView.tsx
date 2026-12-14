@@ -12,6 +12,7 @@ import {
 import { isTauriRuntime, tauriApi, type TrackItem } from "../../api/tauriApi";
 import { useAppStore } from "../../store/appStore";
 import { useIsMobile } from "../../utils/isMobile";
+import { BatchDownloadButton } from "../common/BatchDownloadButton";
 import { TrackList } from "./TrackList";
 
 const LIKED_MOODS = [
@@ -516,6 +517,11 @@ export function LikedTracksView({ scrollContainerRef }: LikedTracksViewProps) {
             <div className="mt-0.5 text-xs text-muted">{subtitleText}</div>
           </div>
           <div className="flex shrink-0 items-center gap-2">
+            <BatchDownloadButton
+              batchKey={selectedMood ? `likes:${selectedMood}` : "likes"}
+              tracks={displayTracks}
+              compact
+            />
             <button
               type="button"
               disabled={displayTracks.length === 0}
@@ -592,6 +598,10 @@ export function LikedTracksView({ scrollContainerRef }: LikedTracksViewProps) {
                   <Shuffle size={15} weight="bold" />
                   Перемешать
                 </button>
+                <BatchDownloadButton
+                  batchKey={selectedMood ? `likes:${selectedMood}` : "likes"}
+                  tracks={displayTracks}
+                />
                 <div className="ml-auto w-full sm:w-auto">{searchInput}</div>
               </div>
             </div>

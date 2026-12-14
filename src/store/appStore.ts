@@ -839,6 +839,7 @@ interface AppStore {
   offlineTracks: TrackItem[];
   offlineIds: Set<string>;
   downloadingIds: Set<string>;
+  batchDownload: BatchDownloadState | null;
   playlists: PlaylistItem[];
   likedPlaylists: PlaylistItem[];
   likedAlbums: AlbumSummary[];
@@ -1045,6 +1046,8 @@ interface AppStore {
   setLikedAlbums: (albums: AlbumSummary[]) => void;
   setOfflineTracks: (tracks: TrackItem[]) => void;
   downloadTrackOffline: (track: TrackItem) => Promise<void>;
+  toggleBatchDownload: (key: string, tracks: TrackItem[]) => void;
+  stopBatchDownload: () => void;
   removeOfflineTrack: (trackId: string) => Promise<void>;
   togglePinPlaylist: (pl: PlaylistItem) => void;
   togglePinItem: (item: QuickAccessItem) => void;
@@ -1097,6 +1100,14 @@ const DEFAULT_WAVE_SETTINGS: WaveSettingsInput = {
 let idlePauseTimer: number | null = null;
 let lastRemoteAppliedTs = 0;
 let lastRemoteVolumeTs = 0;
+export interface BatchDownloadState {
+  key: string;
+  total: number;
+  completed: number;
+}
+
+let batchDownloadRunId = 0;
+
 let lastFetchedRemoteTrackId: string | null = null;
 let suppressingYnisonReport = false;
 let pendingTargetSwitch: { deviceId: string; until: number } | null = null;
@@ -1899,6 +1910,7 @@ export const useAppStore = create<AppStore>((set, get) => {
     offlineTracks: [],
     offlineIds: new Set<string>(),
     downloadingIds: new Set<string>(),
+    batchDownload: null,
     playlists: [],
     likedPlaylists: [],
     likedAlbums: [],
@@ -4636,6 +4648,62 @@ export const useAppStore = create<AppStore>((set, get) => {
           };
         });
       }
+    },
+
+    stopBatchDownload: () => {
+      batchDownloadRunId += 1;
+      set({ batchDownload: null });
+    },
+
+    toggleBatchDownload: (key, tracks) => {
+      if (!isTauriRuntime()) return;
+      const current = get().batchDownload;
+      if (current?.key === key) {
+        get().stopBatchDownload();
+        return;
+      }
+
+      const downloadable = tracks.filter(
+        (t) => t.id && !t.id.startsWith("local:"),
+      );
+      if (downloadable.length === 0) return;
+
+      const initialCompleted = downloadable.filter((t) =>
+        get().offlineIds.has(t.id),
+      ).length;
+      if (initialCompleted >= downloadable.length) return;
+
+      const runId = ++batchDownloadRunId;
+      set({
+        batchDownload: {
+          key,
+          total: downloadable.length,
+          completed: initialCompleted,
+        },
+      });
+
+      void (async () => {
+        for (const track of downloadable) {
+          if (batchDownloadRunId !== runId) return;
+          if (!get().offlineIds.has(track.id)) {
+            await get().downloadTrackOffline(track);
+          }
+          if (batchDownloadRunId !== runId) return;
+          const completed = downloadable.filter((t) =>
+            get().offlineIds.has(t.id),
+          ).length;
+          set({
+            batchDownload: {
+              key,
+              total: downloadable.length,
+              completed,
+            },
+          });
+        }
+        if (batchDownloadRunId === runId) {
+          set({ batchDownload: null });
+        }
+      })();
     },
 
     removeOfflineTrack: async (trackId) => {

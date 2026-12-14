@@ -31,6 +31,7 @@ import {
   SimilarArtistsView,
 } from "../features/catalog/ArtistAllViews";
 import { ArtistView } from "../features/catalog/ArtistView";
+import { BatchDownloadButton } from "../features/common/BatchDownloadButton";
 import {
   ForYouSectionView,
   InStyleView,
@@ -566,6 +567,10 @@ export function DesktopShell() {
                           <ListPlus size={15} weight="bold" />
                           Добавить в очередь
                         </button>
+                        <BatchDownloadButton
+                          batchKey={`playlist:${playlistKey(route.playlist)}`}
+                          tracks={filteredPlaylistTracks}
+                        />
                         {(() => {
                           const pinId = `pl:${playlistKey(route.playlist)}`;
                           const isPinned = pinnedItems.some(

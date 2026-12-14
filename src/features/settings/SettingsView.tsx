@@ -1239,7 +1239,7 @@ export function SettingsView() {
                       >
                         <span>О приложении и диагностика</span>
                         <span className="flex items-center gap-2 font-mono text-xs font-normal text-muted">
-                          <span>v{bootstrap?.version ?? "1.6.3-auto-updater-nsis"}</span>
+                          <span>v{bootstrap?.version ?? "1.6.4-batch-download"}</span>
                           {diagOpen ? (
                             <CaretDown size={14} weight="bold" />
                           ) : (
@@ -1253,7 +1253,7 @@ export function SettingsView() {
                           <div>
                             <div className="text-subtle">Версия</div>
                             <div className="mt-1 font-mono text-fg">
-                              Genesis v{bootstrap?.version ?? "1.6.3-auto-updater-nsis"}
+                              Genesis v{bootstrap?.version ?? "1.6.4-batch-download"}
                             </div>
                           </div>
                           <div>

@@ -38,6 +38,7 @@ import {
 } from "../features/catalog/ArtistAllViews";
 import { ArtistView } from "../features/catalog/ArtistView";
 import { MobileCollectionView } from "../features/collection/MobileCollectionView";
+import { BatchDownloadButton } from "../features/common/BatchDownloadButton";
 import { AlbumCard } from "../features/common/Cards";
 import { DevicesDrawer } from "../features/devices/DevicesDrawer";
 import {
@@ -1093,6 +1094,11 @@ export function MobileShell() {
                     <ListPlus size={14} weight="bold" />
                     В очередь
                   </button>
+                  <BatchDownloadButton
+                    batchKey={`playlist:${route.playlist.uid}:${route.playlist.kind}`}
+                    tracks={playlistTracks}
+                    compact
+                  />
                 </div>
               </div>
             </div>

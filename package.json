@@ -1,7 +1,7 @@
 {
   "name": "yandex-music-genesis",
   "private": true,
-  "version": "1.6.3-auto-updater-nsis",
+  "version": "1.6.4-batch-download",
   "type": "module",
   "scripts": {
     "dev": "vite",

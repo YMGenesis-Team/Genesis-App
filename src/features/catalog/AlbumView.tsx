@@ -7,6 +7,7 @@ import { ImageLightbox } from "../../components/ImageLightbox";
 import { MarqueeText } from "../../components/MarqueeText";
 import { useAppStore } from "../../store/appStore";
 import { useIsMobile } from "../../utils/isMobile";
+import { BatchDownloadButton } from "../common/BatchDownloadButton";
 import { TrackList } from "../tracks/TrackList";
 
 interface AlbumViewProps {
@@ -177,6 +178,10 @@ export function AlbumView({ albumId, scrollContainerRef }: AlbumViewProps) {
                 <Shuffle size={15} weight="bold" />
                 Перемешать
               </button>
+              <BatchDownloadButton
+                batchKey={`album:${album.id}`}
+                tracks={album.tracks}
+              />
               {(() => {
                 const pinId = `album:${album.id}`;
                 const isPinned = pinnedItems.some((p) => p.id === pinId);
