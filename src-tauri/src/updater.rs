@@ -13,6 +13,11 @@ use ym_storage::StorageDb;
 
 const GITHUB_RELEASES_API: &str =
     "https://api.github.com/repos/ikuza47/Genesis/releases?per_page=10";
+const GITHUB_LATEST_WEB_URL: &str =
+    "https://github.com/ikuza47/Genesis/releases/latest";
+const GITHUB_RELEASES_ATOM_URL: &str =
+    "https://github.com/ikuza47/Genesis/releases.atom";
+const GITHUB_REPO_WEB_BASE: &str = "https://github.com/ikuza47/Genesis";
 const KV_AUTO_UPDATE: &str = "auto_update_enabled";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,6 +60,69 @@ struct GitHubRelease {
 struct GitHubAsset {
     name: String,
     browser_download_url: String,
+}
+
+fn extract_tag_from_release_url(url: &str) -> Option<String> {
+    let marker = "/releases/tag/";
+    let idx = url.find(marker)?;
+    let rest = &url[idx + marker.len()..];
+    let tag = rest
+        .split(['?', '#', '"', '\'', '<', '>', '/'])
+        .next()?
+        .trim();
+    if tag.is_empty() {
+        None
+    } else {
+        Some(tag.to_string())
+    }
+}
+
+fn extract_tags_from_atom(xml: &str) -> Vec<String> {
+    let mut tags = Vec::new();
+    let marker = "/releases/tag/";
+    let mut cursor = 0usize;
+    while let Some(rel) = xml[cursor..].find(marker) {
+        let start = cursor + rel + marker.len();
+        let rest = &xml[start..];
+        let end = rest
+            .find(['"', '\'', '<', '>', '?', '#', ' ', '\r', '\n'])
+            .unwrap_or(rest.len());
+        let tag = rest[..end].trim().trim_end_matches('/');
+        if !tag.is_empty() && !tags.iter().any(|t| t == tag) {
+            tags.push(tag.to_string());
+        }
+        cursor = start + end;
+    }
+    tags
+}
+
+fn build_web_release(tag: String) -> GitHubRelease {
+    let html_url = format!("{GITHUB_REPO_WEB_BASE}/releases/tag/{tag}");
+    let dl_base = format!("{GITHUB_REPO_WEB_BASE}/releases/download/{tag}");
+    GitHubRelease {
+        tag_name: tag,
+        html_url,
+        body: None,
+        draft: false,
+        assets: vec![
+            GitHubAsset {
+                name: "yandex-music-genesis-setup.exe".to_string(),
+                browser_download_url: format!("{dl_base}/yandex-music-genesis-setup.exe"),
+            },
+            GitHubAsset {
+                name: "yandex-music-genesis-setup.exe.sha256".to_string(),
+                browser_download_url: format!("{dl_base}/yandex-music-genesis-setup.exe.sha256"),
+            },
+            GitHubAsset {
+                name: "yandex-music-genesis-signed.apk".to_string(),
+                browser_download_url: format!("{dl_base}/yandex-music-genesis-signed.apk"),
+            },
+            GitHubAsset {
+                name: "yandex-music-genesis-signed.apk.sha256".to_string(),
+                browser_download_url: format!("{dl_base}/yandex-music-genesis-signed.apk.sha256"),
+            },
+        ],
+    }
 }
 
 pub fn parse_core_version(raw: &str) -> Option<(u64, u64, u64)> {
@@ -376,6 +444,14 @@ impl UpdateManager {
                 drop(st);
                 self.emit_state(app).await;
             }
+            Err(err) if err.contains("HTTP 404") => {
+                let mut st = self.state.write().await;
+                st.status = UpdateStatus::Available;
+                st.download_progress = 0;
+                st.error = Some("Релиз ещё собирается на GitHub, попробуйте позже".to_string());
+                drop(st);
+                self.emit_state(app).await;
+            }
             Err(err) => {
                 let mut st = self.state.write().await;
                 st.status = UpdateStatus::Error;
@@ -389,6 +465,43 @@ impl UpdateManager {
     }
 
     async fn fetch_releases(&self) -> Result<Vec<GitHubRelease>, String> {
+        // 1. Primary: GitHub web redirect /releases/latest (no API rate limit)
+        if let Ok(no_redir) = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(15))
+            .redirect(reqwest::redirect::Policy::none())
+            .user_agent(concat!("YandexMusicGenesis/", env!("CARGO_PKG_VERSION")))
+            .build()
+        {
+            if let Ok(resp) = no_redir.get(GITHUB_LATEST_WEB_URL).send().await {
+                if let Some(loc) = resp
+                    .headers()
+                    .get(reqwest::header::LOCATION)
+                    .and_then(|v| v.to_str().ok())
+                {
+                    if let Some(tag) = extract_tag_from_release_url(loc) {
+                        return Ok(vec![build_web_release(tag)]);
+                    }
+                }
+                if let Some(tag) = extract_tag_from_release_url(resp.url().as_str()) {
+                    return Ok(vec![build_web_release(tag)]);
+                }
+            }
+        }
+
+        // 2. Fallback 1: GitHub Atom feed /releases.atom (also no API rate limit)
+        if let Ok(resp) = self.http.get(GITHUB_RELEASES_ATOM_URL).send().await {
+            if resp.status().is_success() {
+                if let Ok(xml) = resp.text().await {
+                    let tags = extract_tags_from_atom(&xml);
+                    if !tags.is_empty() {
+                        return Ok(tags.into_iter().map(build_web_release).collect());
+                    }
+                }
+            }
+        }
+
+        // 3. Fallback 2: GitHub REST API
         let resp = self
             .http
             .get(GITHUB_RELEASES_API)
@@ -397,7 +510,7 @@ impl UpdateManager {
             .await
             .map_err(|e| format!("Ошибка запроса к GitHub: {e}"))?;
         if !resp.status().is_success() {
-            return Err(format!("GitHub API вернул HTTP {}", resp.status()));
+            return Err(format!("GitHub вернул HTTP {}", resp.status()));
         }
         resp.json::<Vec<GitHubRelease>>()
             .await
@@ -691,5 +804,46 @@ mod tests {
             "1.6.3-auto-updater-nsis",
             "v1.6.2-remote-lyrics-drag-gestures"
         ));
+    }
+
+    #[test]
+    fn extracts_tag_from_latest_redirect_url() {
+        assert_eq!(
+            extract_tag_from_release_url(
+                "https://github.com/ikuza47/Genesis/releases/tag/v1.6.4-batch-download"
+            ).as_deref(),
+            Some("v1.6.4-batch-download")
+        );
+        assert_eq!(
+            extract_tag_from_release_url("/ikuza47/Genesis/releases/tag/v1.6.5-fix?foo=1")
+                .as_deref(),
+            Some("v1.6.5-fix")
+        );
+        assert_eq!(
+            extract_tag_from_release_url("https://github.com/ikuza47/Genesis/releases"),
+            None
+        );
+    }
+
+    #[test]
+    fn extracts_tags_from_releases_atom() {
+        let atom = r#"<?xml version="1.0" encoding="UTF-8"?>
+        <feed xmlns="http://www.w3.org/2005/Atom">
+          <entry>
+            <id>tag:github.com,2008:Repository/123/v1.6.5-updater-no-rate-limit</id>
+            <link rel="alternate" type="text/html" href="https://github.com/ikuza47/Genesis/releases/tag/v1.6.5-updater-no-rate-limit"/>
+          </entry>
+          <entry>
+            <link rel="alternate" type="text/html" href="https://github.com/ikuza47/Genesis/releases/tag/v1.6.4-batch-download"/>
+          </entry>
+        </feed>"#;
+        let tags = extract_tags_from_atom(atom);
+        assert_eq!(
+            tags,
+            vec![
+                "v1.6.5-updater-no-rate-limit".to_string(),
+                "v1.6.4-batch-download".to_string(),
+            ]
+        );
     }
 }

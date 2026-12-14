@@ -1,7 +1,7 @@
 {
   "name": "yandex-music-genesis",
   "private": true,
-  "version": "1.6.4-batch-download",
+  "version": "1.6.5-updater-no-rate-limit",
   "type": "module",
   "scripts": {
     "dev": "vite",

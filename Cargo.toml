@@ -9,7 +9,7 @@ members = [
 resolver = "2"
 
 [workspace.package]
-version = "1.6.4-batch-download"
+version = "1.6.5-updater-no-rate-limit"
 edition = "2021"
 license = "MIT"
 authors = ["YandexMusicGenesis Contributors"]
