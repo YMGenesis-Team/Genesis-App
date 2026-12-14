@@ -488,6 +488,15 @@ pub struct RotorTracksResponse {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RotorSessionResponse {
+    pub radio_session_id: Option<String>,
+    pub batch_id: Option<String>,
+    #[serde(default)]
+    pub sequence: Vec<RotorSequenceItem>,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct RotorSequenceItem {
     pub track: Option<Track>,
 }
@@ -496,6 +505,7 @@ pub struct RotorSequenceItem {
 #[serde(rename_all = "camelCase")]
 pub struct WaveBatchDto {
     pub batch_id: Option<String>,
+    pub radio_session_id: Option<String>,
     pub station_id: String,
     pub tracks: Vec<TrackSummary>,
 }
@@ -523,6 +533,8 @@ pub struct RotorFeedbackPayload {
     pub track_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub total_played_seconds: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

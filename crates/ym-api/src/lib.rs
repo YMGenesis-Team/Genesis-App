@@ -18,9 +18,9 @@ use crate::models::{
     resolve_cover_url, AccountStatus, Album, AlbumDetailsDto, AlbumSummaryDto, Artist,
     ArtistProfileDto, ArtistRef, ArtistTracksPageDto, ForYouFeedDto, GetFileInfoEnvelope,
     LegacyDownloadInfoItem, LikesTracksEnvelope, PlaylistDetails, PlaylistDto,
-    PlaylistSummary, ResolvedAudioStream, RotorFeedbackPayload, RotorTracksResponse, SearchDto,
-    SearchResponse, ShortTrackRef, Track, TrackLyricsDto, TrackSummary, WaveBatchDto,
-    WaveSettingsInput, WaveStationDto,
+    PlaylistSummary, ResolvedAudioStream, RotorFeedbackPayload, RotorSessionResponse,
+    RotorTracksResponse, SearchDto, SearchResponse, ShortTrackRef, Track, TrackLyricsDto,
+    TrackSummary, WaveBatchDto, WaveSettingsInput, WaveStationDto,
 };
 
 const FILE_INFO_HMAC_SECRET: &str = "p93jhgh689SBReK6ghtw62";
@@ -195,6 +195,22 @@ impl YmClient {
             .get(&url)
             .headers(self.build_headers()?)
             .query(query)
+            .send()
+            .await?;
+        Self::parse_envelope(resp).await
+    }
+
+    async fn post_json<T: DeserializeOwned, B: Serialize + ?Sized>(
+        &self,
+        path: &str,
+        body: &B,
+    ) -> Result<T, YmApiError> {
+        let url = format!("{API_BASE_URL}{path}");
+        let resp = self
+            .http
+            .post(&url)
+            .headers(self.build_headers()?)
+            .json(body)
             .send()
             .await?;
         Self::parse_envelope(resp).await
@@ -1500,9 +1516,161 @@ impl YmClient {
 
         Ok(WaveBatchDto {
             batch_id: data.batch_id,
+            radio_session_id: None,
             station_id: station.to_string(),
             tracks,
         })
+    }
+
+    /// Starts a stateful Rotor wave session (`POST /rotor/session/new`), falling back to legacy `/rotor/station/{station}/tracks`.
+    pub async fn start_wave_session(
+        &self,
+        station_id: Option<&str>,
+        settings: Option<&WaveSettingsInput>,
+    ) -> Result<WaveBatchDto, YmApiError> {
+        let station = station_id
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("user:onyourwave");
+        let seeds = build_rotor_seeds(station, settings);
+
+        let body = serde_json::json!({
+            "seeds": seeds,
+            "includeTracksInResponse": true,
+            "interactive": true,
+        });
+
+        let session_res: Result<RotorSessionResponse, YmApiError> =
+            self.post_json("/rotor/session/new", &body).await;
+
+        let data = match session_res {
+            Ok(res) if !res.sequence.is_empty() => Some(res),
+            Ok(res) => {
+                tracing::warn!(
+                    station = station,
+                    "rotor/session/new returned empty sequence (session_id={:?})",
+                    res.radio_session_id
+                );
+                None
+            }
+            Err(YmApiError::Unauthorized) => return Err(YmApiError::Unauthorized),
+            Err(err) => {
+                tracing::warn!(
+                    station = station,
+                    error = %err,
+                    "rotor/session/new failed with full seeds"
+                );
+                if seeds.len() > 1 {
+                    let fallback_body = serde_json::json!({
+                        "seeds": [station],
+                        "includeTracksInResponse": true,
+                        "interactive": true,
+                    });
+                    match self
+                        .post_json::<RotorSessionResponse, _>("/rotor/session/new", &fallback_body)
+                        .await
+                    {
+                        Ok(res) if !res.sequence.is_empty() => Some(res),
+                        Ok(_) => None,
+                        Err(YmApiError::Unauthorized) => return Err(YmApiError::Unauthorized),
+                        Err(err2) => {
+                            tracing::warn!(
+                                station = station,
+                                error = %err2,
+                                "rotor/session/new retry with base seed failed; falling back to legacy station/tracks"
+                            );
+                            None
+                        }
+                    }
+                } else {
+                    None
+                }
+            }
+        };
+
+        if let Some(res) = data {
+            let tracks = res
+                .sequence
+                .into_iter()
+                .filter_map(|item| item.track.map(|t| t.to_summary()))
+                .collect::<Vec<_>>();
+            if !tracks.is_empty() {
+                return Ok(WaveBatchDto {
+                    batch_id: res.batch_id,
+                    radio_session_id: res.radio_session_id,
+                    station_id: station.to_string(),
+                    tracks,
+                });
+            }
+        }
+
+        self.wave_tracks(Some(station), None).await
+    }
+
+    /// Fetches the next batch from an active Rotor session (`POST /rotor/session/{id}/tracks`),
+    /// falling back to legacy `/rotor/station/{station}/tracks` on failure or empty sequence.
+    pub async fn next_wave_session_tracks(
+        &self,
+        session_id: &str,
+        station_id: &str,
+        queue: &[String],
+    ) -> Result<WaveBatchDto, YmApiError> {
+        let station = if station_id.trim().is_empty() {
+            "user:onyourwave"
+        } else {
+            station_id
+        };
+        let tail_queue: Vec<&str> = queue
+            .iter()
+            .rev()
+            .take(20)
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        let body = serde_json::json!({
+            "queue": tail_queue,
+        });
+
+        match self
+            .post_json::<RotorSessionResponse, _>(&format!("/rotor/session/{session_id}/tracks"), &body)
+            .await
+        {
+            Ok(res) => {
+                let tracks: Vec<TrackSummary> = res
+                    .sequence
+                    .into_iter()
+                    .filter_map(|item| item.track.map(|t| t.to_summary()))
+                    .collect();
+                if !tracks.is_empty() {
+                    return Ok(WaveBatchDto {
+                        batch_id: res.batch_id,
+                        radio_session_id: res
+                            .radio_session_id
+                            .or_else(|| Some(session_id.to_string())),
+                        station_id: station.to_string(),
+                        tracks,
+                    });
+                }
+                tracing::warn!(
+                    session_id = session_id,
+                    station = station,
+                    "rotor/session/tracks returned empty sequence; falling back to legacy station/tracks"
+                );
+            }
+            Err(YmApiError::Unauthorized) => return Err(YmApiError::Unauthorized),
+            Err(err) => {
+                tracing::warn!(
+                    session_id = session_id,
+                    station = station,
+                    error = %err,
+                    "rotor/session/tracks failed; falling back to legacy station/tracks"
+                );
+            }
+        }
+
+        self.wave_tracks(Some(station), queue.last().map(String::as_str))
+            .await
     }
 
     /// Updates Rotor station settings2 (language, moodEnergy, diversity).
@@ -1533,10 +1701,69 @@ impl YmClient {
             .json(&body)
             .send()
             .await?;
-        if resp.status().as_u16() == 401 {
+        let status = resp.status();
+        if status.as_u16() == 401 {
             return Err(YmApiError::Unauthorized);
         }
+        if !status.is_success() {
+            let err_body = resp.text().await.unwrap_or_default();
+            tracing::warn!(
+                station = station_id,
+                status = status.as_u16(),
+                body = %err_body,
+                "rotor/station settings2 failed"
+            );
+            return Err(YmApiError::Api {
+                status: status.as_u16(),
+                message: err_body,
+            });
+        }
         Ok(station_id.to_string())
+    }
+
+    pub async fn send_rotor_session_feedback(
+        &self,
+        session_id: &str,
+        batch_id: Option<&str>,
+        payload: &RotorFeedbackPayload,
+    ) -> Result<(), YmApiError> {
+        let url = format!("{API_BASE_URL}/rotor/session/{session_id}/feedback");
+        let include_batch = payload.kind != "radioStarted";
+        let body = match (include_batch, batch_id.filter(|b| !b.is_empty())) {
+            (true, Some(b)) => serde_json::json!({
+                "event": payload,
+                "batchId": b,
+            }),
+            _ => serde_json::json!({
+                "event": payload,
+            }),
+        };
+        let resp = self
+            .http
+            .post(&url)
+            .headers(self.build_headers()?)
+            .json(&body)
+            .send()
+            .await?;
+        let status = resp.status();
+        if status.as_u16() == 401 {
+            return Err(YmApiError::Unauthorized);
+        }
+        if !status.is_success() {
+            let err_body = resp.text().await.unwrap_or_default();
+            tracing::warn!(
+                session_id = session_id,
+                kind = %payload.kind,
+                status = status.as_u16(),
+                body = %err_body,
+                "rotor session feedback failed"
+            );
+            return Err(YmApiError::Api {
+                status: status.as_u16(),
+                message: err_body,
+            });
+        }
+        Ok(())
     }
 
     pub async fn send_rotor_feedback(
@@ -1551,12 +1778,29 @@ impl YmClient {
             .post(&url)
             .headers(self.build_headers()?)
             .json(payload);
-        if let Some(b) = batch_id {
-            req = req.query(&[("batch-id", b)]);
+        if payload.kind != "radioStarted" {
+            if let Some(b) = batch_id.filter(|b| !b.is_empty()) {
+                req = req.query(&[("batch-id", b)]);
+            }
         }
         let resp = req.send().await?;
-        if resp.status().as_u16() == 401 {
+        let status = resp.status();
+        if status.as_u16() == 401 {
             return Err(YmApiError::Unauthorized);
+        }
+        if !status.is_success() {
+            let err_body = resp.text().await.unwrap_or_default();
+            tracing::warn!(
+                station_id = station_id,
+                kind = %payload.kind,
+                status = status.as_u16(),
+                body = %err_body,
+                "rotor station feedback failed"
+            );
+            return Err(YmApiError::Api {
+                status: status.as_u16(),
+                message: err_body,
+            });
         }
         Ok(())
     }
@@ -1862,4 +2106,115 @@ fn parse_station_value(item: &serde_json::Value, default_cat: &str) -> Option<Wa
         icon_url: resolve_cover_url(raw_icon, 200),
         bg_color,
     })
+}
+
+/// Formats a Unix timestamp in seconds into UTC ISO-8601 (`YYYY-MM-DDTHH:MM:SS.000Z`).
+pub fn format_utc_iso8601_from_unix_secs(unix_secs: u64) -> String {
+    let days = (unix_secs / 86_400) as i64;
+    let secs_of_day = unix_secs % 86_400;
+    let hour = secs_of_day / 3_600;
+    let minute = (secs_of_day % 3_600) / 60;
+    let second = secs_of_day % 60;
+
+    // Howard Hinnant civil-from-days algorithm (days since 1970-01-01)
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + if m <= 2 { 1 } else { 0 };
+
+    format!("{year:04}-{m:02}-{d:02}T{hour:02}:{minute:02}:{second:02}.000Z")
+}
+
+/// Formats the current system time into UTC ISO-8601 (`YYYY-MM-DDTHH:MM:SS.000Z`).
+pub fn format_utc_iso8601_now() -> String {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    format_utc_iso8601_from_unix_secs(secs)
+}
+
+/// Builds Rotor session seeds from a station ID and optional My Wave filter settings.
+pub fn build_rotor_seeds(station_id: &str, settings: Option<&WaveSettingsInput>) -> Vec<String> {
+    let base = if station_id.trim().is_empty() {
+        "user:onyourwave"
+    } else {
+        station_id.trim()
+    };
+    let mut seeds = vec![base.to_string()];
+
+    if (base == "user:onyourwave" || base.starts_with("activity:")) && settings.is_some() {
+        let s = settings.expect("checked is_some");
+        if let Some(mood) = s.mood_energy.as_deref().filter(|v| !v.is_empty() && *v != "all") {
+            seeds.push(format!("moodEnergy:{mood}"));
+        }
+        if let Some(div) = s.diversity.as_deref().filter(|v| !v.is_empty() && *v != "default") {
+            seeds.push(format!("diversity:{div}"));
+        }
+        if let Some(lang) = s.language.as_deref().filter(|v| !v.is_empty() && *v != "any") {
+            seeds.push(format!("language:{lang}"));
+        }
+    }
+
+    seeds
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn utc_iso8601_formats_known_epochs() {
+        assert_eq!(format_utc_iso8601_from_unix_secs(0), "1970-01-01T00:00:00.000Z");
+        assert_eq!(
+            format_utc_iso8601_from_unix_secs(1_700_000_000),
+            "2023-11-14T22:13:20.000Z"
+        );
+        assert_eq!(
+            format_utc_iso8601_from_unix_secs(1_709_164_800),
+            "2024-02-29T00:00:00.000Z"
+        );
+        let now = format_utc_iso8601_now();
+        assert!(now.ends_with(".000Z"));
+        assert_eq!(now.len(), 24);
+    }
+
+    #[test]
+    fn rotor_seeds_include_filters_only_for_wave_and_activity() {
+        let settings = WaveSettingsInput {
+            language: Some("russian".to_string()),
+            mood_energy: Some("active".to_string()),
+            diversity: Some("discover".to_string()),
+            activity: None,
+        };
+        assert_eq!(
+            build_rotor_seeds("user:onyourwave", Some(&settings)),
+            vec![
+                "user:onyourwave",
+                "moodEnergy:active",
+                "diversity:discover",
+                "language:russian"
+            ]
+        );
+        assert_eq!(
+            build_rotor_seeds("artist:12345", Some(&settings)),
+            vec!["artist:12345"]
+        );
+        let defaults = WaveSettingsInput {
+            language: Some("any".to_string()),
+            mood_energy: Some("all".to_string()),
+            diversity: Some("default".to_string()),
+            activity: None,
+        };
+        assert_eq!(
+            build_rotor_seeds("activity:work", Some(&defaults)),
+            vec!["activity:work"]
+        );
+    }
 }

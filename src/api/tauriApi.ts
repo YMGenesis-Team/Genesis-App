@@ -267,6 +267,7 @@ export interface ForYouFeed {
 
 export interface WaveBatch {
   batchId: string | null;
+  radioSessionId: string | null;
   stationId: string;
   tracks: TrackItem[];
 }
@@ -315,10 +316,23 @@ export const tauriApi = {
     invoke<AccountStatus>("auth_login_with_token", { token }),
   authLogout: () => invoke<void>("auth_logout"),
   getAccountStatus: () => invoke<AccountStatus>("get_account_status"),
-  getWaveTracks: (stationId?: string | null, lastTrackId?: string | null) =>
+  getWaveTracks: (
+    stationId?: string | null,
+    lastTrackId?: string | null,
+    opts?: {
+      sessionId?: string | null;
+      queueIds?: string[];
+      settings?: WaveSettingsInput | null;
+      createSession?: boolean;
+    },
+  ) =>
     invoke<WaveBatch>("get_wave_tracks", {
       stationId: stationId ?? null,
       lastTrackId: lastTrackId ?? null,
+      sessionId: opts?.sessionId ?? null,
+      queueIds: opts?.queueIds ?? null,
+      settings: opts?.settings ?? null,
+      createSession: opts?.createSession ?? false,
     }),
   updateWaveSettings: (settings: WaveSettingsInput) =>
     invoke<string>("update_wave_settings", { settings }),
@@ -496,9 +510,11 @@ export const tauriApi = {
   }) => invoke<void>("report_play_audio", params),
   sendWaveFeedback: (params: {
     stationId?: string | null;
+    sessionId?: string | null;
     kind: string;
     batchId: string | null;
     trackId: string | null;
+    albumId?: number | null;
     totalPlayedSeconds: number | null;
   }) => invoke<void>("send_wave_feedback", params),
   hotkeyHudReady: () => invoke<HotkeyHudShowEvent | null>("hotkey_hud_ready"),

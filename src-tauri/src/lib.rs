@@ -9,7 +9,6 @@ mod updater;
 mod win_media;
 
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use tauri::{Emitter, Manager};
@@ -405,8 +404,35 @@ async fn get_wave_tracks(
     state: tauri::State<'_, AppState>,
     station_id: Option<String>,
     last_track_id: Option<String>,
+    session_id: Option<String>,
+    queue_ids: Option<Vec<String>>,
+    settings: Option<WaveSettingsInput>,
+    create_session: Option<bool>,
 ) -> Result<WaveBatchDto, String> {
     let client = state.client.read().await.clone();
+    if create_session.unwrap_or(false) {
+        return client
+            .start_wave_session(station_id.as_deref(), settings.as_ref())
+            .await
+            .map_err(|e| e.to_string());
+    }
+    if let Some(sid) = session_id.as_deref().filter(|s| !s.trim().is_empty()) {
+        let station = station_id
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("user:onyourwave");
+        let queue = queue_ids.unwrap_or_else(|| {
+            last_track_id
+                .iter()
+                .filter(|s| !s.trim().is_empty())
+                .cloned()
+                .collect()
+        });
+        return client
+            .next_wave_session_tracks(sid, station, &queue)
+            .await
+            .map_err(|e| e.to_string());
+    }
     client
         .wave_tracks(station_id.as_deref(), last_track_id.as_deref())
         .await
@@ -1716,9 +1742,11 @@ async fn report_play_audio(
 async fn send_wave_feedback(
     state: tauri::State<'_, AppState>,
     station_id: Option<String>,
+    session_id: Option<String>,
     kind: String,
     batch_id: Option<String>,
     track_id: Option<String>,
+    album_id: Option<u64>,
     total_played_seconds: Option<f64>,
 ) -> Result<(), String> {
     let client = state.client.read().await.clone();
@@ -1726,16 +1754,30 @@ async fn send_wave_feedback(
         .as_deref()
         .filter(|s| !s.trim().is_empty())
         .unwrap_or("user:onyourwave");
-    let ts_secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
+    let formatted_track_id = track_id.map(|tid| match album_id {
+        Some(aid) if !tid.contains(':') => format!("{tid}:{aid}"),
+        _ => tid,
+    });
+    let from = if kind == "radioStarted" {
+        Some(format!("mobile-radio-{}", station.replace(':', "-")))
+    } else {
+        None
+    };
     let payload = RotorFeedbackPayload {
         kind,
-        timestamp: format!("{ts_secs}"),
-        track_id,
+        timestamp: ym_api::format_utc_iso8601_now(),
+        track_id: formatted_track_id,
         total_played_seconds,
+        from,
     };
+    if let Some(sid) = session_id.as_deref().filter(|s| !s.trim().is_empty()) {
+        if let Ok(()) = client
+            .send_rotor_session_feedback(sid, batch_id.as_deref(), &payload)
+            .await
+        {
+            return Ok(());
+        }
+    }
     client
         .send_rotor_feedback(station, batch_id.as_deref(), &payload)
         .await

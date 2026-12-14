@@ -1,7 +1,7 @@
 {
   "name": "yandex-music-genesis",
   "private": true,
-  "version": "1.7.3-fill-bar-android-backup",
+  "version": "1.8.0-wave-dedup-session",
   "type": "module",
   "scripts": {
     "dev": "vite",

@@ -9,7 +9,7 @@ members = [
 resolver = "2"
 
 [workspace.package]
-version = "1.7.3-fill-bar-android-backup"
+version = "1.8.0-wave-dedup-session"
 edition = "2021"
 license = "MIT"
 authors = ["YandexMusicGenesis Contributors"]

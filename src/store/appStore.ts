@@ -5,13 +5,19 @@ import { isMobilePlatform } from "../utils/isMobile";
 import type { AnimationFpsMode, RenderQuality } from "../utils/animationPerf";
 import {
   DEFAULT_WAVE_HISTORY_WINDOW,
+  buildRotorQueueRefs,
   buildWaveExcludeSets,
   clampWaveHistoryWindow,
   countRemainingPlayableTracks,
   fetchWaveBatchWithFallback,
   findLastNonLocalTrackId,
   findNextPlayableQueueIndex,
+  loadPersistedWaveHistory,
+  normalizeTrackKey,
   pruneWaveTailForNoRepeat,
+  recordWaveHistoryTrack,
+  savePersistedWaveHistory,
+  type WaveHistoryEntry,
 } from "./waveHelpers";
 import {
   isTauriRuntime,
@@ -888,6 +894,8 @@ interface AppStore {
   waveStationId: string;
   waveStationLabel: string | null;
   waveBatchId: string | null;
+  waveSessionId: string | null;
+  waveNotice: string | null;
   waveSettings: WaveSettingsInput;
   waveFetching: boolean;
 
@@ -969,6 +977,7 @@ interface AppStore {
   setEndlessStream: (enabled: boolean) => void;
   setWaveHistoryWindow: (count: number) => void;
   setWaveNoRepeat: (enabled: boolean) => void;
+  dismissWaveNotice: () => void;
   setUiScale: (patch: Partial<UiScaleSettings>) => void;
   resetUiScale: () => void;
   setAutoDownloadLiked: (enabled: boolean) => void;
@@ -1293,9 +1302,13 @@ function reportLocalStateToYnison(
 }
 
 let hotkeyHudTimer: number | null = null;
+let waveNoticeTimer: number | null = null;
 let waveFetchPromise: Promise<void> | null = null;
 let wavePlayedIds = new Set<string>();
+let wavePlayedKeys = new Set<string>();
 let waveSourceTrackIds = new Set<string>();
+let waveTrackBatchIds = new Map<string, string>();
+let persistedWaveHistory: WaveHistoryEntry[] = loadPersistedWaveHistory();
 let consecutiveStreamErrors = 0;
 let lastErrorTrackId: string | null = null;
 let isAutoSkippingOnError = false;
@@ -1831,56 +1844,116 @@ export const useAppStore = create<AppStore>((set, get) => {
         const cur = get();
         if (!cur.waveActive || !cur.account) return;
         const lastId = findLastNonLocalTrackId(cur.queue);
-        const { excludeIds, upcomingIds, recentOrderIds } =
-          buildWaveExcludeSets({
-            stationId: cur.waveStationId,
-            queue: cur.queue,
-            queueIndex: cur.queueIndex,
-            currentTrackId: cur.currentTrackRaw?.id ?? null,
-            playHistory: cur.playHistory,
-            dislikedIds: cur.dislikedIds,
-            sourceTrackIds: waveSourceTrackIds,
-            playedInWaveIds: wavePlayedIds,
-            waveHistoryWindow: cur.waveHistoryWindow,
-            waveNoRepeat: cur.waveNoRepeat,
-          });
+        const queueRefs = buildRotorQueueRefs(cur.queue, 18);
+        const {
+          excludeIds,
+          excludeKeys,
+          upcomingIds,
+          upcomingKeys,
+          recentOrderIds,
+          recentOrderKeys,
+        } = buildWaveExcludeSets({
+          stationId: cur.waveStationId,
+          queue: cur.queue,
+          queueIndex: cur.queueIndex,
+          currentTrackId: cur.currentTrackRaw?.id ?? null,
+          currentTrackKey: cur.currentTrackRaw
+            ? normalizeTrackKey(cur.currentTrackRaw)
+            : null,
+          playHistory: cur.playHistory,
+          persistedWaveHistory,
+          dislikedIds: cur.dislikedIds,
+          sourceTrackIds: waveSourceTrackIds,
+          playedInWaveIds: wavePlayedIds,
+          playedInWaveKeys: wavePlayedKeys,
+          waveHistoryWindow: cur.waveHistoryWindow,
+          waveNoRepeat: cur.waveNoRepeat,
+        });
+
+        const tailTrack = cur.queue[cur.queue.length - 1] ?? cur.currentTrackRaw;
+        const lastArtistKey = tailTrack ? tailTrack.artist : null;
 
         const res = await fetchWaveBatchWithFallback({
-          fetchPage: (station, seed) => tauriApi.getWaveTracks(station, seed),
+          fetchPage: (station, seed, refs, sessId) =>
+            tauriApi.getWaveTracks(station, seed, {
+              sessionId: sessId,
+              queueIds: refs,
+              settings: cur.waveSettings,
+              createSession: false,
+            }),
+          recreateSession: (station) =>
+            tauriApi.getWaveTracks(station, null, {
+              settings: cur.waveSettings,
+              createSession: true,
+            }),
           stationId: cur.waveStationId,
+          sessionId: cur.waveSessionId,
           initialSeedId: lastId,
+          initialQueueRefs: queueRefs,
           excludeIds,
+          excludeKeys,
           dislikedIds: cur.dislikedIds,
           currentTrackId: cur.currentTrackRaw?.id ?? null,
           upcomingIds,
+          upcomingKeys,
           recentOrderIds,
+          recentOrderKeys,
+          lastArtistKey,
           maxPages: 4,
           allowMyWaveFallback: true,
         });
 
         if (res.tracks.length > 0) {
+          for (const [tid, bid] of Object.entries(res.trackBatchIds)) {
+            waveTrackBatchIds.set(tid, bid);
+          }
           set((s) => {
             const existingUpcoming = new Set(
               s.queue
                 .slice(Math.max(0, s.queueIndex + 1))
                 .map((t) => t.id),
             );
+            const existingUpcomingKeys = new Set(
+              s.queue
+                .slice(Math.max(0, s.queueIndex + 1))
+                .map((t) => normalizeTrackKey(t)),
+            );
             const deduped = res.tracks.filter(
               (t) =>
-                !existingUpcoming.has(t.id) && !s.dislikedIds.has(t.id),
+                !existingUpcoming.has(t.id) &&
+                !existingUpcomingKeys.has(normalizeTrackKey(t)) &&
+                !s.dislikedIds.has(t.id),
             );
             const toAppend = deduped.length > 0 ? deduped : res.tracks;
+            const nextQueue = [...s.queue, ...toAppend];
+            // Prune batchId map to tracks still in queue or currently playing
+            const keepIds = new Set(nextQueue.map((t) => t.id));
+            if (s.currentTrackRaw?.id) keepIds.add(s.currentTrackRaw.id);
+            for (const tid of waveTrackBatchIds.keys()) {
+              if (!keepIds.has(tid)) waveTrackBatchIds.delete(tid);
+            }
             const nextStationId = res.stationId || s.waveStationId;
             const switchedToMyWave =
               nextStationId === "user:onyourwave" &&
               s.waveStationId !== "user:onyourwave";
             return {
-              queue: [...s.queue, ...toAppend],
+              queue: nextQueue,
               waveBatchId: res.batchId ?? s.waveBatchId,
+              waveSessionId: res.radioSessionId ?? s.waveSessionId,
               waveStationId: nextStationId,
               waveStationLabel: switchedToMyWave ? null : s.waveStationLabel,
+              waveNotice: res.exhausted
+                ? "Свежие треки по текущим фильтрам закончились — добавлены давно прослушанные"
+                : null,
             };
           });
+          if (res.exhausted) {
+            if (waveNoticeTimer !== null) window.clearTimeout(waveNoticeTimer);
+            waveNoticeTimer = window.setTimeout(() => {
+              waveNoticeTimer = null;
+              set({ waveNotice: null });
+            }, 6000);
+          }
         }
       } catch (err) {
         console.error("Failed to fetch next wave batch:", err);
@@ -1983,11 +2056,15 @@ export const useAppStore = create<AppStore>((set, get) => {
           state.currentTrack.durationSec,
         );
         if (state.waveActive) {
+          const trackBatchId =
+            waveTrackBatchIds.get(state.currentTrack.id) ?? state.waveBatchId;
           void tauriApi.sendWaveFeedback({
             stationId: state.waveStationId,
+            sessionId: state.waveSessionId,
             kind: "trackFinished",
-            batchId: state.waveBatchId,
+            batchId: trackBatchId,
             trackId: state.currentTrack.id,
+            albumId: state.currentAlbumId,
             totalPlayedSeconds: state.currentTrack.durationSec,
           });
         }
@@ -2181,6 +2258,8 @@ export const useAppStore = create<AppStore>((set, get) => {
     waveStationId: "user:onyourwave",
     waveStationLabel: null,
     waveBatchId: null,
+    waveSessionId: null,
+    waveNotice: null,
     waveSettings: DEFAULT_WAVE_SETTINGS,
     waveFetching: false,
 
@@ -2429,6 +2508,60 @@ export const useAppStore = create<AppStore>((set, get) => {
 
     setWaveHistoryWindow: (count) => {
       const waveHistoryWindow = clampWaveHistoryWindow(count);
+      const prev = get();
+      if (prev.waveActive) {
+        const { excludeIds, excludeKeys } = buildWaveExcludeSets({
+          stationId: prev.waveStationId,
+          queue: prev.queue,
+          queueIndex: prev.queueIndex,
+          currentTrackId: prev.currentTrackRaw?.id ?? null,
+          currentTrackKey: prev.currentTrackRaw
+            ? normalizeTrackKey(prev.currentTrackRaw)
+            : null,
+          playHistory: prev.playHistory,
+          persistedWaveHistory,
+          dislikedIds: prev.dislikedIds,
+          sourceTrackIds: waveSourceTrackIds,
+          playedInWaveIds: wavePlayedIds,
+          playedInWaveKeys: wavePlayedKeys,
+          waveHistoryWindow,
+          waveNoRepeat: prev.waveNoRepeat,
+        });
+        // Exclude upcoming items only if they hit history/played/source (not upcomingIds itself)
+        const historyBlockIds = new Set<string>(prev.dislikedIds);
+        const historyBlockKeys = new Set<string>();
+        const protectedEnd = Math.min(
+          prev.queue.length,
+          Math.max(0, prev.queueIndex + 1 + prev.userQueueCount),
+        );
+        for (const t of prev.playHistory.slice(0, waveHistoryWindow)) {
+          historyBlockIds.add(t.id);
+          historyBlockKeys.add(normalizeTrackKey(t));
+        }
+        for (const e of persistedWaveHistory.slice(0, waveHistoryWindow)) {
+          historyBlockIds.add(e.id);
+          historyBlockKeys.add(e.key);
+        }
+        if (prev.waveNoRepeat) {
+          for (const id of wavePlayedIds) historyBlockIds.add(id);
+          for (const k of wavePlayedKeys) historyBlockKeys.add(k);
+        }
+        void excludeIds;
+        void excludeKeys;
+        const pruned = pruneWaveTailForNoRepeat(
+          prev.queue,
+          prev.queueIndex,
+          prev.userQueueCount,
+          historyBlockIds,
+          historyBlockKeys,
+        );
+        set({ waveHistoryWindow, queue: pruned });
+        persistCurrentSettings();
+        if (protectedEnd <= pruned.length) {
+          void ensureWaveBuffer();
+        }
+        return;
+      }
       set({ waveHistoryWindow });
       persistCurrentSettings();
     },
@@ -2436,11 +2569,18 @@ export const useAppStore = create<AppStore>((set, get) => {
     setWaveNoRepeat: (waveNoRepeat) => {
       const prev = get();
       if (waveNoRepeat && prev.waveActive) {
+        const blockIds = new Set<string>(wavePlayedIds);
+        const blockKeys = new Set<string>(wavePlayedKeys);
+        for (const e of persistedWaveHistory) {
+          blockIds.add(e.id);
+          blockKeys.add(e.key);
+        }
         const pruned = pruneWaveTailForNoRepeat(
           prev.queue,
           prev.queueIndex,
           prev.userQueueCount,
-          wavePlayedIds,
+          blockIds,
+          blockKeys,
         );
         set({ waveNoRepeat, queue: pruned });
         persistCurrentSettings();
@@ -2449,6 +2589,14 @@ export const useAppStore = create<AppStore>((set, get) => {
       }
       set({ waveNoRepeat });
       persistCurrentSettings();
+    },
+
+    dismissWaveNotice: () => {
+      if (waveNoticeTimer !== null) {
+        window.clearTimeout(waveNoticeTimer);
+        waveNoticeTimer = null;
+      }
+      set({ waveNotice: null });
     },
 
     setUiScale: (patch) => {
@@ -3018,10 +3166,11 @@ export const useAppStore = create<AppStore>((set, get) => {
           0,
           saved.queue.findIndex((t) => t.id === saved.track.id),
         );
-        wavePlayedIds = new Set(
-          saved.queue.slice(0, savedIdx + 1).map((t) => t.id),
-        );
+        const playedSlice = saved.queue.slice(0, savedIdx + 1);
+        wavePlayedIds = new Set(playedSlice.map((t) => t.id));
+        wavePlayedKeys = new Set(playedSlice.map((t) => normalizeTrackKey(t)));
         wavePlayedIds.add(saved.track.id);
+        wavePlayedKeys.add(normalizeTrackKey(saved.track));
         waveSourceTrackIds = new Set();
       }
 
@@ -3170,9 +3319,17 @@ export const useAppStore = create<AppStore>((set, get) => {
 
       if (fromWave) {
         wavePlayedIds.add(track.id);
+        wavePlayedKeys.add(normalizeTrackKey(track));
+        persistedWaveHistory = recordWaveHistoryTrack(
+          persistedWaveHistory,
+          track,
+        );
+        savePersistedWaveHistory(persistedWaveHistory);
       } else {
         wavePlayedIds.clear();
+        wavePlayedKeys.clear();
         waveSourceTrackIds.clear();
+        waveTrackBatchIds.clear();
       }
 
       if (
@@ -3198,11 +3355,16 @@ export const useAppStore = create<AppStore>((set, get) => {
           prevState.waveActive &&
           prevState.positionSec < prevState.currentTrack.durationSec * 0.85
         ) {
+          const prevBatchId =
+            waveTrackBatchIds.get(prevState.currentTrack.id) ??
+            prevState.waveBatchId;
           void tauriApi.sendWaveFeedback({
             stationId: prevState.waveStationId,
+            sessionId: prevState.waveSessionId,
             kind: "skip",
-            batchId: prevState.waveBatchId,
+            batchId: prevBatchId,
             trackId: prevState.currentTrack.id,
+            albumId: prevState.currentAlbumId,
             totalPlayedSeconds: prevState.positionSec,
           });
         }
@@ -3395,11 +3557,16 @@ export const useAppStore = create<AppStore>((set, get) => {
 
         if (fromWave) {
           if (autoplay) {
+            const curWaveState = get();
+            const trackBatchId =
+              waveTrackBatchIds.get(track.id) ?? curWaveState.waveBatchId;
             void tauriApi.sendWaveFeedback({
-              stationId: get().waveStationId,
+              stationId: curWaveState.waveStationId,
+              sessionId: curWaveState.waveSessionId,
               kind: "trackStarted",
-              batchId: get().waveBatchId,
+              batchId: trackBatchId,
               trackId: track.id,
+              albumId: track.albumId,
               totalPlayedSeconds: 0,
             });
           }
@@ -4377,6 +4544,10 @@ export const useAppStore = create<AppStore>((set, get) => {
       consecutiveStreamErrors = 0;
       lastErrorTrackId = null;
       wavePlayedIds = new Set();
+      wavePlayedKeys = new Set();
+      if (!appendToQueue) {
+        waveTrackBatchIds.clear();
+      }
       waveSourceTrackIds = new Set(
         opts?.preserveTrackIds ??
           (appendToQueue
@@ -4396,24 +4567,14 @@ export const useAppStore = create<AppStore>((set, get) => {
       set({
         isBuffering: true,
         playbackError: null,
+        waveNotice: null,
         waveStationId: targetStation,
         waveStationLabel: nextLabel,
-        ...(freshSeed ? { waveBatchId: null } : {}),
+        ...(freshSeed || !appendToQueue
+          ? { waveBatchId: null, waveSessionId: null }
+          : {}),
       });
       try {
-        // Notify Rotor that a fresh radio session started so Yandex rotates recommendations
-        if (forceRefresh || freshSeed) {
-          void tauriApi
-            .sendWaveFeedback({
-              stationId: targetStation,
-              kind: "radioStarted",
-              batchId: freshSeed ? null : state.waveBatchId,
-              trackId: null,
-              totalPlayedSeconds: null,
-            })
-            .catch(() => {});
-        }
-
         const candidateSeed = freshSeed
           ? null
           : appendToQueue
@@ -4428,40 +4589,83 @@ export const useAppStore = create<AppStore>((set, get) => {
                 )
               : findLastNonLocalTrackId(state.queue);
 
-        const prevWaveIds = freshSeed
-          ? state.queue
-              .map((t) => t.id)
-              .filter((id) => id && id !== "idle" && !id.startsWith("local:"))
+        const prevWaveTracks = freshSeed
+          ? state.queue.filter(
+              (t) => t.id && t.id !== "idle" && !t.id.startsWith("local:"),
+            )
           : [];
         const combinedPlayedIds = freshSeed
-          ? new Set([...wavePlayedIds, ...prevWaveIds])
+          ? new Set([...wavePlayedIds, ...prevWaveTracks.map((t) => t.id)])
           : wavePlayedIds;
+        const combinedPlayedKeys = freshSeed
+          ? new Set([
+              ...wavePlayedKeys,
+              ...prevWaveTracks.map((t) => normalizeTrackKey(t)),
+            ])
+          : wavePlayedKeys;
 
-        const { excludeIds, upcomingIds, recentOrderIds } =
-          buildWaveExcludeSets({
-            stationId: targetStation,
-            queue: appendToQueue ? state.queue : [],
-            queueIndex: appendToQueue ? state.queueIndex : -1,
-            currentTrackId: state.currentTrackRaw?.id ?? null,
-            playHistory: state.playHistory,
-            dislikedIds: state.dislikedIds,
-            sourceTrackIds: waveSourceTrackIds,
-            playedInWaveIds: combinedPlayedIds,
-            waveHistoryWindow: freshSeed
-              ? Math.max(state.waveHistoryWindow, 40)
-              : state.waveHistoryWindow,
-            waveNoRepeat: freshSeed ? true : state.waveNoRepeat,
-          });
+        const {
+          excludeIds,
+          excludeKeys,
+          upcomingIds,
+          upcomingKeys,
+          recentOrderIds,
+          recentOrderKeys,
+        } = buildWaveExcludeSets({
+          stationId: targetStation,
+          queue: appendToQueue ? state.queue : [],
+          queueIndex: appendToQueue ? state.queueIndex : -1,
+          currentTrackId: state.currentTrackRaw?.id ?? null,
+          currentTrackKey: state.currentTrackRaw
+            ? normalizeTrackKey(state.currentTrackRaw)
+            : null,
+          playHistory: state.playHistory,
+          persistedWaveHistory,
+          dislikedIds: state.dislikedIds,
+          sourceTrackIds: waveSourceTrackIds,
+          playedInWaveIds: combinedPlayedIds,
+          playedInWaveKeys: combinedPlayedKeys,
+          waveHistoryWindow: freshSeed
+            ? Math.max(state.waveHistoryWindow, 40)
+            : state.waveHistoryWindow,
+          waveNoRepeat: freshSeed ? true : state.waveNoRepeat,
+        });
+
+        const initialRefs = appendToQueue
+          ? buildRotorQueueRefs(state.queue, 18)
+          : [];
+        const startWithNewSession = !appendToQueue;
+        let usedFirstCall = false;
 
         const res = await fetchWaveBatchWithFallback({
-          fetchPage: (station, seed) => tauriApi.getWaveTracks(station, seed),
+          fetchPage: (station, seed, refs, sessId) => {
+            const createNow = startWithNewSession && !usedFirstCall;
+            usedFirstCall = true;
+            return tauriApi.getWaveTracks(station, seed, {
+              sessionId: createNow ? null : sessId,
+              queueIds: refs,
+              settings: state.waveSettings,
+              createSession: createNow,
+            });
+          },
+          recreateSession: (station) =>
+            tauriApi.getWaveTracks(station, null, {
+              settings: state.waveSettings,
+              createSession: true,
+            }),
           stationId: targetStation,
+          sessionId: startWithNewSession ? null : state.waveSessionId,
           initialSeedId: candidateSeed,
+          initialQueueRefs: initialRefs,
           excludeIds,
+          excludeKeys,
           dislikedIds: state.dislikedIds,
           currentTrackId: state.currentTrackRaw?.id ?? null,
           upcomingIds,
+          upcomingKeys,
           recentOrderIds,
+          recentOrderKeys,
+          lastArtistKey: state.currentTrackRaw?.artist ?? null,
           maxPages: 4,
           allowMyWaveFallback: true,
         });
@@ -4469,6 +4673,9 @@ export const useAppStore = create<AppStore>((set, get) => {
         if (res.tracks.length === 0) {
           set({ isBuffering: false, playbackError: "Волна не вернула треки." });
           return;
+        }
+        for (const [tid, bid] of Object.entries(res.trackBatchIds)) {
+          waveTrackBatchIds.set(tid, bid);
         }
         const resolvedStation = res.stationId || targetStation;
         const resolvedLabel =
@@ -4484,10 +4691,38 @@ export const useAppStore = create<AppStore>((set, get) => {
         set({
           waveActive: true,
           waveBatchId: res.batchId,
+          waveSessionId: res.radioSessionId,
           waveStationId: resolvedStation,
           waveStationLabel: resolvedLabel,
+          waveNotice: res.exhausted
+            ? "Свежие треки по текущим фильтрам закончились — добавлены давно прослушанные"
+            : null,
           repeat: cur.repeat === "all" ? "off" : cur.repeat,
         });
+        if (res.exhausted) {
+          if (waveNoticeTimer !== null) window.clearTimeout(waveNoticeTimer);
+          waveNoticeTimer = window.setTimeout(() => {
+            waveNoticeTimer = null;
+            set({ waveNotice: null });
+          }, 6000);
+        }
+
+        // Send radioStarted after the Rotor session is created so session_id is attached
+        if (forceRefresh || freshSeed || !appendToQueue) {
+          const firstTrack = res.tracks[0];
+          void tauriApi
+            .sendWaveFeedback({
+              stationId: resolvedStation,
+              sessionId: res.radioSessionId,
+              kind: "radioStarted",
+              batchId: null,
+              trackId: firstTrack?.id ?? null,
+              albumId: firstTrack?.albumId ?? null,
+              totalPlayedSeconds: null,
+            })
+            .catch(() => {});
+        }
+
         await get().playTrack(res.tracks[0], nextQueue, { fromWave: true });
       } catch (err) {
         set({ isBuffering: false, playbackError: String(err) });
@@ -4578,10 +4813,14 @@ export const useAppStore = create<AppStore>((set, get) => {
       const head = state.queue.slice(0, keepEnd);
       const nextQueue = [...head, ...newContext];
       wavePlayedIds.clear();
+      wavePlayedKeys.clear();
       waveSourceTrackIds.clear();
+      waveTrackBatchIds.clear();
       set({
         queue: nextQueue,
         waveActive: false,
+        waveSessionId: null,
+        waveNotice: null,
         waveStationLabel: null,
         playbackSource: source ?? state.playbackSource,
       });
@@ -4639,7 +4878,9 @@ export const useAppStore = create<AppStore>((set, get) => {
       try {
         const stationId = await tauriApi.updateWaveSettings(settings);
         set({ waveStationId: stationId });
-        await get().startWave(true, stationId, get().waveStationLabel);
+        await get().startWave(true, stationId, get().waveStationLabel, {
+          freshSeed: true,
+        });
       } catch (err) {
         set({ playbackError: `Ошибка настройки волны: ${String(err)}` });
       }
@@ -4740,11 +4981,19 @@ export const useAppStore = create<AppStore>((set, get) => {
       if (isTauriRuntime() && state.account) {
         void tauriApi.setTrackDislike(trackId, true).catch(() => {});
         if (state.waveActive) {
+          const trackBatchId =
+            waveTrackBatchIds.get(trackId) ?? state.waveBatchId;
+          const dislikedTrack =
+            state.currentTrackRaw?.id === trackId
+              ? state.currentTrackRaw
+              : state.queue.find((t) => t.id === trackId);
           void tauriApi.sendWaveFeedback({
             stationId: state.waveStationId,
+            sessionId: state.waveSessionId,
             kind: "dislike",
-            batchId: state.waveBatchId,
+            batchId: trackBatchId,
             trackId,
+            albumId: dislikedTrack?.albumId ?? null,
             totalPlayedSeconds: state.positionSec,
           });
         }

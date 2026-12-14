@@ -85,6 +85,8 @@ export function DesktopShell() {
     activeSecondaryRgb,
     currentCoverUrl,
     playbackError,
+    waveNotice,
+    dismissWaveNotice,
     waveActive,
     queue,
     queueIndex,
@@ -132,6 +134,8 @@ export function DesktopShell() {
       activeSecondaryRgb: s.activeSecondaryRgb,
       currentCoverUrl: s.currentCoverUrl,
       playbackError: s.playbackError,
+      waveNotice: s.waveNotice,
+      dismissWaveNotice: s.dismissWaveNotice,
       waveActive: s.waveActive,
       queue: s.queue,
       queueIndex: s.queueIndex,
@@ -299,6 +303,18 @@ export function DesktopShell() {
             {playbackError && (
               <div className="mx-8 mt-4 rounded-xl bg-danger/12 px-4 py-3 text-xs text-danger">
                 {playbackError}
+              </div>
+            )}
+            {waveNotice && (
+              <div className="mx-8 mt-4 flex items-center justify-between gap-3 rounded-xl bg-accent/12 px-4 py-2.5 text-xs text-fg ring-1 ring-accent/25">
+                <span>{waveNotice}</span>
+                <button
+                  type="button"
+                  onClick={dismissWaveNotice}
+                  className="shrink-0 text-[11px] font-semibold text-accent hover:underline"
+                >
+                  Скрыть
+                </button>
               </div>
             )}
 

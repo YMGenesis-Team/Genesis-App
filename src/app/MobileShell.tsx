@@ -156,6 +156,8 @@ export function MobileShell() {
     setLibraryIds,
     loadForYouFeed,
     refreshWaveFresh,
+    waveNotice,
+    dismissWaveNotice,
   } = useAppStore(
     useShallow((s) => ({
       route: s.route,
@@ -183,6 +185,8 @@ export function MobileShell() {
       setDevicesPopoverOpen: s.setDevicesPopoverOpen,
       account: s.account,
       likedAlbums: s.likedAlbums,
+      waveNotice: s.waveNotice,
+      dismissWaveNotice: s.dismissWaveNotice,
       offlineTracks: s.offlineTracks,
       playlistVersion: s.playlistVersion,
       updateState: s.updateState,
@@ -840,6 +844,19 @@ export function MobileShell() {
                 : "Потяни вниз"}
           </span>
         </div>
+
+        {waveNotice && (
+          <div className="mx-4 mt-2 flex items-center justify-between gap-2 rounded-xl bg-accent/14 px-3.5 py-2 text-xs text-fg ring-1 ring-accent/25">
+            <span>{waveNotice}</span>
+            <button
+              type="button"
+              onClick={dismissWaveNotice}
+              className="shrink-0 text-[11px] font-semibold text-accent"
+            >
+              Скрыть
+            </button>
+          </div>
+        )}
 
         {route.view === "wave" && <HomeView />}
         {route.view === "foryou" && (
