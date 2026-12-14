@@ -32,6 +32,7 @@ import {
   type SyncedLyricsEntry,
   type SyncPreferences,
   type TrackItem,
+  type UpdateState,
   type WaveSettingsInput,
   type YnisonPlayerState,
   type YnisonSnapshot,
@@ -831,6 +832,8 @@ interface AppStore {
   ynisonControlTargetId: string | null;
   statsSyncStatus: StatsSyncStatus | null;
   syncPreferences: SyncPreferences;
+  updateState: UpdateState | null;
+  updateBannerDismissedVersion: string | null;
   likedTracks: TrackItem[];
   likedLoading: boolean;
   offlineTracks: TrackItem[];
@@ -991,6 +994,12 @@ interface AppStore {
     lyricsUpdated?: boolean;
     pinsUpdated?: boolean;
   }) => Promise<void>;
+  setUpdateState: (state: UpdateState) => void;
+  refreshUpdateState: () => Promise<void>;
+  checkForUpdates: (autoDownload?: boolean) => Promise<void>;
+  installDownloadedUpdate: (relaunch?: boolean) => Promise<void>;
+  setAutoUpdateEnabled: (enabled: boolean) => Promise<void>;
+  dismissUpdateBanner: (version: string) => void;
   toggleWave: () => Promise<void>;
   refreshWaveFresh: () => Promise<void>;
   startWave: (
@@ -1883,6 +1892,8 @@ export const useAppStore = create<AppStore>((set, get) => {
     ynisonControlTargetId: null,
     statsSyncStatus: null,
     syncPreferences: { ...DEFAULT_SYNC_PREFERENCES },
+    updateState: null,
+    updateBannerDismissedVersion: null,
     likedTracks: [],
     likedLoading: false,
     offlineTracks: [],
@@ -2756,6 +2767,8 @@ export const useAppStore = create<AppStore>((set, get) => {
         } catch {
           // keep default sync preferences
         }
+
+        void get().refreshUpdateState();
 
         try {
           const dbPins = await tauriApi.loadPinnedItemsSync();
@@ -4055,6 +4068,63 @@ export const useAppStore = create<AppStore>((set, get) => {
         }
       }
     },
+
+    setUpdateState: (updateState) => set({ updateState }),
+
+    refreshUpdateState: async () => {
+      if (!isTauriRuntime()) return;
+      try {
+        const updateState = await tauriApi.getUpdateState();
+        set({ updateState });
+      } catch {
+        // ignore
+      }
+    },
+
+    checkForUpdates: async (autoDownload) => {
+      if (!isTauriRuntime()) return;
+      try {
+        const updateState = await tauriApi.checkForUpdates(autoDownload);
+        set({ updateState, updateBannerDismissedVersion: null });
+      } catch (err) {
+        set((s) => ({
+          updateState: s.updateState
+            ? { ...s.updateState, status: "error", error: String(err) }
+            : null,
+        }));
+      }
+    },
+
+    installDownloadedUpdate: async (relaunch = true) => {
+      if (!isTauriRuntime()) return;
+      try {
+        await tauriApi.installDownloadedUpdate(relaunch);
+      } catch (err) {
+        set((s) => ({
+          updateState: s.updateState
+            ? { ...s.updateState, status: "error", error: String(err) }
+            : null,
+        }));
+      }
+    },
+
+    setAutoUpdateEnabled: async (enabled) => {
+      set((s) => ({
+        updateState: s.updateState
+          ? { ...s.updateState, autoUpdateEnabled: enabled }
+          : null,
+      }));
+      if (!isTauriRuntime()) return;
+      try {
+        const updateState = await tauriApi.setAutoUpdateEnabled(enabled);
+        set({ updateState });
+      } catch {
+        // ignore
+      }
+    },
+
+    dismissUpdateBanner: (version) =>
+      set({ updateBannerDismissedVersion: version }),
 
     triggerHotkeyHud: (payload, displayMode = "app") => {
       const mode: HotkeyDisplayMode = displayMode ?? "app";

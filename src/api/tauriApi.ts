@@ -459,6 +459,13 @@ export const tauriApi = {
   loadPinnedItemsSync: () => invoke<PinsSyncDoc>("load_pinned_items_sync"),
   savePinnedItemsSync: (doc: PinsSyncDoc) =>
     invoke<void>("save_pinned_items_sync", { doc }),
+  getUpdateState: () => invoke<UpdateState>("get_update_state"),
+  checkForUpdates: (autoDownload?: boolean) =>
+    invoke<UpdateState>("check_for_updates", { autoDownload }),
+  installDownloadedUpdate: (relaunch = true) =>
+    invoke<void>("install_downloaded_update", { relaunch }),
+  setAutoUpdateEnabled: (enabled: boolean) =>
+    invoke<UpdateState>("set_auto_update_enabled", { enabled }),
   prepareTrackStream: (trackId: string, preferLossless = true) =>
     invoke<PreparedTrackStream>("prepare_track_stream", {
       trackId,
@@ -684,4 +691,24 @@ export interface PinsSyncDoc {
 export interface AppSyncDataUpdatedEvent {
   lyricsUpdated: boolean;
   pinsUpdated: boolean;
+}
+
+export type UpdateStatus =
+  | "idle"
+  | "checking"
+  | "available"
+  | "downloading"
+  | "ready"
+  | "up_to_date"
+  | "error";
+
+export interface UpdateState {
+  status: UpdateStatus;
+  currentVersion: string;
+  latestVersion: string | null;
+  releaseNotes: string | null;
+  releaseUrl: string | null;
+  downloadProgress: number;
+  error: string | null;
+  autoUpdateEnabled: boolean;
 }

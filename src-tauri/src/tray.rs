@@ -70,6 +70,9 @@ pub fn init(app: &AppHandle) -> Result<(), String> {
             "tray-quit" => {
                 let state = app.state::<TrayState>();
                 state.allow_exit.store(true, Ordering::SeqCst);
+                app.state::<crate::AppState>()
+                    .updater
+                    .try_apply_on_exit(app);
                 crate::win_media::shutdown();
                 if let Some(hud_win) =
                     app.get_webview_window(crate::hotkey_hud::HOTKEY_HUD_WINDOW_LABEL)

@@ -1,0 +1,695 @@
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use futures_util::StreamExt;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use tauri::{AppHandle, Emitter};
+use tokio::io::AsyncWriteExt;
+use tokio::sync::RwLock;
+use ym_storage::StorageDb;
+
+const GITHUB_RELEASES_API: &str =
+    "https://api.github.com/repos/ikuza47/Genesis/releases?per_page=10";
+const KV_AUTO_UPDATE: &str = "auto_update_enabled";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateStatus {
+    Idle,
+    Checking,
+    Available,
+    Downloading,
+    Ready,
+    UpToDate,
+    Error,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateStateDto {
+    pub status: UpdateStatus,
+    pub current_version: String,
+    pub latest_version: Option<String>,
+    pub release_notes: Option<String>,
+    pub release_url: Option<String>,
+    pub download_progress: u8,
+    pub error: Option<String>,
+    pub auto_update_enabled: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct GitHubRelease {
+    tag_name: String,
+    html_url: String,
+    body: Option<String>,
+    #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    assets: Vec<GitHubAsset>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GitHubAsset {
+    name: String,
+    browser_download_url: String,
+}
+
+pub fn parse_core_version(raw: &str) -> Option<(u64, u64, u64)> {
+    let trimmed = raw.trim().trim_start_matches(['v', 'V']);
+    let core = trimmed
+        .split(['-', '+'])
+        .next()
+        .unwrap_or("")
+        .trim();
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse::<u64>().ok()?;
+    let minor = parts.next().unwrap_or("0").parse::<u64>().ok()?;
+    let patch = parts.next().unwrap_or("0").parse::<u64>().ok()?;
+    Some((major, minor, patch))
+}
+
+pub fn is_newer_version(current: &str, candidate: &str) -> bool {
+    match (parse_core_version(current), parse_core_version(candidate)) {
+        (Some(cur), Some(cand)) => cand > cur,
+        _ => false,
+    }
+}
+
+fn sanitize_path_segment(raw: &str) -> String {
+    let cleaned: String = raw
+        .trim()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if cleaned.is_empty() {
+        "latest".to_string()
+    } else {
+        cleaned
+    }
+}
+
+fn select_platform_asset(assets: &[GitHubAsset]) -> Option<(&GitHubAsset, Option<&GitHubAsset>)> {
+    let primary = if cfg!(target_os = "windows") {
+        assets
+            .iter()
+            .find(|a| a.name.eq_ignore_ascii_case("yandex-music-genesis-setup.exe"))
+            .or_else(|| {
+                assets.iter().find(|a| {
+                    let lower = a.name.to_ascii_lowercase();
+                    lower.ends_with("-setup.exe") || lower.ends_with("_setup.exe")
+                })
+            })?
+    } else if cfg!(target_os = "android") {
+        assets
+            .iter()
+            .find(|a| a.name.eq_ignore_ascii_case("yandex-music-genesis-signed.apk"))
+            .or_else(|| {
+                assets
+                    .iter()
+                    .find(|a| a.name.to_ascii_lowercase().ends_with(".apk"))
+            })?
+    } else {
+        return None;
+    };
+
+    let expected_sha_name = format!("{}.sha256", primary.name);
+    let sha_asset = assets
+        .iter()
+        .find(|a| a.name.eq_ignore_ascii_case(&expected_sha_name));
+
+    Some((primary, sha_asset))
+}
+
+async fn file_sha256_hex(path: &Path) -> Result<String, String> {
+    let bytes = tokio::fs::read(path).await.map_err(|e| e.to_string())?;
+    let mut hasher = Sha256::new();
+    hasher.update(&bytes);
+    Ok(hex::encode(hasher.finalize()))
+}
+
+pub struct UpdateManager {
+    http: reqwest::Client,
+    db: Arc<StorageDb>,
+    updates_dir: PathBuf,
+    state: RwLock<UpdateStateDto>,
+    downloaded_file: RwLock<Option<PathBuf>>,
+    download_url: RwLock<Option<String>>,
+    busy: AtomicBool,
+    pending_install_spawned: AtomicBool,
+}
+
+impl UpdateManager {
+    pub fn new(db: Arc<StorageDb>, cache_dir: &Path) -> Arc<Self> {
+        let auto_update_enabled = db
+            .get_json::<bool>(KV_AUTO_UPDATE)
+            .ok()
+            .flatten()
+            .unwrap_or(true);
+        let updates_dir = cache_dir.join("updates");
+        let _ = std::fs::create_dir_all(&updates_dir);
+
+        let http = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(300))
+            .user_agent(concat!("YandexMusicGenesis/", env!("CARGO_PKG_VERSION")))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
+
+        Arc::new(Self {
+            http,
+            db,
+            updates_dir,
+            state: RwLock::new(UpdateStateDto {
+                status: UpdateStatus::Idle,
+                current_version: env!("CARGO_PKG_VERSION").to_string(),
+                latest_version: None,
+                release_notes: None,
+                release_url: None,
+                download_progress: 0,
+                error: None,
+                auto_update_enabled,
+            }),
+            downloaded_file: RwLock::new(None),
+            download_url: RwLock::new(None),
+            busy: AtomicBool::new(false),
+            pending_install_spawned: AtomicBool::new(false),
+        })
+    }
+
+    pub fn is_auto_update_enabled(&self) -> bool {
+        self.db
+            .get_json::<bool>(KV_AUTO_UPDATE)
+            .ok()
+            .flatten()
+            .unwrap_or(true)
+    }
+
+    pub async fn get_state(&self) -> UpdateStateDto {
+        self.state.read().await.clone()
+    }
+
+    async fn emit_state(&self, app: &AppHandle) {
+        let snap = self.state.read().await.clone();
+        let _ = app.emit("updater:state", snap);
+    }
+
+    pub async fn set_auto_update_enabled(
+        &self,
+        app: &AppHandle,
+        enabled: bool,
+    ) -> Result<UpdateStateDto, String> {
+        self.db
+            .set_json(KV_AUTO_UPDATE, &enabled)
+            .map_err(|e| e.to_string())?;
+        {
+            let mut st = self.state.write().await;
+            st.auto_update_enabled = enabled;
+        }
+        self.emit_state(app).await;
+        Ok(self.state.read().await.clone())
+    }
+
+    pub async fn check_for_updates(
+        &self,
+        app: &AppHandle,
+        auto_download: bool,
+    ) -> UpdateStateDto {
+        if self
+            .busy
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return self.get_state().await;
+        }
+
+        let res = self.run_check_and_download(app, auto_download).await;
+        self.busy.store(false, Ordering::SeqCst);
+        res
+    }
+
+    async fn run_check_and_download(
+        &self,
+        app: &AppHandle,
+        auto_download: bool,
+    ) -> UpdateStateDto {
+        let current_ver = env!("CARGO_PKG_VERSION").to_string();
+        {
+            let mut st = self.state.write().await;
+            st.status = UpdateStatus::Checking;
+            st.error = None;
+            st.download_progress = 0;
+        }
+        self.emit_state(app).await;
+
+        let releases = match self.fetch_releases().await {
+            Ok(list) => list,
+            Err(err) => {
+                let mut st = self.state.write().await;
+                st.status = UpdateStatus::Error;
+                st.error = Some(err);
+                drop(st);
+                self.emit_state(app).await;
+                return self.get_state().await;
+            }
+        };
+
+        let best = releases
+            .into_iter()
+            .filter(|r| !r.draft && parse_core_version(&r.tag_name).is_some())
+            .max_by_key(|r| parse_core_version(&r.tag_name).unwrap_or((0, 0, 0)));
+
+        let Some(release) = best else {
+            let mut st = self.state.write().await;
+            st.status = UpdateStatus::UpToDate;
+            drop(st);
+            self.emit_state(app).await;
+            return self.get_state().await;
+        };
+
+        let latest_ver = release
+            .tag_name
+            .trim()
+            .trim_start_matches(['v', 'V'])
+            .to_string();
+
+        if !is_newer_version(&current_ver, &latest_ver) {
+            let mut st = self.state.write().await;
+            st.status = UpdateStatus::UpToDate;
+            st.latest_version = Some(latest_ver);
+            st.release_url = Some(release.html_url);
+            st.release_notes = release.body;
+            drop(st);
+            self.emit_state(app).await;
+            return self.get_state().await;
+        }
+
+        let Some((asset, sha_asset)) = select_platform_asset(&release.assets) else {
+            let mut st = self.state.write().await;
+            st.status = UpdateStatus::Available;
+            st.latest_version = Some(latest_ver);
+            st.release_url = Some(release.html_url);
+            st.release_notes = release.body;
+            st.error = Some("Установочный файл для этой платформы ещё не опубликован".to_string());
+            drop(st);
+            self.emit_state(app).await;
+            return self.get_state().await;
+        };
+
+        *self.download_url.write().await = Some(asset.browser_download_url.clone());
+
+        let expected_sha = if let Some(sa) = sha_asset {
+            self.fetch_sha256_text(&sa.browser_download_url).await.ok()
+        } else {
+            None
+        };
+
+        let ver_dir = self.updates_dir.join(sanitize_path_segment(&latest_ver));
+        let final_path = ver_dir.join(&asset.name);
+
+        if final_path.exists() {
+            let cache_valid = match expected_sha.as_deref() {
+                Some(exp) => file_sha256_hex(&final_path)
+                    .await
+                    .map(|actual| actual.eq_ignore_ascii_case(exp))
+                    .unwrap_or(false),
+                None => true,
+            };
+            if cache_valid {
+                *self.downloaded_file.write().await = Some(final_path);
+                let mut st = self.state.write().await;
+                st.status = UpdateStatus::Ready;
+                st.latest_version = Some(latest_ver);
+                st.release_url = Some(release.html_url);
+                st.release_notes = release.body;
+                st.download_progress = 100;
+                drop(st);
+                self.emit_state(app).await;
+                return self.get_state().await;
+            } else {
+                let _ = tokio::fs::remove_file(&final_path).await;
+            }
+        }
+
+        {
+            let mut st = self.state.write().await;
+            st.status = if auto_download {
+                UpdateStatus::Downloading
+            } else {
+                UpdateStatus::Available
+            };
+            st.latest_version = Some(latest_ver.clone());
+            st.release_url = Some(release.html_url.clone());
+            st.release_notes = release.body.clone();
+            st.download_progress = 0;
+        }
+        self.emit_state(app).await;
+
+        if !auto_download {
+            return self.get_state().await;
+        }
+
+        match self
+            .download_asset(
+                app,
+                &asset.browser_download_url,
+                &ver_dir,
+                &final_path,
+                expected_sha.as_deref(),
+            )
+            .await
+        {
+            Ok(()) => {
+                *self.downloaded_file.write().await = Some(final_path);
+                let mut st = self.state.write().await;
+                st.status = UpdateStatus::Ready;
+                st.download_progress = 100;
+                st.error = None;
+                drop(st);
+                self.emit_state(app).await;
+            }
+            Err(err) => {
+                let mut st = self.state.write().await;
+                st.status = UpdateStatus::Error;
+                st.error = Some(err);
+                drop(st);
+                self.emit_state(app).await;
+            }
+        }
+
+        self.get_state().await
+    }
+
+    async fn fetch_releases(&self) -> Result<Vec<GitHubRelease>, String> {
+        let resp = self
+            .http
+            .get(GITHUB_RELEASES_API)
+            .header("Accept", "application/vnd.github+json")
+            .send()
+            .await
+            .map_err(|e| format!("Ошибка запроса к GitHub: {e}"))?;
+        if !resp.status().is_success() {
+            return Err(format!("GitHub API вернул HTTP {}", resp.status()));
+        }
+        resp.json::<Vec<GitHubRelease>>()
+            .await
+            .map_err(|e| format!("Ошибка разбора ответа GitHub: {e}"))
+    }
+
+    async fn fetch_sha256_text(&self, url: &str) -> Result<String, String> {
+        let resp = self
+            .http
+            .get(url)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if !resp.status().is_success() {
+            return Err(format!("SHA256 HTTP {}", resp.status()));
+        }
+        let text = resp.text().await.map_err(|e| e.to_string())?;
+        let token = text
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        if token.len() == 64 && token.chars().all(|c| c.is_ascii_hexdigit()) {
+            Ok(token)
+        } else {
+            Err("Invalid SHA256 format".to_string())
+        }
+    }
+
+    async fn download_asset(
+        &self,
+        app: &AppHandle,
+        url: &str,
+        ver_dir: &Path,
+        final_path: &Path,
+        expected_sha: Option<&str>,
+    ) -> Result<(), String> {
+        tokio::fs::create_dir_all(ver_dir)
+            .await
+            .map_err(|e| format!("Не удалось создать папку обновлений: {e}"))?;
+
+        let resp = self
+            .http
+            .get(url)
+            .send()
+            .await
+            .map_err(|e| format!("Ошибка загрузки обновления: {e}"))?;
+        if !resp.status().is_success() {
+            return Err(format!("Ошибка загрузки (HTTP {})", resp.status()));
+        }
+
+        let total = resp.content_length().unwrap_or(0);
+        let part_path = final_path.with_extension("part");
+        let mut file = tokio::fs::File::create(&part_path)
+            .await
+            .map_err(|e| format!("Ошибка записи файла обновления: {e}"))?;
+
+        let mut hasher = Sha256::new();
+        let mut downloaded: u64 = 0;
+        let mut last_pct: u8 = 0;
+        let mut last_emit = Instant::now();
+        let mut stream = resp.bytes_stream();
+
+        while let Some(chunk) = stream.next().await {
+            let bytes = match chunk {
+                Ok(b) => b,
+                Err(e) => {
+                    let _ = tokio::fs::remove_file(&part_path).await;
+                    return Err(format!("Обрыв загрузки обновления: {e}"));
+                }
+            };
+            hasher.update(&bytes);
+            if let Err(e) = file.write_all(&bytes).await {
+                let _ = tokio::fs::remove_file(&part_path).await;
+                return Err(format!("Ошибка сохранения обновления: {e}"));
+            }
+            downloaded += bytes.len() as u64;
+            if total > 0 {
+                let pct = ((downloaded.saturating_mul(100)) / total).min(99) as u8;
+                if pct >= last_pct + 2 || last_emit.elapsed() >= Duration::from_millis(200) {
+                    last_pct = pct;
+                    last_emit = Instant::now();
+                    self.state.write().await.download_progress = pct;
+                    self.emit_state(app).await;
+                }
+            }
+        }
+
+        let _ = file.flush().await;
+        drop(file);
+
+        let actual_sha = hex::encode(hasher.finalize());
+        if let Some(exp) = expected_sha {
+            if !actual_sha.eq_ignore_ascii_case(exp) {
+                let _ = tokio::fs::remove_file(&part_path).await;
+                return Err("Контрольная сумма SHA-256 обновления не совпала".to_string());
+            }
+        }
+
+        if final_path.exists() {
+            let _ = tokio::fs::remove_file(final_path).await;
+        }
+        tokio::fs::rename(&part_path, final_path)
+            .await
+            .map_err(|e| format!("Не удалось сохранить установщик: {e}"))?;
+        Ok(())
+    }
+
+    pub async fn install_update(&self, app: &AppHandle, relaunch: bool) -> Result<(), String> {
+        #[cfg(target_os = "windows")]
+        {
+            use tauri::Manager;
+
+            let installer_path = self
+                .downloaded_file
+                .read()
+                .await
+                .clone()
+                .filter(|p| p.exists())
+                .ok_or_else(|| "Файл обновления ещё не скачан".to_string())?;
+
+            if self
+                .pending_install_spawned
+                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                .is_err()
+            {
+                return Ok(());
+            }
+
+            if let Err(err) =
+                spawn_windows_installer_script(&self.updates_dir, &installer_path, relaunch)
+            {
+                self.pending_install_spawned.store(false, Ordering::SeqCst);
+                return Err(err);
+            }
+
+            if relaunch {
+                let tray_state = app.state::<crate::tray::TrayState>();
+                tray_state.allow_exit.store(true, Ordering::SeqCst);
+                crate::win_media::shutdown();
+                app.state::<crate::discord_rpc::DiscordRpcState>()
+                    .shutdown();
+                if let Some(hud_win) =
+                    app.get_webview_window(crate::hotkey_hud::HOTKEY_HUD_WINDOW_LABEL)
+                {
+                    let _ = hud_win.destroy();
+                }
+                app.exit(0);
+            }
+            return Ok(());
+        }
+
+        #[cfg(target_os = "android")]
+        {
+            use tauri_plugin_opener::OpenerExt;
+            let _ = relaunch;
+            if let Some(path) = self.downloaded_file.read().await.clone().filter(|p| p.exists()) {
+                let path_str = path.to_string_lossy().to_string();
+                if app.opener().open_path(&path_str, None::<&str>).is_ok() {
+                    return Ok(());
+                }
+            }
+            if let Some(url) = self.download_url.read().await.clone() {
+                app.opener()
+                    .open_url(&url, None::<&str>)
+                    .map_err(|e| format!("Не удалось открыть установщик APK: {e}"))?;
+                return Ok(());
+            }
+            return Err("Ссылка на обновление недоступна".to_string());
+        }
+
+        #[cfg(not(any(target_os = "windows", target_os = "android")))]
+        {
+            let _ = (app, relaunch);
+            Err("Автообновление поддерживается на Windows и Android".to_string())
+        }
+    }
+
+    pub fn try_apply_on_exit(&self, _app: &AppHandle) {
+        #[cfg(target_os = "windows")]
+        {
+            let Ok(guard) = self.downloaded_file.try_read() else {
+                return;
+            };
+            let Some(ref path) = *guard else {
+                return;
+            };
+            if !path.exists() {
+                return;
+            }
+            if self
+                .pending_install_spawned
+                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                .is_err()
+            {
+                return;
+            }
+            let _ = spawn_windows_installer_script(&self.updates_dir, path, false);
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn spawn_windows_installer_script(
+    updates_dir: &Path,
+    installer_path: &Path,
+    relaunch: bool,
+) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    let script_path = updates_dir.join("apply-update.ps1");
+    let script_body = r#"param([int]$ParentPid, [string]$Installer, [string]$RelaunchExe, [int]$DoRelaunch)
+$ErrorActionPreference = 'SilentlyContinue'
+for ($i = 0; $i -lt 60; $i++) {
+    if (-not (Get-Process -Id $ParentPid -ErrorAction SilentlyContinue)) { break }
+    Start-Sleep -Milliseconds 250
+}
+Start-Process -FilePath $Installer -ArgumentList '/S' -Wait
+if ($DoRelaunch -eq 1) {
+    $cand1 = Join-Path $env:LOCALAPPDATA 'Genesis\Genesis.exe'
+    $cand2 = Join-Path $env:LOCALAPPDATA 'Genesis\yandex-music-genesis.exe'
+    $target = if (Test-Path $cand1) { $cand1 } elseif (Test-Path $cand2) { $cand2 } elseif ($RelaunchExe -and (Test-Path $RelaunchExe)) { $RelaunchExe } else { $null }
+    if ($target) {
+        Start-Process -FilePath $target
+    }
+}
+"#;
+    std::fs::write(&script_path, script_body)
+        .map_err(|e| format!("Не удалось подготовить скрипт обновления: {e}"))?;
+
+    let current_exe = std::env::current_exe()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let pid = std::process::id().to_string();
+    let installer_str = installer_path.to_string_lossy().to_string();
+    let script_str = script_path.to_string_lossy().to_string();
+    let relaunch_flag = if relaunch { "1" } else { "0" };
+
+    std::process::Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-WindowStyle",
+            "Hidden",
+            "-File",
+            &script_str,
+            "-ParentPid",
+            &pid,
+            "-Installer",
+            &installer_str,
+            "-RelaunchExe",
+            &current_exe,
+            "-DoRelaunch",
+            relaunch_flag,
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .map_err(|e| format!("Не удалось запустить установщик обновления: {e}"))?;
+
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_core_semver_with_suffix() {
+        assert_eq!(parse_core_version("1.6.2-remote-lyrics-drag-gestures"), Some((1, 6, 2)));
+        assert_eq!(parse_core_version("v1.6.3-auto-updater-nsis"), Some((1, 6, 3)));
+        assert_eq!(parse_core_version("V2.0.1"), Some((2, 0, 1)));
+        assert_eq!(parse_core_version("invalid"), None);
+    }
+
+    #[test]
+    fn compares_versions_correctly() {
+        assert!(is_newer_version(
+            "1.6.2-remote-lyrics-drag-gestures",
+            "v1.6.3-auto-updater-nsis"
+        ));
+        assert!(is_newer_version("1.6.3-auto-updater-nsis", "1.7.0-next"));
+        assert!(!is_newer_version(
+            "1.6.3-auto-updater-nsis",
+            "v1.6.3-auto-updater-nsis"
+        ));
+        assert!(!is_newer_version(
+            "1.6.3-auto-updater-nsis",
+            "v1.6.2-remote-lyrics-drag-gestures"
+        ));
+    }
+}

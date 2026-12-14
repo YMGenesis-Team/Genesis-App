@@ -228,6 +228,14 @@ const SETTINGS_SEARCH_INDEX: SearchEntry[] = [
     keywords: "версия диагностика кэш порт device id прокси",
   },
   {
+    id: "setting-auto-update",
+    tab: "general",
+    tabLabel: "Основные",
+    title: "Автоматическое обновление",
+    description: "Фоновая проверка, скачивание и установка новых версий с GitHub",
+    keywords: "обновление автообновление версия github скачать установить",
+  },
+  {
     id: "setting-quality",
     tab: "audio",
     tabLabel: "Звук",
@@ -496,9 +504,13 @@ export function SettingsView() {
     account,
     dislikedIds,
     syncPreferences,
+    updateState,
     setStartupMode,
     setYnisonStartupMode,
     setSyncPreferences,
+    checkForUpdates,
+    installDownloadedUpdate,
+    setAutoUpdateEnabled,
     setQualityMode,
     setAccentMode,
     setCustomAccentColor,
@@ -577,9 +589,13 @@ export function SettingsView() {
       account: s.account,
       dislikedIds: s.dislikedIds,
       syncPreferences: s.syncPreferences,
+      updateState: s.updateState,
       setStartupMode: s.setStartupMode,
       setYnisonStartupMode: s.setYnisonStartupMode,
       setSyncPreferences: s.setSyncPreferences,
+      checkForUpdates: s.checkForUpdates,
+      installDownloadedUpdate: s.installDownloadedUpdate,
+      setAutoUpdateEnabled: s.setAutoUpdateEnabled,
       setQualityMode: s.setQualityMode,
       setAccentMode: s.setAccentMode,
       setCustomAccentColor: s.setCustomAccentColor,
@@ -1131,6 +1147,82 @@ export function SettingsView() {
                   </SettingsGroup>
 
                   <SettingsGroup title="Приложение">
+                    <SettingsRow
+                      id="setting-auto-update"
+                      highlighted={highlightedId === "setting-auto-update"}
+                      title="Автоматическое обновление"
+                      description="Тихая проверка и загрузка новых версий с GitHub в фоне"
+                      control={
+                        <SettingsSwitch
+                          checked={updateState?.autoUpdateEnabled ?? true}
+                          label="Автоматическое обновление"
+                          onChange={(v) => void setAutoUpdateEnabled(v)}
+                        />
+                      }
+                    />
+                    <SettingsRow
+                      title="Обновления приложения"
+                      description={
+                        updateState?.status === "checking"
+                          ? "Проверяем наличие новой версии..."
+                          : updateState?.status === "downloading"
+                            ? `Загрузка обновления v${updateState.latestVersion ?? ""} (${updateState.downloadProgress}%)`
+                            : updateState?.status === "ready"
+                              ? `Версия v${updateState.latestVersion ?? ""} скачана и готова к установке`
+                              : updateState?.status === "available"
+                                ? `Доступна новая версия v${updateState.latestVersion ?? ""}`
+                                : updateState?.status === "up_to_date"
+                                  ? "Установлена актуальная версия"
+                                  : updateState?.status === "error"
+                                    ? updateState.error ?? "Не удалось проверить обновления"
+                                    : "Проверка релизов GitHub вручную или по кнопке"
+                      }
+                      control={
+                        updateState?.status === "ready" ? (
+                          <button
+                            type="button"
+                            onClick={() => void installDownloadedUpdate(true)}
+                            className="rounded-xl bg-accent px-3.5 py-2 text-xs font-bold text-accent-fg transition-transform hover:scale-[1.02] active:scale-[0.98]"
+                          >
+                            {isMobile ? "Установить" : "Перезапустить и обновить"}
+                          </button>
+                        ) : updateState?.status === "available" ? (
+                          <button
+                            type="button"
+                            onClick={() => void checkForUpdates(true)}
+                            className="rounded-xl bg-accent px-3.5 py-2 text-xs font-bold text-accent-fg transition-transform hover:scale-[1.02] active:scale-[0.98]"
+                          >
+                            Скачать
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={
+                              updateState?.status === "checking" ||
+                              updateState?.status === "downloading"
+                            }
+                            onClick={() => void checkForUpdates(true)}
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-fg/[0.08] px-3.5 py-2 text-xs font-semibold text-fg transition-colors hover:bg-fg/[0.14] disabled:opacity-50"
+                          >
+                            <ArrowClockwise
+                              size={14}
+                              weight="bold"
+                              className={
+                                updateState?.status === "checking" ||
+                                updateState?.status === "downloading"
+                                  ? "animate-spin text-accent"
+                                  : ""
+                              }
+                            />
+                            <span>
+                              {updateState?.status === "downloading"
+                                ? `${updateState.downloadProgress}%`
+                                : "Проверить"}
+                            </span>
+                          </button>
+                        )
+                      }
+                    />
                     <div
                       id="setting-diagnostics"
                       className={`scroll-mt-6 px-5 py-3.5 transition-colors first:rounded-t-2xl last:rounded-b-2xl ${
@@ -1147,7 +1239,7 @@ export function SettingsView() {
                       >
                         <span>О приложении и диагностика</span>
                         <span className="flex items-center gap-2 font-mono text-xs font-normal text-muted">
-                          <span>v{bootstrap?.version ?? "1.6.2-remote-lyrics-drag-gestures"}</span>
+                          <span>v{bootstrap?.version ?? "1.6.3-auto-updater-nsis"}</span>
                           {diagOpen ? (
                             <CaretDown size={14} weight="bold" />
                           ) : (
@@ -1161,7 +1253,7 @@ export function SettingsView() {
                           <div>
                             <div className="text-subtle">Версия</div>
                             <div className="mt-1 font-mono text-fg">
-                              Genesis v{bootstrap?.version ?? "1.6.2-remote-lyrics-drag-gestures"}
+                              Genesis v{bootstrap?.version ?? "1.6.3-auto-updater-nsis"}
                             </div>
                           </div>
                           <div>

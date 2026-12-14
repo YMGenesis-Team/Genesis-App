@@ -1,7 +1,7 @@
 {
   "name": "yandex-music-genesis",
   "private": true,
-  "version": "1.6.2-remote-lyrics-drag-gestures",
+  "version": "1.6.3-auto-updater-nsis",
   "type": "module",
   "scripts": {
     "dev": "vite",

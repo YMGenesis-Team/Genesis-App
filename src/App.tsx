@@ -8,6 +8,7 @@ import {
   type AppSyncDataUpdatedEvent,
   type HotkeyTriggeredEvent,
   type StatsSyncResult,
+  type UpdateState,
   type WindowsMediaActionEvent,
   type YnisonSnapshot,
 } from "./api/tauriApi";
@@ -227,6 +228,13 @@ export function App() {
       },
     );
 
+    const unlistenUpdaterPromise = listen<UpdateState>(
+      "updater:state",
+      (event) => {
+        useAppStore.getState().setUpdateState(event.payload);
+      },
+    );
+
     const unlistenHotkeyPromise = listen<HotkeyTriggeredEvent>(
       "hotkey:triggered",
       (event) => {
@@ -305,6 +313,7 @@ export function App() {
       unlistenYnisonPromise.then((unlisten) => unlisten());
       unlistenStatsSyncPromise.then((unlisten) => unlisten());
       unlistenAppSyncDataPromise.then((unlisten) => unlisten());
+      unlistenUpdaterPromise.then((unlisten) => unlisten());
       unlistenHotkeyPromise.then((unlisten) => unlisten());
       unlistenWinMediaPromise.then((unlisten) => unlisten());
       unlistenTrayPromise.then((unlisten) => unlisten());

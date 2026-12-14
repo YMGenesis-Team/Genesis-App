@@ -5,6 +5,7 @@ mod hotkey_hud;
 mod hotkeys;
 mod stats_sync;
 mod tray;
+mod updater;
 mod win_media;
 
 use std::sync::Arc;
@@ -36,6 +37,7 @@ use crate::stats_sync::{
     LyricsOverridesSyncDoc, PinsSyncDoc, StatsSyncResultDto, StatsSyncService, StatsSyncStatusDto,
     SyncPreferencesDto,
 };
+use crate::updater::{UpdateManager, UpdateStateDto};
 
 fn build_device_title() -> String {
     let host = std::env::var("COMPUTERNAME")
@@ -94,6 +96,7 @@ pub struct AppState {
     pub glagol: Arc<GlagolManager>,
     pub cast: Arc<CastManager>,
     pub stats_sync: Arc<StatsSyncService>,
+    pub updater: Arc<UpdateManager>,
 }
 
 impl AppState {
@@ -1543,6 +1546,42 @@ async fn save_pinned_items_sync(
 }
 
 #[tauri::command]
+async fn get_update_state(state: tauri::State<'_, AppState>) -> Result<UpdateStateDto, String> {
+    Ok(state.updater.get_state().await)
+}
+
+#[tauri::command]
+async fn check_for_updates(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    auto_download: Option<bool>,
+) -> Result<UpdateStateDto, String> {
+    let download = auto_download.unwrap_or_else(|| state.updater.is_auto_update_enabled());
+    Ok(state.updater.check_for_updates(&app, download).await)
+}
+
+#[tauri::command]
+async fn install_downloaded_update(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    relaunch: Option<bool>,
+) -> Result<(), String> {
+    state
+        .updater
+        .install_update(&app, relaunch.unwrap_or(true))
+        .await
+}
+
+#[tauri::command]
+async fn set_auto_update_enabled(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    enabled: bool,
+) -> Result<UpdateStateDto, String> {
+    state.updater.set_auto_update_enabled(&app, enabled).await
+}
+
+#[tauri::command]
 async fn prune_stream_cache(
     state: tauri::State<'_, AppState>,
     keep_track_ids: Vec<String>,
@@ -1778,6 +1817,7 @@ pub fn run() {
             let ynison = YnisonManager::new();
             let glagol = GlagolManager::new();
             let cast = CastManager::new();
+            let updater = UpdateManager::new(Arc::clone(&db), &storage.cache_dir);
             let stats_sync = StatsSyncService::new(
                 Arc::clone(&db),
                 device_id.clone(),
@@ -1845,7 +1885,17 @@ pub fn run() {
                 glagol,
                 cast: Arc::clone(&cast),
                 stats_sync,
+                updater: Arc::clone(&updater),
             });
+
+            if updater.is_auto_update_enabled() {
+                let updater_bg = Arc::clone(&updater);
+                let app_upd = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+                    updater_bg.check_for_updates(&app_upd, true).await;
+                });
+            }
 
             let cast_init = Arc::clone(&cast);
             let app_cast_init = app.handle().clone();
@@ -1894,6 +1944,11 @@ pub fn run() {
                         let _ = window.hide();
                         return;
                     }
+                    window
+                        .app_handle()
+                        .state::<AppState>()
+                        .updater
+                        .try_apply_on_exit(window.app_handle());
                     win_media::shutdown();
                     window
                         .app_handle()
@@ -1978,6 +2033,10 @@ pub fn run() {
             save_lyrics_overrides_sync,
             load_pinned_items_sync,
             save_pinned_items_sync,
+            get_update_state,
+            check_for_updates,
+            install_downloaded_update,
+            set_auto_update_enabled,
             prepare_track_stream,
             prune_stream_cache,
             prune_lyrics_cache,

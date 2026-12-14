@@ -4,6 +4,7 @@ import {
   Check,
   CopySimple,
   Disc,
+  DownloadSimple,
   ListPlus,
   MagnifyingGlass,
   PencilSimple,
@@ -91,6 +92,10 @@ export function DesktopShell() {
     offlineTracks,
     pinnedItems,
     playlistVersion,
+    updateState,
+    updateBannerDismissedVersion,
+    installDownloadedUpdate,
+    dismissUpdateBanner,
     searchQuery,
     searchResult,
     searchLoading,
@@ -134,6 +139,10 @@ export function DesktopShell() {
       offlineTracks: s.offlineTracks,
       pinnedItems: s.pinnedItems,
       playlistVersion: s.playlistVersion,
+      updateState: s.updateState,
+      updateBannerDismissedVersion: s.updateBannerDismissedVersion,
+      installDownloadedUpdate: s.installDownloadedUpdate,
+      dismissUpdateBanner: s.dismissUpdateBanner,
       searchQuery: s.searchQuery,
       searchResult: s.searchResult,
       searchLoading: s.searchLoading,
@@ -971,6 +980,32 @@ export function DesktopShell() {
       <WaveSettingsModal />
       <NowPlayingOverlay />
       <TrackContextMenu />
+
+      {updateState?.status === "ready" &&
+        updateState.latestVersion &&
+        updateBannerDismissedVersion !== updateState.latestVersion && (
+          <div className="fixed bottom-24 right-5 z-40 flex items-center gap-2.5 rounded-2xl border border-accent/35 bg-surface/95 px-3.5 py-2.5 text-xs shadow-2xl backdrop-blur-xl">
+            <DownloadSimple size={16} weight="duotone" className="shrink-0 text-accent" />
+            <span className="font-medium text-fg">
+              Обновление <span className="font-mono font-bold text-accent">v{updateState.latestVersion}</span> готово
+            </span>
+            <button
+              type="button"
+              onClick={() => void installDownloadedUpdate(true)}
+              className="rounded-full bg-accent px-3 py-1 text-[11px] font-bold text-accent-fg transition-transform hover:scale-105 active:scale-95"
+            >
+              Перезапустить
+            </button>
+            <button
+              type="button"
+              aria-label="Скрыть уведомление об обновлении"
+              onClick={() => dismissUpdateBanner(updateState.latestVersion!)}
+              className="flex h-6 w-6 items-center justify-center rounded-full text-muted transition-colors hover:bg-hover hover:text-fg"
+            >
+              <X size={13} weight="bold" />
+            </button>
+          </div>
+        )}
 
       <div className="relative z-10 flex min-h-0 flex-1 overflow-hidden">
         <Sidebar />

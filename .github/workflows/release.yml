@@ -69,7 +69,7 @@ jobs:
           } >> "${GITHUB_OUTPUT}"
 
   build-windows:
-    name: Build Windows (.exe)
+    name: Build Windows Setup (.exe)
     needs: check-version
     if: needs.check-version.outputs.should_release == 'true'
     runs-on: windows-latest
@@ -92,24 +92,29 @@ jobs:
       - name: Install npm dependencies
         run: npm ci
 
-      - name: Build Tauri Windows release
-        run: npx tauri build
+      - name: Build Tauri Windows NSIS installer
+        run: npx tauri build --bundles nsis
 
-      - name: Stage Windows executable
+      - name: Stage Windows installer & SHA-256
         shell: pwsh
         run: |
-          $exe = "target\release\yandex-music-genesis.exe"
-          if (-not (Test-Path $exe)) {
-            throw "Windows release binary not found at $exe"
+          $setup = Get-ChildItem -Path "target\release\bundle\nsis\*setup.exe" -File -ErrorAction SilentlyContinue |
+            Sort-Object LastWriteTime -Descending |
+            Select-Object -First 1
+          if (-not $setup) {
+            throw "Windows NSIS setup executable not found in target\release\bundle\nsis"
           }
           New-Item -ItemType Directory -Force -Path "release-out" | Out-Null
-          Copy-Item -Force $exe "release-out\yandex-music-genesis.exe"
+          $outSetup = "release-out\yandex-music-genesis-setup.exe"
+          Copy-Item -Force $setup.FullName $outSetup
+          $hash = (Get-FileHash -Path $outSetup -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content -Path "$outSetup.sha256" -Value $hash -NoNewline
 
       - name: Upload Windows artifact
         uses: actions/upload-artifact@v4
         with:
           name: windows-release
-          path: release-out/yandex-music-genesis.exe
+          path: release-out/*
           if-no-files-found: error
 
   build-android:
@@ -224,12 +229,13 @@ jobs:
             "${APK_PATH}"
 
           "${APKSIGNER}" verify --print-certs "${OUT_APK}"
+          sha256sum "${OUT_APK}" | awk '{print $1}' | tr -d '\n' > "${OUT_APK}.sha256"
 
       - name: Upload Android artifact
         uses: actions/upload-artifact@v4
         with:
           name: android-release
-          path: release-out/yandex-music-genesis-signed.apk
+          path: release-out/*
           if-no-files-found: error
 
   publish-release:

@@ -5,6 +5,7 @@ import {
   Books,
   CircleNotch,
   Disc,
+  DownloadSimple,
   GearSix,
   ListPlus,
   MagnifyingGlass,
@@ -143,6 +144,10 @@ export function MobileShell() {
     likedAlbums,
     offlineTracks,
     playlistVersion,
+    updateState,
+    updateBannerDismissedVersion,
+    installDownloadedUpdate,
+    dismissUpdateBanner,
     searchQuery,
     searchResult,
     searchLoading,
@@ -193,6 +198,10 @@ export function MobileShell() {
       likedAlbums: s.likedAlbums,
       offlineTracks: s.offlineTracks,
       playlistVersion: s.playlistVersion,
+      updateState: s.updateState,
+      updateBannerDismissedVersion: s.updateBannerDismissedVersion,
+      installDownloadedUpdate: s.installDownloadedUpdate,
+      dismissUpdateBanner: s.dismissUpdateBanner,
       searchQuery: s.searchQuery,
       searchResult: s.searchResult,
       searchLoading: s.searchLoading,
@@ -688,6 +697,36 @@ export function MobileShell() {
       />
 
       <AuthModal />
+
+      {updateState?.status === "ready" &&
+        updateState.latestVersion &&
+        updateBannerDismissedVersion !== updateState.latestVersion && (
+          <div className="fixed bottom-36 left-3 right-3 z-40 flex items-center justify-between gap-2 rounded-2xl border border-accent/35 bg-surface/95 px-3.5 py-2.5 text-xs shadow-2xl backdrop-blur-xl">
+            <div className="flex min-w-0 items-center gap-2">
+              <DownloadSimple size={16} weight="duotone" className="shrink-0 text-accent" />
+              <span className="truncate font-medium text-fg">
+                Доступна <span className="font-mono font-bold text-accent">v{updateState.latestVersion}</span>
+              </span>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => void installDownloadedUpdate(true)}
+                className="rounded-full bg-accent px-3 py-1 text-[11px] font-bold text-accent-fg active:scale-95"
+              >
+                Установить
+              </button>
+              <button
+                type="button"
+                aria-label="Скрыть уведомление"
+                onClick={() => dismissUpdateBanner(updateState.latestVersion!)}
+                className="flex h-6 w-6 items-center justify-center rounded-full text-muted hover:bg-hover hover:text-fg"
+              >
+                <X size={13} weight="bold" />
+              </button>
+            </div>
+          </div>
+        )}
       <WaveSettingsModal />
       <NowPlayingOverlay />
       <TrackContextMenu />
