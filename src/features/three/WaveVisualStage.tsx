@@ -2,6 +2,11 @@ import { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { audioEngine } from "../../audio/audioEngine";
 import { useAppStore, type WaveVisualStyle } from "../../store/appStore";
+import {
+  getScaledDpr,
+  getTargetFrameIntervalMs,
+  isEffectiveReducedMotion,
+} from "../../utils/animationPerf";
 import { isMobilePlatform } from "../../utils/isMobile";
 import { WaveStage3D } from "./WaveStage3D";
 
@@ -110,12 +115,19 @@ function YmOriginalWaveGL({
   secondaryRgb: string | null;
 }) {
   const paused = useAppStore((s) => s.appInBackground || s.nowPlayingOpen);
+  const animationFps = useAppStore((s) => s.animationFps);
+  const renderQuality = useAppStore((s) => s.renderQuality);
+  const reducedMotionSetting = useAppStore((s) => s.reducedMotion);
+  const reducedMotion = isEffectiveReducedMotion(reducedMotionSetting);
   const pausedRef = useRef(paused);
+  const fpsRef = useRef(animationFps);
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const playingRef = useRef(isPlaying);
   const targetA = useRef(new THREE.Color(0.44, 0.53, 0.84));
   const targetB = useRef(new THREE.Color(0.3, 0.37, 0.66));
+
+  fpsRef.current = animationFps;
 
   useEffect(() => {
     pausedRef.current = paused;
@@ -150,7 +162,7 @@ function YmOriginalWaveGL({
       return;
     }
 
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, mobile ? 1.25 : 1.5));
+    renderer.setPixelRatio(getScaledDpr(renderQuality, 1.5, 1.25));
     const scene = new THREE.Scene();
     const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
     const geo = new THREE.PlaneGeometry(2, 2);
@@ -182,21 +194,33 @@ function YmOriginalWaveGL({
     ro.observe(container);
 
     const clock = new THREE.Clock();
-    renderer.setAnimationLoop(() => {
-      if (document.hidden || pausedRef.current) return;
-      const dt = Math.min(clock.getDelta(), 0.05);
-      const energy = playingRef.current
-        ? audioEngine.getAudioEnergy()
-        : { bass: 0, mid: 0, level: 0 };
+    let lastDrawMs = 0;
 
-      uniforms.uTime.value += dt * (playingRef.current ? 1.0 + energy.bass * 1.1 : 0.35);
-      uniforms.uBass.value += (energy.bass - uniforms.uBass.value) * 0.08;
-      uniforms.uLevel.value += (energy.level - uniforms.uLevel.value) * 0.08;
-      uniforms.uColorA.value.lerp(targetA.current, 0.04);
-      uniforms.uColorB.value.lerp(targetB.current, 0.04);
-
+    if (reducedMotion) {
       renderer.render(scene, camera);
-    });
+    } else {
+      renderer.setAnimationLoop(() => {
+        if (document.hidden || pausedRef.current) return;
+        const now = performance.now();
+        const minInterval = getTargetFrameIntervalMs(fpsRef.current);
+        if (minInterval > 0 && lastDrawMs > 0 && now - lastDrawMs < minInterval * 0.9) {
+          return;
+        }
+        lastDrawMs = now;
+        const dt = Math.min(clock.getDelta(), 0.05);
+        const energy = playingRef.current
+          ? audioEngine.getAudioEnergy()
+          : { bass: 0, mid: 0, level: 0 };
+
+        uniforms.uTime.value += dt * (playingRef.current ? 1.0 + energy.bass * 1.1 : 0.35);
+        uniforms.uBass.value += (energy.bass - uniforms.uBass.value) * 0.08;
+        uniforms.uLevel.value += (energy.level - uniforms.uLevel.value) * 0.08;
+        uniforms.uColorA.value.lerp(targetA.current, 0.04);
+        uniforms.uColorB.value.lerp(targetB.current, 0.04);
+
+        renderer.render(scene, camera);
+      });
+    }
 
     return () => {
       renderer.setAnimationLoop(null);
@@ -205,7 +229,7 @@ function YmOriginalWaveGL({
       mat.dispose();
       renderer.dispose();
     };
-  }, []);
+  }, [renderQuality, reducedMotion]);
 
   return (
     <div ref={containerRef} className="h-full w-full">
@@ -221,11 +245,18 @@ export function WaveVisualStage({
   secondaryRgb,
 }: WaveVisualStageProps) {
   const paused = useAppStore((s) => s.appInBackground || s.nowPlayingOpen);
+  const animationFps = useAppStore((s) => s.animationFps);
+  const renderQuality = useAppStore((s) => s.renderQuality);
+  const reducedMotionSetting = useAppStore((s) => s.reducedMotion);
+  const reducedMotion = isEffectiveReducedMotion(reducedMotionSetting);
   const pausedRef = useRef(paused);
+  const fpsRef = useRef(animationFps);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const playingRef = useRef(isPlaying);
   const primaryRef = useRef(parseRgb(coverRgb, [112, 134, 214]));
   const secondaryRef = useRef(parseRgb(secondaryRgb ?? coverRgb, [76, 94, 168]));
+
+  fpsRef.current = animationFps;
 
   useEffect(() => {
     pausedRef.current = paused;
@@ -247,7 +278,7 @@ export function WaveVisualStage({
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    const dpr = Math.min(window.devicePixelRatio || 1, isMobilePlatform() ? 1.25 : 2);
+    const dpr = getScaledDpr(renderQuality, 2, 1.25);
     const resize = () => {
       const w = canvas.clientWidth || 640;
       const h = canvas.clientHeight || 420;
@@ -261,32 +292,32 @@ export function WaveVisualStage({
 
     let raf = 0;
     let time = 0;
+    let lastDrawMs = 0;
     let smoothBass = 0;
     let smoothLevel = 0;
     const curA = [...primaryRef.current];
     const curB = [...secondaryRef.current];
 
-    const render = () => {
-      if (document.hidden || pausedRef.current) {
-        raf = requestAnimationFrame(render);
-        return;
-      }
+    const drawRings = () => {
       const w = canvas.clientWidth || 640;
       const h = canvas.clientHeight || 420;
       const cx = w / 2;
       const cy = h / 2;
 
-      const energy = playingRef.current
-        ? audioEngine.getAudioEnergy()
-        : { bass: 0, mid: 0, level: 0 };
+      const energy =
+        playingRef.current && !reducedMotion
+          ? audioEngine.getAudioEnergy()
+          : { bass: 0, mid: 0, level: 0 };
       smoothBass += (energy.bass - smoothBass) * 0.07;
       smoothLevel += (energy.level - smoothLevel) * 0.07;
       // Calm, slow, hypnotic drift
-      time += 0.0045 * (playingRef.current ? 1 + smoothBass * 0.65 : 0.35);
+      if (!reducedMotion) {
+        time += 0.0045 * (playingRef.current ? 1 + smoothBass * 0.65 : 0.35);
+      }
 
       for (let i = 0; i < 3; i++) {
-        curA[i] += (primaryRef.current[i] - curA[i]) * 0.03;
-        curB[i] += (secondaryRef.current[i] - curB[i]) * 0.03;
+        curA[i] += (primaryRef.current[i] - curA[i]) * (reducedMotion ? 1 : 0.03);
+        curB[i] += (secondaryRef.current[i] - curB[i]) * (reducedMotion ? 1 : 0.03);
       }
       const rA = Math.round(curA[0]);
       const gA = Math.round(curA[1]);
@@ -321,8 +352,24 @@ export function WaveVisualStage({
         ctx.closePath();
         ctx.stroke();
       }
+    };
 
+    if (reducedMotion) {
+      drawRings();
+      return () => {
+        ro.disconnect();
+      };
+    }
+
+    const render = (now: number) => {
       raf = requestAnimationFrame(render);
+      if (document.hidden || pausedRef.current) return;
+      const minInterval = getTargetFrameIntervalMs(fpsRef.current);
+      if (minInterval > 0 && lastDrawMs > 0 && now - lastDrawMs < minInterval * 0.9) {
+        return;
+      }
+      lastDrawMs = now;
+      drawRings();
     };
 
     raf = requestAnimationFrame(render);
@@ -330,7 +377,7 @@ export function WaveVisualStage({
       cancelAnimationFrame(raf);
       ro.disconnect();
     };
-  }, [style]);
+  }, [style, renderQuality, reducedMotion]);
 
   if (style === "none") return null;
 

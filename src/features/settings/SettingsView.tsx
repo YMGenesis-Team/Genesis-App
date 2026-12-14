@@ -9,6 +9,7 @@ import {
   CaretRight,
   Desktop,
   Disc,
+  Gauge,
   HeartBreak,
   Keyboard,
   MagnifyingGlass,
@@ -143,6 +144,11 @@ const NAV_ITEMS: SettingsNavItem[] = [
     id: "appearance",
     label: "Внешний вид",
     Icon: Palette,
+  },
+  {
+    id: "optimization",
+    label: "Оптимизация",
+    Icon: Gauge,
   },
   {
     id: "lyrics",
@@ -344,6 +350,14 @@ const SETTINGS_SEARCH_INDEX: SearchEntry[] = [
     desktopOnly: true,
   },
   {
+    id: "setting-player-fill-edge",
+    tab: "appearance",
+    tabLabel: "Внешний вид",
+    title: "Эффект края полосы прогресса",
+    description: "Процедурная дымка или мягкое пламя у правого края заполняющего плеера",
+    keywords: "эффект край полоса прогресс дымка пламя вуаль плеер",
+  },
+  {
     id: "setting-player-inset",
     tab: "appearance",
     tabLabel: "Внешний вид",
@@ -386,6 +400,30 @@ const SETTINGS_SEARCH_INDEX: SearchEntry[] = [
     title: "Масштаб интерфейса",
     description: "Общий размер элементов и настройка текста, карточек и плеера",
     keywords: "масштаб размер шрифт интерфейс зум",
+  },
+  {
+    id: "setting-opt-fps",
+    tab: "optimization",
+    tabLabel: "Оптимизация",
+    title: "Частота кадров анимаций",
+    description: "Управляет плавностью полосы прогресса, 3D-фонов, «Волны» и визуализаций",
+    keywords: "оптимизация fps частота кадров анимация плавность 60 30 15",
+  },
+  {
+    id: "setting-opt-quality",
+    tab: "optimization",
+    tabLabel: "Оптимизация",
+    title: "Качество рендера",
+    description: "Масштабирует разрешение WebGL-фонов, «Волны» и эффекта полосы плеера",
+    keywords: "оптимизация качество рендер dpr разрешение webgl эконом gpu",
+  },
+  {
+    id: "setting-opt-reduced-motion",
+    tab: "optimization",
+    tabLabel: "Оптимизация",
+    title: "Уменьшение движения",
+    description: "Упрощает переходы интерфейса, отключает бегущие строки и фоновые анимации",
+    keywords: "оптимизация движение анимация reduced motion бегущая строка производительность",
   },
   {
     id: "setting-word-sync",
@@ -481,7 +519,11 @@ export function SettingsView() {
     timelineWaveMode,
     timelineAccentColor,
     playerBarStyle,
+    playerFillEdgeEffect,
     playerBarInset,
+    animationFps,
+    renderQuality,
+    reducedMotion,
     volumeDisplayMode,
     hotkeyHudLayout,
     hotkeyHudEdge,
@@ -520,7 +562,11 @@ export function SettingsView() {
     setTimelineWaveMode,
     setTimelineAccentColor,
     setPlayerBarStyle,
+    setPlayerFillEdgeEffect,
     setPlayerBarInset,
+    setAnimationFps,
+    setRenderQuality,
+    setReducedMotion,
     setVolumeDisplayMode,
     setHotkeyHudLayout,
     setHotkeyHudEdge,
@@ -566,7 +612,11 @@ export function SettingsView() {
       timelineWaveMode: s.timelineWaveMode,
       timelineAccentColor: s.timelineAccentColor,
       playerBarStyle: s.playerBarStyle,
+      playerFillEdgeEffect: s.playerFillEdgeEffect,
       playerBarInset: s.playerBarInset,
+      animationFps: s.animationFps,
+      renderQuality: s.renderQuality,
+      reducedMotion: s.reducedMotion,
       volumeDisplayMode: s.volumeDisplayMode,
       hotkeyHudLayout: s.hotkeyHudLayout,
       hotkeyHudEdge: s.hotkeyHudEdge,
@@ -605,7 +655,11 @@ export function SettingsView() {
       setTimelineWaveMode: s.setTimelineWaveMode,
       setTimelineAccentColor: s.setTimelineAccentColor,
       setPlayerBarStyle: s.setPlayerBarStyle,
+      setPlayerFillEdgeEffect: s.setPlayerFillEdgeEffect,
       setPlayerBarInset: s.setPlayerBarInset,
+      setAnimationFps: s.setAnimationFps,
+      setRenderQuality: s.setRenderQuality,
+      setReducedMotion: s.setReducedMotion,
       setVolumeDisplayMode: s.setVolumeDisplayMode,
       setHotkeyHudLayout: s.setHotkeyHudLayout,
       setHotkeyHudEdge: s.setHotkeyHudEdge,
@@ -1239,7 +1293,7 @@ export function SettingsView() {
                       >
                         <span>О приложении и диагностика</span>
                         <span className="flex items-center gap-2 font-mono text-xs font-normal text-muted">
-                          <span>v{bootstrap?.version ?? "1.6.5-updater-no-rate-limit"}</span>
+                          <span>v{bootstrap?.version ?? "1.7.0-wave-pull-fill-opt"}</span>
                           {diagOpen ? (
                             <CaretDown size={14} weight="bold" />
                           ) : (
@@ -1253,7 +1307,7 @@ export function SettingsView() {
                           <div>
                             <div className="text-subtle">Версия</div>
                             <div className="mt-1 font-mono text-fg">
-                              Genesis v{bootstrap?.version ?? "1.6.5-updater-no-rate-limit"}
+                              Genesis v{bootstrap?.version ?? "1.7.0-wave-pull-fill-opt"}
                             </div>
                           </div>
                           <div>
@@ -1738,6 +1792,31 @@ export function SettingsView() {
                       />
                     )}
 
+                    {(isMobile || playerBarStyle === "fill") && (
+                      <SettingsRow
+                        id="setting-player-fill-edge"
+                        highlighted={
+                          highlightedId === "setting-player-fill-edge"
+                        }
+                        stacked
+                        title="Эффект края полосы прогресса"
+                        description="Процедурная дымка или мягкое пламя у правого края заполняющего плеера"
+                        control={
+                          <SettingsSegmented
+                            ariaLabel="Эффект края полосы прогресса"
+                            columns={3}
+                            value={playerFillEdgeEffect}
+                            onChange={setPlayerFillEdgeEffect}
+                            options={[
+                              { id: "off", label: "Выкл" },
+                              { id: "cloud", label: "Облачная дымка" },
+                              { id: "billow", label: "Мягкое пламя" },
+                            ]}
+                          />
+                        }
+                      />
+                    )}
+
                     {!isMobile && (
                       <SettingsRow
                         id="setting-player-inset"
@@ -2003,6 +2082,81 @@ export function SettingsView() {
                         );
                       })}
                     </div>
+                  </SettingsGroup>
+                </div>
+              )}
+
+              {/* 3.5. OPTIMIZATION */}
+              {(activeTab === "all" || activeTab === "optimization") && (
+                <div
+                  className={`space-y-6 ${
+                    activeTab === "all" ? "border-t border-border/45 pt-10" : ""
+                  }`}
+                >
+                  <SettingsSectionHeader
+                    title="Оптимизация"
+                    description="Частота кадров, качество рендера визуальных эффектов и экономия ресурсов устройства"
+                  />
+
+                  <SettingsGroup title="Производительность и анимации">
+                    <SettingsRow
+                      id="setting-opt-fps"
+                      highlighted={highlightedId === "setting-opt-fps"}
+                      stacked
+                      title="Частота кадров анимаций"
+                      description="Управляет плавностью полосы прогресса, 3D-фонов, «Волны» и визуализаций"
+                      control={
+                        <SettingsSegmented
+                          ariaLabel="Частота кадров анимаций"
+                          columns={2}
+                          value={animationFps}
+                          onChange={setAnimationFps}
+                          options={[
+                            { id: "max", label: "Макс." },
+                            { id: "60", label: "60 fps" },
+                            { id: "30", label: "30 fps" },
+                            { id: "15", label: "15 fps" },
+                          ]}
+                        />
+                      }
+                    />
+
+                    <SettingsRow
+                      id="setting-opt-quality"
+                      highlighted={highlightedId === "setting-opt-quality"}
+                      stacked
+                      title="Качество рендера"
+                      description="Масштабирует разрешение WebGL-фонов, «Волны» и эффекта полосы плеера"
+                      control={
+                        <SettingsSegmented
+                          ariaLabel="Качество рендера"
+                          columns={3}
+                          value={renderQuality}
+                          onChange={setRenderQuality}
+                          options={[
+                            { id: "high", label: "Высокое" },
+                            { id: "medium", label: "Среднее" },
+                            { id: "low", label: "Эконом" },
+                          ]}
+                        />
+                      }
+                    />
+
+                    <SettingsRow
+                      id="setting-opt-reduced-motion"
+                      highlighted={
+                        highlightedId === "setting-opt-reduced-motion"
+                      }
+                      title="Уменьшение движения"
+                      description="Упрощает переходы интерфейса, отключает бегущие строки и фоновые анимации"
+                      control={
+                        <SettingsSwitch
+                          checked={reducedMotion}
+                          label="Уменьшение движения"
+                          onChange={setReducedMotion}
+                        />
+                      }
+                    />
                   </SettingsGroup>
                 </div>
               )}

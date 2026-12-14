@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { audioEngine, EQ_FREQUENCIES } from "../audio/audioEngine";
 import { extractCoverPalette } from "../utils/coverPalette";
 import { isMobilePlatform } from "../utils/isMobile";
+import type { AnimationFpsMode, RenderQuality } from "../utils/animationPerf";
 import {
   DEFAULT_WAVE_HISTORY_WINDOW,
   buildWaveExcludeSets,
@@ -71,6 +72,7 @@ export type SettingsTabId =
   | "general"
   | "audio"
   | "appearance"
+  | "optimization"
   | "lyrics"
   | "hotkeys"
   | "system";
@@ -138,6 +140,8 @@ export type AccentMode = "dynamic" | "tidal" | "custom";
 export type RepeatMode = "off" | "all" | "one";
 export type TimelineWaveMode = "everywhere" | "now_playing" | "off";
 export type PlayerBarStyle = "classic" | "fill";
+export type PlayerFillEdgeEffect = "off" | "cloud" | "billow";
+export type { AnimationFpsMode, RenderQuality };
 export type { HotkeyHudLayout, HotkeyHudEdge };
 
 export const TIDAL_PRIMARY_RGB = "228, 232, 240";
@@ -411,7 +415,11 @@ interface PersistedSettings {
   timelineWaveMode: TimelineWaveMode;
   timelineAccentColor: boolean;
   playerBarStyle: PlayerBarStyle;
+  playerFillEdgeEffect: PlayerFillEdgeEffect;
   playerBarInset: boolean;
+  animationFps: AnimationFpsMode;
+  renderQuality: RenderQuality;
+  reducedMotion: boolean;
   volumeDisplayMode: VolumeDisplayMode;
   hotkeyHudLayout: HotkeyHudLayout;
   hotkeyHudEdge: HotkeyHudEdge;
@@ -555,6 +563,21 @@ function normalizeHotkeyHudEdge(val: unknown): HotkeyHudEdge {
   return val === "left" ? "left" : "right";
 }
 
+function normalizePlayerFillEdgeEffect(val: unknown): PlayerFillEdgeEffect {
+  if (val === "cloud" || val === "billow") return val;
+  return "off";
+}
+
+function normalizeAnimationFps(val: unknown): AnimationFpsMode {
+  if (val === "60" || val === "30" || val === "15") return val;
+  return "max";
+}
+
+function normalizeRenderQuality(val: unknown): RenderQuality {
+  if (val === "medium" || val === "low") return val;
+  return "high";
+}
+
 function normalizeYnisonStartupMode(val: unknown): YnisonStartupMode {
   if (val === "follow_remote" || val === "takeover_local") {
     return val;
@@ -579,7 +602,11 @@ function loadSettings(): PersistedSettings {
     timelineWaveMode: mobile ? "now_playing" : "everywhere",
     timelineAccentColor: true,
     playerBarStyle: "classic",
+    playerFillEdgeEffect: "off",
     playerBarInset: false,
+    animationFps: "max",
+    renderQuality: "high",
+    reducedMotion: false,
     volumeDisplayMode: "hover_beside_slider",
     hotkeyHudLayout: "center_horizontal",
     hotkeyHudEdge: "right",
@@ -637,6 +664,12 @@ function loadSettings(): PersistedSettings {
           ? Boolean(parsed.timelineAccentColor)
           : defaults.timelineAccentColor,
       playerBarInset: Boolean(parsed.playerBarInset),
+      playerFillEdgeEffect: normalizePlayerFillEdgeEffect(
+        parsed.playerFillEdgeEffect,
+      ),
+      animationFps: normalizeAnimationFps(parsed.animationFps),
+      renderQuality: normalizeRenderQuality(parsed.renderQuality),
+      reducedMotion: Boolean(parsed.reducedMotion),
       volumeDisplayMode: normalizeVolumeDisplayMode(parsed.volumeDisplayMode),
       hotkeyHudLayout: normalizeHotkeyHudLayout(parsed.hotkeyHudLayout),
       hotkeyHudEdge: normalizeHotkeyHudEdge(parsed.hotkeyHudEdge),
@@ -753,7 +786,11 @@ interface AppStore {
   timelineWaveMode: TimelineWaveMode;
   timelineAccentColor: boolean;
   playerBarStyle: PlayerBarStyle;
+  playerFillEdgeEffect: PlayerFillEdgeEffect;
   playerBarInset: boolean;
+  animationFps: AnimationFpsMode;
+  renderQuality: RenderQuality;
+  reducedMotion: boolean;
   volumeDisplayMode: VolumeDisplayMode;
   hotkeyHudLayout: HotkeyHudLayout;
   hotkeyHudEdge: HotkeyHudEdge;
@@ -886,7 +923,11 @@ interface AppStore {
   setTimelineWaveMode: (mode: TimelineWaveMode) => void;
   setTimelineAccentColor: (enabled: boolean) => void;
   setPlayerBarStyle: (style: PlayerBarStyle) => void;
+  setPlayerFillEdgeEffect: (effect: PlayerFillEdgeEffect) => void;
   setPlayerBarInset: (inset: boolean) => void;
+  setAnimationFps: (fps: AnimationFpsMode) => void;
+  setRenderQuality: (quality: RenderQuality) => void;
+  setReducedMotion: (reduced: boolean) => void;
   setVolumeDisplayMode: (mode: VolumeDisplayMode) => void;
   setHotkeyHudLayout: (layout: HotkeyHudLayout) => void;
   setHotkeyHudEdge: (edge: HotkeyHudEdge) => void;
@@ -1479,7 +1520,11 @@ export const useAppStore = create<AppStore>((set, get) => {
       timelineWaveMode: s.timelineWaveMode,
       timelineAccentColor: s.timelineAccentColor,
       playerBarStyle: s.playerBarStyle,
+      playerFillEdgeEffect: s.playerFillEdgeEffect,
       playerBarInset: s.playerBarInset,
+      animationFps: s.animationFps,
+      renderQuality: s.renderQuality,
+      reducedMotion: s.reducedMotion,
       volumeDisplayMode: s.volumeDisplayMode,
       hotkeyHudLayout: s.hotkeyHudLayout,
       hotkeyHudEdge: s.hotkeyHudEdge,
@@ -1822,7 +1867,13 @@ export const useAppStore = create<AppStore>((set, get) => {
     timelineWaveMode: initialSettings.timelineWaveMode,
     timelineAccentColor: initialSettings.timelineAccentColor ?? true,
     playerBarStyle: initialSettings.playerBarStyle ?? "classic",
+    playerFillEdgeEffect: normalizePlayerFillEdgeEffect(
+      initialSettings.playerFillEdgeEffect,
+    ),
     playerBarInset: initialSettings.playerBarInset ?? false,
+    animationFps: normalizeAnimationFps(initialSettings.animationFps),
+    renderQuality: normalizeRenderQuality(initialSettings.renderQuality),
+    reducedMotion: Boolean(initialSettings.reducedMotion),
     volumeDisplayMode: initialSettings.volumeDisplayMode ?? "hover_beside_slider",
     hotkeyHudLayout: initialSettings.hotkeyHudLayout ?? "center_horizontal",
     hotkeyHudEdge: initialSettings.hotkeyHudEdge ?? "right",
@@ -2062,8 +2113,28 @@ export const useAppStore = create<AppStore>((set, get) => {
       persistCurrentSettings();
     },
 
+    setPlayerFillEdgeEffect: (playerFillEdgeEffect) => {
+      set({ playerFillEdgeEffect });
+      persistCurrentSettings();
+    },
+
     setPlayerBarInset: (playerBarInset) => {
       set({ playerBarInset });
+      persistCurrentSettings();
+    },
+
+    setAnimationFps: (animationFps) => {
+      set({ animationFps });
+      persistCurrentSettings();
+    },
+
+    setRenderQuality: (renderQuality) => {
+      set({ renderQuality });
+      persistCurrentSettings();
+    },
+
+    setReducedMotion: (reducedMotion) => {
+      set({ reducedMotion });
       persistCurrentSettings();
     },
 
@@ -2619,10 +2690,26 @@ export const useAppStore = create<AppStore>((set, get) => {
               ? saved.timelineAccentColor
               : cur.timelineAccentColor,
           playerBarStyle: saved.playerBarStyle ?? cur.playerBarStyle,
+          playerFillEdgeEffect:
+            saved.playerFillEdgeEffect !== undefined
+              ? normalizePlayerFillEdgeEffect(saved.playerFillEdgeEffect)
+              : cur.playerFillEdgeEffect,
           playerBarInset:
             typeof saved.playerBarInset === "boolean"
               ? saved.playerBarInset
               : cur.playerBarInset,
+          animationFps:
+            saved.animationFps !== undefined
+              ? normalizeAnimationFps(saved.animationFps)
+              : cur.animationFps,
+          renderQuality:
+            saved.renderQuality !== undefined
+              ? normalizeRenderQuality(saved.renderQuality)
+              : cur.renderQuality,
+          reducedMotion:
+            typeof saved.reducedMotion === "boolean"
+              ? saved.reducedMotion
+              : cur.reducedMotion,
           volumeDisplayMode:
             saved.volumeDisplayMode !== undefined
               ? normalizeVolumeDisplayMode(saved.volumeDisplayMode)

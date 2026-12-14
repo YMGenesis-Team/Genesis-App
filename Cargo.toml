@@ -9,7 +9,7 @@ members = [
 resolver = "2"
 
 [workspace.package]
-version = "1.6.5-updater-no-rate-limit"
+version = "1.7.0-wave-pull-fill-opt"
 edition = "2021"
 license = "MIT"
 authors = ["YandexMusicGenesis Contributors"]

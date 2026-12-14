@@ -2,6 +2,11 @@ import { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { audioEngine } from "../../audio/audioEngine";
 import { useAppStore, type BackdropStyle } from "../../store/appStore";
+import {
+  getScaledDpr,
+  getTargetFrameIntervalMs,
+  isEffectiveReducedMotion,
+} from "../../utils/animationPerf";
 import { isMobilePlatform } from "../../utils/isMobile";
 
 interface AudioBackdrop3DProps {
@@ -81,13 +86,20 @@ export function AudioBackdrop3D({
   paused = false,
 }: AudioBackdrop3DProps) {
   const appInBackground = useAppStore((s) => s.appInBackground);
+  const animationFps = useAppStore((s) => s.animationFps);
+  const renderQuality = useAppStore((s) => s.renderQuality);
+  const reducedMotionSetting = useAppStore((s) => s.reducedMotion);
+  const reducedMotion = isEffectiveReducedMotion(reducedMotionSetting);
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const playingRef = useRef(isPlaying);
   const pausedRef = useRef(paused || appInBackground);
+  const fpsRef = useRef(animationFps);
   const targetColorARef = useRef(parseColor(coverRgb, 0.7));
   const targetColorBRef = useRef(parseColor(secondaryRgb ?? coverRgb, 0.82));
   const intensityRef = useRef(intensity);
+
+  fpsRef.current = animationFps;
 
   useEffect(() => {
     playingRef.current = isPlaying;
@@ -110,11 +122,10 @@ export function AudioBackdrop3D({
   }, [intensity]);
 
   useEffect(() => {
-    if (style !== "shader") return;
+    if (style !== "shader" || reducedMotion) return;
     const container = containerRef.current;
     const canvas = canvasRef.current;
     if (!container || !canvas) return;
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
 
     const mobile = isMobilePlatform();
     let renderer: THREE.WebGLRenderer;
@@ -129,7 +140,7 @@ export function AudioBackdrop3D({
       return;
     }
 
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, mobile ? 1.25 : 1.5));
+    renderer.setPixelRatio(getScaledDpr(renderQuality, 1.5, 1.25));
     const scene = new THREE.Scene();
     const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 
@@ -170,8 +181,15 @@ export function AudioBackdrop3D({
     document.addEventListener("visibilitychange", onVis);
 
     const clock = new THREE.Clock();
+    let lastDrawMs = 0;
     renderer.setAnimationLoop(() => {
       if (hidden || pausedRef.current) return;
+      const now = performance.now();
+      const minInterval = getTargetFrameIntervalMs(fpsRef.current);
+      if (minInterval > 0 && lastDrawMs > 0 && now - lastDrawMs < minInterval * 0.9) {
+        return;
+      }
+      lastDrawMs = now;
       const dt = Math.min(clock.getDelta(), 0.05);
       const energy = audioEngine.getAudioEnergy();
       const targetOp = playingRef.current ? intensityRef.current : 0.0;
@@ -200,11 +218,11 @@ export function AudioBackdrop3D({
       mat.dispose();
       renderer.dispose();
     };
-  }, [style]);
+  }, [style, renderQuality, reducedMotion]);
 
   if (style === "off") return null;
 
-  if (style === "gradient") {
+  if (style === "gradient" || (style === "shader" && reducedMotion)) {
     const rgbA = coverRgb || "112, 134, 214";
     const rgbB = secondaryRgb || rgbA;
     const alphaA = isPlaying ? Math.min(0.42, intensity * 0.95) : 0.14;
@@ -233,7 +251,7 @@ export function AudioBackdrop3D({
           alt=""
           style={{ opacity: isPlaying ? opacity : opacity * 0.45 }}
           className={`h-full w-full object-cover blur-3xl saturate-150 transition-opacity duration-700 ${
-            style === "cover_float" && isPlaying
+            style === "cover_float" && isPlaying && !reducedMotion
               ? "animate-cover-float"
               : "scale-125"
           }`}

@@ -23,6 +23,7 @@ import { MarqueeText } from "../../components/MarqueeText";
 import { useAppStore } from "../../store/appStore";
 import { DevicesPopoverButton } from "../devices/DevicesPopoverButton";
 import { EqPopoverButton } from "./EqPopoverButton";
+import { FillProgressBackdrop } from "./FillProgressBackdrop";
 import { VolumeControl } from "./VolumeControl";
 import { WaveTimeline } from "./WaveTimeline";
 
@@ -47,7 +48,6 @@ export function PlayerBar() {
     repeat,
     waveActive,
     timelineWaveMode,
-    timelineAccentColor,
     playerBarStyle,
     playerBarInset,
     drawer,
@@ -96,11 +96,7 @@ export function PlayerBar() {
   const artists = currentTrackRaw?.artists ?? [];
   const footerRef = useRef<HTMLElement>(null);
   const [draggingSeek, setDraggingSeek] = useState(false);
-
-  const progressPct =
-    hasPlayedTrack && currentTrack.durationSec > 0
-      ? Math.max(0, Math.min(100, (positionSec / currentTrack.durationSec) * 100))
-      : 0;
+  const [dragRatio, setDragRatio] = useState<number | null>(null);
 
   function seekFromPointer(clientX: number) {
     if (!hasPlayedTrack || currentTrack.durationSec <= 0 || !footerRef.current) {
@@ -108,6 +104,7 @@ export function PlayerBar() {
     }
     const rect = footerRef.current.getBoundingClientRect();
     const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    setDragRatio(ratio);
     seekTo(ratio * currentTrack.durationSec);
   }
 
@@ -144,11 +141,17 @@ export function PlayerBar() {
         onPointerUp={(e) => {
           if (!draggingSeek) return;
           setDraggingSeek(false);
+          setDragRatio(null);
           try {
             (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
           } catch {
             // ignore
           }
+        }}
+        onPointerCancel={() => {
+          if (!draggingSeek) return;
+          setDraggingSeek(false);
+          setDragRatio(null);
         }}
         className={`relative z-20 flex h-20 shrink-0 items-center justify-between bg-bg/45 backdrop-blur-md transition-colors duration-500 ${
           playerBarInset ? "gap-3 px-4 xl:gap-4 xl:px-5" : "gap-4 px-5"
@@ -160,23 +163,9 @@ export function PlayerBar() {
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 z-0 overflow-hidden"
         >
-          <div
-            style={{
-              transform: `scaleX(${Math.max(0, Math.min(1, progressPct / 100))})`,
-              background: timelineAccentColor
-                ? "linear-gradient(90deg, rgba(var(--cover-rgb), 0.14) 0%, rgba(var(--cover-rgb), 0.30) 100%)"
-                : "linear-gradient(90deg, color-mix(in oklch, var(--fg) 8%, transparent) 0%, color-mix(in oklch, var(--fg) 16%, transparent) 100%)",
-            }}
-            className="absolute inset-0 origin-left transition-transform duration-150 ease-linear"
-          />
-          <div
-            style={{
-              left: `${progressPct}%`,
-              backgroundColor: timelineAccentColor
-                ? "rgba(var(--cover-rgb), 0.75)"
-                : "color-mix(in oklch, var(--fg) 55%, transparent)",
-            }}
-            className="absolute inset-y-0 w-[2px]"
+          <FillProgressBackdrop
+            overrideRatio={dragRatio}
+            isRemoteControlling={isRemoteControlling}
           />
         </div>
       )}

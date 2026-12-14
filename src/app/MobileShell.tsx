@@ -49,6 +49,7 @@ import { ForYouView } from "../features/foryou/ForYouView";
 import { HomeView } from "../features/home/HomeView";
 import { LocalFilesView } from "../features/local/LocalFilesView";
 import { NowPlayingOverlay } from "../features/player/NowPlayingOverlay";
+import { FillProgressBackdrop } from "../features/player/FillProgressBackdrop";
 import { PlaylistsView } from "../features/playlists/PlaylistsView";
 import { SettingsView } from "../features/settings/SettingsView";
 import { StatsView } from "../features/stats/StatsView";
@@ -87,31 +88,15 @@ const MOBILE_TABS: {
   { route: { view: "playlists" }, label: "Коллекция", Icon: Books },
 ];
 
-function MiniPlayerProgressBar() {
-  const { hasPlayedTrack, positionSec, durationSec, timelineAccentColor } =
-    useAppStore(
-      useShallow((s) => ({
-        hasPlayedTrack: s.hasPlayedTrack,
-        positionSec: s.positionSec,
-        durationSec: s.currentTrack.durationSec,
-        timelineAccentColor: s.timelineAccentColor,
-      })),
-    );
-  const ratio =
-    hasPlayedTrack && durationSec > 0
-      ? Math.max(0, Math.min(1, positionSec / durationSec))
-      : 0;
-
+function MiniPlayerProgressBar({
+  isRemoteControlling,
+}: {
+  isRemoteControlling?: boolean;
+}) {
   return (
-    <div
-      aria-hidden="true"
-      style={{
-        transform: `scaleX(${ratio})`,
-        background: timelineAccentColor
-          ? "linear-gradient(90deg, rgba(var(--cover-rgb), 0.18) 0%, rgba(var(--cover-rgb), 0.4) 100%)"
-          : "linear-gradient(90deg, color-mix(in oklch, var(--fg) 7%, transparent) 0%, color-mix(in oklch, var(--fg) 16%, transparent) 100%)",
-      }}
-      className="pointer-events-none absolute inset-0 z-0 origin-left transition-transform duration-150 ease-linear"
+    <FillProgressBackdrop
+      compact
+      isRemoteControlling={isRemoteControlling}
     />
   );
 }
@@ -170,6 +155,7 @@ export function MobileShell() {
     setOfflineTracks,
     setLibraryIds,
     loadForYouFeed,
+    refreshWaveFresh,
   } = useAppStore(
     useShallow((s) => ({
       route: s.route,
@@ -224,6 +210,7 @@ export function MobileShell() {
       setOfflineTracks: s.setOfflineTracks,
       setLibraryIds: s.setLibraryIds,
       loadForYouFeed: s.loadForYouFeed,
+      refreshWaveFresh: s.refreshWaveFresh,
     })),
   );
 
@@ -384,7 +371,11 @@ export function MobileShell() {
 
   const topTabIndex = MOBILE_TABS.findIndex((t) => t.route.view === route.view);
   const isTopTab = topTabIndex >= 0;
-  const canPullRefresh = route.view === "foryou" || route.view === "likes";
+  const isWavePull = route.view === "wave";
+  const canPullRefresh =
+    route.view === "foryou" ||
+    route.view === "likes" ||
+    (isWavePull && Boolean(account));
 
   const nextPreviewTrack =
     queueIndex >= 0 && queueIndex + 1 < queue.length
@@ -402,6 +393,8 @@ export function MobileShell() {
       } else if (route.view === "likes") {
         const tracks = await tauriApi.getLikedTracks(null);
         setLikedTracks(tracks);
+      } else if (route.view === "wave") {
+        await refreshWaveFresh();
       }
     } finally {
       setRefreshing(false);
@@ -458,7 +451,14 @@ export function MobileShell() {
       bar.style.marginBottom = visible ? "0px" : "-40px";
     }
     if (lbl && !refreshing) {
-      lbl.textContent = py >= 56 ? "Отпусти для обновления" : "Потяни вниз";
+      if (isWavePull) {
+        lbl.textContent =
+          py >= 56
+            ? "Отпусти, чтобы обновить волну"
+            : "Потяни вниз, чтобы обновить волну";
+      } else {
+        lbl.textContent = py >= 56 ? "Отпусти для обновления" : "Потяни вниз";
+      }
     }
   }
 
@@ -823,7 +823,7 @@ export function MobileShell() {
             transform: refreshing ? "translate3d(0, 0, 0)" : "translate3d(0, -100%, 0)",
             opacity: refreshing ? 1 : 0,
           }}
-          className="pointer-events-none flex items-center justify-center overflow-hidden text-xs font-medium text-muted transition-[transform,opacity] duration-150"
+          className="pointer-events-none relative z-20 flex shrink-0 items-center justify-center overflow-hidden text-xs font-medium text-muted transition-[transform,opacity] duration-150"
         >
           <CircleNotch
             size={18}
@@ -831,7 +831,13 @@ export function MobileShell() {
             className={`mr-2 text-accent ${refreshing ? "animate-spin" : ""}`}
           />
           <span ref={pullLabelRef}>
-            {refreshing ? "Обновляем..." : "Потяни вниз"}
+            {refreshing
+              ? isWavePull
+                ? "Обновляем волну..."
+                : "Обновляем..."
+              : isWavePull
+                ? "Потяни вниз, чтобы обновить волну"
+                : "Потяни вниз"}
           </span>
         </div>
 
@@ -1261,7 +1267,7 @@ export function MobileShell() {
             }}
             className="relative flex items-center gap-3 overflow-hidden rounded-2xl bg-bg/65 shadow-xl ring-1 ring-border/50"
           >
-            <MiniPlayerProgressBar />
+            <MiniPlayerProgressBar isRemoteControlling={isRemoteControlling} />
 
             <button
               type="button"

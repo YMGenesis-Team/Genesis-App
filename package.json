@@ -1,7 +1,7 @@
 {
   "name": "yandex-music-genesis",
   "private": true,
-  "version": "1.6.5-updater-no-rate-limit",
+  "version": "1.7.0-wave-pull-fill-opt",
   "type": "module",
   "scripts": {
     "dev": "vite",

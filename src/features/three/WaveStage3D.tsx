@@ -2,6 +2,11 @@ import { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { audioEngine } from "../../audio/audioEngine";
 import { useAppStore } from "../../store/appStore";
+import {
+  getScaledDpr,
+  getTargetFrameIntervalMs,
+  isEffectiveReducedMotion,
+} from "../../utils/animationPerf";
 import { isMobilePlatform } from "../../utils/isMobile";
 
 interface WaveStage3DProps {
@@ -118,9 +123,16 @@ export function WaveStage3D({ active, coverRgb }: WaveStage3DProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const paused = useAppStore((s) => s.appInBackground || s.nowPlayingOpen);
+  const animationFps = useAppStore((s) => s.animationFps);
+  const renderQuality = useAppStore((s) => s.renderQuality);
+  const reducedMotionSetting = useAppStore((s) => s.reducedMotion);
+  const reducedMotion = isEffectiveReducedMotion(reducedMotionSetting);
   const pausedRef = useRef(paused);
+  const fpsRef = useRef(animationFps);
   const activeRef = useRef(active);
   const targetColorARef = useRef(parseCoverColor(coverRgb));
+
+  fpsRef.current = animationFps;
 
   useEffect(() => {
     pausedRef.current = paused;
@@ -138,14 +150,13 @@ export function WaveStage3D({ active, coverRgb }: WaveStage3DProps) {
     const container = containerRef.current;
     const canvas = canvasRef.current;
     if (!container || !canvas) return;
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
 
     const mobile = isMobilePlatform();
     let renderer: THREE.WebGLRenderer;
     try {
       renderer = new THREE.WebGLRenderer({
         canvas,
-        antialias: !mobile,
+        antialias: !mobile && renderQuality === "high",
         alpha: true,
         preserveDrawingBuffer: !mobile,
         powerPreference: mobile ? "default" : "high-performance",
@@ -154,7 +165,7 @@ export function WaveStage3D({ active, coverRgb }: WaveStage3DProps) {
       return;
     }
 
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, mobile ? 1.25 : 2));
+    renderer.setPixelRatio(getScaledDpr(renderQuality, 2, 1.25));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
 
     const scene = new THREE.Scene();
@@ -162,7 +173,7 @@ export function WaveStage3D({ active, coverRgb }: WaveStage3DProps) {
     camera.position.set(0, 0, 6.0);
 
     // Compact radius (0.98) so displaced peaks never clip top/bottom of hero
-    const segs = mobile ? 64 : 128;
+    const segs = renderQuality === "low" || mobile ? 64 : 128;
     const orbGeo = new THREE.SphereGeometry(0.98, segs, segs);
     const colorA = targetColorARef.current.clone();
     const colorB = new THREE.Color(0.38, 0.62, 1.0);
@@ -222,49 +233,60 @@ export function WaveStage3D({ active, coverRgb }: WaveStage3DProps) {
     let smoothMid = 0;
     let smoothTreble = 0;
     const clock = new THREE.Clock();
+    let lastDrawMs = 0;
 
-    renderer.setAnimationLoop(() => {
-      if (hidden || pausedRef.current) return;
-      const dt = Math.min(clock.getDelta(), 0.05);
-      const energy = audioEngine.getAudioEnergy();
-      const live = activeRef.current;
-
-      const tBass = live ? Math.max(0.16, energy.bass) : 0.05;
-      const tMid = live ? Math.max(0.1, energy.mid) : 0.04;
-      const tTreble = live ? energy.treble : 0.03;
-
-      smoothBass += (tBass - smoothBass) * 0.1;
-      smoothMid += (tMid - smoothMid) * 0.1;
-      smoothTreble += (tTreble - smoothTreble) * 0.1;
-
-      uniforms.uTime.value += dt * (live ? 1.35 + smoothBass * 0.8 : 0.55);
-      uniforms.uBass.value = smoothBass;
-      uniforms.uMid.value = smoothMid;
-      uniforms.uTreble.value = smoothTreble;
-
-      // Smoothly transition orb color toward target color, keeping grays/whites achromatic
-      uniforms.uColorA.value.lerp(targetColorARef.current, 0.04);
-      const hsl = { h: 0, s: 0, l: 0 };
-      uniforms.uColorA.value.getHSL(hsl);
-      if (hsl.s < 0.08) {
-        const lightB =
-          hsl.l > 0.55
-            ? Math.max(0.32, hsl.l - 0.2)
-            : Math.min(0.82, hsl.l + 0.22);
-        uniforms.uColorB.value.setHSL(hsl.h, hsl.s, lightB);
-      } else {
-        uniforms.uColorB.value.setHSL(
-          (hsl.h + 0.1) % 1,
-          Math.min(0.95, hsl.s * 1.05),
-          Math.max(0.3, Math.min(0.75, hsl.l + 0.08)),
-        );
-      }
-
-      orbMesh.rotation.y += (targetRotY - orbMesh.rotation.y) * 0.05 + dt * 0.12;
-      orbMesh.rotation.x += (targetRotX - orbMesh.rotation.x) * 0.05;
-
+    if (reducedMotion) {
       renderer.render(scene, camera);
-    });
+    } else {
+      renderer.setAnimationLoop(() => {
+        if (hidden || pausedRef.current) return;
+        const now = performance.now();
+        const minInterval = getTargetFrameIntervalMs(fpsRef.current);
+        if (minInterval > 0 && lastDrawMs > 0 && now - lastDrawMs < minInterval * 0.9) {
+          return;
+        }
+        lastDrawMs = now;
+        const dt = Math.min(clock.getDelta(), 0.05);
+        const energy = audioEngine.getAudioEnergy();
+        const live = activeRef.current;
+
+        const tBass = live ? Math.max(0.16, energy.bass) : 0.05;
+        const tMid = live ? Math.max(0.1, energy.mid) : 0.04;
+        const tTreble = live ? energy.treble : 0.03;
+
+        smoothBass += (tBass - smoothBass) * 0.1;
+        smoothMid += (tMid - smoothMid) * 0.1;
+        smoothTreble += (tTreble - smoothTreble) * 0.1;
+
+        uniforms.uTime.value += dt * (live ? 1.35 + smoothBass * 0.8 : 0.55);
+        uniforms.uBass.value = smoothBass;
+        uniforms.uMid.value = smoothMid;
+        uniforms.uTreble.value = smoothTreble;
+
+        // Smoothly transition orb color toward target color, keeping grays/whites achromatic
+        uniforms.uColorA.value.lerp(targetColorARef.current, 0.04);
+        const hsl = { h: 0, s: 0, l: 0 };
+        uniforms.uColorA.value.getHSL(hsl);
+        if (hsl.s < 0.08) {
+          const lightB =
+            hsl.l > 0.55
+              ? Math.max(0.32, hsl.l - 0.2)
+              : Math.min(0.82, hsl.l + 0.22);
+          uniforms.uColorB.value.setHSL(hsl.h, hsl.s, lightB);
+        } else {
+          uniforms.uColorB.value.setHSL(
+            (hsl.h + 0.1) % 1,
+            Math.min(0.95, hsl.s * 1.05),
+            Math.max(0.3, Math.min(0.75, hsl.l + 0.08)),
+          );
+        }
+
+        orbMesh.rotation.y += (targetRotY - orbMesh.rotation.y) * 0.05 + dt * 0.12;
+        orbMesh.rotation.x += (targetRotX - orbMesh.rotation.x) * 0.05;
+
+        renderer.render(scene, camera);
+      });
+    }
 
     return () => {
       renderer.setAnimationLoop(null);
@@ -275,7 +297,7 @@ export function WaveStage3D({ active, coverRgb }: WaveStage3DProps) {
       orbMat.dispose();
       renderer.dispose();
     };
-  }, []);
+  }, [renderQuality, reducedMotion]);
 
   return (
     <div

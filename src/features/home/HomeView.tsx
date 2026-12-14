@@ -21,6 +21,7 @@ import {
 } from "../../store/appStore";
 import { usePinnedReorder } from "../../utils/usePinnedReorder";
 import { WaveVisualStage } from "../three/WaveVisualStage";
+import { useIsMobile } from "../../utils/isMobile";
 
 export function HomeView() {
   const {
@@ -85,6 +86,7 @@ export function HomeView() {
 
   const stripRef = useRef<HTMLDivElement>(null);
   const [canScroll, setCanScroll] = useState(false);
+  const isMobile = useIsMobile();
   const wavePlaying = waveActive && isPlaying;
   const isFullPageWave = waveVisualStyle === "original";
   const { primaryRgb: effectiveCoverRgb, secondaryRgb: effectiveSecondaryRgb } =
@@ -320,19 +322,21 @@ export function HomeView() {
                   <SlidersHorizontal size={15} weight="bold" />
                   Настроить
                 </button>
-                <button
-                  onClick={() => void refreshWaveFresh()}
-                  disabled={isBuffering}
-                  title="Запустить волну заново без учёта предыдущей"
-                  className="flex min-h-[44px] items-center gap-2 rounded-full bg-bg/45 px-5 py-2 text-xs font-semibold text-fg ring-1 ring-border/50 transition-colors hover:bg-bg/65 disabled:opacity-60"
-                >
-                  <ArrowsClockwise
-                    size={15}
-                    weight="bold"
-                    className={isBuffering ? "animate-spin text-accent" : ""}
-                  />
-                  Обновить волну
-                </button>
+                {!isMobile && (
+                  <button
+                    onClick={() => void refreshWaveFresh()}
+                    disabled={isBuffering}
+                    title="Запустить волну заново без учёта предыдущей"
+                    className="flex min-h-[44px] items-center gap-2 rounded-full bg-bg/45 px-5 py-2 text-xs font-semibold text-fg ring-1 ring-border/50 transition-colors hover:bg-bg/65 disabled:opacity-60"
+                  >
+                    <ArrowsClockwise
+                      size={15}
+                      weight="bold"
+                      className={isBuffering ? "animate-spin text-accent" : ""}
+                    />
+                    Обновить волну
+                  </button>
+                )}
               </>
             ) : (
               <button

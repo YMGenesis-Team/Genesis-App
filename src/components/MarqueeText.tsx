@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useAppStore } from "../store/appStore";
+import { isEffectiveReducedMotion } from "../utils/animationPerf";
 
 interface MarqueeTextProps {
   children: ReactNode;
@@ -15,6 +17,8 @@ export function MarqueeText({
   className = "",
   center = false,
 }: MarqueeTextProps) {
+  const reducedMotionSetting = useAppStore((s) => s.reducedMotion);
+  const reducedMotion = isEffectiveReducedMotion(reducedMotionSetting);
   const outerRef = useRef<HTMLDivElement>(null);
   const innerRef = useRef<HTMLSpanElement>(null);
   const [overflowPx, setOverflowPx] = useState(0);
@@ -22,7 +26,10 @@ export function MarqueeText({
   useEffect(() => {
     const outer = outerRef.current;
     const inner = innerRef.current;
-    if (!outer || !inner) return;
+    if (!outer || !inner || reducedMotion) {
+      setOverflowPx(0);
+      return;
+    }
 
     const measure = () => {
       const diff = Math.ceil(inner.scrollWidth - outer.clientWidth);
@@ -35,9 +42,9 @@ export function MarqueeText({
     ro.observe(outer);
     ro.observe(inner);
     return () => ro.disconnect();
-  }, [children]);
+  }, [children, reducedMotion]);
 
-  const active = overflowPx > 0;
+  const active = !reducedMotion && overflowPx > 0;
   const durSec = active ? Math.max(5.5, Math.min(18, overflowPx / 26 + 3.2)) : 0;
   const animStyle: CSSProperties | undefined = active
     ? ({
@@ -50,13 +57,19 @@ export function MarqueeText({
     <div
       ref={outerRef}
       className={`min-w-0 max-w-full overflow-hidden whitespace-nowrap ${
+        reducedMotion ? "truncate" : ""
+      } ${
         center && !active ? "text-center" : "text-left"
       } ${className}`}
     >
       <span
         ref={innerRef}
         style={animStyle}
-        className={`inline-block whitespace-nowrap ${active ? "animate-marquee" : ""}`}
+        className={`whitespace-nowrap ${
+          reducedMotion
+            ? "block max-w-full truncate"
+            : `inline-block ${active ? "animate-marquee" : ""}`
+        }`}
       >
         {children}
       </span>

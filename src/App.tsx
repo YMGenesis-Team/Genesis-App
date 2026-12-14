@@ -47,6 +47,7 @@ export function App() {
     discordShowButton,
     sleepTimerMode,
     sleepTimerEndsAt,
+    reducedMotion,
     setBootstrap,
     setAccount,
     setAuthModalOpen,
@@ -70,6 +71,7 @@ export function App() {
       discordShowButton: s.discordShowButton,
       sleepTimerMode: s.sleepTimerMode,
       sleepTimerEndsAt: s.sleepTimerEndsAt,
+      reducedMotion: s.reducedMotion,
       setBootstrap: s.setBootstrap,
       setAccount: s.setAccount,
       setAuthModalOpen: s.setAuthModalOpen,
@@ -87,6 +89,10 @@ export function App() {
     window.addEventListener("resize", onResize, { passive: true });
     return () => window.removeEventListener("resize", onResize);
   }, []);
+
+  useEffect(() => {
+    document.documentElement.toggleAttribute("data-reduced-motion", reducedMotion);
+  }, [reducedMotion]);
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", "obsidian");

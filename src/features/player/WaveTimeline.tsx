@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { audioEngine } from "../../audio/audioEngine";
 import { useAppStore } from "../../store/appStore";
+import {
+  getScaledDpr,
+  getTargetFrameIntervalMs,
+  isEffectiveReducedMotion,
+} from "../../utils/animationPerf";
 
 interface WaveTimelineProps {
   currentSec: number;
@@ -19,6 +24,11 @@ export function WaveTimeline({
 }: WaveTimelineProps) {
   const appInBackground = useAppStore((s) => s.appInBackground);
   const timelineAccentColor = useAppStore((s) => s.timelineAccentColor);
+  const animationFps = useAppStore((s) => s.animationFps);
+  const renderQuality = useAppStore((s) => s.renderQuality);
+  const reducedMotionSetting = useAppStore((s) => s.reducedMotion);
+  const reducedMotion = isEffectiveReducedMotion(reducedMotionSetting);
+  const effectiveWaveEnabled = waveEnabled && !reducedMotion;
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [dragging, setDragging] = useState(false);
@@ -31,16 +41,20 @@ export function WaveTimeline({
   const stateRef = useRef({
     ratio,
     isPlaying,
-    waveEnabled,
+    waveEnabled: effectiveWaveEnabled,
     appInBackground,
     timelineAccentColor,
+    animationFps,
+    renderQuality,
   });
   stateRef.current = {
     ratio,
     isPlaying,
-    waveEnabled,
+    waveEnabled: effectiveWaveEnabled,
     appInBackground,
     timelineAccentColor,
+    animationFps,
+    renderQuality,
   };
 
   const colorsRef = useRef({
@@ -83,7 +97,6 @@ export function WaveTimeline({
 
     let width = wrap.clientWidth || 300;
     let height = wrap.clientHeight || 24;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
 
     let phase = 0;
     let smoothAmp = 0;
@@ -165,6 +178,7 @@ export function WaveTimeline({
     drawFrameRef.current = draw;
 
     const resize = () => {
+      const dpr = getScaledDpr(stateRef.current.renderQuality, 2, 1.5);
       width = Math.max(1, wrap.clientWidth);
       height = Math.max(1, wrap.clientHeight);
       canvas.width = Math.round(width * dpr);
@@ -181,32 +195,37 @@ export function WaveTimeline({
       drawFrameRef.current = null;
       ro.disconnect();
     };
-  }, []);
+  }, [renderQuality]);
 
-  // Only run 60fps loop when wave animation is actually active and visible; otherwise draw static updates
+  // Only run rAF loop when wave animation is actually active and visible; otherwise draw static updates
   useEffect(() => {
-    if (!isPlaying || !waveEnabled || appInBackground) {
+    if (!isPlaying || !effectiveWaveEnabled || appInBackground) {
       drawFrameRef.current?.(performance.now());
       return;
     }
 
     let rafId = 0;
+    let lastDrawMs = 0;
     const loop = (now: number) => {
-      if (!document.hidden && !stateRef.current.appInBackground) {
-        drawFrameRef.current?.(now);
-      }
       rafId = window.requestAnimationFrame(loop);
+      if (document.hidden || stateRef.current.appInBackground) return;
+      const minInterval = getTargetFrameIntervalMs(stateRef.current.animationFps);
+      if (minInterval > 0 && lastDrawMs > 0 && now - lastDrawMs < minInterval * 0.9) {
+        return;
+      }
+      lastDrawMs = now;
+      drawFrameRef.current?.(now);
     };
     rafId = window.requestAnimationFrame(loop);
     return () => window.cancelAnimationFrame(rafId);
-  }, [isPlaying, waveEnabled, appInBackground]);
+  }, [isPlaying, effectiveWaveEnabled, appInBackground, animationFps]);
 
   // Redraw static progress bar when ratio changes while paused/wave off
   useEffect(() => {
-    if (!isPlaying || !waveEnabled) {
+    if (!isPlaying || !effectiveWaveEnabled) {
       drawFrameRef.current?.(performance.now());
     }
-  }, [ratio, isPlaying, waveEnabled, timelineAccentColor]);
+  }, [ratio, isPlaying, effectiveWaveEnabled, timelineAccentColor]);
 
   function calcRatio(clientX: number): number {
     const el = wrapRef.current;
