@@ -9,6 +9,7 @@ import {
   CaretRight,
   Desktop,
   Disc,
+  DownloadSimple,
   Gauge,
   HeartBreak,
   Keyboard,
@@ -20,6 +21,7 @@ import {
   SpeakerHigh,
   SquaresFour,
   Trash,
+  UploadSimple,
   User,
   UserCircle,
   X,
@@ -232,6 +234,16 @@ const SETTINGS_SEARCH_INDEX: SearchEntry[] = [
     title: "О приложении и диагностика",
     description: "Версия Genesis, порт прокси, Device ID и папка кэша",
     keywords: "версия диагностика кэш порт device id прокси",
+  },
+  {
+    id: "setting-backup",
+    tab: "general",
+    tabLabel: "Основные",
+    title: "Резервная копия настроек",
+    description:
+      "Автосохранение в Documents/Genesis и ручное восстановление настроек из JSON",
+    keywords:
+      "резервная копия бэкап экспорт импорт восстановить настройки удаление android documents",
   },
   {
     id: "setting-auto-update",
@@ -595,6 +607,8 @@ export function SettingsView() {
     setPlaylists,
     setLikedPlaylists,
     setLibraryIds,
+    exportSettingsJson,
+    importSettingsJson,
     navigate,
   } = useAppStore(
     useShallow((s) => ({
@@ -688,6 +702,8 @@ export function SettingsView() {
       setPlaylists: s.setPlaylists,
       setLikedPlaylists: s.setLikedPlaylists,
       setLibraryIds: s.setLibraryIds,
+      exportSettingsJson: s.exportSettingsJson,
+      importSettingsJson: s.importSettingsJson,
       navigate: s.navigate,
     })),
   );
@@ -716,6 +732,67 @@ export function SettingsView() {
   const [trackLyricsFilter, setTrackLyricsFilter] = useState("");
   const [confirmResetAllLyrics, setConfirmResetAllLyrics] = useState(false);
   const [fckRefreshing, setFckRefreshing] = useState(false);
+  const [backupNotice, setBackupNotice] = useState<string | null>(null);
+  const backupFileInputRef = useRef<HTMLInputElement>(null);
+  const backupNoticeTimerRef = useRef<number | null>(null);
+
+  function showBackupNotice(msg: string) {
+    setBackupNotice(msg);
+    if (backupNoticeTimerRef.current !== null) {
+      window.clearTimeout(backupNoticeTimerRef.current);
+    }
+    backupNoticeTimerRef.current = window.setTimeout(() => {
+      backupNoticeTimerRef.current = null;
+      setBackupNotice(null);
+    }, 3500);
+  }
+
+  useEffect(() => {
+    const onRestored = (e: Event) => {
+      const ok = Boolean((e as CustomEvent<{ ok?: boolean }>).detail?.ok);
+      showBackupNotice(
+        ok ? "Настройки восстановлены" : "Неверный файл настроек",
+      );
+    };
+    window.addEventListener("genesis-settings-restored", onRestored);
+    return () => {
+      window.removeEventListener("genesis-settings-restored", onRestored);
+      if (backupNoticeTimerRef.current !== null) {
+        window.clearTimeout(backupNoticeTimerRef.current);
+      }
+    };
+  }, []);
+
+  function handleSaveBackup() {
+    const json = exportSettingsJson();
+    if (window.AndroidSettingsBackup?.saveBackup) {
+      const ok = window.AndroidSettingsBackup.saveBackup(json);
+      showBackupNotice(
+        ok
+          ? "Сохранено в Documents/Genesis"
+          : "Не удалось сохранить копию",
+      );
+      return;
+    }
+    const blob = new Blob([json], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "genesis-settings.json";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    showBackupNotice("Копия настроек скачана");
+  }
+
+  function handleOpenRestore() {
+    if (window.AndroidSettingsBackup?.openRestorePicker) {
+      window.AndroidSettingsBackup.openRestorePicker();
+      return;
+    }
+    backupFileInputRef.current?.click();
+  }
 
   const visibleNavItems = useMemo(
     () => NAV_ITEMS.filter((item) => !isMobile || !item.desktopOnly),
@@ -1277,6 +1354,56 @@ export function SettingsView() {
                         )
                       }
                     />
+                    <SettingsRow
+                      id="setting-backup"
+                      highlighted={highlightedId === "setting-backup"}
+                      title="Резервная копия настроек"
+                      description={
+                        backupNotice ??
+                        (isMobile
+                          ? "Автосохранение в Documents/Genesis/genesis-settings.json и системный бэкап Android при удалении"
+                          : "Экспорт и восстановление всех настроек приложения в JSON-файл")
+                      }
+                      control={
+                        <div className="flex flex-wrap items-center gap-2">
+                          <input
+                            ref={backupFileInputRef}
+                            type="file"
+                            accept=".json,application/json"
+                            className="hidden"
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              e.target.value = "";
+                              if (!file) return;
+                              void file.text().then((txt) => {
+                                const ok = importSettingsJson(txt);
+                                showBackupNotice(
+                                  ok
+                                    ? "Настройки восстановлены"
+                                    : "Неверный файл настроек",
+                                );
+                              });
+                            }}
+                          />
+                          <button
+                            type="button"
+                            onClick={handleSaveBackup}
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-fg/[0.08] px-3 py-2 text-xs font-semibold text-fg transition-colors hover:bg-fg/[0.14]"
+                          >
+                            <DownloadSimple size={14} weight="bold" />
+                            <span>Сохранить</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleOpenRestore}
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-accent/18 px-3 py-2 text-xs font-semibold text-accent transition-colors hover:bg-accent/28"
+                          >
+                            <UploadSimple size={14} weight="bold" />
+                            <span>Восстановить</span>
+                          </button>
+                        </div>
+                      }
+                    />
                     <div
                       id="setting-diagnostics"
                       className={`scroll-mt-6 px-5 py-3.5 transition-colors first:rounded-t-2xl last:rounded-b-2xl ${
@@ -1293,7 +1420,7 @@ export function SettingsView() {
                       >
                         <span>О приложении и диагностика</span>
                         <span className="flex items-center gap-2 font-mono text-xs font-normal text-muted">
-                          <span>v{bootstrap?.version ?? "1.7.2-cloud-veil-fix"}</span>
+                          <span>v{bootstrap?.version ?? "1.7.3-fill-bar-android-backup"}</span>
                           {diagOpen ? (
                             <CaretDown size={14} weight="bold" />
                           ) : (
@@ -1307,7 +1434,7 @@ export function SettingsView() {
                           <div>
                             <div className="text-subtle">Версия</div>
                             <div className="mt-1 font-mono text-fg">
-                              Genesis v{bootstrap?.version ?? "1.7.2-cloud-veil-fix"}
+                              Genesis v{bootstrap?.version ?? "1.7.3-fill-bar-android-backup"}
                             </div>
                           </div>
                           <div>

@@ -591,6 +591,35 @@ function normalizeHiddenDeviceIds(val: unknown): string[] {
   );
 }
 
+declare global {
+  interface Window {
+    AndroidSettingsBackup?: {
+      saveBackup?: (json: string) => boolean;
+      openRestorePicker?: () => void;
+    };
+    __genesisSettingsBackupRestored?: (rawJson: string) => void;
+  }
+}
+
+let androidBackupTimer: number | null = null;
+
+function scheduleAndroidSettingsBackup(s: PersistedSettings): void {
+  if (typeof window === "undefined") return;
+  const bridge = window.AndroidSettingsBackup;
+  if (!bridge?.saveBackup) return;
+  if (androidBackupTimer !== null) {
+    window.clearTimeout(androidBackupTimer);
+  }
+  androidBackupTimer = window.setTimeout(() => {
+    androidBackupTimer = null;
+    try {
+      window.AndroidSettingsBackup?.saveBackup?.(JSON.stringify(s, null, 2));
+    } catch {
+      // ignore native backup errors
+    }
+  }, 400);
+}
+
 function loadSettings(): PersistedSettings {
   const mobile = isMobilePlatform();
   const defaults: PersistedSettings = {
@@ -707,6 +736,7 @@ function saveSettings(s: PersistedSettings): void {
   if (isTauriRuntime()) {
     void tauriApi.saveAppSettings(s).catch(() => {});
   }
+  scheduleAndroidSettingsBackup(s);
 }
 
 function saveSession(
@@ -986,6 +1016,8 @@ interface AppStore {
   hideYnisonDevice: (deviceId: string) => void;
   unhideAllYnisonDevices: () => void;
   hydrateSettingsFromDb: () => Promise<void>;
+  exportSettingsJson: () => string;
+  importSettingsJson: (rawJson: string) => boolean;
   pushRecentItem: (item: QuickAccessItem) => void;
   restoreLastSession: () => Promise<void>;
 
@@ -1509,9 +1541,8 @@ export const useAppStore = create<AppStore>((set, get) => {
       .catch(() => {});
   }
 
-  function persistCurrentSettings() {
-    const s = get();
-    saveSettings({
+  function collectPersistedSettings(s: AppStore): PersistedSettings {
+    return {
       accentMode: s.accentMode,
       customAccentRgb: s.customAccentRgb,
       customAccentSourceLabel: s.customAccentSourceLabel,
@@ -1559,7 +1590,213 @@ export const useAppStore = create<AppStore>((set, get) => {
       volume: s.volume,
       eqEnabled: s.eqEnabled,
       eqBands: s.eqBands,
-    });
+    };
+  }
+
+  function persistCurrentSettings() {
+    saveSettings(collectPersistedSettings(get()));
+  }
+
+  function applySavedSettings(saved: Partial<PersistedSettings>) {
+    const eqBands =
+      Array.isArray(saved.eqBands) &&
+      saved.eqBands.length === EQ_FREQUENCIES.length
+        ? saved.eqBands
+        : get().eqBands;
+    const nextVol = typeof saved.volume === "number" ? saved.volume : get().volume;
+    const nextEqEnabled =
+      typeof saved.eqEnabled === "boolean" ? saved.eqEnabled : get().eqEnabled;
+
+    audioEngine.setVolume(nextVol);
+    audioEngine.setEqAll(eqBands);
+    audioEngine.setEqEnabled(nextEqEnabled);
+    if (typeof saved.crossfadeSec === "number") {
+      audioEngine.setCrossfadeSec(saved.crossfadeSec);
+    }
+    if (typeof saved.audioOutputId === "string" && saved.audioOutputId) {
+      void audioEngine.setOutputDevice(saved.audioOutputId);
+    }
+    if (typeof saved.closeToTray === "boolean") {
+      void tauriApi.setTrayBehavior(saved.closeToTray).catch(() => {});
+    }
+
+    set((cur) => ({
+      accentMode: saved.accentMode ?? cur.accentMode,
+      customAccentRgb:
+        typeof saved.customAccentRgb === "string" && saved.customAccentRgb
+          ? saved.customAccentRgb
+          : cur.customAccentRgb,
+      customAccentSourceLabel:
+        saved.customAccentSourceLabel !== undefined
+          ? saved.customAccentSourceLabel
+          : cur.customAccentSourceLabel,
+      fckCensorEnabled:
+        typeof saved.fckCensorEnabled === "boolean"
+          ? saved.fckCensorEnabled
+          : cur.fckCensorEnabled,
+      timelineWaveMode: saved.timelineWaveMode ?? cur.timelineWaveMode,
+      timelineAccentColor:
+        typeof saved.timelineAccentColor === "boolean"
+          ? saved.timelineAccentColor
+          : cur.timelineAccentColor,
+      playerBarStyle: saved.playerBarStyle ?? cur.playerBarStyle,
+      playerFillEdgeEffect:
+        saved.playerFillEdgeEffect !== undefined
+          ? normalizePlayerFillEdgeEffect(saved.playerFillEdgeEffect)
+          : cur.playerFillEdgeEffect,
+      playerBarInset:
+        typeof saved.playerBarInset === "boolean"
+          ? saved.playerBarInset
+          : cur.playerBarInset,
+      animationFps:
+        saved.animationFps !== undefined
+          ? normalizeAnimationFps(saved.animationFps)
+          : cur.animationFps,
+      renderQuality:
+        saved.renderQuality !== undefined
+          ? normalizeRenderQuality(saved.renderQuality)
+          : cur.renderQuality,
+      reducedMotion:
+        typeof saved.reducedMotion === "boolean"
+          ? saved.reducedMotion
+          : cur.reducedMotion,
+      volumeDisplayMode:
+        saved.volumeDisplayMode !== undefined
+          ? normalizeVolumeDisplayMode(saved.volumeDisplayMode)
+          : cur.volumeDisplayMode,
+      hotkeyHudLayout:
+        saved.hotkeyHudLayout !== undefined
+          ? normalizeHotkeyHudLayout(saved.hotkeyHudLayout)
+          : cur.hotkeyHudLayout,
+      hotkeyHudEdge:
+        saved.hotkeyHudEdge !== undefined
+          ? normalizeHotkeyHudEdge(saved.hotkeyHudEdge)
+          : cur.hotkeyHudEdge,
+      backdropEnabled:
+        typeof saved.backdropEnabled === "boolean"
+          ? saved.backdropEnabled
+          : cur.backdropEnabled,
+      backdropStyle: saved.backdropStyle ?? cur.backdropStyle,
+      backdropScope: saved.backdropScope ?? cur.backdropScope,
+      waveVisualStyle: saved.waveVisualStyle ?? cur.waveVisualStyle,
+      wideLayout:
+        typeof saved.wideLayout === "boolean" ? saved.wideLayout : cur.wideLayout,
+      hideTabLabels:
+        typeof saved.hideTabLabels === "boolean"
+          ? saved.hideTabLabels
+          : cur.hideTabLabels,
+      endlessStream:
+        typeof saved.endlessStream === "boolean"
+          ? saved.endlessStream
+          : cur.endlessStream,
+      waveHistoryWindow:
+        saved.waveHistoryWindow !== undefined
+          ? clampWaveHistoryWindow(saved.waveHistoryWindow)
+          : cur.waveHistoryWindow,
+      waveNoRepeat:
+        typeof saved.waveNoRepeat === "boolean"
+          ? saved.waveNoRepeat
+          : cur.waveNoRepeat,
+      uiScale: saved.uiScale ? mergeUiScale(saved.uiScale) : cur.uiScale,
+      autoDownloadLiked:
+        typeof saved.autoDownloadLiked === "boolean"
+          ? saved.autoDownloadLiked
+          : cur.autoDownloadLiked,
+      lyricsProviders:
+        Array.isArray(saved.lyricsProviders) &&
+        saved.lyricsProviders.length > 0
+          ? saved.lyricsProviders
+          : cur.lyricsProviders,
+      preferWordSync:
+        typeof saved.preferWordSync === "boolean"
+          ? saved.preferWordSync
+          : cur.preferWordSync,
+      simulateWordSync:
+        typeof saved.simulateWordSync === "boolean"
+          ? saved.simulateWordSync
+          : cur.simulateWordSync,
+      lyricsOffsetSec:
+        typeof saved.lyricsOffsetSec === "number"
+          ? roundLyricsOffset(saved.lyricsOffsetSec)
+          : cur.lyricsOffsetSec,
+      trackLyricsOverrides:
+        saved.trackLyricsOverrides !== undefined
+          ? sanitizeTrackLyricsOverrides(saved.trackLyricsOverrides)
+          : cur.trackLyricsOverrides,
+      nowPlayingSideMode:
+        typeof saved.nowPlayingLyricsOpen === "boolean"
+          ? saved.nowPlayingLyricsOpen
+            ? "lyrics"
+            : "none"
+          : cur.nowPlayingSideMode,
+      globalHotkeys: Array.isArray(saved.globalHotkeys)
+        ? saved.globalHotkeys
+        : cur.globalHotkeys,
+      closeToTray:
+        typeof saved.closeToTray === "boolean"
+          ? saved.closeToTray
+          : cur.closeToTray,
+      discordRpcEnabled:
+        typeof saved.discordRpcEnabled === "boolean"
+          ? saved.discordRpcEnabled
+          : cur.discordRpcEnabled,
+      discordClientId:
+        typeof saved.discordClientId === "string"
+          ? saved.discordClientId
+          : cur.discordClientId,
+      discordShowButton:
+        typeof saved.discordShowButton === "boolean"
+          ? saved.discordShowButton
+          : cur.discordShowButton,
+      crossfadeSec:
+        typeof saved.crossfadeSec === "number"
+          ? saved.crossfadeSec
+          : cur.crossfadeSec,
+      audioOutputId:
+        typeof saved.audioOutputId === "string"
+          ? saved.audioOutputId
+          : cur.audioOutputId,
+      startupMode: saved.startupMode ?? cur.startupMode,
+      ynisonStartupMode:
+        saved.ynisonStartupMode !== undefined
+          ? normalizeYnisonStartupMode(saved.ynisonStartupMode)
+          : cur.ynisonStartupMode,
+      hiddenYnisonDeviceIds:
+        saved.hiddenYnisonDeviceIds !== undefined
+          ? normalizeHiddenDeviceIds(saved.hiddenYnisonDeviceIds)
+          : cur.hiddenYnisonDeviceIds,
+      qualityMode:
+        saved.qualityMode === "auto" ||
+        saved.qualityMode === "lossless" ||
+        saved.qualityMode === "high"
+          ? saved.qualityMode
+          : typeof saved.preferLossless === "boolean"
+            ? saved.preferLossless
+              ? "lossless"
+              : "high"
+            : cur.qualityMode,
+      preferLossless:
+        typeof saved.preferLossless === "boolean"
+          ? saved.preferLossless
+          : cur.preferLossless,
+      volume: nextVol,
+      eqEnabled: nextEqEnabled,
+      eqBands,
+    }));
+
+    const nextUiScale = saved.uiScale
+      ? mergeUiScale(saved.uiScale)
+      : get().uiScale;
+    applyUiScaleCss(nextUiScale);
+    const curAfter = get();
+    applyAccentCss(
+      curAfter.accentMode,
+      curAfter.activeCoverRgb,
+      !curAfter.hasPlayedTrack || !curAfter.isPlaying,
+      curAfter.activeSecondaryRgb,
+      curAfter.customAccentRgb,
+    );
+    void tauriApi.setFckCensorEnabled(curAfter.fckCensorEnabled).catch(() => {});
   }
 
   async function ensureWaveBuffer(force = false): Promise<void> {
@@ -2642,220 +2879,54 @@ export const useAppStore = create<AppStore>((set, get) => {
       }
     },
 
+    exportSettingsJson: () => {
+      return JSON.stringify(collectPersistedSettings(get()), null, 2);
+    },
+
+    importSettingsJson: (rawJson: string) => {
+      if (!rawJson || typeof rawJson !== "string") return false;
+      try {
+        const parsed = JSON.parse(rawJson) as unknown;
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          return false;
+        }
+        const obj = parsed as Partial<PersistedSettings>;
+        const hasKnownKey =
+          "accentMode" in obj ||
+          "qualityMode" in obj ||
+          "volume" in obj ||
+          "playerBarStyle" in obj ||
+          "animationFps" in obj ||
+          "waveVisualStyle" in obj ||
+          "uiScale" in obj;
+        if (!hasKnownKey) return false;
+        applySavedSettings(obj);
+        persistCurrentSettings();
+        return true;
+      } catch {
+        return false;
+      }
+    },
+
     hydrateSettingsFromDb: async () => {
       if (!isTauriRuntime()) return;
       try {
         const saved = (await tauriApi.loadAppSettings()) as Partial<PersistedSettings> | null;
-        if (!saved || typeof saved !== "object") return;
-        const eqBands =
-          Array.isArray(saved.eqBands) &&
-          saved.eqBands.length === EQ_FREQUENCIES.length
-            ? saved.eqBands
-            : get().eqBands;
-        const nextVol = typeof saved.volume === "number" ? saved.volume : get().volume;
-        const nextEqEnabled =
-          typeof saved.eqEnabled === "boolean" ? saved.eqEnabled : get().eqEnabled;
-
-        audioEngine.setVolume(nextVol);
-        audioEngine.setEqAll(eqBands);
-        audioEngine.setEqEnabled(nextEqEnabled);
-        if (typeof saved.crossfadeSec === "number") {
-          audioEngine.setCrossfadeSec(saved.crossfadeSec);
-        }
-        if (typeof saved.audioOutputId === "string" && saved.audioOutputId) {
-          void audioEngine.setOutputDevice(saved.audioOutputId);
-        }
-        if (typeof saved.closeToTray === "boolean") {
-          void tauriApi.setTrayBehavior(saved.closeToTray).catch(() => {});
-        }
-
-        set((cur) => ({
-          accentMode: saved.accentMode ?? cur.accentMode,
-          customAccentRgb:
-            typeof saved.customAccentRgb === "string" && saved.customAccentRgb
-              ? saved.customAccentRgb
-              : cur.customAccentRgb,
-          customAccentSourceLabel:
-            saved.customAccentSourceLabel !== undefined
-              ? saved.customAccentSourceLabel
-              : cur.customAccentSourceLabel,
-          fckCensorEnabled:
-            typeof saved.fckCensorEnabled === "boolean"
-              ? saved.fckCensorEnabled
-              : cur.fckCensorEnabled,
-          timelineWaveMode: saved.timelineWaveMode ?? cur.timelineWaveMode,
-          timelineAccentColor:
-            typeof saved.timelineAccentColor === "boolean"
-              ? saved.timelineAccentColor
-              : cur.timelineAccentColor,
-          playerBarStyle: saved.playerBarStyle ?? cur.playerBarStyle,
-          playerFillEdgeEffect:
-            saved.playerFillEdgeEffect !== undefined
-              ? normalizePlayerFillEdgeEffect(saved.playerFillEdgeEffect)
-              : cur.playerFillEdgeEffect,
-          playerBarInset:
-            typeof saved.playerBarInset === "boolean"
-              ? saved.playerBarInset
-              : cur.playerBarInset,
-          animationFps:
-            saved.animationFps !== undefined
-              ? normalizeAnimationFps(saved.animationFps)
-              : cur.animationFps,
-          renderQuality:
-            saved.renderQuality !== undefined
-              ? normalizeRenderQuality(saved.renderQuality)
-              : cur.renderQuality,
-          reducedMotion:
-            typeof saved.reducedMotion === "boolean"
-              ? saved.reducedMotion
-              : cur.reducedMotion,
-          volumeDisplayMode:
-            saved.volumeDisplayMode !== undefined
-              ? normalizeVolumeDisplayMode(saved.volumeDisplayMode)
-              : cur.volumeDisplayMode,
-          hotkeyHudLayout:
-            saved.hotkeyHudLayout !== undefined
-              ? normalizeHotkeyHudLayout(saved.hotkeyHudLayout)
-              : cur.hotkeyHudLayout,
-          hotkeyHudEdge:
-            saved.hotkeyHudEdge !== undefined
-              ? normalizeHotkeyHudEdge(saved.hotkeyHudEdge)
-              : cur.hotkeyHudEdge,
-          backdropEnabled:
-            typeof saved.backdropEnabled === "boolean"
-              ? saved.backdropEnabled
-              : cur.backdropEnabled,
-          backdropStyle: saved.backdropStyle ?? cur.backdropStyle,
-          backdropScope: saved.backdropScope ?? cur.backdropScope,
-          waveVisualStyle: saved.waveVisualStyle ?? cur.waveVisualStyle,
-          wideLayout:
-            typeof saved.wideLayout === "boolean" ? saved.wideLayout : cur.wideLayout,
-          hideTabLabels:
-            typeof saved.hideTabLabels === "boolean"
-              ? saved.hideTabLabels
-              : cur.hideTabLabels,
-          endlessStream:
-            typeof saved.endlessStream === "boolean"
-              ? saved.endlessStream
-              : cur.endlessStream,
-          waveHistoryWindow:
-            saved.waveHistoryWindow !== undefined
-              ? clampWaveHistoryWindow(saved.waveHistoryWindow)
-              : cur.waveHistoryWindow,
-          waveNoRepeat:
-            typeof saved.waveNoRepeat === "boolean"
-              ? saved.waveNoRepeat
-              : cur.waveNoRepeat,
-          uiScale: saved.uiScale ? mergeUiScale(saved.uiScale) : cur.uiScale,
-          autoDownloadLiked:
-            typeof saved.autoDownloadLiked === "boolean"
-              ? saved.autoDownloadLiked
-              : cur.autoDownloadLiked,
-          lyricsProviders:
-            Array.isArray(saved.lyricsProviders) &&
-            saved.lyricsProviders.length > 0
-              ? saved.lyricsProviders
-              : cur.lyricsProviders,
-          preferWordSync:
-            typeof saved.preferWordSync === "boolean"
-              ? saved.preferWordSync
-              : cur.preferWordSync,
-          simulateWordSync:
-            typeof saved.simulateWordSync === "boolean"
-              ? saved.simulateWordSync
-              : cur.simulateWordSync,
-          lyricsOffsetSec:
-            typeof saved.lyricsOffsetSec === "number"
-              ? roundLyricsOffset(saved.lyricsOffsetSec)
-              : cur.lyricsOffsetSec,
-          trackLyricsOverrides:
-            saved.trackLyricsOverrides !== undefined
-              ? sanitizeTrackLyricsOverrides(saved.trackLyricsOverrides)
-              : cur.trackLyricsOverrides,
-          nowPlayingSideMode:
-            typeof saved.nowPlayingLyricsOpen === "boolean"
-              ? saved.nowPlayingLyricsOpen
-                ? "lyrics"
-                : "none"
-              : cur.nowPlayingSideMode,
-          globalHotkeys: Array.isArray(saved.globalHotkeys)
-            ? saved.globalHotkeys
-            : cur.globalHotkeys,
-          closeToTray:
-            typeof saved.closeToTray === "boolean"
-              ? saved.closeToTray
-              : cur.closeToTray,
-          discordRpcEnabled:
-            typeof saved.discordRpcEnabled === "boolean"
-              ? saved.discordRpcEnabled
-              : cur.discordRpcEnabled,
-          discordClientId:
-            typeof saved.discordClientId === "string"
-              ? saved.discordClientId
-              : cur.discordClientId,
-          discordShowButton:
-            typeof saved.discordShowButton === "boolean"
-              ? saved.discordShowButton
-              : cur.discordShowButton,
-          crossfadeSec:
-            typeof saved.crossfadeSec === "number"
-              ? saved.crossfadeSec
-              : cur.crossfadeSec,
-          audioOutputId:
-            typeof saved.audioOutputId === "string"
-              ? saved.audioOutputId
-              : cur.audioOutputId,
-          startupMode: saved.startupMode ?? cur.startupMode,
-          ynisonStartupMode:
-            saved.ynisonStartupMode !== undefined
-              ? normalizeYnisonStartupMode(saved.ynisonStartupMode)
-              : cur.ynisonStartupMode,
-          hiddenYnisonDeviceIds:
-            saved.hiddenYnisonDeviceIds !== undefined
-              ? normalizeHiddenDeviceIds(saved.hiddenYnisonDeviceIds)
-              : cur.hiddenYnisonDeviceIds,
-          qualityMode:
-            saved.qualityMode === "auto" ||
-            saved.qualityMode === "lossless" ||
-            saved.qualityMode === "high"
-              ? saved.qualityMode
-              : typeof saved.preferLossless === "boolean"
-                ? saved.preferLossless
-                  ? "lossless"
-                  : "high"
-                : cur.qualityMode,
-          preferLossless:
-            typeof saved.preferLossless === "boolean"
-              ? saved.preferLossless
-              : cur.preferLossless,
-          volume: nextVol,
-          eqEnabled: nextEqEnabled,
-          eqBands,
-        }));
-
-        const nextUiScale = saved.uiScale
-          ? mergeUiScale(saved.uiScale)
-          : get().uiScale;
-        applyUiScaleCss(nextUiScale);
-        const curAfter = get();
-        applyAccentCss(
-          curAfter.accentMode,
-          curAfter.activeCoverRgb,
-          !curAfter.hasPlayedTrack || !curAfter.isPlaying,
-          curAfter.activeSecondaryRgb,
-          curAfter.customAccentRgb,
-        );
-        void tauriApi.setFckCensorEnabled(curAfter.fckCensorEnabled).catch(() => {});
-        void tauriApi
-          .getFckCensorTrackIds()
-          .then((ids) => {
-            if (ids.length > 0) set({ fckCensorIds: new Set(ids) });
-          })
-          .catch(() => {});
-        try {
-          localStorage.setItem(SETTINGS_KEY, JSON.stringify({ ...get(), eqBands }));
-        } catch {
-          // ignore
+        if (saved && typeof saved === "object") {
+          applySavedSettings(saved);
+          void tauriApi
+            .getFckCensorTrackIds()
+            .then((ids) => {
+              if (ids.length > 0) set({ fckCensorIds: new Set(ids) });
+            })
+            .catch(() => {});
+          const persisted = collectPersistedSettings(get());
+          try {
+            localStorage.setItem(SETTINGS_KEY, JSON.stringify(persisted));
+          } catch {
+            // ignore
+          }
+          scheduleAndroidSettingsBackup(persisted);
         }
 
         // Hydrate sync preferences, lyrics sync doc, and pinned items sync doc

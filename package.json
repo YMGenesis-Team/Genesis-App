@@ -1,7 +1,7 @@
 {
   "name": "yandex-music-genesis",
   "private": true,
-  "version": "1.7.2-cloud-veil-fix",
+  "version": "1.7.3-fill-bar-android-backup",
   "type": "module",
   "scripts": {
     "dev": "vite",

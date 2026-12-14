@@ -94,24 +94,28 @@ export function PlayerBar() {
     ynisonControlTargetId && ourDeviceId && ynisonControlTargetId !== ourDeviceId,
   );
   const artists = currentTrackRaw?.artists ?? [];
-  const footerRef = useRef<HTMLElement>(null);
+  const seekStripRef = useRef<HTMLDivElement>(null);
   const [draggingSeek, setDraggingSeek] = useState(false);
   const [dragRatio, setDragRatio] = useState<number | null>(null);
+  const [hoverRatio, setHoverRatio] = useState<number | null>(null);
+
+  function calcSeekRatio(clientX: number): number | null {
+    if (!hasPlayedTrack || currentTrack.durationSec <= 0 || !seekStripRef.current) {
+      return null;
+    }
+    const rect = seekStripRef.current.getBoundingClientRect();
+    if (rect.width <= 0) return null;
+    return Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+  }
 
   function seekFromPointer(clientX: number) {
-    if (!hasPlayedTrack || currentTrack.durationSec <= 0 || !footerRef.current) {
-      return;
-    }
-    const rect = footerRef.current.getBoundingClientRect();
-    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    const ratio = calcSeekRatio(clientX);
+    if (ratio === null) return;
     setDragRatio(ratio);
     seekTo(ratio * currentTrack.durationSec);
   }
 
-  function isInteractiveTarget(target: EventTarget | null): boolean {
-    if (!(target instanceof HTMLElement)) return false;
-    return Boolean(target.closest("button, input, select, a, [role='slider']"));
-  }
+  const activePreviewRatio = dragRatio ?? hoverRatio;
 
   async function handleLikeCurrent() {
     if (!hasPlayedTrack) return;
@@ -127,35 +131,9 @@ export function PlayerBar() {
   return (
     <div className="relative z-20 flex shrink-0 flex-col">
       <footer
-        ref={footerRef}
-        onPointerDown={(e) => {
-          if (!isFillBar || !hasPlayedTrack || isInteractiveTarget(e.target)) return;
-          setDraggingSeek(true);
-          seekFromPointer(e.clientX);
-          (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-        }}
-        onPointerMove={(e) => {
-          if (!draggingSeek) return;
-          seekFromPointer(e.clientX);
-        }}
-        onPointerUp={(e) => {
-          if (!draggingSeek) return;
-          setDraggingSeek(false);
-          setDragRatio(null);
-          try {
-            (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
-          } catch {
-            // ignore
-          }
-        }}
-        onPointerCancel={() => {
-          if (!draggingSeek) return;
-          setDraggingSeek(false);
-          setDragRatio(null);
-        }}
         className={`relative z-20 flex h-20 shrink-0 items-center justify-between bg-bg/45 backdrop-blur-md transition-colors duration-500 ${
           playerBarInset ? "gap-3 px-4 xl:gap-4 xl:px-5" : "gap-4 px-5"
-        } ${isFillBar && hasPlayedTrack ? "cursor-ew-resize select-none" : ""}`}
+        } ${isFillBar ? "pt-3" : ""}`}
       >
       {/* Full-bar progress fill (when playerBarStyle === "fill") */}
       {isFillBar && hasPlayedTrack && (
@@ -167,6 +145,79 @@ export function PlayerBar() {
             overrideRatio={dragRatio}
             isRemoteControlling={isRemoteControlling}
           />
+        </div>
+      )}
+
+      {/* Top-only interactive seek strip (when playerBarStyle === "fill") */}
+      {isFillBar && hasPlayedTrack && (
+        <div
+          ref={seekStripRef}
+          role="slider"
+          aria-label="Перемотка трека"
+          aria-valuemin={0}
+          aria-valuemax={Math.round(currentTrack.durationSec)}
+          aria-valuenow={Math.round(positionSec)}
+          onPointerDown={(e) => {
+            setDraggingSeek(true);
+            seekFromPointer(e.clientX);
+            e.currentTarget.setPointerCapture(e.pointerId);
+          }}
+          onPointerMove={(e) => {
+            const ratio = calcSeekRatio(e.clientX);
+            setHoverRatio(ratio);
+            if (draggingSeek && ratio !== null) {
+              setDragRatio(ratio);
+              seekTo(ratio * currentTrack.durationSec);
+            }
+          }}
+          onPointerUp={(e) => {
+            if (!draggingSeek) return;
+            setDraggingSeek(false);
+            setDragRatio(null);
+            try {
+              e.currentTarget.releasePointerCapture(e.pointerId);
+            } catch {
+              // ignore
+            }
+          }}
+          onPointerCancel={() => {
+            setDraggingSeek(false);
+            setDragRatio(null);
+            setHoverRatio(null);
+          }}
+          onPointerLeave={() => {
+            if (!draggingSeek) setHoverRatio(null);
+          }}
+          className="group/seek absolute inset-x-0 top-0 z-30 h-[18px] cursor-ew-resize select-none"
+        >
+          <div
+            className={`pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-fg/15 transition-opacity duration-150 ${
+              activePreviewRatio !== null ? "opacity-100" : "opacity-0 group-hover/seek:opacity-100"
+            }`}
+          >
+            {activePreviewRatio !== null && (
+              <div
+                style={{ width: `${activePreviewRatio * 100}%` }}
+                className="h-full bg-accent/70"
+              />
+            )}
+          </div>
+          {activePreviewRatio !== null && (
+            <>
+              <div
+                style={{ left: `${activePreviewRatio * 100}%` }}
+                className="pointer-events-none absolute top-0 h-[18px] w-[2px] -translate-x-1/2 bg-accent/85"
+              />
+              <div
+                style={{
+                  left: `clamp(24px, ${activePreviewRatio * 100}%, calc(100% - 24px))`,
+                }}
+                className="pointer-events-none absolute -top-7 -translate-x-1/2 rounded-md bg-surface-2/95 px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums text-fg shadow-lg ring-1 ring-border/60"
+              >
+                {formatTime(activePreviewRatio * currentTrack.durationSec)}
+              </div>
+            </>
+          )}
         </div>
       )}
 
@@ -243,7 +294,7 @@ export function PlayerBar() {
 
       {/* Center: Transport (with Like & Dislike integrated!) + WaveTimeline */}
       <div className="relative z-10 flex max-w-xl flex-1 flex-col items-center gap-1">
-        <div className="flex items-center gap-3.5">
+        <div className={`flex items-center gap-3.5 ${isFillBar ? "mt-2" : ""}`}>
           <button
             aria-label="Перемешать"
             onClick={toggleShuffle}
@@ -326,11 +377,7 @@ export function PlayerBar() {
           </button>
         </div>
 
-        {isFillBar ? (
-          <div className="font-mono text-[11px] tabular-nums text-subtle">
-            {formatTime(positionSec)} / {formatTime(currentTrack.durationSec)}
-          </div>
-        ) : (
+        {!isFillBar && (
           <div className="flex w-full items-center gap-2 font-mono text-xs tabular-nums text-subtle">
             <span className="w-9 text-right">{formatTime(positionSec)}</span>
             <WaveTimeline
@@ -345,12 +392,17 @@ export function PlayerBar() {
         )}
       </div>
 
-      {/* Right: FLAC Quality, Drawers, Inline Hover Volume, Fullscreen */}
+      {/* Right: Track Time (in fill mode), EQ, Drawers, Inline Hover Volume, Fullscreen */}
       <div
         className={`relative z-10 flex items-center justify-end gap-1.5 ${
           playerBarInset ? "min-w-0 shrink-0 xl:min-w-72" : "min-w-72"
         }`}
       >
+        {isFillBar && (
+          <span className="mr-2 shrink-0 whitespace-nowrap font-mono text-xs tabular-nums text-subtle">
+            {formatTime(positionSec)} / {formatTime(currentTrack.durationSec)}
+          </span>
+        )}
         <div className="mr-1">
           <EqPopoverButton direction="up" />
         </div>

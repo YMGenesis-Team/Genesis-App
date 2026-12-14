@@ -132,12 +132,19 @@ export function App() {
     window.__genesisOpenExternalUrl = (url: string) => {
       void openYandexMusicUrl(url);
     };
+    window.__genesisSettingsBackupRestored = (rawJson: string) => {
+      const ok = useAppStore.getState().importSettingsJson(rawJson);
+      window.dispatchEvent(
+        new CustomEvent("genesis-settings-restored", { detail: { ok } }),
+      );
+    };
 
     if (!isTauriRuntime()) {
       return () => {
         window.removeEventListener("contextmenu", onContextMenu);
         window.removeEventListener("keydown", onKeyDown);
         window.removeEventListener("focus", onWindowFocus);
+        delete window.__genesisSettingsBackupRestored;
       };
     }
 
@@ -315,6 +322,7 @@ export function App() {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("focus", onWindowFocus);
       delete window.__genesisOpenExternalUrl;
+      delete window.__genesisSettingsBackupRestored;
       unlistenPromise.then((unlisten) => unlisten());
       unlistenYnisonPromise.then((unlisten) => unlisten());
       unlistenStatsSyncPromise.then((unlisten) => unlisten());

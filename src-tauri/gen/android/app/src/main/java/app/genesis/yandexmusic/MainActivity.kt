@@ -3,6 +3,8 @@ package app.genesis.yandexmusic
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Dialog
+import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -11,11 +13,14 @@ import android.graphics.Color
 import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.provider.MediaStore
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.ViewGroup
@@ -28,8 +33,10 @@ import android.widget.FrameLayout
 import android.widget.ImageButton
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import java.io.File
 import java.lang.ref.WeakReference
 
 class MainActivity : TauriActivity() {
@@ -68,6 +75,31 @@ class MainActivity : TauriActivity() {
 
   @Volatile
   private var pendingDeepLinkUrl: String? = null
+
+  private val restoreSettingsLauncher = registerForActivityResult(
+    ActivityResultContracts.OpenDocument()
+  ) { uri: Uri? ->
+    if (uri == null) return@registerForActivityResult
+    try {
+      val raw = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
+        it.readText()
+      } ?: return@registerForActivityResult
+      val quoted = org.json.JSONObject.quote(raw)
+      runOnUiThread {
+        mainWebView?.evaluateJavascript(
+          "window.__genesisSettingsBackupRestored && window.__genesisSettingsBackupRestored($quoted)",
+          null
+        )
+      }
+    } catch (_: Exception) {
+      runOnUiThread {
+        mainWebView?.evaluateJavascript(
+          "window.__genesisSettingsBackupRestored && window.__genesisSettingsBackupRestored('')",
+          null
+        )
+      }
+    }
+  }
 
   override fun dispatchKeyEvent(event: KeyEvent): Boolean {
     if (
@@ -190,6 +222,86 @@ class MainActivity : TauriActivity() {
     webView.addJavascriptInterface(AndroidHapticsBridge(), "AndroidHaptics")
     webView.addJavascriptInterface(AndroidNetworkBridge(), "AndroidNetwork")
     webView.addJavascriptInterface(AndroidLinksBridge(), "AndroidLinks")
+    webView.addJavascriptInterface(AndroidSettingsBackupBridge(), "AndroidSettingsBackup")
+  }
+
+  inner class AndroidSettingsBackupBridge {
+    @Synchronized
+    @JavascriptInterface
+    fun saveBackup(json: String): Boolean {
+      return try {
+        val bytes = json.toByteArray(Charsets.UTF_8)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+          val collection = MediaStore.Files.getContentUri("external")
+          val relativePath = Environment.DIRECTORY_DOCUMENTS + "/Genesis/"
+          var existingUri: Uri? = null
+          contentResolver.query(
+            collection,
+            arrayOf(MediaStore.MediaColumns._ID),
+            "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND ${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?",
+            arrayOf("genesis-settings.json", "Documents/Genesis%"),
+            null
+          )?.use { cursor ->
+            if (cursor.moveToFirst()) {
+              val id = cursor.getLong(0)
+              existingUri = ContentUris.withAppendedId(collection, id)
+            }
+          }
+
+          var wroteExisting = false
+          if (existingUri != null) {
+            try {
+              contentResolver.openOutputStream(existingUri!!, "wt")?.use { out ->
+                out.write(bytes)
+                out.flush()
+              }
+              wroteExisting = true
+            } catch (_: Exception) {
+              wroteExisting = false
+            }
+          }
+
+          if (!wroteExisting) {
+            val values = ContentValues().apply {
+              put(MediaStore.MediaColumns.DISPLAY_NAME, "genesis-settings.json")
+              put(MediaStore.MediaColumns.MIME_TYPE, "application/json")
+              put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
+              put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val newUri = contentResolver.insert(collection, values) ?: return false
+            contentResolver.openOutputStream(newUri, "wt")?.use { out ->
+              out.write(bytes)
+              out.flush()
+            }
+            values.clear()
+            values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+            contentResolver.update(newUri, values, null, null)
+          }
+          true
+        } else {
+          @Suppress("DEPRECATION")
+          val docsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS)
+          val targetDir = File(docsDir, "Genesis")
+          if (!targetDir.exists()) targetDir.mkdirs()
+          val outFile = File(targetDir, "genesis-settings.json")
+          outFile.writeBytes(bytes)
+          true
+        }
+      } catch (_: Exception) {
+        false
+      }
+    }
+
+    @JavascriptInterface
+    fun openRestorePicker() {
+      runOnUiThread {
+        try {
+          restoreSettingsLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+        } catch (_: Exception) {
+          // ignore
+        }
+      }
+    }
   }
 
   inner class AndroidLinksBridge {
