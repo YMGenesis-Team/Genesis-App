@@ -291,121 +291,76 @@ export function FillProgressBackdrop({
         return;
       }
 
-      if (effect === "cloud") {
-        const bandLeft = Math.min(edgeX, s.compact ? 18 : 28);
-        const bandRight = s.compact ? 30 : 48;
-        const solidEndX = Math.max(0, edgeX - bandLeft);
-
-        if (solidEndX > 0.5) {
-          const fillGrad = ctx.createLinearGradient(0, 0, solidEndX, 0);
-          fillGrad.addColorStop(0, rgba(rgb, startAlpha));
-          fillGrad.addColorStop(1, rgba(rgb, endAlpha));
-          ctx.fillStyle = fillGrad;
-          ctx.fillRect(0, 0, solidEndX, height);
-        }
-
-        const cw = s.renderQuality === "low" ? 28 : s.compact ? 36 : 48;
-        const ch = s.renderQuality === "low" ? 12 : s.compact ? 16 : 22;
-        const buf = getCloudBuffer(cw, ch);
-        if (buf) {
-          const { off, offCtx, img } = buf;
-          const data = img.data;
-          const tShiftX = animPhase * 0.42;
-          const tShiftY = animPhase * 0.19;
-          const energyBoost = 1 + smoothEnergy * 0.25;
-
-          for (let py = 0; py < ch; py++) {
-            const v = py / Math.max(1, ch - 1);
-            for (let px = 0; px < cw; px++) {
-              const u = px / Math.max(1, cw - 1);
-              const n = fbm2(u * 3.8 - tShiftX, v * 3.1 + tShiftY);
-              const n2 = fbm2(u * 2.2 + tShiftX * 0.6 + 5.2, v * 4.4 - tShiftY * 0.8);
-              const cloud = n * 0.65 + n2 * 0.35;
-
-              const leftBlend = smoothstep(0.0, 0.28, u);
-              const rightFade = 1 - smoothstep(0.68, 1.0, u);
-              const baseFalloff = 1 - smoothstep(0.06, 0.94, u);
-              const displaced = baseFalloff + (cloud - 0.46) * 0.95 * leftBlend * energyBoost;
-              const density = Math.max(0, Math.min(1, displaced)) * rightFade;
-              const finalDensity = density * leftBlend + baseFalloff * (1 - leftBlend);
-
-              const mixColor = Math.max(0, Math.min(1, u * 0.75 + (cloud - 0.5) * 0.5));
-              const r = Math.round(rgb[0] + (rgb2[0] - rgb[0]) * mixColor);
-              const g = Math.round(rgb[1] + (rgb2[1] - rgb[1]) * mixColor);
-              const b = Math.round(rgb[2] + (rgb2[2] - rgb[2]) * mixColor);
-              const alpha = Math.round(
-                Math.max(0, Math.min(1, finalDensity * (endAlpha + 0.04 * smoothEnergy))) * 255,
-              );
-
-              const idx = (py * cw + px) * 4;
-              data[idx] = r;
-              data[idx + 1] = g;
-              data[idx + 2] = b;
-              data[idx + 3] = alpha;
-            }
-          }
-
-          offCtx.putImageData(img, 0, 0);
-          ctx.save();
-          ctx.imageSmoothingEnabled = true;
-          ctx.imageSmoothingQuality = s.renderQuality === "low" ? "low" : "high";
-          ctx.drawImage(off, solidEndX, 0, bandLeft + bandRight, height);
-          ctx.restore();
-        }
-        return;
-      }
-
-      // effect === "billow" ("Мягкое пламя")
-      const bandLeft = Math.min(edgeX, s.compact ? 16 : 26);
+      const bandLeft = Math.min(edgeX, s.compact ? 22 : 34);
+      const bandRight = s.compact ? 34 : 56;
       const solidEndX = Math.max(0, edgeX - bandLeft);
+      const fadeEndX = Math.max(1, edgeX + bandRight * 0.45);
+      const solidStop = Math.max(0, Math.min(0.95, solidEndX / fadeEndX));
+      const midStop = Math.max(solidStop + 0.01, Math.min(0.99, solidStop + (1 - solidStop) * 0.5));
 
-      const baseGrad = ctx.createLinearGradient(0, 0, edgeX + 4, 0);
+      const baseGrad = ctx.createLinearGradient(0, 0, fadeEndX, 0);
       baseGrad.addColorStop(0, rgba(rgb, startAlpha));
-      baseGrad.addColorStop(Math.max(0, (solidEndX - 1) / Math.max(1, edgeX + 4)), rgba(rgb, endAlpha));
+      if (solidStop > 0.01) {
+        baseGrad.addColorStop(solidStop, rgba(rgb, endAlpha));
+      }
+      baseGrad.addColorStop(midStop, rgba(rgb, endAlpha * 0.52));
       baseGrad.addColorStop(1, rgba(rgb, 0));
       ctx.fillStyle = baseGrad;
-      ctx.fillRect(0, 0, edgeX + 4, height);
+      ctx.fillRect(0, 0, fadeEndX, height);
 
-      const layers = s.renderQuality === "low" ? 2 : 3;
-      const steps = s.compact ? 16 : 24;
-      const useBlur = s.renderQuality !== "low" && typeof ctx.filter === "string";
+      const cw = s.renderQuality === "low" ? 28 : s.compact ? 36 : 48;
+      const ch = s.renderQuality === "low" ? 12 : s.compact ? 16 : 22;
+      const buf = getCloudBuffer(cw, ch);
+      if (buf) {
+        const { off, offCtx, img } = buf;
+        const data = img.data;
+        const tShiftX = animPhase * 0.42;
+        const tShiftY = animPhase * 0.19;
+        const energyBoost = 1 + smoothEnergy * 0.25;
+        const cloudStartX = Math.max(0, solidEndX - (s.compact ? 14 : 22));
+        const cloudWidth = Math.max(1, edgeX + bandRight - cloudStartX);
 
-      ctx.save();
-      if (useBlur) {
-        ctx.filter = s.compact ? "blur(4px)" : "blur(6px)";
-      }
+        for (let py = 0; py < ch; py++) {
+          const v = py / Math.max(1, ch - 1);
+          for (let px = 0; px < cw; px++) {
+            const u = px / Math.max(1, cw - 1);
+            const n = fbm2(u * 3.8 - tShiftX, v * 3.1 + tShiftY);
+            const n2 = fbm2(u * 2.2 + tShiftX * 0.6 + 5.2, v * 4.4 - tShiftY * 0.8);
+            const cloud = n * 0.65 + n2 * 0.35;
 
-      for (let layer = 0; layer < layers; layer++) {
-        const reach = (s.compact ? 14 : 22) + layer * (s.compact ? 6 : 9) + smoothEnergy * 8;
-        const layerAlpha =
-          (s.timelineAccentColor ? (s.compact ? 0.24 : 0.20) : 0.13) *
-          (1 - layer * 0.24);
-        const layerColor = layer === 1 ? rgb2 : rgb;
+            const env = smoothstep(0.0, 0.34, u) * (1 - smoothstep(0.55, 1.0, u));
+            const puff = smoothstep(0.22, 0.85, cloud);
+            const finalDensity = Math.max(
+              0,
+              Math.min(1, puff * env * energyBoost),
+            );
 
-        const lg = ctx.createLinearGradient(solidEndX, 0, edgeX + reach, 0);
-        lg.addColorStop(0, rgba(layerColor, layerAlpha * 0.9));
-        lg.addColorStop(0.45, rgba(layerColor, layerAlpha));
-        lg.addColorStop(1, rgba(layerColor, 0));
-        ctx.fillStyle = lg;
+            const mixColor = Math.max(0, Math.min(1, u * 0.75 + (cloud - 0.5) * 0.5));
+            const r = Math.round(rgb[0] + (rgb2[0] - rgb[0]) * mixColor);
+            const g = Math.round(rgb[1] + (rgb2[1] - rgb[1]) * mixColor);
+            const b = Math.round(rgb[2] + (rgb2[2] - rgb[2]) * mixColor);
+            const alpha = Math.round(
+              Math.max(
+                0,
+                Math.min(1, finalDensity * (endAlpha * 0.95 + 0.08 * smoothEnergy)),
+              ) * 255,
+            );
 
-        ctx.beginPath();
-        ctx.moveTo(solidEndX, -14);
-        for (let i = 0; i <= steps; i++) {
-          const frac = i / steps;
-          const y = -14 + frac * (height + 28);
-          const wave =
-            0.5 +
-            0.26 * Math.sin(frac * 6.2 - animPhase * (1.7 + layer * 0.45) + layer * 2.1) +
-            0.16 * Math.sin(frac * 11.4 + animPhase * (1.25 - layer * 0.2) + layer * 0.9) +
-            0.08 * Math.cos(frac * 3.7 - animPhase * 0.9 + layer);
-          const tipX = edgeX + reach * (0.25 + 0.75 * wave);
-          ctx.lineTo(tipX, y);
+            const idx = (py * cw + px) * 4;
+            data[idx] = r;
+            data[idx + 1] = g;
+            data[idx + 2] = b;
+            data[idx + 3] = alpha;
+          }
         }
-        ctx.lineTo(solidEndX, height + 14);
-        ctx.closePath();
-        ctx.fill();
+
+        offCtx.putImageData(img, 0, 0);
+        ctx.save();
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = s.renderQuality === "low" ? "low" : "high";
+        ctx.drawImage(off, cloudStartX, 0, cloudWidth, height);
+        ctx.restore();
       }
-      ctx.restore();
     };
 
     drawRef.current = draw;

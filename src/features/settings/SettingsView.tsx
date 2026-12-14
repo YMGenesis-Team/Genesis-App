@@ -353,9 +353,9 @@ const SETTINGS_SEARCH_INDEX: SearchEntry[] = [
     id: "setting-player-fill-edge",
     tab: "appearance",
     tabLabel: "Внешний вид",
-    title: "Эффект края полосы прогресса",
-    description: "Процедурная дымка или мягкое пламя у правого края заполняющего плеера",
-    keywords: "эффект край полоса прогресс дымка пламя вуаль плеер",
+    title: "Облачная дымка у края прогресса",
+    description: "Процедурный туман у правого края заполняющего плеера",
+    keywords: "эффект край полоса прогресс облачная дымка туман вуаль плеер",
   },
   {
     id: "setting-player-inset",
@@ -1293,7 +1293,7 @@ export function SettingsView() {
                       >
                         <span>О приложении и диагностика</span>
                         <span className="flex items-center gap-2 font-mono text-xs font-normal text-muted">
-                          <span>v{bootstrap?.version ?? "1.7.1-android-signing-fix"}</span>
+                          <span>v{bootstrap?.version ?? "1.7.2-cloud-veil-fix"}</span>
                           {diagOpen ? (
                             <CaretDown size={14} weight="bold" />
                           ) : (
@@ -1307,7 +1307,7 @@ export function SettingsView() {
                           <div>
                             <div className="text-subtle">Версия</div>
                             <div className="mt-1 font-mono text-fg">
-                              Genesis v{bootstrap?.version ?? "1.7.1-android-signing-fix"}
+                              Genesis v{bootstrap?.version ?? "1.7.2-cloud-veil-fix"}
                             </div>
                           </div>
                           <div>
@@ -1798,20 +1798,15 @@ export function SettingsView() {
                         highlighted={
                           highlightedId === "setting-player-fill-edge"
                         }
-                        stacked
-                        title="Эффект края полосы прогресса"
-                        description="Процедурная дымка или мягкое пламя у правого края заполняющего плеера"
+                        title="Облачная дымка у края прогресса"
+                        description="Процедурный туман у правого края заполняющего плеера"
                         control={
-                          <SettingsSegmented
-                            ariaLabel="Эффект края полосы прогресса"
-                            columns={3}
-                            value={playerFillEdgeEffect}
-                            onChange={setPlayerFillEdgeEffect}
-                            options={[
-                              { id: "off", label: "Выкл" },
-                              { id: "cloud", label: "Облачная дымка" },
-                              { id: "billow", label: "Мягкое пламя" },
-                            ]}
+                          <SettingsSwitch
+                            checked={playerFillEdgeEffect === "cloud"}
+                            label="Облачная дымка у края прогресса"
+                            onChange={(checked) =>
+                              setPlayerFillEdgeEffect(checked ? "cloud" : "off")
+                            }
                           />
                         }
                       />

@@ -140,7 +140,7 @@ export type AccentMode = "dynamic" | "tidal" | "custom";
 export type RepeatMode = "off" | "all" | "one";
 export type TimelineWaveMode = "everywhere" | "now_playing" | "off";
 export type PlayerBarStyle = "classic" | "fill";
-export type PlayerFillEdgeEffect = "off" | "cloud" | "billow";
+export type PlayerFillEdgeEffect = "off" | "cloud";
 export type { AnimationFpsMode, RenderQuality };
 export type { HotkeyHudLayout, HotkeyHudEdge };
 
@@ -564,8 +564,7 @@ function normalizeHotkeyHudEdge(val: unknown): HotkeyHudEdge {
 }
 
 function normalizePlayerFillEdgeEffect(val: unknown): PlayerFillEdgeEffect {
-  if (val === "cloud" || val === "billow") return val;
-  return "off";
+  return val === "cloud" ? "cloud" : "off";
 }
 
 function normalizeAnimationFps(val: unknown): AnimationFpsMode {
