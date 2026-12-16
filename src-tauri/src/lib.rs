@@ -550,6 +550,7 @@ async fn get_library_ids(state: tauri::State<'_, AppState>) -> Result<LibraryIds
     Ok(dto)
 }
 
+#[cfg(desktop)]
 fn apply_window_decorations(window: &tauri::WebviewWindow, native: bool) -> Result<(), String> {
     window.set_decorations(native).map_err(|e| e.to_string())?;
     #[cfg(target_os = "windows")]
@@ -571,6 +572,11 @@ fn apply_window_decorations(window: &tauri::WebviewWindow, native: bool) -> Resu
             }
         }
     }
+    Ok(())
+}
+
+#[cfg(not(desktop))]
+fn apply_window_decorations(_window: &tauri::WebviewWindow, _native: bool) -> Result<(), String> {
     Ok(())
 }
 
