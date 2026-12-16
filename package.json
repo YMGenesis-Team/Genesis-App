@@ -1,7 +1,7 @@
 {
   "name": "yandex-music-genesis",
   "private": true,
-  "version": "1.7.4-wave-hud-changelog-volume",
+  "version": "1.8.0-desktop-collection-now-playing-customization",
   "type": "module",
   "scripts": {
     "dev": "vite",
