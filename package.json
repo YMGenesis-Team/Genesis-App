@@ -1,7 +1,7 @@
 {
   "name": "yandex-music-genesis",
   "private": true,
-  "version": "1.8.1-android-decorations-fix",
+  "version": "1.8.2-android-apk-installer-fix",
   "type": "module",
   "scripts": {
     "dev": "vite",

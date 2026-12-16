@@ -9,7 +9,7 @@ members = [
 resolver = "2"
 
 [workspace.package]
-version = "1.8.1-android-decorations-fix"
+version = "1.8.2-android-apk-installer-fix"
 edition = "2021"
 license = "MIT"
 authors = ["YandexMusicGenesis Contributors"]
