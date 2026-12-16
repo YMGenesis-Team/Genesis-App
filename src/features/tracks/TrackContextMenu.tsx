@@ -485,12 +485,18 @@ export function TrackContextMenu() {
       {artists.slice(0, 3).map((art) => (
         <MenuButton
           key={art.id}
-          icon={<User size={18} />}
-          label={
-            artists.length > 1
-              ? `Исполнитель: ${art.name}`
-              : "Перейти к исполнителю"
+          icon={
+            art.coverUrl ? (
+              <img
+                src={art.coverUrl}
+                alt=""
+                className="h-[18px] w-[18px] rounded-full object-cover"
+              />
+            ) : (
+              <User size={18} />
+            )
           }
+          label={art.name}
           onClick={() => {
             closeTrackMenu();
             setNowPlayingOpen(false);

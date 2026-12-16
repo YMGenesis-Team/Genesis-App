@@ -221,6 +221,7 @@ export function NowPlayingOverlay() {
     npCoverDissolveSpeed,
     npCoverDissolveAudioReactive,
     npCoverPulseStrength,
+    npShowArtistAvatars,
     setDevicesPopoverOpen,
     setNowPlayingOpen,
     setNowPlayingSideMode,
@@ -279,6 +280,7 @@ export function NowPlayingOverlay() {
       npCoverDissolveSpeed: s.npCoverDissolveSpeed,
       npCoverDissolveAudioReactive: s.npCoverDissolveAudioReactive,
       npCoverPulseStrength: s.npCoverPulseStrength,
+      npShowArtistAvatars: s.npShowArtistAvatars,
       setDevicesPopoverOpen: s.setDevicesPopoverOpen,
       setNowPlayingOpen: s.setNowPlayingOpen,
       setNowPlayingSideMode: s.setNowPlayingSideMode,
@@ -1357,6 +1359,7 @@ export function NowPlayingOverlay() {
                 )}
                 <LyricsView
                   clean
+                  focused={cinemaIdle}
                   fontScale={cinemaIdle ? npFocusLyricsScale : 1}
                   align={
                     effectiveFocusMode === "clean_lyrics"
@@ -1394,7 +1397,32 @@ export function NowPlayingOverlay() {
                           )}
                         </div>
                         <div className="truncate text-xs text-muted">
-                          {currentTrack.artist}
+                          {(currentTrackRaw?.artists ?? []).length > 0
+                            ? (currentTrackRaw?.artists ?? []).map((art, i, arr) => (
+                                <span key={art.id} className="inline-flex items-center">
+                                  <button
+                                    onClick={() => openArtist(art.id)}
+                                    className="inline-flex items-center gap-1 active:text-fg"
+                                  >
+                                    {npShowArtistAvatars && (
+                                      art.coverUrl ? (
+                                        <img
+                                          src={art.coverUrl}
+                                          alt=""
+                                          className="h-3.5 w-3.5 shrink-0 rounded-full object-cover"
+                                        />
+                                      ) : (
+                                        <span className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full bg-fg/12 text-subtle">
+                                          <User size={9} weight="bold" />
+                                        </span>
+                                      )
+                                    )}
+                                    <span>{art.name}</span>
+                                  </button>
+                                  {i < arr.length - 1 ? <span className="mr-1">,</span> : null}
+                                </span>
+                              ))
+                            : currentTrack.artist}
                         </div>
                       </div>
                     </div>
@@ -1552,14 +1580,27 @@ export function NowPlayingOverlay() {
                   <MarqueeText center className="mt-1 text-sm text-muted">
                     {(currentTrackRaw?.artists ?? []).length > 0
                       ? (currentTrackRaw?.artists ?? []).map((art, i, arr) => (
-                          <span key={art.id}>
+                          <span key={art.id} className="inline-flex items-center align-middle">
                             <button
                               onClick={() => openArtist(art.id)}
-                              className="active:text-fg"
+                              className="inline-flex items-center gap-1.5 active:text-fg"
                             >
-                              {art.name}
+                              {npShowArtistAvatars && (
+                                art.coverUrl ? (
+                                  <img
+                                    src={art.coverUrl}
+                                    alt=""
+                                    className="h-4 w-4 shrink-0 rounded-full object-cover"
+                                  />
+                                ) : (
+                                  <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-fg/12 text-subtle">
+                                    <User size={10} weight="bold" />
+                                  </span>
+                                )
+                              )}
+                              <span>{art.name}</span>
                             </button>
-                            {i < arr.length - 1 ? ", " : ""}
+                            {i < arr.length - 1 ? <span className="mr-1">,</span> : null}
                           </span>
                         ))
                       : currentTrack.artist}
@@ -1803,26 +1844,35 @@ export function NowPlayingOverlay() {
                     )}
                   </h1>
                 )}
-                <p className="mt-1 truncate text-sm text-muted">
+                <p className="mt-1 flex min-w-0 flex-wrap items-center gap-y-0.5 text-sm text-muted">
                   {(currentTrackRaw?.artists ?? []).length > 0 ? (
                     (currentTrackRaw?.artists ?? []).map((art, i, arr) => (
-                      <span key={art.id}>
+                      <span key={art.id} className="inline-flex shrink-0 items-center">
                         <button
                           onClick={() => openArtist(art.id)}
-                          className="transition-colors hover:text-fg hover:underline"
+                          className="inline-flex items-center gap-1.5 transition-colors hover:text-fg hover:underline"
                         >
-                          {art.name}
+                          {npShowArtistAvatars && (
+                            art.coverUrl ? (
+                              <img
+                                src={art.coverUrl}
+                                alt=""
+                                className="h-4 w-4 shrink-0 rounded-full object-cover"
+                              />
+                            ) : (
+                              <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-fg/12 text-subtle">
+                                <User size={10} weight="bold" />
+                              </span>
+                            )
+                          )}
+                          <span>{art.name}</span>
                         </button>
-                        {i < arr.length - 1 ? ", " : ""}
+                        {i < arr.length - 1 ? <span className="mr-1">,</span> : null}
                       </span>
                     ))
                   ) : (
                     <span>{currentTrack.artist}</span>
                   )}
-                  {currentTrack.album &&
-                  !(effectiveFocusMode === "modern" && hasFoundLyrics)
-                    ? ` — ${currentTrack.album}`
-                    : ""}
                 </p>
               </div>
 
@@ -2044,6 +2094,7 @@ export function NowPlayingOverlay() {
               >
                 <LyricsView
                   clean
+                  focused={cinemaIdle}
                   fontScale={cinemaIdle ? npFocusLyricsScale : 1}
                   align={
                     effectiveFocusMode === "clean_lyrics"

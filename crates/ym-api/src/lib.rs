@@ -1116,6 +1116,7 @@ impl YmClient {
             artist: summary.artist,
             artists: summary.artists,
             year: summary.year,
+            release_date: summary.release_date,
             genre: album.genre,
             description,
             cover_url: summary.cover_url,

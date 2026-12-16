@@ -15,6 +15,7 @@ import {
 } from "../../api/tauriApi";
 import { MarqueeText } from "../../components/MarqueeText";
 import { useAppStore } from "../../store/appStore";
+import { formatReleaseDate } from "../../utils/formatReleaseDate";
 
 export const ALBUM_GRID = "grid grid-cols-2 gap-6 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5";
 export const ARTIST_GRID = "grid grid-cols-3 gap-6 sm:grid-cols-4 md:grid-cols-6";
@@ -26,7 +27,8 @@ function releaseLabel(alb: AlbumSummary): string {
       : alb.releaseType === "compilation"
         ? "Сборник"
         : "Альбом";
-  return alb.year ? `${kind} · ${alb.year}` : kind;
+  const dateText = formatReleaseDate(alb.releaseDate, alb.year);
+  return dateText ? `${kind} · ${dateText}` : kind;
 }
 
 export function AlbumCard({

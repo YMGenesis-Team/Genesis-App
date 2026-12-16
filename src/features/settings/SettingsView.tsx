@@ -384,6 +384,14 @@ const SETTINGS_SEARCH_INDEX: SearchEntry[] = [
     keywords: "сейчас играет обложка эффект dissolve пульс аура ритм",
   },
   {
+    id: "setting-np-artist-avatars",
+    tab: "appearance",
+    tabLabel: "Внешний вид",
+    title: "Сейчас играет: аватарки исполнителей",
+    description: "Показывать круглые фото исполнителей слева от их имён на экране «Сейчас играет»",
+    keywords: "сейчас играет аватарки фото исполнители артисты иконки",
+  },
+  {
     id: "setting-timeline-wave",
     tab: "appearance",
     tabLabel: "Внешний вид",
@@ -632,6 +640,7 @@ export function SettingsView() {
     npCoverDissolveSpeed,
     npCoverDissolveAudioReactive,
     npCoverPulseStrength,
+    npShowArtistAvatars,
     hotkeyHudLayout,
     hotkeyHudEdge,
     hotkeyHudMonitor,
@@ -695,6 +704,7 @@ export function SettingsView() {
     setNpCoverDissolveSpeed,
     setNpCoverDissolveAudioReactive,
     setNpCoverPulseStrength,
+    setNpShowArtistAvatars,
     setHotkeyHudLayout,
     setHotkeyHudEdge,
     setHotkeyHudMonitor,
@@ -766,6 +776,7 @@ export function SettingsView() {
       npCoverDissolveSpeed: s.npCoverDissolveSpeed,
       npCoverDissolveAudioReactive: s.npCoverDissolveAudioReactive,
       npCoverPulseStrength: s.npCoverPulseStrength,
+      npShowArtistAvatars: s.npShowArtistAvatars,
       hotkeyHudLayout: s.hotkeyHudLayout,
       hotkeyHudEdge: s.hotkeyHudEdge,
       hotkeyHudMonitor: s.hotkeyHudMonitor,
@@ -829,6 +840,7 @@ export function SettingsView() {
       setNpCoverDissolveSpeed: s.setNpCoverDissolveSpeed,
       setNpCoverDissolveAudioReactive: s.setNpCoverDissolveAudioReactive,
       setNpCoverPulseStrength: s.setNpCoverPulseStrength,
+      setNpShowArtistAvatars: s.setNpShowArtistAvatars,
       setHotkeyHudLayout: s.setHotkeyHudLayout,
       setHotkeyHudEdge: s.setHotkeyHudEdge,
       setHotkeyHudMonitor: s.setHotkeyHudMonitor,
@@ -2491,6 +2503,20 @@ export function SettingsView() {
                         onChange={(v) => setNpCoverPulseStrength(v / 100)}
                       />
                     )}
+
+                    <SettingsRow
+                      id="setting-np-artist-avatars"
+                      highlighted={highlightedId === "setting-np-artist-avatars"}
+                      title="Аватарки исполнителей"
+                      description="Показывать круглые фото исполнителей слева от их имён"
+                      control={
+                        <SettingsSwitch
+                          checked={npShowArtistAvatars}
+                          label="Показывать аватарки исполнителей в «Сейчас играет»"
+                          onChange={setNpShowArtistAvatars}
+                        />
+                      }
+                    />
                   </SettingsGroup>
 
                   {!isMobile && (

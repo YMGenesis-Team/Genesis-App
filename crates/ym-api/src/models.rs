@@ -84,6 +84,8 @@ pub struct Album {
     #[serde(rename = "type")]
     pub album_type: Option<String>,
     pub year: Option<u32>,
+    #[serde(default)]
+    pub release_date: Option<String>,
     pub genre: Option<String>,
     pub cover_uri: Option<String>,
     pub track_count: Option<u32>,
@@ -110,6 +112,10 @@ pub struct Track {
     pub albums: Vec<Album>,
     #[serde(default)]
     pub derived_colors: Option<DerivedColors>,
+    #[serde(default)]
+    pub content_warning: Option<String>,
+    #[serde(default)]
+    pub disclaimers: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -156,6 +162,8 @@ pub struct AlbumSummaryDto {
     pub artist: String,
     pub artists: Vec<ArtistRef>,
     pub year: Option<u32>,
+    #[serde(default)]
+    pub release_date: Option<String>,
     pub release_type: Option<String>,
     pub cover_url: Option<String>,
     pub track_count: Option<u32>,
@@ -184,6 +192,7 @@ impl Album {
             artist: artist_str,
             artists: artist_refs,
             year: self.year,
+            release_date: self.release_date.clone(),
             release_type: self.album_type.clone(),
             cover_url: resolve_cover_url(self.cover_uri.as_deref(), 400),
             track_count: self.track_count,
@@ -225,6 +234,16 @@ impl Track {
             .as_deref()
             .or_else(|| album.and_then(|a| a.cover_uri.as_deref()));
 
+        let explicit = self
+            .content_warning
+            .as_deref()
+            .map(|w| w.eq_ignore_ascii_case("explicit"))
+            .unwrap_or(false)
+            || self
+                .disclaimers
+                .iter()
+                .any(|d| d.eq_ignore_ascii_case("explicit"));
+
         TrackSummary {
             id: self.id_string(),
             album_id: album.map(|a| a.id),
@@ -239,6 +258,7 @@ impl Track {
             duration_ms: self.duration_ms,
             cover_url: resolve_cover_url(raw_cover, 400),
             available: self.available,
+            explicit,
             accent_color: self
                 .derived_colors
                 .as_ref()
@@ -261,6 +281,8 @@ pub struct TrackSummary {
     pub duration_ms: u64,
     pub cover_url: Option<String>,
     pub available: bool,
+    #[serde(default)]
+    pub explicit: bool,
     pub accent_color: Option<String>,
 }
 
@@ -385,6 +407,8 @@ pub struct AlbumDetailsDto {
     pub artist: String,
     pub artists: Vec<ArtistRef>,
     pub year: Option<u32>,
+    #[serde(default)]
+    pub release_date: Option<String>,
     pub genre: Option<String>,
     pub description: Option<String>,
     pub cover_url: Option<String>,

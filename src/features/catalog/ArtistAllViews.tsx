@@ -8,6 +8,7 @@ import {
   type TrackItem,
 } from "../../api/tauriApi";
 import { useAppStore } from "../../store/appStore";
+import { releaseDateSortValue } from "../../utils/formatReleaseDate";
 import { ALBUM_GRID, AlbumCard, ARTIST_GRID, ArtistCard } from "../common/Cards";
 import { PageHeader } from "../common/Section";
 import { TrackList } from "../tracks/TrackList";
@@ -185,12 +186,12 @@ export function ArtistAlbumsView({
       .getArtistAlbums(artistId)
       .then((all) => {
         if (cancelled) return;
-        const filtered = all.filter((a) =>
-          kind === "singles"
-            ? a.releaseType === "single"
-            : a.releaseType !== "single",
+        const sorted = [...all].sort(
+          (a, b) =>
+            releaseDateSortValue(b.releaseDate, b.year) -
+            releaseDateSortValue(a.releaseDate, a.year),
         );
-        setItems(filtered.length > 0 ? filtered : all);
+        setItems(sorted);
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -204,7 +205,7 @@ export function ArtistAlbumsView({
     <div className="mx-auto max-w-6xl space-y-8 px-8 py-10 pb-16 lg:px-12">
       <PageHeader
         eyebrow={artistName}
-        title={kind === "singles" ? "Синглы и EP" : "Альбомы"}
+        title="Альбомы и синглы"
         meta={loading ? "Загружаем дискографию..." : `${items.length} релизов`}
       />
 

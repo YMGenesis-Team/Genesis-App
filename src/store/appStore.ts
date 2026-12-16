@@ -533,6 +533,7 @@ interface PersistedSettings {
   npCoverDissolveSpeed: number;
   npCoverDissolveAudioReactive: boolean;
   npCoverPulseStrength: number;
+  npShowArtistAvatars: boolean;
   hotkeyHudLayout: HotkeyHudLayout;
   hotkeyHudEdge: HotkeyHudEdge;
   hotkeyHudMonitor: string;
@@ -824,6 +825,7 @@ function loadSettings(): PersistedSettings {
     npCoverDissolveSpeed: 1,
     npCoverDissolveAudioReactive: true,
     npCoverPulseStrength: 0.7,
+    npShowArtistAvatars: true,
     hotkeyHudLayout: "center_horizontal",
     hotkeyHudEdge: "right",
     hotkeyHudMonitor: "active",
@@ -926,6 +928,10 @@ function loadSettings(): PersistedSettings {
           ? Boolean(parsed.npCoverDissolveAudioReactive)
           : defaults.npCoverDissolveAudioReactive,
       npCoverPulseStrength: clampRange(parsed.npCoverPulseStrength, 0.3, 1, 0.7),
+      npShowArtistAvatars:
+        parsed.npShowArtistAvatars !== undefined
+          ? Boolean(parsed.npShowArtistAvatars)
+          : defaults.npShowArtistAvatars,
       hotkeyHudLayout: normalizeHotkeyHudLayout(parsed.hotkeyHudLayout),
       hotkeyHudEdge: normalizeHotkeyHudEdge(parsed.hotkeyHudEdge),
       hotkeyHudMonitor:
@@ -1077,6 +1083,7 @@ interface AppStore {
   npCoverDissolveSpeed: number;
   npCoverDissolveAudioReactive: boolean;
   npCoverPulseStrength: number;
+  npShowArtistAvatars: boolean;
   hotkeyHudLayout: HotkeyHudLayout;
   hotkeyHudEdge: HotkeyHudEdge;
   hotkeyHudMonitor: string;
@@ -1190,6 +1197,7 @@ interface AppStore {
   likedArtistIds: Set<string>;
   dislikedArtistIds: Set<string>;
   forYouFeed: ForYouFeed | null;
+  chartTrackIds: Set<string>;
   forYouLoading: boolean;
   searchQuery: string;
   searchResult: SearchResult | null;
@@ -1245,6 +1253,7 @@ interface AppStore {
   setNpCoverDissolveSpeed: (speed: number) => void;
   setNpCoverDissolveAudioReactive: (enabled: boolean) => void;
   setNpCoverPulseStrength: (strength: number) => void;
+  setNpShowArtistAvatars: (enabled: boolean) => void;
   setHotkeyHudLayout: (layout: HotkeyHudLayout) => void;
   setHotkeyHudEdge: (edge: HotkeyHudEdge) => void;
   setHotkeyHudMonitor: (monitor: string) => void;
@@ -1877,6 +1886,7 @@ export const useAppStore = create<AppStore>((set, get) => {
       npCoverDissolveSpeed: s.npCoverDissolveSpeed,
       npCoverDissolveAudioReactive: s.npCoverDissolveAudioReactive,
       npCoverPulseStrength: s.npCoverPulseStrength,
+      npShowArtistAvatars: s.npShowArtistAvatars,
       hotkeyHudLayout: s.hotkeyHudLayout,
       hotkeyHudEdge: s.hotkeyHudEdge,
       hotkeyHudMonitor: s.hotkeyHudMonitor,
@@ -2050,6 +2060,10 @@ export const useAppStore = create<AppStore>((set, get) => {
         saved.npCoverPulseStrength !== undefined
           ? clampRange(saved.npCoverPulseStrength, 0.3, 1, 0.7)
           : cur.npCoverPulseStrength,
+      npShowArtistAvatars:
+        typeof saved.npShowArtistAvatars === "boolean"
+          ? saved.npShowArtistAvatars
+          : cur.npShowArtistAvatars,
       hotkeyHudLayout:
         saved.hotkeyHudLayout !== undefined
           ? normalizeHotkeyHudLayout(saved.hotkeyHudLayout)
@@ -2611,6 +2625,7 @@ export const useAppStore = create<AppStore>((set, get) => {
     npCoverDissolveSpeed: initialSettings.npCoverDissolveSpeed ?? 1,
     npCoverDissolveAudioReactive: initialSettings.npCoverDissolveAudioReactive ?? true,
     npCoverPulseStrength: initialSettings.npCoverPulseStrength ?? 0.7,
+    npShowArtistAvatars: initialSettings.npShowArtistAvatars ?? true,
     hotkeyHudLayout: initialSettings.hotkeyHudLayout ?? "center_horizontal",
     hotkeyHudEdge: initialSettings.hotkeyHudEdge ?? "right",
     hotkeyHudMonitor: initialSettings.hotkeyHudMonitor ?? "active",
@@ -2720,6 +2735,7 @@ export const useAppStore = create<AppStore>((set, get) => {
     likedArtistIds: new Set<string>(),
     dislikedArtistIds: new Set<string>(),
     forYouFeed: null,
+    chartTrackIds: new Set<string>(),
     forYouLoading: false,
     searchQuery: "",
     searchResult: null,
@@ -2955,6 +2971,11 @@ export const useAppStore = create<AppStore>((set, get) => {
 
     setNpCoverPulseStrength: (strength) => {
       set({ npCoverPulseStrength: clampRange(strength, 0.3, 1, 0.7) });
+      persistCurrentSettings();
+    },
+
+    setNpShowArtistAvatars: (npShowArtistAvatars) => {
+      set({ npShowArtistAvatars });
       persistCurrentSettings();
     },
 
@@ -6029,7 +6050,10 @@ export const useAppStore = create<AppStore>((set, get) => {
       set({ forYouLoading: true });
       try {
         const feed = await tauriApi.getForYouFeed();
-        set({ forYouFeed: feed });
+        set({
+          forYouFeed: feed,
+          chartTrackIds: new Set(feed.chartTracks.map((t) => t.id)),
+        });
       } catch (err) {
         console.error("Failed to load For You feed:", err);
       } finally {

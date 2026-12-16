@@ -6,6 +6,7 @@ import { ExpandableDescription } from "../../components/ExpandableDescription";
 import { ImageLightbox } from "../../components/ImageLightbox";
 import { MarqueeText } from "../../components/MarqueeText";
 import { useAppStore } from "../../store/appStore";
+import { formatReleaseDate } from "../../utils/formatReleaseDate";
 import { useIsMobile } from "../../utils/isMobile";
 import { BatchDownloadButton } from "../common/BatchDownloadButton";
 import { TrackList } from "../tracks/TrackList";
@@ -84,6 +85,8 @@ export function AlbumView({ albumId, scrollContainerRef }: AlbumViewProps) {
     });
   }
 
+  const releaseDateText = formatReleaseDate(album.releaseDate, album.year);
+
   return (
     <div className="pb-14">
       <section className="relative overflow-hidden px-8 pb-8 pt-10 lg:px-12">
@@ -149,7 +152,7 @@ export function AlbumView({ albumId, scrollContainerRef }: AlbumViewProps) {
               ) : (
                 <span>{album.artist}</span>
               )}
-              {album.year && <span>· {album.year}</span>}
+              {releaseDateText && <span>· {releaseDateText}</span>}
               {album.genre && <span>· {album.genre}</span>}
               <span>· {album.tracks.length} треков</span>
             </div>

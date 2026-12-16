@@ -27,6 +27,7 @@ export type LyricsAlign = "left" | "center" | "right";
 interface LyricsViewProps {
   compact?: boolean;
   clean?: boolean;
+  focused?: boolean;
   fontScale?: number;
   align?: LyricsAlign;
   onAvailabilityChange?: (status: LyricsAvailability) => void;
@@ -69,6 +70,7 @@ function formatOffset(sec: number): string {
 export function LyricsView({
   compact = false,
   clean = false,
+  focused = false,
   fontScale = 1,
   align = "left",
   onAvailabilityChange,
@@ -421,6 +423,16 @@ export function LyricsView({
     if (isManualScroll || activeIdx < 0) return;
     scrollToActiveLine("smooth");
   }, [activeIdx, isManualScroll, scrollToActiveLine]);
+
+  // Immediately re-engage auto-follow when Now Playing enters Focus mode
+  useEffect(() => {
+    if (!focused) return;
+    returnToTimeline("smooth");
+    const timer = window.setTimeout(() => {
+      scrollToActiveLine("smooth");
+    }, 240);
+    return () => window.clearTimeout(timer);
+  }, [focused, returnToTimeline, scrollToActiveLine]);
 
   const providerFooter = (
     <div className="mt-10 space-y-3 border-t border-border/50 pt-4 text-xs text-subtle">

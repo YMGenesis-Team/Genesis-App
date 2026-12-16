@@ -49,6 +49,7 @@ export interface TrackItem {
   durationMs: number;
   coverUrl: string | null;
   available: boolean;
+  explicit?: boolean;
   accentColor: string | null;
 }
 
@@ -58,6 +59,7 @@ export interface AlbumSummary {
   artist: string;
   artists: ArtistRef[];
   year: number | null;
+  releaseDate?: string | null;
   releaseType: string | null;
   coverUrl: string | null;
   trackCount: number | null;
@@ -69,6 +71,7 @@ export interface AlbumDetails {
   artist: string;
   artists: ArtistRef[];
   year: number | null;
+  releaseDate?: string | null;
   genre: string | null;
   description?: string | null;
   coverUrl: string | null;

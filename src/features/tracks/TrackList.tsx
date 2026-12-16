@@ -10,6 +10,7 @@ import {
   HeartBreak,
   ListPlus,
   Play,
+  Star,
 } from "@phosphor-icons/react";
 import { tauriApi, type TrackItem } from "../../api/tauriApi";
 import { MarqueeText } from "../../components/MarqueeText";
@@ -53,6 +54,7 @@ export function TrackList({
     isPlaying,
     likedIds,
     dislikedIds,
+    chartTrackIds,
     offlineIds,
     downloadingIds,
     fckCensorEnabled,
@@ -69,6 +71,7 @@ export function TrackList({
       isPlaying: s.isPlaying,
       likedIds: s.likedIds,
       dislikedIds: s.dislikedIds,
+      chartTrackIds: s.chartTrackIds,
       offlineIds: s.offlineIds,
       downloadingIds: s.downloadingIds,
       fckCensorEnabled: s.fckCensorEnabled,
@@ -164,6 +167,7 @@ export function TrackList({
               const disliked = dislikedIds.has(track.id);
               const isOffline = offlineIds.has(track.id);
               const isDownloading = downloadingIds.has(track.id);
+              const inChart = chartTrackIds.has(track.id);
               return (
                 <MobileSwipeTrackRow
                   key={`${track.id}-${track.albumId ?? "0"}-${idx}`}
@@ -172,6 +176,7 @@ export function TrackList({
                   isPlaying={isPlaying}
                   liked={liked}
                   disliked={disliked}
+                  inChart={inChart}
                   isOffline={isOffline}
                   isDownloading={isDownloading}
                   height={rowH}
@@ -325,6 +330,22 @@ export function TrackList({
                       >
                         {track.title}
                       </MarqueeText>
+                      {track.explicit && (
+                        <span
+                          title="Ненормативная лексика (Explicit)"
+                          className="inline-flex h-[15px] min-w-[15px] shrink-0 items-center justify-center rounded-[3px] bg-fg/15 px-1 text-[9px] font-extrabold leading-none text-muted"
+                        >
+                          E
+                        </span>
+                      )}
+                      {chartTrackIds.has(track.id) && (
+                        <span
+                          title="В чарте Яндекс Музыки"
+                          className="inline-flex shrink-0 items-center text-amber-400"
+                        >
+                          <Star size={12} weight="fill" />
+                        </span>
+                      )}
                       {isDownloading ? (
                         <CircleNotch
                           size={13}
@@ -418,6 +439,7 @@ function MobileSwipeTrackRow({
   isPlaying,
   liked,
   disliked,
+  inChart,
   isOffline,
   isDownloading,
   height,
@@ -431,6 +453,7 @@ function MobileSwipeTrackRow({
   isPlaying: boolean;
   liked: boolean;
   disliked: boolean;
+  inChart: boolean;
   isOffline: boolean;
   isDownloading: boolean;
   height: number;
@@ -624,13 +647,31 @@ function MobileSwipeTrackRow({
         </div>
 
         <div className="min-w-0 flex-1">
-          <MarqueeText
-            className={`text-sm font-semibold ${
-              active ? "text-accent" : disliked ? "text-subtle" : "text-fg"
-            }`}
-          >
-            {track.title}
-          </MarqueeText>
+          <div className="flex min-w-0 items-center gap-1.5">
+            <MarqueeText
+              className={`text-sm font-semibold ${
+                active ? "text-accent" : disliked ? "text-subtle" : "text-fg"
+              }`}
+            >
+              {track.title}
+            </MarqueeText>
+            {track.explicit && (
+              <span
+                title="Ненормативная лексика (Explicit)"
+                className="inline-flex h-[15px] min-w-[15px] shrink-0 items-center justify-center rounded-[3px] bg-fg/15 px-1 text-[9px] font-extrabold leading-none text-muted"
+              >
+                E
+              </span>
+            )}
+            {inChart && (
+              <span
+                title="В чарте Яндекс Музыки"
+                className="inline-flex shrink-0 items-center text-amber-400"
+              >
+                <Star size={12} weight="fill" />
+              </span>
+            )}
+          </div>
           <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted">
             {isDownloading ? (
               <CircleNotch
