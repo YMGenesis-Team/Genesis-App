@@ -429,6 +429,8 @@ interface PersistedSettings {
   volumeDisplayMode: VolumeDisplayMode;
   hotkeyHudLayout: HotkeyHudLayout;
   hotkeyHudEdge: HotkeyHudEdge;
+  hotkeyHudMonitor: string;
+  lastSeenVersion: string | null;
   backdropEnabled: boolean;
   backdropStyle: BackdropStyle;
   backdropScope: BackdropScope;
@@ -644,6 +646,8 @@ function loadSettings(): PersistedSettings {
     volumeDisplayMode: "hover_beside_slider",
     hotkeyHudLayout: "center_horizontal",
     hotkeyHudEdge: "right",
+    hotkeyHudMonitor: "active",
+    lastSeenVersion: null,
     backdropEnabled: true,
     backdropStyle: mobile ? "gradient" : "shader",
     backdropScope: mobile ? "np_only" : "everywhere",
@@ -707,6 +711,14 @@ function loadSettings(): PersistedSettings {
       volumeDisplayMode: normalizeVolumeDisplayMode(parsed.volumeDisplayMode),
       hotkeyHudLayout: normalizeHotkeyHudLayout(parsed.hotkeyHudLayout),
       hotkeyHudEdge: normalizeHotkeyHudEdge(parsed.hotkeyHudEdge),
+      hotkeyHudMonitor:
+        typeof parsed.hotkeyHudMonitor === "string" && parsed.hotkeyHudMonitor.trim()
+          ? parsed.hotkeyHudMonitor.trim()
+          : defaults.hotkeyHudMonitor,
+      lastSeenVersion:
+        typeof parsed.lastSeenVersion === "string" && parsed.lastSeenVersion.trim()
+          ? parsed.lastSeenVersion.trim()
+          : null,
       waveHistoryWindow: clampWaveHistoryWindow(parsed.waveHistoryWindow),
       waveNoRepeat: Boolean(parsed.waveNoRepeat),
       lyricsOffsetSec: roundLyricsOffset(Number(parsed.lyricsOffsetSec ?? 0)),
@@ -829,6 +841,8 @@ interface AppStore {
   volumeDisplayMode: VolumeDisplayMode;
   hotkeyHudLayout: HotkeyHudLayout;
   hotkeyHudEdge: HotkeyHudEdge;
+  hotkeyHudMonitor: string;
+  lastSeenVersion: string | null;
   backdropEnabled: boolean;
   backdropStyle: BackdropStyle;
   backdropScope: BackdropScope;
@@ -908,6 +922,13 @@ interface AppStore {
   syncPreferences: SyncPreferences;
   updateState: UpdateState | null;
   updateBannerDismissedVersion: string | null;
+  whatsNewModal: {
+    open: boolean;
+    version: string;
+    notes: string;
+    releaseUrl: string | null;
+    mode: "available" | "installed";
+  } | null;
   likedTracks: TrackItem[];
   likedLoading: boolean;
   offlineTracks: TrackItem[];
@@ -968,6 +989,7 @@ interface AppStore {
   setVolumeDisplayMode: (mode: VolumeDisplayMode) => void;
   setHotkeyHudLayout: (layout: HotkeyHudLayout) => void;
   setHotkeyHudEdge: (edge: HotkeyHudEdge) => void;
+  setHotkeyHudMonitor: (monitor: string) => void;
   setBackdropEnabled: (enabled: boolean) => void;
   setBackdropStyle: (style: BackdropStyle) => void;
   setBackdropScope: (scope: BackdropScope) => void;
@@ -1082,6 +1104,9 @@ interface AppStore {
   installDownloadedUpdate: (relaunch?: boolean) => Promise<void>;
   setAutoUpdateEnabled: (enabled: boolean) => Promise<void>;
   dismissUpdateBanner: (version: string) => void;
+  openWhatsNew: (mode?: "available" | "installed") => Promise<void>;
+  closeWhatsNew: () => void;
+  checkPostUpdateWhatsNew: () => Promise<void>;
   toggleWave: () => Promise<void>;
   refreshWaveFresh: () => Promise<void>;
   startWave: (
@@ -1571,6 +1596,8 @@ export const useAppStore = create<AppStore>((set, get) => {
       volumeDisplayMode: s.volumeDisplayMode,
       hotkeyHudLayout: s.hotkeyHudLayout,
       hotkeyHudEdge: s.hotkeyHudEdge,
+      hotkeyHudMonitor: s.hotkeyHudMonitor,
+      lastSeenVersion: s.lastSeenVersion,
       backdropEnabled: s.backdropEnabled,
       backdropStyle: s.backdropStyle,
       backdropScope: s.backdropScope,
@@ -1685,6 +1712,14 @@ export const useAppStore = create<AppStore>((set, get) => {
         saved.hotkeyHudEdge !== undefined
           ? normalizeHotkeyHudEdge(saved.hotkeyHudEdge)
           : cur.hotkeyHudEdge,
+      hotkeyHudMonitor:
+        typeof saved.hotkeyHudMonitor === "string" && saved.hotkeyHudMonitor.trim()
+          ? saved.hotkeyHudMonitor.trim()
+          : cur.hotkeyHudMonitor,
+      lastSeenVersion:
+        typeof saved.lastSeenVersion === "string" && saved.lastSeenVersion.trim()
+          ? saved.lastSeenVersion.trim()
+          : cur.lastSeenVersion,
       backdropEnabled:
         typeof saved.backdropEnabled === "boolean"
           ? saved.backdropEnabled
@@ -2190,6 +2225,8 @@ export const useAppStore = create<AppStore>((set, get) => {
     volumeDisplayMode: initialSettings.volumeDisplayMode ?? "hover_beside_slider",
     hotkeyHudLayout: initialSettings.hotkeyHudLayout ?? "center_horizontal",
     hotkeyHudEdge: initialSettings.hotkeyHudEdge ?? "right",
+    hotkeyHudMonitor: initialSettings.hotkeyHudMonitor ?? "active",
+    lastSeenVersion: initialSettings.lastSeenVersion ?? null,
     backdropEnabled: initialSettings.backdropEnabled,
     backdropStyle: initialSettings.backdropStyle,
     backdropScope: initialSettings.backdropScope,
@@ -2271,6 +2308,7 @@ export const useAppStore = create<AppStore>((set, get) => {
     syncPreferences: { ...DEFAULT_SYNC_PREFERENCES },
     updateState: null,
     updateBannerDismissedVersion: null,
+    whatsNewModal: null,
     likedTracks: [],
     likedLoading: false,
     offlineTracks: [],
@@ -2465,6 +2503,11 @@ export const useAppStore = create<AppStore>((set, get) => {
 
     setHotkeyHudEdge: (hotkeyHudEdge) => {
       set({ hotkeyHudEdge });
+      persistCurrentSettings();
+    },
+
+    setHotkeyHudMonitor: (hotkeyHudMonitor) => {
+      set({ hotkeyHudMonitor: hotkeyHudMonitor.trim() || "active" });
       persistCurrentSettings();
     },
 
@@ -4462,6 +4505,86 @@ export const useAppStore = create<AppStore>((set, get) => {
     dismissUpdateBanner: (version) =>
       set({ updateBannerDismissedVersion: version }),
 
+    openWhatsNew: async (requestedMode) => {
+      const state = get();
+      const upd = state.updateState;
+      const hasNewerUpdate =
+        Boolean(upd?.latestVersion) &&
+        (upd?.status === "available" ||
+          upd?.status === "downloading" ||
+          upd?.status === "ready");
+      const mode: "available" | "installed" =
+        requestedMode ?? (hasNewerUpdate ? "available" : "installed");
+
+      const version =
+        mode === "available" && upd?.latestVersion
+          ? upd.latestVersion
+          : state.bootstrap?.version ?? upd?.currentVersion ?? "1.8.0-wave-dedup-session";
+
+      let notes =
+        mode === "available"
+          ? upd?.releaseNotes ?? ""
+          : upd?.currentReleaseNotes ?? "";
+
+      if (!notes.trim() && isTauriRuntime()) {
+        try {
+          notes = (await tauriApi.getReleaseNotes(version)) ?? "";
+        } catch {
+          notes = "";
+        }
+      }
+
+      const releaseUrl =
+        mode === "available" && upd?.releaseUrl
+          ? upd.releaseUrl
+          : `https://github.com/ikuza47/Genesis/releases/tag/v${version}`;
+
+      set({
+        whatsNewModal: {
+          open: true,
+          version,
+          notes,
+          releaseUrl,
+          mode,
+        },
+      });
+    },
+
+    closeWhatsNew: () => set({ whatsNewModal: null }),
+
+    checkPostUpdateWhatsNew: async () => {
+      const state = get();
+      const currentVer = state.bootstrap?.version?.trim();
+      if (!currentVer) return;
+      const prevSeen = state.lastSeenVersion?.trim() || null;
+      if (prevSeen === currentVer) return;
+
+      set({ lastSeenVersion: currentVer });
+      persistCurrentSettings();
+
+      if (!prevSeen) return;
+
+      let notes = state.updateState?.currentReleaseNotes ?? "";
+      if (!notes.trim() && isTauriRuntime()) {
+        try {
+          notes = (await tauriApi.getReleaseNotes(currentVer)) ?? "";
+        } catch {
+          notes = "";
+        }
+      }
+      if (!notes.trim()) return;
+
+      set({
+        whatsNewModal: {
+          open: true,
+          version: currentVer,
+          notes,
+          releaseUrl: `https://github.com/ikuza47/Genesis/releases/tag/v${currentVer}`,
+          mode: "installed",
+        },
+      });
+    },
+
     triggerHotkeyHud: (payload, displayMode = "app") => {
       const mode: HotkeyDisplayMode = displayMode ?? "app";
       if (mode === "none") return;
@@ -4481,6 +4604,7 @@ export const useAppStore = create<AppStore>((set, get) => {
           (doc?.getAttribute("data-theme") || "obsidian"),
         layout: payload.layout ?? state.hotkeyHudLayout,
         edge: payload.edge ?? state.hotkeyHudEdge,
+        monitor: payload.monitor ?? state.hotkeyHudMonitor,
       };
 
       const appFocused =
@@ -4488,7 +4612,7 @@ export const useAppStore = create<AppStore>((set, get) => {
 
       if (
         mode === "global" &&
-        !appFocused &&
+        (!appFocused || enriched.forceShow) &&
         isTauriRuntime() &&
         state.bootstrap?.platform !== "android"
       ) {

@@ -51,6 +51,7 @@ import { FavoriteTracksView } from "../features/tracks/FavoriteTracksView";
 import { LikedTracksView } from "../features/tracks/LikedTracksView";
 import { TrackContextMenu } from "../features/tracks/TrackContextMenu";
 import { TrackList } from "../features/tracks/TrackList";
+import { WhatsNewModal } from "../features/updates/WhatsNewModal";
 import { WaveSettingsModal } from "../features/wave/WaveSettingsModal";
 import {
   playlistKey,
@@ -99,6 +100,7 @@ export function DesktopShell() {
     updateBannerDismissedVersion,
     installDownloadedUpdate,
     dismissUpdateBanner,
+    openWhatsNew,
     searchQuery,
     searchResult,
     searchLoading,
@@ -148,6 +150,7 @@ export function DesktopShell() {
       updateBannerDismissedVersion: s.updateBannerDismissedVersion,
       installDownloadedUpdate: s.installDownloadedUpdate,
       dismissUpdateBanner: s.dismissUpdateBanner,
+      openWhatsNew: s.openWhatsNew,
       searchQuery: s.searchQuery,
       searchResult: s.searchResult,
       searchLoading: s.searchLoading,
@@ -999,6 +1002,7 @@ export function DesktopShell() {
       <TitleBar />
       <AuthModal />
       <WaveSettingsModal />
+      <WhatsNewModal />
       <NowPlayingOverlay />
       <TrackContextMenu />
 
@@ -1010,6 +1014,13 @@ export function DesktopShell() {
             <span className="font-medium text-fg">
               Обновление <span className="font-mono font-bold text-accent">v{updateState.latestVersion}</span> готово
             </span>
+            <button
+              type="button"
+              onClick={() => void openWhatsNew("available")}
+              className="rounded-full bg-fg/[0.08] px-2.5 py-1 text-[11px] font-semibold text-fg transition-colors hover:bg-fg/[0.14]"
+            >
+              Что нового
+            </button>
             <button
               type="button"
               onClick={() => void installDownloadedUpdate(true)}

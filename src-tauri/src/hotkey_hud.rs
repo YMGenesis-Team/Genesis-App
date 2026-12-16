@@ -22,6 +22,10 @@ pub struct HotkeyHudPayload {
     pub layout: Option<String>,
     #[serde(default)]
     pub edge: Option<String>,
+    #[serde(default)]
+    pub monitor: Option<String>,
+    #[serde(default)]
+    pub force_show: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -29,6 +33,19 @@ pub struct HotkeyHudPayload {
 pub struct HotkeyHudShowEvent {
     pub seq: u64,
     pub payload: HotkeyHudPayload,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MonitorInfoDto {
+    pub id: String,
+    pub name: String,
+    pub width: i32,
+    pub height: i32,
+    pub x: i32,
+    pub y: i32,
+    pub scale_factor: f64,
+    pub is_primary: bool,
 }
 
 pub struct HotkeyHudState {
@@ -47,6 +64,11 @@ impl Default for HotkeyHudState {
 
 #[derive(Debug, Clone)]
 struct MonitorRect {
+    id: String,
+    phys_x: i32,
+    phys_y: i32,
+    phys_width: i32,
+    phys_height: i32,
     work_x: i32,
     work_y: i32,
     work_width: i32,
@@ -55,24 +77,52 @@ struct MonitorRect {
     is_primary: bool,
 }
 
+#[cfg(desktop)]
+fn build_monitor_dtos(monitors: Vec<MonitorRect>) -> Vec<MonitorInfoDto> {
+    monitors
+        .into_iter()
+        .enumerate()
+        .map(|(idx, m)| {
+            let num = idx + 1;
+            let primary_tag = if m.is_primary { " (Основной)" } else { "" };
+            MonitorInfoDto {
+                id: m.id,
+                name: format!("Монитор {num} · {}×{}{primary_tag}", m.phys_width, m.phys_height),
+                width: m.phys_width,
+                height: m.phys_height,
+                x: m.phys_x,
+                y: m.phys_y,
+                scale_factor: m.scale_factor,
+                is_primary: m.is_primary,
+            }
+        })
+        .collect()
+}
+
 #[cfg(target_os = "windows")]
 mod win32 {
     use super::MonitorRect;
     use tauri::{AppHandle, Manager, WebviewWindow};
     use windows_sys::core::BOOL;
-    use windows_sys::Win32::Foundation::{HWND, LPARAM, RECT};
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
     use windows_sys::Win32::Graphics::Gdi::{
-        EnumDisplayMonitors, GetMonitorInfoW, MonitorFromWindow, HDC, HMONITOR, MONITORINFO,
-        MONITORINFOEXW, MONITOR_DEFAULTTONEAREST,
+        EnumDisplayMonitors, GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, HDC, HMONITOR,
+        MONITORINFO, MONITORINFOEXW, MONITOR_DEFAULTTONEAREST,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetForegroundWindow, GetWindowLongW, SetWindowLongW, SetWindowPos, ShowWindowAsync,
-        GWL_EXSTYLE, HWND_TOPMOST, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOOWNERZORDER,
+        GetCursorPos, GetDesktopWindow, GetForegroundWindow, GetShellWindow, GetWindowLongW,
+        GetWindowRect, IsWindowVisible, SetWindowLongW, SetWindowPos, ShowWindowAsync,
+        GWL_EXSTYLE, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOZORDER,
         SWP_SHOWWINDOW, SW_HIDE, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
         WS_EX_TRANSPARENT,
     };
 
     const MONITORINFOF_PRIMARY: u32 = 1;
+
+    fn decode_sz_device(buf: &[u16]) -> String {
+        let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        String::from_utf16_lossy(&buf[..len])
+    }
 
     fn hmonitor_to_rect(app: &AppHandle, hmon: HMONITOR) -> Option<MonitorRect> {
         unsafe {
@@ -84,25 +134,50 @@ mod win32 {
             let w = info.monitorInfo.rcWork;
             let m = info.monitorInfo.rcMonitor;
             let is_primary = (info.monitorInfo.dwFlags & MONITORINFOF_PRIMARY) != 0;
+            let raw_id = decode_sz_device(&info.szDevice);
+            let id = if raw_id.is_empty() {
+                format!("mon_{}_{}", m.left, m.top)
+            } else {
+                raw_id
+            };
+
+            let cx = (m.left + m.right) / 2;
+            let cy = (m.top + m.bottom) / 2;
 
             let scale = app
                 .available_monitors()
                 .ok()
                 .and_then(|mons| {
-                    mons.into_iter().find(|mon| {
-                        let p = mon.position();
-                        p.x == m.left && p.y == m.top
-                    })
+                    mons.iter()
+                        .find(|mon| {
+                            let p = mon.position();
+                            p.x == m.left && p.y == m.top
+                        })
+                        .or_else(|| {
+                            mons.iter().find(|mon| {
+                                let p = mon.position();
+                                let s = mon.size();
+                                cx >= p.x
+                                    && cx < p.x + s.width as i32
+                                    && cy >= p.y
+                                    && cy < p.y + s.height as i32
+                            })
+                        })
+                        .map(|mon| mon.scale_factor())
                 })
-                .map(|mon| mon.scale_factor())
                 .unwrap_or(1.0)
                 .clamp(1.0, 3.0);
 
             Some(MonitorRect {
+                id,
+                phys_x: m.left,
+                phys_y: m.top,
+                phys_width: (m.right - m.left).max(1),
+                phys_height: (m.bottom - m.top).max(1),
                 work_x: w.left,
                 work_y: w.top,
-                work_width: w.right - w.left,
-                work_height: w.bottom - w.top,
+                work_width: (w.right - w.left).max(1),
+                work_height: (w.bottom - w.top).max(1),
                 scale_factor: scale,
                 is_primary,
             })
@@ -127,30 +202,7 @@ mod win32 {
         1
     }
 
-    pub fn resolve_active_monitor(app: &AppHandle) -> Option<MonitorRect> {
-        unsafe {
-            let fg = GetForegroundWindow();
-            if !fg.is_null() {
-                let hmon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
-                if !hmon.is_null() {
-                    if let Some(info) = hmonitor_to_rect(app, hmon) {
-                        return Some(info);
-                    }
-                }
-            }
-        }
-        if let Some(main_win) = app.get_webview_window("main") {
-            if let Ok(hwnd_raw) = main_win.hwnd() {
-                let hmon = unsafe {
-                    MonitorFromWindow(hwnd_raw.0 as HWND, MONITOR_DEFAULTTONEAREST)
-                };
-                if !hmon.is_null() {
-                    if let Some(info) = hmonitor_to_rect(app, hmon) {
-                        return Some(info);
-                    }
-                }
-            }
-        }
+    pub fn enumerate_monitors(app: &AppHandle) -> Vec<MonitorRect> {
         let mut state = EnumState {
             app,
             list: Vec::new(),
@@ -163,12 +215,93 @@ mod win32 {
                 &mut state as *mut EnumState<'_> as LPARAM,
             );
         }
-        state
-            .list
-            .iter()
-            .find(|m| m.is_primary)
-            .cloned()
-            .or_else(|| state.list.into_iter().next())
+        state.list.sort_by(|a, b| {
+            b.is_primary
+                .cmp(&a.is_primary)
+                .then_with(|| a.phys_x.cmp(&b.phys_x))
+                .then_with(|| a.phys_y.cmp(&b.phys_y))
+        });
+        state.list
+    }
+
+    fn is_usable_foreground_window(hwnd: HWND) -> bool {
+        if hwnd.is_null() {
+            return false;
+        }
+        unsafe {
+            if hwnd == GetDesktopWindow() || hwnd == GetShellWindow() {
+                return false;
+            }
+            if IsWindowVisible(hwnd) == 0 {
+                return false;
+            }
+            let mut rect: RECT = std::mem::zeroed();
+            if GetWindowRect(hwnd, &mut rect) == 0 {
+                return false;
+            }
+            (rect.right - rect.left) > 0 && (rect.bottom - rect.top) > 0
+        }
+    }
+
+    pub fn resolve_monitor(app: &AppHandle, pref: Option<&str>) -> Option<MonitorRect> {
+        let monitors = enumerate_monitors(app);
+        let primary_fallback = || {
+            monitors
+                .iter()
+                .find(|m| m.is_primary)
+                .cloned()
+                .or_else(|| monitors.first().cloned())
+        };
+
+        let trimmed = pref.map(str::trim).filter(|s| !s.is_empty());
+        if let Some(target) = trimmed {
+            if target == "primary" {
+                return primary_fallback();
+            }
+            if target != "active" {
+                if let Some(found) = monitors.iter().find(|m| m.id == target) {
+                    return Some(found.clone());
+                }
+                return primary_fallback();
+            }
+        }
+
+        unsafe {
+            let fg = GetForegroundWindow();
+            if is_usable_foreground_window(fg) {
+                let hmon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
+                if !hmon.is_null() {
+                    if let Some(info) = hmonitor_to_rect(app, hmon) {
+                        return Some(info);
+                    }
+                }
+            }
+
+            let mut pt = POINT { x: 0, y: 0 };
+            if GetCursorPos(&mut pt) != 0 {
+                let hmon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+                if !hmon.is_null() {
+                    if let Some(info) = hmonitor_to_rect(app, hmon) {
+                        return Some(info);
+                    }
+                }
+            }
+        }
+
+        if let Some(main_win) = app.get_webview_window("main") {
+            if let Ok(hwnd_raw) = main_win.hwnd() {
+                let hmon = unsafe {
+                    MonitorFromWindow(hwnd_raw.0 as HWND, MONITOR_DEFAULTTONEAREST)
+                };
+                if !hmon.is_null() {
+                    if let Some(info) = hmonitor_to_rect(app, hmon) {
+                        return Some(info);
+                    }
+                }
+            }
+        }
+
+        primary_fallback()
     }
 
     pub fn apply_overlay_styles(window: &WebviewWindow) {
@@ -190,20 +323,42 @@ mod win32 {
     }
 
     pub fn show_no_activate(window: &WebviewWindow, x: i32, y: i32, width: i32, height: i32) {
-        if let Ok(hwnd_raw) = window.hwnd() {
-            let hwnd = hwnd_raw.0 as HWND;
-            unsafe {
-                SetWindowPos(
-                    hwnd,
-                    HWND_TOPMOST,
-                    x,
-                    y,
-                    width,
-                    height,
-                    SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS,
-                );
+        let win_clone = window.clone();
+        let _ = window.run_on_main_thread(move || {
+            let _ = win_clone.set_ignore_cursor_events(true);
+            if let Ok(hwnd_raw) = win_clone.hwnd() {
+                let hwnd = hwnd_raw.0 as HWND;
+                unsafe {
+                    let mut ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+                    ex |= WS_EX_NOACTIVATE
+                        | WS_EX_TOOLWINDOW
+                        | WS_EX_TRANSPARENT
+                        | WS_EX_LAYERED;
+                    SetWindowLongW(hwnd, GWL_EXSTYLE, ex as i32);
+
+                    // First move/resize on the target monitor so Windows updates DPI if crossing displays,
+                    // then show topmost without stealing focus.
+                    SetWindowPos(
+                        hwnd,
+                        std::ptr::null_mut(),
+                        x,
+                        y,
+                        width,
+                        height,
+                        SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOZORDER,
+                    );
+                    SetWindowPos(
+                        hwnd,
+                        HWND_TOPMOST,
+                        x,
+                        y,
+                        width,
+                        height,
+                        SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER,
+                    );
+                }
             }
-        }
+        });
     }
 
     pub fn hide_window(window: &WebviewWindow) {
@@ -223,22 +378,68 @@ mod fallback_desktop {
     use super::MonitorRect;
     use tauri::AppHandle;
 
-    pub fn resolve_active_monitor(app: &AppHandle) -> Option<MonitorRect> {
-        let m = app
-            .primary_monitor()
-            .ok()
-            .flatten()
-            .or_else(|| app.available_monitors().ok().and_then(|v| v.into_iter().next()))?;
-        let pos = m.position();
-        let size = m.size();
-        Some(MonitorRect {
-            work_x: pos.x,
-            work_y: pos.y,
-            work_width: size.width as i32,
-            work_height: size.height as i32,
-            scale_factor: m.scale_factor(),
-            is_primary: true,
-        })
+    pub fn enumerate_monitors(app: &AppHandle) -> Vec<MonitorRect> {
+        let primary = app.primary_monitor().ok().flatten();
+        let primary_pos = primary.as_ref().map(|m| *m.position());
+        let primary_size = primary.as_ref().map(|m| *m.size());
+
+        let mut list: Vec<MonitorRect> = app
+            .available_monitors()
+            .unwrap_or_default()
+            .into_iter()
+            .enumerate()
+            .map(|(idx, m)| {
+                let pos = m.position();
+                let size = m.size();
+                let is_primary = primary_pos
+                    .zip(primary_size)
+                    .map(|(pp, ps)| pp.x == pos.x && pp.y == pos.y && ps.width == size.width && ps.height == size.height)
+                    .unwrap_or(idx == 0);
+                let id = m
+                    .name()
+                    .map(|n| n.to_string())
+                    .filter(|n| !n.is_empty())
+                    .unwrap_or_else(|| format!("mon_{}_{}", pos.x, pos.y));
+                MonitorRect {
+                    id,
+                    phys_x: pos.x,
+                    phys_y: pos.y,
+                    phys_width: size.width as i32,
+                    phys_height: size.height as i32,
+                    work_x: pos.x,
+                    work_y: pos.y,
+                    work_width: size.width as i32,
+                    work_height: size.height as i32,
+                    scale_factor: m.scale_factor(),
+                    is_primary,
+                }
+            })
+            .collect();
+
+        list.sort_by(|a, b| {
+            b.is_primary
+                .cmp(&a.is_primary)
+                .then_with(|| a.phys_x.cmp(&b.phys_x))
+                .then_with(|| a.phys_y.cmp(&b.phys_y))
+        });
+        list
+    }
+
+    pub fn resolve_monitor(app: &AppHandle, pref: Option<&str>) -> Option<MonitorRect> {
+        let monitors = enumerate_monitors(app);
+        let trimmed = pref.map(str::trim).filter(|s| !s.is_empty());
+        if let Some(target) = trimmed {
+            if target != "active" && target != "primary" {
+                if let Some(found) = monitors.iter().find(|m| m.id == target) {
+                    return Some(found.clone());
+                }
+            }
+        }
+        monitors
+            .iter()
+            .find(|m| m.is_primary)
+            .cloned()
+            .or_else(|| monitors.into_iter().next())
     }
 }
 
@@ -317,6 +518,25 @@ fn get_or_create_overlay_window(app: &AppHandle) -> Result<tauri::WebviewWindow,
 }
 
 #[tauri::command]
+pub fn list_monitors(app: AppHandle) -> Vec<MonitorInfoDto> {
+    #[cfg(not(desktop))]
+    {
+        let _ = app;
+        Vec::new()
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        build_monitor_dtos(win32::enumerate_monitors(&app))
+    }
+
+    #[cfg(all(desktop, not(target_os = "windows")))]
+    {
+        build_monitor_dtos(fallback_desktop::enumerate_monitors(&app))
+    }
+}
+
+#[tauri::command]
 pub async fn hotkey_hud_ready(
     state: tauri::State<'_, HotkeyHudState>,
 ) -> Result<Option<HotkeyHudShowEvent>, String> {
@@ -338,20 +558,22 @@ pub async fn show_global_hotkey_hud(
 
     #[cfg(desktop)]
     {
-        if let Some(main_win) = app.get_webview_window("main") {
-            if main_win.is_focused().unwrap_or(false) {
-                return Ok(false);
+        if payload.force_show != Some(true) {
+            if let Some(main_win) = app.get_webview_window("main") {
+                if main_win.is_focused().unwrap_or(false) {
+                    return Ok(false);
+                }
             }
         }
 
         let target_monitor = {
             #[cfg(target_os = "windows")]
             {
-                win32::resolve_active_monitor(&app)
+                win32::resolve_monitor(&app, payload.monitor.as_deref())
             }
             #[cfg(not(target_os = "windows"))]
             {
-                fallback_desktop::resolve_active_monitor(&app)
+                fallback_desktop::resolve_monitor(&app, payload.monitor.as_deref())
             }
         };
 

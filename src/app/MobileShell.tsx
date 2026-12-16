@@ -59,6 +59,7 @@ import { FavoriteTracksView } from "../features/tracks/FavoriteTracksView";
 import { LikedTracksView } from "../features/tracks/LikedTracksView";
 import { TrackContextMenu } from "../features/tracks/TrackContextMenu";
 import { TrackList } from "../features/tracks/TrackList";
+import { WhatsNewModal } from "../features/updates/WhatsNewModal";
 import { WaveSettingsModal } from "../features/wave/WaveSettingsModal";
 import {
   resolveEffectiveVisualColors,
@@ -134,6 +135,7 @@ export function MobileShell() {
     updateBannerDismissedVersion,
     installDownloadedUpdate,
     dismissUpdateBanner,
+    openWhatsNew,
     searchQuery,
     searchResult,
     searchLoading,
@@ -193,6 +195,7 @@ export function MobileShell() {
       updateBannerDismissedVersion: s.updateBannerDismissedVersion,
       installDownloadedUpdate: s.installDownloadedUpdate,
       dismissUpdateBanner: s.dismissUpdateBanner,
+      openWhatsNew: s.openWhatsNew,
       searchQuery: s.searchQuery,
       searchResult: s.searchResult,
       searchLoading: s.searchLoading,
@@ -716,6 +719,13 @@ export function MobileShell() {
             <div className="flex shrink-0 items-center gap-1.5">
               <button
                 type="button"
+                onClick={() => void openWhatsNew("available")}
+                className="rounded-full bg-fg/[0.08] px-2.5 py-1 text-[11px] font-semibold text-fg hover:bg-fg/[0.14]"
+              >
+                Что нового
+              </button>
+              <button
+                type="button"
                 onClick={() => void installDownloadedUpdate(true)}
                 className="rounded-full bg-accent px-3 py-1 text-[11px] font-bold text-accent-fg active:scale-95"
               >
@@ -733,6 +743,7 @@ export function MobileShell() {
           </div>
         )}
       <WaveSettingsModal />
+      <WhatsNewModal />
       <NowPlayingOverlay />
       <TrackContextMenu />
 

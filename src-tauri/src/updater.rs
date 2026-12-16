@@ -19,6 +19,7 @@ const GITHUB_RELEASES_ATOM_URL: &str =
     "https://github.com/ikuza47/Genesis/releases.atom";
 const GITHUB_REPO_WEB_BASE: &str = "https://github.com/ikuza47/Genesis";
 const KV_AUTO_UPDATE: &str = "auto_update_enabled";
+const LOCAL_CHANGELOG: &str = include_str!("../../CHANGELOG.md");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -37,6 +38,7 @@ pub enum UpdateStatus {
 pub struct UpdateStateDto {
     pub status: UpdateStatus,
     pub current_version: String,
+    pub current_release_notes: Option<String>,
     pub latest_version: Option<String>,
     pub release_notes: Option<String>,
     pub release_url: Option<String>,
@@ -146,6 +148,74 @@ pub fn is_newer_version(current: &str, candidate: &str) -> bool {
     }
 }
 
+pub fn extract_changelog_section(changelog: &str, version: &str) -> Option<String> {
+    let target = version.trim().trim_start_matches(['v', 'V']);
+    if target.is_empty() {
+        return None;
+    }
+    let target_core = target.split(['-', '+']).next().unwrap_or("");
+    let lines: Vec<&str> = changelog.lines().collect();
+
+    let parse_heading_token = |line: &str| -> Option<String> {
+        let trimmed = line.trim();
+        let rest = trimmed.strip_prefix("## ")?.trim();
+        let token = if let Some(inner) = rest.strip_prefix('[') {
+            inner.split(']').next().unwrap_or("").trim()
+        } else {
+            rest.split_whitespace().next().unwrap_or("").trim()
+        };
+        let clean = token.trim_start_matches(['v', 'V']);
+        if clean.is_empty() || clean.eq_ignore_ascii_case("unreleased") {
+            None
+        } else {
+            Some(clean.to_string())
+        }
+    };
+
+    let collect_body = |start_idx: usize| -> Option<String> {
+        let mut body = Vec::new();
+        for line in &lines[start_idx..] {
+            if line.trim_start().starts_with("## ") {
+                break;
+            }
+            body.push(*line);
+        }
+        let text = body.join("\n").trim().to_string();
+        if text.is_empty() {
+            None
+        } else {
+            Some(text)
+        }
+    };
+
+    // 1. Exact version match first
+    for (idx, line) in lines.iter().enumerate() {
+        if let Some(token) = parse_heading_token(line) {
+            if token == target {
+                if let Some(body) = collect_body(idx + 1) {
+                    return Some(body);
+                }
+            }
+        }
+    }
+
+    // 2. Fallback to core SemVer (a.b.c) match
+    if !target_core.is_empty() {
+        for (idx, line) in lines.iter().enumerate() {
+            if let Some(token) = parse_heading_token(line) {
+                let token_core = token.split(['-', '+']).next().unwrap_or("");
+                if token_core == target_core {
+                    if let Some(body) = collect_body(idx + 1) {
+                        return Some(body);
+                    }
+                }
+            }
+        }
+    }
+
+    None
+}
+
 fn sanitize_path_segment(raw: &str) -> String {
     let cleaned: String = raw
         .trim()
@@ -232,13 +302,17 @@ impl UpdateManager {
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
 
+        let current_ver = env!("CARGO_PKG_VERSION").to_string();
+        let current_release_notes = extract_changelog_section(LOCAL_CHANGELOG, &current_ver);
+
         Arc::new(Self {
             http,
             db,
             updates_dir,
             state: RwLock::new(UpdateStateDto {
                 status: UpdateStatus::Idle,
-                current_version: env!("CARGO_PKG_VERSION").to_string(),
+                current_version: current_ver,
+                current_release_notes,
                 latest_version: None,
                 release_notes: None,
                 release_url: None,
@@ -349,12 +423,18 @@ impl UpdateManager {
             .trim_start_matches(['v', 'V'])
             .to_string();
 
+        let resolved_notes = if let Some(body) = release.body.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(body.to_string())
+        } else {
+            self.fetch_release_notes(&release.tag_name).await
+        };
+
         if !is_newer_version(&current_ver, &latest_ver) {
             let mut st = self.state.write().await;
             st.status = UpdateStatus::UpToDate;
             st.latest_version = Some(latest_ver);
             st.release_url = Some(release.html_url);
-            st.release_notes = release.body;
+            st.release_notes = resolved_notes;
             drop(st);
             self.emit_state(app).await;
             return self.get_state().await;
@@ -365,7 +445,7 @@ impl UpdateManager {
             st.status = UpdateStatus::Available;
             st.latest_version = Some(latest_ver);
             st.release_url = Some(release.html_url);
-            st.release_notes = release.body;
+            st.release_notes = resolved_notes;
             st.error = Some("Установочный файл для этой платформы ещё не опубликован".to_string());
             drop(st);
             self.emit_state(app).await;
@@ -397,7 +477,7 @@ impl UpdateManager {
                 st.status = UpdateStatus::Ready;
                 st.latest_version = Some(latest_ver);
                 st.release_url = Some(release.html_url);
-                st.release_notes = release.body;
+                st.release_notes = resolved_notes;
                 st.download_progress = 100;
                 drop(st);
                 self.emit_state(app).await;
@@ -416,7 +496,7 @@ impl UpdateManager {
             };
             st.latest_version = Some(latest_ver.clone());
             st.release_url = Some(release.html_url.clone());
-            st.release_notes = release.body.clone();
+            st.release_notes = resolved_notes;
             st.download_progress = 0;
         }
         self.emit_state(app).await;
@@ -515,6 +595,68 @@ impl UpdateManager {
         resp.json::<Vec<GitHubRelease>>()
             .await
             .map_err(|e| format!("Ошибка разбора ответа GitHub: {e}"))
+    }
+
+    pub async fn get_release_notes(&self, version: Option<&str>) -> Option<String> {
+        let current_ver = env!("CARGO_PKG_VERSION");
+        let target = version
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .unwrap_or(current_ver);
+        let normalized = target.trim_start_matches(['v', 'V']);
+
+        if normalized == current_ver
+            || parse_core_version(normalized) == parse_core_version(current_ver)
+        {
+            if let Some(local) = extract_changelog_section(LOCAL_CHANGELOG, normalized) {
+                return Some(local);
+            }
+        }
+
+        {
+            let st = self.state.read().await;
+            if let Some(latest) = st.latest_version.as_deref() {
+                if (latest == normalized
+                    || parse_core_version(latest) == parse_core_version(normalized))
+                    && st.release_notes.is_some()
+                {
+                    return st.release_notes.clone();
+                }
+            }
+        }
+
+        let tag = if target.starts_with(['v', 'V']) {
+            target.to_string()
+        } else {
+            format!("v{normalized}")
+        };
+        self.fetch_release_notes(&tag).await
+    }
+
+    async fn fetch_release_notes(&self, tag: &str) -> Option<String> {
+        let current_ver = env!("CARGO_PKG_VERSION");
+        let normalized = tag.trim().trim_start_matches(['v', 'V']);
+        if normalized == current_ver
+            || parse_core_version(normalized) == parse_core_version(current_ver)
+        {
+            if let Some(local) = extract_changelog_section(LOCAL_CHANGELOG, normalized) {
+                return Some(local);
+            }
+        }
+
+        let notes_url = format!("{GITHUB_REPO_WEB_BASE}/releases/download/{tag}/release-notes.md");
+        if let Ok(resp) = self.http.get(&notes_url).send().await {
+            if resp.status().is_success() {
+                if let Ok(text) = resp.text().await {
+                    let trimmed = text.trim();
+                    if !trimmed.is_empty() {
+                        return Some(trimmed.to_string());
+                    }
+                }
+            }
+        }
+
+        extract_changelog_section(LOCAL_CHANGELOG, normalized)
     }
 
     async fn fetch_sha256_text(&self, url: &str) -> Result<String, String> {
@@ -845,5 +987,30 @@ mod tests {
                 "v1.6.4-batch-download".to_string(),
             ]
         );
+    }
+
+    #[test]
+    fn extracts_changelog_section_by_exact_or_core_version() {
+        let md = r#"# Changelog
+
+## [Unreleased]
+
+## [v1.8.0-wave-dedup-session] - 2026-04-17
+- Rotor sessions
+
+## [v1.7.3-fill-bar-android-backup] - 2026-04-16
+- Android backup
+- Fill seek strip
+"#;
+        assert_eq!(
+            extract_changelog_section(md, "1.8.0-wave-dedup-session").as_deref(),
+            Some("- Rotor sessions")
+        );
+        assert_eq!(
+            extract_changelog_section(md, "v1.7.3").as_deref(),
+            Some("- Android backup\n- Fill seek strip")
+        );
+        assert_eq!(extract_changelog_section(md, "9.9.9"), None);
+        assert_eq!(extract_changelog_section(md, "Unreleased"), None);
     }
 }

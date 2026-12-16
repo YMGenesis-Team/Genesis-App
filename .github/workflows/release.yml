@@ -252,18 +252,92 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
       - name: Download build artifacts
         uses: actions/download-artifact@v4
         with:
           path: release-assets
           merge-multiple: true
 
+      - name: Generate release notes
+        shell: bash
+        env:
+          VERSION: ${{ needs.check-version.outputs.version }}
+          TAG: ${{ needs.check-version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          python3 - <<'PY'
+          import os, pathlib, re, subprocess
+
+          version = os.environ["VERSION"].strip()
+          tag = os.environ["TAG"].strip()
+          core_version = version.split("-", 1)[0].split("+", 1)[0]
+
+          def extract_from_changelog(text: str, ver: str, core: str) -> str | None:
+              lines = text.splitlines()
+              heading_re = re.compile(r"^##\s+\[?([^\]\s]+)\]?.*$")
+              start_idx = None
+              for idx, line in enumerate(lines):
+                  m = heading_re.match(line.strip())
+                  if not m:
+                      continue
+                  token = m.group(1).lstrip("vV")
+                  if token == ver or token.split("-", 1)[0] == core:
+                      start_idx = idx + 1
+                      break
+              if start_idx is None:
+                  return None
+              body_lines = []
+              for line in lines[start_idx:]:
+                  if line.startswith("## "):
+                      break
+                  body_lines.append(line)
+              body = "\n".join(body_lines).strip()
+              return body or None
+
+          notes = None
+          changelog_path = pathlib.Path("CHANGELOG.md")
+          if changelog_path.exists():
+              notes = extract_from_changelog(
+                  changelog_path.read_text(encoding="utf-8"),
+                  version,
+                  core_version,
+              )
+
+          if not notes:
+              tags_out = subprocess.check_output(
+                  ["git", "tag", "--sort=-creatordate"],
+                  text=True,
+              ).splitlines()
+              prev_tag = next((t.strip() for t in tags_out if t.strip() and t.strip() != tag), None)
+              rev_range = f"{prev_tag}..HEAD" if prev_tag else "HEAD"
+              commits = subprocess.check_output(
+                  ["git", "log", rev_range, "--no-merges", "--pretty=format:- %s (%h)"],
+                  text=True,
+              ).strip()
+              if commits:
+                  heading = f"## Изменения с {prev_tag}" if prev_tag else "## Изменения"
+                  notes = f"{heading}\n\n{commits}"
+              else:
+                  notes = f"Релиз {tag}"
+
+          pathlib.Path("release-assets/release-notes.md").write_text(notes + "\n", encoding="utf-8")
+          print("Generated release-notes.md:")
+          print(notes)
+          PY
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.check-version.outputs.tag }}
           name: Genesis ${{ needs.check-version.outputs.tag }}
-          generate_release_notes: true
+          body_path: release-assets/release-notes.md
+          generate_release_notes: false
           fail_on_unmatched_files: true
           files: |
             release-assets/*

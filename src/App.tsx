@@ -155,6 +155,7 @@ export function App() {
       .then(async (info) => {
         setBootstrap(info);
         await hydrateSettingsFromDb();
+        void useAppStore.getState().checkPostUpdateWhatsNew();
         await useAppStore.getState().syncGlobalHotkeysToBackend();
         void tauriApi
           .setTrayBehavior(useAppStore.getState().closeToTray)

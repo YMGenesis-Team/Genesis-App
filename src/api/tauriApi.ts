@@ -480,6 +480,8 @@ export const tauriApi = {
     invoke<void>("install_downloaded_update", { relaunch }),
   setAutoUpdateEnabled: (enabled: boolean) =>
     invoke<UpdateState>("set_auto_update_enabled", { enabled }),
+  getReleaseNotes: (version?: string | null) =>
+    invoke<string | null>("get_release_notes", { version: version ?? null }),
   prepareTrackStream: (trackId: string, preferLossless = true) =>
     invoke<PreparedTrackStream>("prepare_track_stream", {
       trackId,
@@ -521,6 +523,7 @@ export const tauriApi = {
   showGlobalHotkeyHud: (payload: HotkeyHudPayload) =>
     invoke<boolean>("show_global_hotkey_hud", { payload }),
   hideGlobalHotkeyHud: () => invoke<void>("hide_global_hotkey_hud"),
+  listMonitors: () => invoke<MonitorInfo[]>("list_monitors"),
   syncGlobalHotkeys: (bindings: GlobalHotkeyBinding[]) =>
     invoke<HotkeyError[]>("sync_global_hotkeys", { bindings }),
   setGlobalHotkeysSuspended: (suspended: boolean) =>
@@ -564,6 +567,19 @@ export interface HotkeyHudPayload {
   theme?: string | null;
   layout?: HotkeyHudLayout | null;
   edge?: HotkeyHudEdge | null;
+  monitor?: string | null;
+  forceShow?: boolean;
+}
+
+export interface MonitorInfo {
+  id: string;
+  name: string;
+  width: number;
+  height: number;
+  x: number;
+  y: number;
+  scaleFactor: number;
+  isPrimary: boolean;
 }
 
 export interface HotkeyHudShowEvent {
@@ -721,6 +737,7 @@ export type UpdateStatus =
 export interface UpdateState {
   status: UpdateStatus;
   currentVersion: string;
+  currentReleaseNotes?: string | null;
   latestVersion: string | null;
   releaseNotes: string | null;
   releaseUrl: string | null;

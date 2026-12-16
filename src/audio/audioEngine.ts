@@ -2,6 +2,17 @@ export const EQ_FREQUENCIES = [
   32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000,
 ] as const;
 
+const VOLUME_DB_RANGE = 50;
+const VOLUME_EXP_BASE = Math.pow(10, VOLUME_DB_RANGE / 20);
+
+/** Maps perceptual slider level [0, 1] to linear audio gain [0, 1] over a 50 dB curve. */
+export function volumeToGain(volume: number): number {
+  const clamped = Math.max(0, Math.min(1, volume));
+  if (clamped <= 0) return 0;
+  if (clamped >= 1) return 1;
+  return (Math.pow(VOLUME_EXP_BASE, clamped) - 1) / (VOLUME_EXP_BASE - 1);
+}
+
 export const EQ_PRESETS: Record<string, number[]> = {
   Flat: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
   "Bass Boost": [6, 5, 3.5, 1.5, 0, 0, 0, 0.5, 1, 1.5],
@@ -118,7 +129,7 @@ class GenesisAudioEngine {
     this.audio = new Audio();
     this.audio.crossOrigin = "anonymous";
     this.audio.preload = "auto";
-    this.audio.volume = this.volume;
+    this.audio.volume = volumeToGain(this.volume);
 
     this.audio.addEventListener("timeupdate", () => {
       if (this.useNativeAndroid()) return;
@@ -133,7 +144,7 @@ class GenesisAudioEngine {
         dur - cur <= this.crossfadeSec
       ) {
         this.fadeOutTriggered = true;
-        this.rampGain(0.02, Math.max(0.4, dur - cur));
+        this.rampGain(0.0001, Math.max(0.4, dur - cur));
       }
     });
     this.audio.addEventListener("play", () => {
@@ -228,7 +239,7 @@ class GenesisAudioEngine {
     });
 
     const gain = ctx.createGain();
-    gain.gain.value = this.volume;
+    gain.gain.value = volumeToGain(this.volume);
 
     // Soft brickwall limiter prevents digital clipping/hiss when EQ bands are boosted
     const limiter = ctx.createDynamicsCompressor();
@@ -353,7 +364,7 @@ class GenesisAudioEngine {
         album: "",
         coverUrl: null,
       };
-      window.AndroidMedia.setVolume?.(this.volume);
+      window.AndroidMedia.setVolume?.(volumeToGain(this.volume));
       window.AndroidMedia.loadSource(
         url,
         Math.max(0, Math.round(startSec * 1000)),
@@ -397,13 +408,16 @@ class GenesisAudioEngine {
       if (this.crossfadeSec > 0 && startSec === 0 && this.gainNode && this.ctx) {
         const now = this.ctx.currentTime;
         this.gainNode.gain.cancelScheduledValues(now);
-        this.gainNode.gain.setValueAtTime(0.02, now);
+        this.gainNode.gain.setValueAtTime(0.0001, now);
         await this.audio.play();
-        this.rampGain(this.volume, Math.min(this.crossfadeSec, 4));
+        this.rampGain(volumeToGain(this.volume), Math.min(this.crossfadeSec, 4));
       } else {
         if (this.gainNode && this.ctx) {
           this.gainNode.gain.cancelScheduledValues(this.ctx.currentTime);
-          this.gainNode.gain.setValueAtTime(this.volume, this.ctx.currentTime);
+          this.gainNode.gain.setValueAtTime(
+            volumeToGain(this.volume),
+            this.ctx.currentTime,
+          );
         }
         await this.audio.play();
       }
@@ -444,24 +458,30 @@ class GenesisAudioEngine {
     this.fadeOutTriggered = false;
     if (this.gainNode && this.ctx) {
       this.gainNode.gain.cancelScheduledValues(this.ctx.currentTime);
-      this.gainNode.gain.setValueAtTime(this.volume, this.ctx.currentTime);
+      this.gainNode.gain.setValueAtTime(
+        volumeToGain(this.volume),
+        this.ctx.currentTime,
+      );
     }
     this.syncAndroidMedia(!this.audio.paused);
   }
 
   setVolume(vol: number): void {
     this.volume = Math.max(0, Math.min(1, vol));
+    const gain = volumeToGain(this.volume);
     if (this.useNativeAndroid() && window.AndroidMedia?.setVolume) {
-      window.AndroidMedia.setVolume(this.volume);
+      window.AndroidMedia.setVolume(gain);
       return;
     }
     if (this.gainNode && this.ctx) {
-      this.gainNode.gain.cancelScheduledValues(this.ctx.currentTime);
-      this.gainNode.gain.setValueAtTime(this.volume, this.ctx.currentTime);
+      const now = this.ctx.currentTime;
+      this.gainNode.gain.cancelScheduledValues(now);
+      this.gainNode.gain.setValueAtTime(this.gainNode.gain.value, now);
+      this.gainNode.gain.linearRampToValueAtTime(gain, now + 0.015);
     } else if (this.gainNode) {
-      this.gainNode.gain.value = this.volume;
+      this.gainNode.gain.value = gain;
     } else {
-      this.audio.volume = this.volume;
+      this.audio.volume = gain;
     }
   }
 

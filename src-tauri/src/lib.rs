@@ -1608,6 +1608,14 @@ async fn set_auto_update_enabled(
 }
 
 #[tauri::command]
+async fn get_release_notes(
+    state: tauri::State<'_, AppState>,
+    version: Option<String>,
+) -> Result<Option<String>, String> {
+    Ok(state.updater.get_release_notes(version.as_deref()).await)
+}
+
+#[tauri::command]
 async fn prune_stream_cache(
     state: tauri::State<'_, AppState>,
     keep_track_ids: Vec<String>,
@@ -2079,6 +2087,7 @@ pub fn run() {
             check_for_updates,
             install_downloaded_update,
             set_auto_update_enabled,
+            get_release_notes,
             prepare_track_stream,
             prune_stream_cache,
             prune_lyrics_cache,
@@ -2089,6 +2098,7 @@ pub fn run() {
             get_playlist_by_owner_kind,
             report_play_audio,
             send_wave_feedback,
+            hotkey_hud::list_monitors,
             hotkey_hud::hotkey_hud_ready,
             hotkey_hud::show_global_hotkey_hud,
             hotkey_hud::hide_global_hotkey_hud,

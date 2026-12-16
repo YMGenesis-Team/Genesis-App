@@ -26,7 +26,7 @@ import {
   UserCircle,
   X,
 } from "@phosphor-icons/react";
-import { isTauriRuntime, tauriApi } from "../../api/tauriApi";
+import { isTauriRuntime, tauriApi, type MonitorInfo } from "../../api/tauriApi";
 import {
   useAppStore,
   type LyricsProviderId,
@@ -353,6 +353,15 @@ const SETTINGS_SEARCH_INDEX: SearchEntry[] = [
     desktopOnly: true,
   },
   {
+    id: "setting-hud-monitor",
+    tab: "appearance",
+    tabLabel: "Внешний вид",
+    title: "Монитор для уведомлений",
+    description: "Выбор экрана, на котором появляются глобальные уведомления",
+    keywords: "монитор экран дисплей уведомления hud мультимонитор",
+    desktopOnly: true,
+  },
+  {
     id: "setting-player-style",
     tab: "appearance",
     tabLabel: "Внешний вид",
@@ -539,6 +548,7 @@ export function SettingsView() {
     volumeDisplayMode,
     hotkeyHudLayout,
     hotkeyHudEdge,
+    hotkeyHudMonitor,
     volume,
     backdropStyle,
     backdropScope,
@@ -565,6 +575,7 @@ export function SettingsView() {
     checkForUpdates,
     installDownloadedUpdate,
     setAutoUpdateEnabled,
+    openWhatsNew,
     setQualityMode,
     setAccentMode,
     setCustomAccentColor,
@@ -582,6 +593,7 @@ export function SettingsView() {
     setVolumeDisplayMode,
     setHotkeyHudLayout,
     setHotkeyHudEdge,
+    setHotkeyHudMonitor,
     triggerHotkeyHud,
     setBackdropStyle,
     setBackdropScope,
@@ -634,6 +646,7 @@ export function SettingsView() {
       volumeDisplayMode: s.volumeDisplayMode,
       hotkeyHudLayout: s.hotkeyHudLayout,
       hotkeyHudEdge: s.hotkeyHudEdge,
+      hotkeyHudMonitor: s.hotkeyHudMonitor,
       volume: s.volume,
       backdropStyle: s.backdropStyle,
       backdropScope: s.backdropScope,
@@ -660,6 +673,7 @@ export function SettingsView() {
       checkForUpdates: s.checkForUpdates,
       installDownloadedUpdate: s.installDownloadedUpdate,
       setAutoUpdateEnabled: s.setAutoUpdateEnabled,
+      openWhatsNew: s.openWhatsNew,
       setQualityMode: s.setQualityMode,
       setAccentMode: s.setAccentMode,
       setCustomAccentColor: s.setCustomAccentColor,
@@ -677,6 +691,7 @@ export function SettingsView() {
       setVolumeDisplayMode: s.setVolumeDisplayMode,
       setHotkeyHudLayout: s.setHotkeyHudLayout,
       setHotkeyHudEdge: s.setHotkeyHudEdge,
+      setHotkeyHudMonitor: s.setHotkeyHudMonitor,
       triggerHotkeyHud: s.triggerHotkeyHud,
       setBackdropStyle: s.setBackdropStyle,
       setBackdropScope: s.setBackdropScope,
@@ -733,8 +748,21 @@ export function SettingsView() {
   const [confirmResetAllLyrics, setConfirmResetAllLyrics] = useState(false);
   const [fckRefreshing, setFckRefreshing] = useState(false);
   const [backupNotice, setBackupNotice] = useState<string | null>(null);
+  const [monitors, setMonitors] = useState<MonitorInfo[]>([]);
   const backupFileInputRef = useRef<HTMLInputElement>(null);
   const backupNoticeTimerRef = useRef<number | null>(null);
+
+  function refreshMonitors() {
+    if (isMobile || !isTauriRuntime()) return;
+    void tauriApi
+      .listMonitors()
+      .then((list) => setMonitors(list))
+      .catch(() => {});
+  }
+
+  useEffect(() => {
+    refreshMonitors();
+  }, [isMobile]);
 
   function showBackupNotice(msg: string) {
     setBackupNotice(msg);
@@ -1309,49 +1337,58 @@ export function SettingsView() {
                                     : "Проверка релизов GitHub вручную или по кнопке"
                       }
                       control={
-                        updateState?.status === "ready" ? (
+                        <div className="flex flex-wrap items-center justify-end gap-2">
                           <button
                             type="button"
-                            onClick={() => void installDownloadedUpdate(true)}
-                            className="rounded-xl bg-accent px-3.5 py-2 text-xs font-bold text-accent-fg transition-transform hover:scale-[1.02] active:scale-[0.98]"
+                            onClick={() => void openWhatsNew()}
+                            className="rounded-xl bg-bg/60 px-3 py-2 text-xs font-semibold text-fg/85 ring-1 ring-border/45 transition-colors hover:bg-hover hover:text-fg"
                           >
-                            {isMobile ? "Установить" : "Перезапустить и обновить"}
+                            Что нового
                           </button>
-                        ) : updateState?.status === "available" ? (
-                          <button
-                            type="button"
-                            onClick={() => void checkForUpdates(true)}
-                            className="rounded-xl bg-accent px-3.5 py-2 text-xs font-bold text-accent-fg transition-transform hover:scale-[1.02] active:scale-[0.98]"
-                          >
-                            Скачать
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            disabled={
-                              updateState?.status === "checking" ||
-                              updateState?.status === "downloading"
-                            }
-                            onClick={() => void checkForUpdates(true)}
-                            className="inline-flex items-center gap-1.5 rounded-xl bg-fg/[0.08] px-3.5 py-2 text-xs font-semibold text-fg transition-colors hover:bg-fg/[0.14] disabled:opacity-50"
-                          >
-                            <ArrowClockwise
-                              size={14}
-                              weight="bold"
-                              className={
+                          {updateState?.status === "ready" ? (
+                            <button
+                              type="button"
+                              onClick={() => void installDownloadedUpdate(true)}
+                              className="rounded-xl bg-accent px-3.5 py-2 text-xs font-bold text-accent-fg transition-transform hover:scale-[1.02] active:scale-[0.98]"
+                            >
+                              {isMobile ? "Установить" : "Перезапустить и обновить"}
+                            </button>
+                          ) : updateState?.status === "available" ? (
+                            <button
+                              type="button"
+                              onClick={() => void checkForUpdates(true)}
+                              className="rounded-xl bg-accent px-3.5 py-2 text-xs font-bold text-accent-fg transition-transform hover:scale-[1.02] active:scale-[0.98]"
+                            >
+                              Скачать
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={
                                 updateState?.status === "checking" ||
                                 updateState?.status === "downloading"
-                                  ? "animate-spin text-accent"
-                                  : ""
                               }
-                            />
-                            <span>
-                              {updateState?.status === "downloading"
-                                ? `${updateState.downloadProgress}%`
-                                : "Проверить"}
-                            </span>
-                          </button>
-                        )
+                              onClick={() => void checkForUpdates(true)}
+                              className="inline-flex items-center gap-1.5 rounded-xl bg-fg/[0.08] px-3.5 py-2 text-xs font-semibold text-fg transition-colors hover:bg-fg/[0.14] disabled:opacity-50"
+                            >
+                              <ArrowClockwise
+                                size={14}
+                                weight="bold"
+                                className={
+                                  updateState?.status === "checking" ||
+                                  updateState?.status === "downloading"
+                                    ? "animate-spin text-accent"
+                                    : ""
+                                }
+                              />
+                              <span>
+                                {updateState?.status === "downloading"
+                                  ? `${updateState.downloadProgress}%`
+                                  : "Проверить"}
+                              </span>
+                            </button>
+                          )}
+                        </div>
                       }
                     />
                     <SettingsRow
@@ -2063,13 +2100,57 @@ export function SettingsView() {
                                     kind: "volume",
                                     title: "Громкость",
                                     progress: Math.round(volume * 100),
+                                    forceShow: true,
                                   },
-                                  "app",
+                                  isTauriRuntime() ? "global" : "app",
                                 )
                               }
                               className="inline-flex min-h-[38px] shrink-0 items-center justify-center rounded-xl bg-bg/60 px-3.5 py-1.5 text-xs font-semibold text-fg/85 ring-1 ring-border/45 transition-colors hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                             >
                               Проверить
+                            </button>
+                          </div>
+                        }
+                      />
+
+                      <SettingsRow
+                        id="setting-hud-monitor"
+                        highlighted={highlightedId === "setting-hud-monitor"}
+                        title="Монитор для уведомлений"
+                        description="На каком экране показывать глобальное уведомление поверх окон и игр"
+                        control={
+                          <div className="flex items-center gap-2">
+                            <select
+                              aria-label="Монитор для уведомлений"
+                              value={hotkeyHudMonitor}
+                              onChange={(e) => setHotkeyHudMonitor(e.target.value)}
+                              className="genesis-select max-w-[260px]"
+                            >
+                              <option value="active">
+                                Активный (где фокус / курсор)
+                              </option>
+                              <option value="primary">Основной монитор</option>
+                              {monitors.map((mon) => (
+                                <option key={mon.id} value={mon.id}>
+                                  {mon.name}
+                                </option>
+                              ))}
+                              {hotkeyHudMonitor !== "active" &&
+                                hotkeyHudMonitor !== "primary" &&
+                                !monitors.some((m) => m.id === hotkeyHudMonitor) && (
+                                  <option value={hotkeyHudMonitor}>
+                                    Отключённый монитор (используется основной)
+                                  </option>
+                                )}
+                            </select>
+                            <button
+                              type="button"
+                              onClick={refreshMonitors}
+                              title="Обновить список мониторов"
+                              aria-label="Обновить список мониторов"
+                              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-bg/60 text-fg/75 ring-1 ring-border/45 transition-colors hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                            >
+                              <ArrowClockwise size={15} weight="bold" />
                             </button>
                           </div>
                         }
