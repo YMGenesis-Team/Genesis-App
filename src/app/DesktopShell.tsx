@@ -31,6 +31,7 @@ import {
   SimilarArtistsView,
 } from "../features/catalog/ArtistAllViews";
 import { ArtistView } from "../features/catalog/ArtistView";
+import { DesktopCollectionView } from "../features/collection/DesktopCollectionView";
 import { BatchDownloadButton } from "../features/common/BatchDownloadButton";
 import {
   ForYouSectionView,
@@ -57,6 +58,7 @@ import {
   playlistKey,
   resolveEffectiveVisualColors,
   useAppStore,
+  type PlaybackSource,
 } from "../store/appStore";
 import { Sidebar } from "./Sidebar";
 import { TitleBar } from "./TitleBar";
@@ -94,6 +96,7 @@ export function DesktopShell() {
     playHistory,
     account,
     offlineTracks,
+    likedAlbums,
     pinnedItems,
     playlistVersion,
     updateState,
@@ -108,6 +111,7 @@ export function DesktopShell() {
     setLikedLoading,
     setPlaylists,
     setLikedPlaylists,
+    setLikedAlbums,
     setOfflineTracks,
     setLibraryIds,
     togglePinPlaylist,
@@ -144,6 +148,7 @@ export function DesktopShell() {
       playHistory: s.playHistory,
       account: s.account,
       offlineTracks: s.offlineTracks,
+      likedAlbums: s.likedAlbums,
       pinnedItems: s.pinnedItems,
       playlistVersion: s.playlistVersion,
       updateState: s.updateState,
@@ -158,6 +163,7 @@ export function DesktopShell() {
       setLikedLoading: s.setLikedLoading,
       setPlaylists: s.setPlaylists,
       setLikedPlaylists: s.setLikedPlaylists,
+      setLikedAlbums: s.setLikedAlbums,
       setOfflineTracks: s.setOfflineTracks,
       setLibraryIds: s.setLibraryIds,
       togglePinPlaylist: s.togglePinPlaylist,
@@ -203,6 +209,7 @@ export function DesktopShell() {
       tauriApi.getLikedTracks(null).then(setLikedTracks),
       tauriApi.getUserPlaylists().then(setPlaylists),
       tauriApi.getLikedPlaylists().then(setLikedPlaylists),
+      tauriApi.getLikedAlbums().then(setLikedAlbums),
       tauriApi.getLibraryIds().then(setLibraryIds),
       loadForYouFeed(),
     ]).finally(() => setLikedLoading(false));
@@ -212,6 +219,7 @@ export function DesktopShell() {
     setLikedLoading,
     setPlaylists,
     setLikedPlaylists,
+    setLikedAlbums,
     setLibraryIds,
     loadForYouFeed,
   ]);
@@ -274,10 +282,10 @@ export function DesktopShell() {
     );
   }, [playlistTracks, listFilter]);
 
-  function playShuffled(tracks: TrackItem[]) {
+  function playShuffled(tracks: TrackItem[], source?: PlaybackSource) {
     if (tracks.length === 0) return;
     const idx = Math.floor(Math.random() * tracks.length);
-    void playTrack(tracks[idx], tracks, { fromWave: false });
+    void playTrack(tracks[idx], tracks, { fromWave: false, source });
   }
 
   const showMainBackdrop =
@@ -296,11 +304,11 @@ export function DesktopShell() {
 
   const mainAndDrawer = (
     <>
-      <div className="relative flex min-w-0 flex-1 overflow-hidden">
+      <div className="relative flex min-w-0 flex-1 overflow-hidden rounded-tl-2xl bg-bg/25">
           <main
             ref={mainScrollRef}
             className={`relative z-10 flex-1 ${
-              route.view === "wave" ? "overflow-hidden" : "overflow-y-auto"
+              route.view === "wave" ? "overflow-hidden" : "overflow-y-auto pb-24"
             }`}
           >
             {playbackError && (
@@ -344,6 +352,9 @@ export function DesktopShell() {
               <ForYouView scrollContainerRef={mainScrollRef} />
             )}
 
+            {/* COLLECTION */}
+            {route.view === "collection" && <DesktopCollectionView />}
+
             {/* FOR YOU FULL SECTION */}
             {route.view === "foryouSection" && (
               <ForYouSectionView section={route.section} />
@@ -358,7 +369,65 @@ export function DesktopShell() {
             )}
 
             {/* MY PLAYLISTS */}
-            {route.view === "playlists" && <PlaylistsView />}
+            {(route.view === "playlists" ||
+              route.view === "collectionPlaylists") && <PlaylistsView />}
+
+            {/* LIKED ALBUMS */}
+            {route.view === "likedAlbums" && (
+              <div
+                className={`mx-auto ${containerMax} space-y-8 px-8 py-10 pb-16 lg:px-12`}
+              >
+                <div className="space-y-1">
+                  <h1 className="font-display text-3xl font-extrabold tracking-tight text-fg sm:text-4xl">
+                    Любимые альбомы
+                  </h1>
+                  <p className="text-xs text-muted">
+                    {likedAlbums.length} альбомов в коллекции
+                  </p>
+                </div>
+                {likedAlbums.length === 0 ? (
+                  <p className="text-sm text-muted">
+                    Лайкнутых альбомов пока нет.
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-2 gap-5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+                    {likedAlbums.map((alb) => (
+                      <button
+                        key={`alb-page-${alb.id}`}
+                        type="button"
+                        onClick={() =>
+                          navigate({ view: "album", albumId: alb.id })
+                        }
+                        className="group flex flex-col gap-2.5 text-left"
+                      >
+                        <div className="aspect-square w-full overflow-hidden rounded-xl bg-surface shadow-md">
+                          {alb.coverUrl ? (
+                            <img
+                              src={alb.coverUrl}
+                              alt={alb.title}
+                              loading="lazy"
+                              className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                            />
+                          ) : (
+                            <div className="flex h-full w-full items-center justify-center text-subtle">
+                              <Disc size={30} weight="duotone" />
+                            </div>
+                          )}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="truncate text-sm font-semibold text-fg group-hover:text-accent">
+                            {alb.title}
+                          </div>
+                          <div className="truncate text-xs text-muted">
+                            {alb.artist}
+                          </div>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* OFFLINE TRACKS */}
             {route.view === "offline" && (
@@ -380,6 +449,7 @@ export function DesktopShell() {
                         offlineTracks[0] &&
                         void playTrack(offlineTracks[0], offlineTracks, {
                           fromWave: false,
+                          source: { kind: "offline", title: "Скачанные" },
                         })
                       }
                       className="flex items-center gap-2 rounded-full bg-accent px-5 py-2 text-xs font-bold text-accent-fg transition-transform hover:scale-105 disabled:opacity-40"
@@ -389,7 +459,12 @@ export function DesktopShell() {
                     </button>
                     <button
                       disabled={offlineTracks.length === 0}
-                      onClick={() => playShuffled(offlineTracks)}
+                      onClick={() =>
+                        playShuffled(offlineTracks, {
+                          kind: "offline",
+                          title: "Скачанные",
+                        })
+                      }
                       className="flex items-center gap-2 rounded-full bg-surface/85 px-4 py-2 text-xs font-semibold text-fg transition-colors hover:bg-surface-2 disabled:opacity-40"
                     >
                       <Shuffle size={14} weight="bold" />
@@ -399,6 +474,7 @@ export function DesktopShell() {
                 </div>
                 <TrackList
                   tracks={offlineTracks}
+                  playbackSource={{ kind: "offline", title: "Скачанные" }}
                   scrollContainerRef={mainScrollRef}
                   emptyText="Нет скачанных треков. Нажми правой кнопкой по любому треку → «Скачать оффлайн»."
                 />
@@ -562,7 +638,14 @@ export function DesktopShell() {
                             void playTrack(
                               filteredPlaylistTracks[0],
                               filteredPlaylistTracks,
-                              { fromWave: false },
+                              {
+                                fromWave: false,
+                                source: {
+                                  kind: "playlist",
+                                  id: playlistKey(route.playlist),
+                                  title: route.playlist.title,
+                                },
+                              },
                             )
                           }
                           className="flex items-center gap-2 rounded-full bg-accent px-6 py-2.5 text-xs font-bold text-accent-fg transition-transform hover:scale-105 disabled:opacity-40"
@@ -572,7 +655,13 @@ export function DesktopShell() {
                         </button>
                         <button
                           disabled={filteredPlaylistTracks.length === 0}
-                          onClick={() => playShuffled(filteredPlaylistTracks)}
+                          onClick={() =>
+                            playShuffled(filteredPlaylistTracks, {
+                              kind: "playlist",
+                              id: playlistKey(route.playlist),
+                              title: route.playlist.title,
+                            })
+                          }
                           className="flex items-center gap-2 rounded-full bg-surface/85 px-5 py-2.5 text-xs font-semibold text-fg transition-colors hover:bg-surface-2 disabled:opacity-40"
                         >
                           <Shuffle size={15} weight="bold" />
@@ -745,6 +834,11 @@ export function DesktopShell() {
                 <div className={`mx-auto ${containerMax} px-8 lg:px-12`}>
                   <TrackList
                     tracks={filteredPlaylistTracks}
+                    playbackSource={{
+                      kind: "playlist",
+                      id: playlistKey(route.playlist),
+                      title: route.playlist.title,
+                    }}
                     scrollContainerRef={mainScrollRef}
                     onReorderTrack={
                       account &&
@@ -944,7 +1038,7 @@ export function DesktopShell() {
 
         {/* Right Drawer */}
         {drawer !== "closed" && (
-          <aside className="relative z-20 flex w-76 shrink-0 flex-col bg-bg/65 p-4 backdrop-blur-md">
+          <aside className="relative z-20 flex w-76 shrink-0 flex-col bg-bg/65 p-4 pb-24 backdrop-blur-md">
             <h2 className="mb-3 text-xs font-bold text-muted">
               {drawer === "queue" ? "Очередь" : "Тексты"}
             </h2>
@@ -1043,18 +1137,22 @@ export function DesktopShell() {
         <Sidebar />
 
         {playerBarInset ? (
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-            <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
-              {mainAndDrawer}
+          <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+            {mainAndDrawer}
+            <div className="pointer-events-auto absolute inset-x-0 bottom-0 z-30">
+              <PlayerBar />
             </div>
-            <PlayerBar />
           </div>
         ) : (
           mainAndDrawer
         )}
       </div>
 
-      {!playerBarInset && <PlayerBar />}
+      {!playerBarInset && (
+        <div className="pointer-events-auto absolute inset-x-0 bottom-0 z-30">
+          <PlayerBar />
+        </div>
+      )}
     </div>
   );
 }

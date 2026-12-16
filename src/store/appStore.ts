@@ -1,5 +1,9 @@
 import { create } from "zustand";
-import { audioEngine, EQ_FREQUENCIES } from "../audio/audioEngine";
+import {
+  audioEngine,
+  EQ_FREQUENCIES,
+  type VolumeCurveMode,
+} from "../audio/audioEngine";
 import { extractCoverPalette } from "../utils/coverPalette";
 import { isMobilePlatform } from "../utils/isMobile";
 import type { AnimationFpsMode, RenderQuality } from "../utils/animationPerf";
@@ -12,6 +16,7 @@ import {
   fetchWaveBatchWithFallback,
   findLastNonLocalTrackId,
   findNextPlayableQueueIndex,
+  isDislikedId,
   loadPersistedWaveHistory,
   normalizeTrackKey,
   pruneWaveTailForNoRepeat,
@@ -48,6 +53,7 @@ import {
 export type AppRoute =
   | { view: "wave" }
   | { view: "foryou" }
+  | { view: "collection" }
   | { view: "likes" }
   | { view: "favorites" }
   | { view: "playlist"; playlist: PlaylistItem }
@@ -138,15 +144,37 @@ export const DEFAULT_UI_SCALE: UiScaleSettings = {
 };
 
 export interface PlaybackSource {
-  kind: "track" | "album" | "playlist" | "artist" | "likes" | "offline" | "wave";
+  kind:
+    | "track"
+    | "album"
+    | "playlist"
+    | "artist"
+    | "likes"
+    | "offline"
+    | "local"
+    | "wave";
   id?: string;
   title?: string;
 }
 export type AccentMode = "dynamic" | "tidal" | "custom";
+export type WaveTitleInvertMode = "difference" | "exclusion";
+export type CollectionSectionId =
+  | "likes"
+  | "playlists"
+  | "offline"
+  | "local"
+  | "stats"
+  | "favorites"
+  | "dislikes";
 export type RepeatMode = "off" | "all" | "one";
 export type TimelineWaveMode = "everywhere" | "now_playing" | "off";
 export type PlayerBarStyle = "classic" | "fill";
 export type PlayerFillEdgeEffect = "off" | "cloud";
+export type NowPlayingFocusMode = "standard" | "clean_lyrics" | "modern";
+export type NowPlayingModernProgressPos = "bottom" | "top" | "title_fill";
+export type NowPlayingLyricsAlign = "left" | "center" | "right";
+export type NowPlayingCoverEffect = "standard" | "dissolve" | "pulse";
+export type { VolumeCurveMode };
 export type { AnimationFpsMode, RenderQuality };
 export type { HotkeyHudLayout, HotkeyHudEdge };
 
@@ -237,12 +265,40 @@ export type QuickAccessItem =
       title: string;
       stationId: string;
       waveSettings?: WaveSettingsInput;
+    }
+  | {
+      kind: "section";
+      id: string;
+      title: string;
+      section: CollectionSectionId;
     };
+
+export const COLLECTION_SECTION_TITLES: Record<CollectionSectionId, string> = {
+  likes: "Мне нравится",
+  playlists: "Мои плейлисты",
+  offline: "Скачанные",
+  local: "Локальные",
+  stats: "Статистика",
+  favorites: "Любимые треки",
+  dislikes: "Не нравится",
+};
+
+export function sectionToQuickAccess(section: CollectionSectionId): QuickAccessItem {
+  return {
+    kind: "section",
+    id: `sec:${section}`,
+    title: COLLECTION_SECTION_TITLES[section],
+    section,
+  };
+}
+
+export const DEFAULT_LIKED_PIN: QuickAccessItem = sectionToQuickAccess("likes");
 
 const SETTINGS_KEY = "genesis_settings_v1";
 const SESSION_KEY = "genesis_session_v1";
 const PINS_KEY = "genesis_pinned_playlists_v1";
 const PINS_V2_KEY = "genesis_pinned_items_v2";
+const DEFAULT_LIKES_PIN_MIGRATED_KEY = "genesis_default_likes_pin_v1";
 const RECENTS_KEY = "genesis_recent_quick_access_v1";
 
 const DEFAULT_SYNC_PREFERENCES: SyncPreferences = {
@@ -314,9 +370,46 @@ function sanitizeQuickAccessItems(raw: unknown): QuickAccessItem[] {
     } else if (kind === "wave" && typeof obj.stationId === "string") {
       seen.add(id);
       out.push(item as QuickAccessItem);
+    } else if (
+      kind === "section" &&
+      typeof obj.section === "string" &&
+      obj.section in COLLECTION_SECTION_TITLES
+    ) {
+      seen.add(id);
+      out.push({
+        kind: "section",
+        id: `sec:${obj.section}`,
+        title: COLLECTION_SECTION_TITLES[obj.section as CollectionSectionId],
+        section: obj.section as CollectionSectionId,
+      });
     }
   }
   return out;
+}
+
+function ensureDefaultLikedPin(
+  items: QuickAccessItem[],
+  updatedAtMs: number,
+  isFirstRun: boolean,
+): { items: QuickAccessItem[]; updatedAtMs: number } {
+  try {
+    const alreadyMigrated = localStorage.getItem(DEFAULT_LIKES_PIN_MIGRATED_KEY) === "1";
+    if (!alreadyMigrated) {
+      localStorage.setItem(DEFAULT_LIKES_PIN_MIGRATED_KEY, "1");
+      if (!items.some((p) => p.id === DEFAULT_LIKED_PIN.id)) {
+        const nextItems = [DEFAULT_LIKED_PIN, ...items];
+        const nextTs = updatedAtMs > 0 ? updatedAtMs : isFirstRun ? 1 : Date.now();
+        localStorage.setItem(
+          PINS_V2_KEY,
+          JSON.stringify({ items: nextItems, updatedAtMs: nextTs }),
+        );
+        return { items: nextItems, updatedAtMs: nextTs };
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return { items, updatedAtMs };
 }
 
 function loadPinnedItemsState(): { items: QuickAccessItem[]; updatedAtMs: number } {
@@ -334,7 +427,7 @@ function loadPinnedItemsState(): { items: QuickAccessItem[]; updatedAtMs: number
           Number.isFinite(parsed.updatedAtMs)
             ? parsed.updatedAtMs
             : 1;
-        return { items, updatedAtMs };
+        return ensureDefaultLikedPin(items, updatedAtMs, false);
       }
     }
     const rawLegacy = localStorage.getItem(PINS_KEY);
@@ -342,7 +435,7 @@ function loadPinnedItemsState(): { items: QuickAccessItem[]; updatedAtMs: number
       const parsed = JSON.parse(rawLegacy);
       if (Array.isArray(parsed) && parsed.length > 0) {
         const items = (parsed as PlaylistItem[]).map(playlistToQuickAccess);
-        const migrated = { items, updatedAtMs: 1 };
+        const migrated = ensureDefaultLikedPin(items, 1, false);
         localStorage.setItem(PINS_V2_KEY, JSON.stringify(migrated));
         return migrated;
       }
@@ -350,7 +443,7 @@ function loadPinnedItemsState(): { items: QuickAccessItem[]; updatedAtMs: number
   } catch {
     // ignore storage errors
   }
-  return { items: [], updatedAtMs: 0 };
+  return ensureDefaultLikedPin([], 0, true);
 }
 
 function savePinnedItemsLocal(items: QuickAccessItem[], updatedAtMs: number): void {
@@ -427,6 +520,19 @@ interface PersistedSettings {
   renderQuality: RenderQuality;
   reducedMotion: boolean;
   volumeDisplayMode: VolumeDisplayMode;
+  volumeCurve: VolumeCurveMode;
+  npFocusDelaySec: number;
+  npFocusExitByGesture: boolean;
+  npFocusMode: NowPlayingFocusMode;
+  npFocusCoverScale: number;
+  npFocusLyricsScale: number;
+  npModernProgressPos: NowPlayingModernProgressPos;
+  npModernLyricsAlign: NowPlayingLyricsAlign;
+  npCoverEffect: NowPlayingCoverEffect;
+  npCoverDissolveStrength: number;
+  npCoverDissolveSpeed: number;
+  npCoverDissolveAudioReactive: boolean;
+  npCoverPulseStrength: number;
   hotkeyHudLayout: HotkeyHudLayout;
   hotkeyHudEdge: HotkeyHudEdge;
   hotkeyHudMonitor: string;
@@ -435,9 +541,15 @@ interface PersistedSettings {
   backdropStyle: BackdropStyle;
   backdropScope: BackdropScope;
   waveVisualStyle: WaveVisualStyle;
+  waveTitleInvert: boolean;
+  waveTitleInvertMode: WaveTitleInvertMode;
+  waveTitleInvertStrength: number;
   wideLayout: boolean;
   hideTabLabels: boolean;
   endlessStream: boolean;
+  skipDislikedTracks: boolean;
+  showQuickAccessDock: boolean;
+  useNativeTitlebar: boolean;
   waveHistoryWindow: number;
   waveNoRepeat: boolean;
   uiScale: UiScaleSettings;
@@ -507,6 +619,15 @@ function roundLyricsOffset(val: number): number {
   return Object.is(rounded, -0) ? 0 : rounded;
 }
 
+const EMPTY_ID_SET: ReadonlySet<string> = new Set<string>();
+
+function resolveSkipDislikedSet(
+  skipDislikedTracks: boolean,
+  dislikedIds: ReadonlySet<string>,
+): ReadonlySet<string> {
+  return skipDislikedTracks ? dislikedIds : EMPTY_ID_SET;
+}
+
 const VALID_LYRICS_PROVIDERS = new Set<LyricsProviderId>([
   "better_lyrics",
   "lrcmux",
@@ -573,6 +694,52 @@ function normalizeHotkeyHudEdge(val: unknown): HotkeyHudEdge {
 
 function normalizePlayerFillEdgeEffect(val: unknown): PlayerFillEdgeEffect {
   return val === "cloud" ? "cloud" : "off";
+}
+
+function normalizeVolumeCurve(val: unknown): VolumeCurveMode {
+  return val === "linear" ? "linear" : "logarithmic";
+}
+
+function normalizeNpFocusDelay(val: unknown): number {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return 5;
+  return Math.max(0, Math.min(60, Math.round(n)));
+}
+
+function normalizeNpFocusMode(val: unknown): NowPlayingFocusMode {
+  if (val === "clean_lyrics" || val === "modern") return val;
+  return "standard";
+}
+
+function normalizeNpModernProgressPos(val: unknown): NowPlayingModernProgressPos {
+  if (val === "bottom" || val === "top") return val;
+  return "title_fill";
+}
+
+function normalizeNpLyricsAlign(val: unknown): NowPlayingLyricsAlign {
+  if (val === "left" || val === "right") return val;
+  return "center";
+}
+
+function normalizeNpCoverEffect(val: unknown): NowPlayingCoverEffect {
+  if (val === "dissolve" || val === "pulse") return val;
+  return "standard";
+}
+
+function clampRange(val: unknown, min: number, max: number, fallback: number): number {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.round(Math.max(min, Math.min(max, n)) * 100) / 100;
+}
+
+function normalizeWaveTitleInvertMode(val: unknown): WaveTitleInvertMode {
+  return val === "exclusion" ? "exclusion" : "difference";
+}
+
+function clampWaveTitleInvertStrength(val: unknown): number {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return 1;
+  return Math.round(Math.max(0.5, Math.min(1, n)) * 100) / 100;
 }
 
 function normalizeAnimationFps(val: unknown): AnimationFpsMode {
@@ -644,6 +811,19 @@ function loadSettings(): PersistedSettings {
     renderQuality: "high",
     reducedMotion: false,
     volumeDisplayMode: "hover_beside_slider",
+    volumeCurve: "logarithmic",
+    npFocusDelaySec: 5,
+    npFocusExitByGesture: true,
+    npFocusMode: "standard",
+    npFocusCoverScale: 1.15,
+    npFocusLyricsScale: 1.25,
+    npModernProgressPos: "title_fill",
+    npModernLyricsAlign: "center",
+    npCoverEffect: "standard",
+    npCoverDissolveStrength: 0.65,
+    npCoverDissolveSpeed: 1,
+    npCoverDissolveAudioReactive: true,
+    npCoverPulseStrength: 0.7,
     hotkeyHudLayout: "center_horizontal",
     hotkeyHudEdge: "right",
     hotkeyHudMonitor: "active",
@@ -652,9 +832,15 @@ function loadSettings(): PersistedSettings {
     backdropStyle: mobile ? "gradient" : "shader",
     backdropScope: mobile ? "np_only" : "everywhere",
     waveVisualStyle: mobile ? "rings" : "orb",
+    waveTitleInvert: true,
+    waveTitleInvertMode: "difference",
+    waveTitleInvertStrength: 1,
     wideLayout: false,
     hideTabLabels: false,
     endlessStream: true,
+    skipDislikedTracks: true,
+    showQuickAccessDock: true,
+    useNativeTitlebar: false,
     waveHistoryWindow: DEFAULT_WAVE_HISTORY_WINDOW,
     waveNoRepeat: false,
     uiScale: DEFAULT_UI_SCALE,
@@ -708,7 +894,38 @@ function loadSettings(): PersistedSettings {
       animationFps: normalizeAnimationFps(parsed.animationFps),
       renderQuality: normalizeRenderQuality(parsed.renderQuality),
       reducedMotion: Boolean(parsed.reducedMotion),
+      skipDislikedTracks:
+        parsed.skipDislikedTracks !== undefined
+          ? Boolean(parsed.skipDislikedTracks)
+          : defaults.skipDislikedTracks,
+      showQuickAccessDock:
+        parsed.showQuickAccessDock !== undefined
+          ? Boolean(parsed.showQuickAccessDock)
+          : defaults.showQuickAccessDock,
+      useNativeTitlebar:
+        parsed.useNativeTitlebar !== undefined
+          ? Boolean(parsed.useNativeTitlebar)
+          : defaults.useNativeTitlebar,
       volumeDisplayMode: normalizeVolumeDisplayMode(parsed.volumeDisplayMode),
+      volumeCurve: normalizeVolumeCurve(parsed.volumeCurve),
+      npFocusDelaySec: normalizeNpFocusDelay(parsed.npFocusDelaySec),
+      npFocusExitByGesture:
+        parsed.npFocusExitByGesture !== undefined
+          ? Boolean(parsed.npFocusExitByGesture)
+          : defaults.npFocusExitByGesture,
+      npFocusMode: normalizeNpFocusMode(parsed.npFocusMode),
+      npFocusCoverScale: clampRange(parsed.npFocusCoverScale, 1, 1.35, 1.15),
+      npFocusLyricsScale: clampRange(parsed.npFocusLyricsScale, 1, 1.6, 1.25),
+      npModernProgressPos: normalizeNpModernProgressPos(parsed.npModernProgressPos),
+      npModernLyricsAlign: normalizeNpLyricsAlign(parsed.npModernLyricsAlign),
+      npCoverEffect: normalizeNpCoverEffect(parsed.npCoverEffect),
+      npCoverDissolveStrength: clampRange(parsed.npCoverDissolveStrength, 0.2, 1, 0.65),
+      npCoverDissolveSpeed: clampRange(parsed.npCoverDissolveSpeed, 0.2, 3, 1),
+      npCoverDissolveAudioReactive:
+        parsed.npCoverDissolveAudioReactive !== undefined
+          ? Boolean(parsed.npCoverDissolveAudioReactive)
+          : defaults.npCoverDissolveAudioReactive,
+      npCoverPulseStrength: clampRange(parsed.npCoverPulseStrength, 0.3, 1, 0.7),
       hotkeyHudLayout: normalizeHotkeyHudLayout(parsed.hotkeyHudLayout),
       hotkeyHudEdge: normalizeHotkeyHudEdge(parsed.hotkeyHudEdge),
       hotkeyHudMonitor:
@@ -721,6 +938,14 @@ function loadSettings(): PersistedSettings {
           : null,
       waveHistoryWindow: clampWaveHistoryWindow(parsed.waveHistoryWindow),
       waveNoRepeat: Boolean(parsed.waveNoRepeat),
+      waveTitleInvert:
+        parsed.waveTitleInvert !== undefined
+          ? Boolean(parsed.waveTitleInvert)
+          : defaults.waveTitleInvert,
+      waveTitleInvertMode: normalizeWaveTitleInvertMode(parsed.waveTitleInvertMode),
+      waveTitleInvertStrength: clampWaveTitleInvertStrength(
+        parsed.waveTitleInvertStrength,
+      ),
       lyricsOffsetSec: roundLyricsOffset(Number(parsed.lyricsOffsetSec ?? 0)),
       trackLyricsOverrides: sanitizeTrackLyricsOverrides(
         parsed.trackLyricsOverrides,
@@ -839,6 +1064,19 @@ interface AppStore {
   renderQuality: RenderQuality;
   reducedMotion: boolean;
   volumeDisplayMode: VolumeDisplayMode;
+  volumeCurve: VolumeCurveMode;
+  npFocusDelaySec: number;
+  npFocusExitByGesture: boolean;
+  npFocusMode: NowPlayingFocusMode;
+  npFocusCoverScale: number;
+  npFocusLyricsScale: number;
+  npModernProgressPos: NowPlayingModernProgressPos;
+  npModernLyricsAlign: NowPlayingLyricsAlign;
+  npCoverEffect: NowPlayingCoverEffect;
+  npCoverDissolveStrength: number;
+  npCoverDissolveSpeed: number;
+  npCoverDissolveAudioReactive: boolean;
+  npCoverPulseStrength: number;
   hotkeyHudLayout: HotkeyHudLayout;
   hotkeyHudEdge: HotkeyHudEdge;
   hotkeyHudMonitor: string;
@@ -847,9 +1085,15 @@ interface AppStore {
   backdropStyle: BackdropStyle;
   backdropScope: BackdropScope;
   waveVisualStyle: WaveVisualStyle;
+  waveTitleInvert: boolean;
+  waveTitleInvertMode: WaveTitleInvertMode;
+  waveTitleInvertStrength: number;
   wideLayout: boolean;
   hideTabLabels: boolean;
   endlessStream: boolean;
+  skipDislikedTracks: boolean;
+  showQuickAccessDock: boolean;
+  useNativeTitlebar: boolean;
   waveHistoryWindow: number;
   waveNoRepeat: boolean;
   uiScale: UiScaleSettings;
@@ -907,6 +1151,7 @@ interface AppStore {
   waveActive: boolean;
   waveStationId: string;
   waveStationLabel: string | null;
+  wavePinnedTitle: string | null;
   waveBatchId: string | null;
   waveSessionId: string | null;
   waveNotice: string | null;
@@ -987,6 +1232,19 @@ interface AppStore {
   setRenderQuality: (quality: RenderQuality) => void;
   setReducedMotion: (reduced: boolean) => void;
   setVolumeDisplayMode: (mode: VolumeDisplayMode) => void;
+  setVolumeCurve: (mode: VolumeCurveMode) => void;
+  setNpFocusDelaySec: (sec: number) => void;
+  setNpFocusExitByGesture: (enabled: boolean) => void;
+  setNpFocusMode: (mode: NowPlayingFocusMode) => void;
+  setNpFocusCoverScale: (scale: number) => void;
+  setNpFocusLyricsScale: (scale: number) => void;
+  setNpModernProgressPos: (pos: NowPlayingModernProgressPos) => void;
+  setNpModernLyricsAlign: (align: NowPlayingLyricsAlign) => void;
+  setNpCoverEffect: (effect: NowPlayingCoverEffect) => void;
+  setNpCoverDissolveStrength: (strength: number) => void;
+  setNpCoverDissolveSpeed: (speed: number) => void;
+  setNpCoverDissolveAudioReactive: (enabled: boolean) => void;
+  setNpCoverPulseStrength: (strength: number) => void;
   setHotkeyHudLayout: (layout: HotkeyHudLayout) => void;
   setHotkeyHudEdge: (edge: HotkeyHudEdge) => void;
   setHotkeyHudMonitor: (monitor: string) => void;
@@ -994,6 +1252,9 @@ interface AppStore {
   setBackdropStyle: (style: BackdropStyle) => void;
   setBackdropScope: (scope: BackdropScope) => void;
   setWaveVisualStyle: (style: WaveVisualStyle) => void;
+  setWaveTitleInvert: (enabled: boolean) => void;
+  setWaveTitleInvertMode: (mode: WaveTitleInvertMode) => void;
+  setWaveTitleInvertStrength: (strength: number) => void;
   setWideLayout: (wide: boolean) => void;
   setHideTabLabels: (hide: boolean) => void;
   setEndlessStream: (enabled: boolean) => void;
@@ -1036,6 +1297,9 @@ interface AppStore {
     displayMode?: HotkeyDisplayMode | null,
   ) => void;
   setCloseToTray: (enabled: boolean) => void;
+  setSkipDislikedTracks: (enabled: boolean) => void;
+  setShowQuickAccessDock: (enabled: boolean) => void;
+  setUseNativeTitlebar: (enabled: boolean) => void;
   setDiscordRpcEnabled: (enabled: boolean) => void;
   setDiscordClientId: (clientId: string) => void;
   setDiscordShowButton: (show: boolean) => void;
@@ -1117,6 +1381,7 @@ interface AppStore {
       appendToQueue?: boolean;
       preserveTrackIds?: string[];
       freshSeed?: boolean;
+      pinnedTitle?: string | null;
     },
   ) => Promise<void>;
   startStationWave: (
@@ -1125,9 +1390,13 @@ interface AppStore {
     opts?: {
       appendToQueue?: boolean;
       preserveTrackIds?: string[];
+      pinnedTitle?: string | null;
     },
   ) => Promise<void>;
-  applyWaveSettings: (settings: WaveSettingsInput) => Promise<void>;
+  applyWaveSettings: (
+    settings: WaveSettingsInput,
+    pinnedTitle?: string | null,
+  ) => Promise<void>;
   playNextInQueue: (track: TrackItem) => void;
   addToQueueEnd: (track: TrackItem) => void;
   addTracksToQueue: (tracks: TrackItem[]) => void;
@@ -1547,6 +1816,7 @@ export const useAppStore = create<AppStore>((set, get) => {
       .setFckCensorEnabled(initialSettings.fckCensorEnabled)
       .catch(() => {});
   }
+  audioEngine.setVolumeCurve(initialSettings.volumeCurve ?? "logarithmic");
   audioEngine.setVolume(initialSettings.volume);
   audioEngine.setEqAll(initialSettings.eqBands);
   audioEngine.setEqEnabled(initialSettings.eqEnabled);
@@ -1594,6 +1864,19 @@ export const useAppStore = create<AppStore>((set, get) => {
       renderQuality: s.renderQuality,
       reducedMotion: s.reducedMotion,
       volumeDisplayMode: s.volumeDisplayMode,
+      volumeCurve: s.volumeCurve,
+      npFocusDelaySec: s.npFocusDelaySec,
+      npFocusExitByGesture: s.npFocusExitByGesture,
+      npFocusMode: s.npFocusMode,
+      npFocusCoverScale: s.npFocusCoverScale,
+      npFocusLyricsScale: s.npFocusLyricsScale,
+      npModernProgressPos: s.npModernProgressPos,
+      npModernLyricsAlign: s.npModernLyricsAlign,
+      npCoverEffect: s.npCoverEffect,
+      npCoverDissolveStrength: s.npCoverDissolveStrength,
+      npCoverDissolveSpeed: s.npCoverDissolveSpeed,
+      npCoverDissolveAudioReactive: s.npCoverDissolveAudioReactive,
+      npCoverPulseStrength: s.npCoverPulseStrength,
       hotkeyHudLayout: s.hotkeyHudLayout,
       hotkeyHudEdge: s.hotkeyHudEdge,
       hotkeyHudMonitor: s.hotkeyHudMonitor,
@@ -1602,9 +1885,15 @@ export const useAppStore = create<AppStore>((set, get) => {
       backdropStyle: s.backdropStyle,
       backdropScope: s.backdropScope,
       waveVisualStyle: s.waveVisualStyle,
+      waveTitleInvert: s.waveTitleInvert,
+      waveTitleInvertMode: s.waveTitleInvertMode,
+      waveTitleInvertStrength: s.waveTitleInvertStrength,
       wideLayout: s.wideLayout,
       hideTabLabels: s.hideTabLabels,
       endlessStream: s.endlessStream,
+      skipDislikedTracks: s.skipDislikedTracks,
+      showQuickAccessDock: s.showQuickAccessDock,
+      useNativeTitlebar: s.useNativeTitlebar,
       waveHistoryWindow: s.waveHistoryWindow,
       waveNoRepeat: s.waveNoRepeat,
       uiScale: s.uiScale,
@@ -1647,6 +1936,11 @@ export const useAppStore = create<AppStore>((set, get) => {
     const nextEqEnabled =
       typeof saved.eqEnabled === "boolean" ? saved.eqEnabled : get().eqEnabled;
 
+    audioEngine.setVolumeCurve(
+      saved.volumeCurve !== undefined
+        ? normalizeVolumeCurve(saved.volumeCurve)
+        : get().volumeCurve,
+    );
     audioEngine.setVolume(nextVol);
     audioEngine.setEqAll(eqBands);
     audioEngine.setEqEnabled(nextEqEnabled);
@@ -1704,6 +1998,58 @@ export const useAppStore = create<AppStore>((set, get) => {
         saved.volumeDisplayMode !== undefined
           ? normalizeVolumeDisplayMode(saved.volumeDisplayMode)
           : cur.volumeDisplayMode,
+      volumeCurve:
+        saved.volumeCurve !== undefined
+          ? normalizeVolumeCurve(saved.volumeCurve)
+          : cur.volumeCurve,
+      npFocusDelaySec:
+        saved.npFocusDelaySec !== undefined
+          ? normalizeNpFocusDelay(saved.npFocusDelaySec)
+          : cur.npFocusDelaySec,
+      npFocusExitByGesture:
+        typeof saved.npFocusExitByGesture === "boolean"
+          ? saved.npFocusExitByGesture
+          : cur.npFocusExitByGesture,
+      npFocusMode:
+        saved.npFocusMode !== undefined
+          ? normalizeNpFocusMode(saved.npFocusMode)
+          : cur.npFocusMode,
+      npFocusCoverScale:
+        saved.npFocusCoverScale !== undefined
+          ? clampRange(saved.npFocusCoverScale, 1, 1.35, 1.15)
+          : cur.npFocusCoverScale,
+      npFocusLyricsScale:
+        saved.npFocusLyricsScale !== undefined
+          ? clampRange(saved.npFocusLyricsScale, 1, 1.6, 1.25)
+          : cur.npFocusLyricsScale,
+      npModernProgressPos:
+        saved.npModernProgressPos !== undefined
+          ? normalizeNpModernProgressPos(saved.npModernProgressPos)
+          : cur.npModernProgressPos,
+      npModernLyricsAlign:
+        saved.npModernLyricsAlign !== undefined
+          ? normalizeNpLyricsAlign(saved.npModernLyricsAlign)
+          : cur.npModernLyricsAlign,
+      npCoverEffect:
+        saved.npCoverEffect !== undefined
+          ? normalizeNpCoverEffect(saved.npCoverEffect)
+          : cur.npCoverEffect,
+      npCoverDissolveStrength:
+        saved.npCoverDissolveStrength !== undefined
+          ? clampRange(saved.npCoverDissolveStrength, 0.2, 1, 0.65)
+          : cur.npCoverDissolveStrength,
+      npCoverDissolveSpeed:
+        saved.npCoverDissolveSpeed !== undefined
+          ? clampRange(saved.npCoverDissolveSpeed, 0.2, 3, 1)
+          : cur.npCoverDissolveSpeed,
+      npCoverDissolveAudioReactive:
+        typeof saved.npCoverDissolveAudioReactive === "boolean"
+          ? saved.npCoverDissolveAudioReactive
+          : cur.npCoverDissolveAudioReactive,
+      npCoverPulseStrength:
+        saved.npCoverPulseStrength !== undefined
+          ? clampRange(saved.npCoverPulseStrength, 0.3, 1, 0.7)
+          : cur.npCoverPulseStrength,
       hotkeyHudLayout:
         saved.hotkeyHudLayout !== undefined
           ? normalizeHotkeyHudLayout(saved.hotkeyHudLayout)
@@ -1727,12 +2073,36 @@ export const useAppStore = create<AppStore>((set, get) => {
       backdropStyle: saved.backdropStyle ?? cur.backdropStyle,
       backdropScope: saved.backdropScope ?? cur.backdropScope,
       waveVisualStyle: saved.waveVisualStyle ?? cur.waveVisualStyle,
+      waveTitleInvert:
+        typeof saved.waveTitleInvert === "boolean"
+          ? saved.waveTitleInvert
+          : cur.waveTitleInvert,
+      waveTitleInvertMode:
+        saved.waveTitleInvertMode !== undefined
+          ? normalizeWaveTitleInvertMode(saved.waveTitleInvertMode)
+          : cur.waveTitleInvertMode,
+      waveTitleInvertStrength:
+        saved.waveTitleInvertStrength !== undefined
+          ? clampWaveTitleInvertStrength(saved.waveTitleInvertStrength)
+          : cur.waveTitleInvertStrength,
       wideLayout:
         typeof saved.wideLayout === "boolean" ? saved.wideLayout : cur.wideLayout,
       hideTabLabels:
         typeof saved.hideTabLabels === "boolean"
           ? saved.hideTabLabels
           : cur.hideTabLabels,
+      skipDislikedTracks:
+        typeof saved.skipDislikedTracks === "boolean"
+          ? saved.skipDislikedTracks
+          : cur.skipDislikedTracks,
+      showQuickAccessDock:
+        typeof saved.showQuickAccessDock === "boolean"
+          ? saved.showQuickAccessDock
+          : cur.showQuickAccessDock,
+      useNativeTitlebar:
+        typeof saved.useNativeTitlebar === "boolean"
+          ? saved.useNativeTitlebar
+          : cur.useNativeTitlebar,
       endlessStream:
         typeof saved.endlessStream === "boolean"
           ? saved.endlessStream
@@ -1850,12 +2220,13 @@ export const useAppStore = create<AppStore>((set, get) => {
   async function ensureWaveBuffer(force = false): Promise<void> {
     if (waveFetchPromise) {
       await waveFetchPromise;
+      const afterWait = get();
       if (
         !force ||
         countRemainingPlayableTracks(
-          get().queue,
-          get().queueIndex,
-          get().dislikedIds,
+          afterWait.queue,
+          afterWait.queueIndex,
+          resolveSkipDislikedSet(afterWait.skipDislikedTracks, afterWait.dislikedIds),
         ) > 0
       ) {
         return;
@@ -1869,7 +2240,7 @@ export const useAppStore = create<AppStore>((set, get) => {
     const remainingPlayable = countRemainingPlayableTracks(
       state.queue,
       state.queueIndex,
-      state.dislikedIds,
+      resolveSkipDislikedSet(state.skipDislikedTracks, state.dislikedIds),
     );
     if (!force && remainingPlayable > 5) return;
 
@@ -1880,6 +2251,10 @@ export const useAppStore = create<AppStore>((set, get) => {
         if (!cur.waveActive || !cur.account) return;
         const lastId = findLastNonLocalTrackId(cur.queue);
         const queueRefs = buildRotorQueueRefs(cur.queue, 18);
+        const activeDislikedIds = resolveSkipDislikedSet(
+          cur.skipDislikedTracks,
+          cur.dislikedIds,
+        );
         const {
           excludeIds,
           excludeKeys,
@@ -1897,7 +2272,7 @@ export const useAppStore = create<AppStore>((set, get) => {
             : null,
           playHistory: cur.playHistory,
           persistedWaveHistory,
-          dislikedIds: cur.dislikedIds,
+          dislikedIds: activeDislikedIds,
           sourceTrackIds: waveSourceTrackIds,
           playedInWaveIds: wavePlayedIds,
           playedInWaveKeys: wavePlayedKeys,
@@ -1927,7 +2302,7 @@ export const useAppStore = create<AppStore>((set, get) => {
           initialQueueRefs: queueRefs,
           excludeIds,
           excludeKeys,
-          dislikedIds: cur.dislikedIds,
+          dislikedIds: activeDislikedIds,
           currentTrackId: cur.currentTrackRaw?.id ?? null,
           upcomingIds,
           upcomingKeys,
@@ -1957,7 +2332,7 @@ export const useAppStore = create<AppStore>((set, get) => {
               (t) =>
                 !existingUpcoming.has(t.id) &&
                 !existingUpcomingKeys.has(normalizeTrackKey(t)) &&
-                !s.dislikedIds.has(t.id),
+                (!s.skipDislikedTracks || !isDislikedId(s.dislikedIds, t.id)),
             );
             const toAppend = deduped.length > 0 ? deduped : res.tracks;
             const nextQueue = [...s.queue, ...toAppend];
@@ -2223,6 +2598,19 @@ export const useAppStore = create<AppStore>((set, get) => {
     renderQuality: normalizeRenderQuality(initialSettings.renderQuality),
     reducedMotion: Boolean(initialSettings.reducedMotion),
     volumeDisplayMode: initialSettings.volumeDisplayMode ?? "hover_beside_slider",
+    volumeCurve: initialSettings.volumeCurve ?? "logarithmic",
+    npFocusDelaySec: initialSettings.npFocusDelaySec ?? 5,
+    npFocusExitByGesture: initialSettings.npFocusExitByGesture ?? true,
+    npFocusMode: initialSettings.npFocusMode ?? "standard",
+    npFocusCoverScale: initialSettings.npFocusCoverScale ?? 1.15,
+    npFocusLyricsScale: initialSettings.npFocusLyricsScale ?? 1.25,
+    npModernProgressPos: initialSettings.npModernProgressPos ?? "title_fill",
+    npModernLyricsAlign: initialSettings.npModernLyricsAlign ?? "center",
+    npCoverEffect: initialSettings.npCoverEffect ?? "standard",
+    npCoverDissolveStrength: initialSettings.npCoverDissolveStrength ?? 0.65,
+    npCoverDissolveSpeed: initialSettings.npCoverDissolveSpeed ?? 1,
+    npCoverDissolveAudioReactive: initialSettings.npCoverDissolveAudioReactive ?? true,
+    npCoverPulseStrength: initialSettings.npCoverPulseStrength ?? 0.7,
     hotkeyHudLayout: initialSettings.hotkeyHudLayout ?? "center_horizontal",
     hotkeyHudEdge: initialSettings.hotkeyHudEdge ?? "right",
     hotkeyHudMonitor: initialSettings.hotkeyHudMonitor ?? "active",
@@ -2231,9 +2619,15 @@ export const useAppStore = create<AppStore>((set, get) => {
     backdropStyle: initialSettings.backdropStyle,
     backdropScope: initialSettings.backdropScope,
     waveVisualStyle: initialSettings.waveVisualStyle,
+    waveTitleInvert: initialSettings.waveTitleInvert ?? true,
+    waveTitleInvertMode: initialSettings.waveTitleInvertMode ?? "difference",
+    waveTitleInvertStrength: initialSettings.waveTitleInvertStrength ?? 1,
     wideLayout: initialSettings.wideLayout,
     hideTabLabels: initialSettings.hideTabLabels,
     endlessStream: initialSettings.endlessStream,
+    skipDislikedTracks: initialSettings.skipDislikedTracks ?? true,
+    showQuickAccessDock: initialSettings.showQuickAccessDock ?? true,
+    useNativeTitlebar: initialSettings.useNativeTitlebar ?? false,
     waveHistoryWindow: initialSettings.waveHistoryWindow,
     waveNoRepeat: initialSettings.waveNoRepeat,
     uiScale: initialSettings.uiScale,
@@ -2294,6 +2688,7 @@ export const useAppStore = create<AppStore>((set, get) => {
     waveActive: false,
     waveStationId: "user:onyourwave",
     waveStationLabel: null,
+    wavePinnedTitle: null,
     waveBatchId: null,
     waveSessionId: null,
     waveNotice: null,
@@ -2496,6 +2891,73 @@ export const useAppStore = create<AppStore>((set, get) => {
       persistCurrentSettings();
     },
 
+    setVolumeCurve: (volumeCurve) => {
+      const normalized = normalizeVolumeCurve(volumeCurve);
+      audioEngine.setVolumeCurve(normalized);
+      set({ volumeCurve: normalized });
+      persistCurrentSettings();
+    },
+
+    setNpFocusDelaySec: (sec) => {
+      set({ npFocusDelaySec: normalizeNpFocusDelay(sec) });
+      persistCurrentSettings();
+    },
+
+    setNpFocusExitByGesture: (npFocusExitByGesture) => {
+      set({ npFocusExitByGesture });
+      persistCurrentSettings();
+    },
+
+    setNpFocusMode: (mode) => {
+      set({ npFocusMode: normalizeNpFocusMode(mode) });
+      persistCurrentSettings();
+    },
+
+    setNpFocusCoverScale: (scale) => {
+      set({ npFocusCoverScale: clampRange(scale, 1, 1.35, 1.15) });
+      persistCurrentSettings();
+    },
+
+    setNpFocusLyricsScale: (scale) => {
+      set({ npFocusLyricsScale: clampRange(scale, 1, 1.6, 1.25) });
+      persistCurrentSettings();
+    },
+
+    setNpModernProgressPos: (pos) => {
+      set({ npModernProgressPos: normalizeNpModernProgressPos(pos) });
+      persistCurrentSettings();
+    },
+
+    setNpModernLyricsAlign: (align) => {
+      set({ npModernLyricsAlign: normalizeNpLyricsAlign(align) });
+      persistCurrentSettings();
+    },
+
+    setNpCoverEffect: (effect) => {
+      set({ npCoverEffect: normalizeNpCoverEffect(effect) });
+      persistCurrentSettings();
+    },
+
+    setNpCoverDissolveStrength: (strength) => {
+      set({ npCoverDissolveStrength: clampRange(strength, 0.2, 1, 0.65) });
+      persistCurrentSettings();
+    },
+
+    setNpCoverDissolveSpeed: (speed) => {
+      set({ npCoverDissolveSpeed: clampRange(speed, 0.2, 3, 1) });
+      persistCurrentSettings();
+    },
+
+    setNpCoverDissolveAudioReactive: (npCoverDissolveAudioReactive) => {
+      set({ npCoverDissolveAudioReactive });
+      persistCurrentSettings();
+    },
+
+    setNpCoverPulseStrength: (strength) => {
+      set({ npCoverPulseStrength: clampRange(strength, 0.3, 1, 0.7) });
+      persistCurrentSettings();
+    },
+
     setHotkeyHudLayout: (hotkeyHudLayout) => {
       set({ hotkeyHudLayout });
       persistCurrentSettings();
@@ -2534,6 +2996,25 @@ export const useAppStore = create<AppStore>((set, get) => {
       persistCurrentSettings();
     },
 
+    setWaveTitleInvert: (waveTitleInvert) => {
+      set({ waveTitleInvert });
+      persistCurrentSettings();
+    },
+
+    setWaveTitleInvertMode: (waveTitleInvertMode) => {
+      set({ waveTitleInvertMode: normalizeWaveTitleInvertMode(waveTitleInvertMode) });
+      persistCurrentSettings();
+    },
+
+    setWaveTitleInvertStrength: (waveTitleInvertStrength) => {
+      set({
+        waveTitleInvertStrength: clampWaveTitleInvertStrength(
+          waveTitleInvertStrength,
+        ),
+      });
+      persistCurrentSettings();
+    },
+
     setWideLayout: (wideLayout) => {
       set({ wideLayout });
       persistCurrentSettings();
@@ -2563,7 +3044,10 @@ export const useAppStore = create<AppStore>((set, get) => {
             : null,
           playHistory: prev.playHistory,
           persistedWaveHistory,
-          dislikedIds: prev.dislikedIds,
+          dislikedIds: resolveSkipDislikedSet(
+            prev.skipDislikedTracks,
+            prev.dislikedIds,
+          ),
           sourceTrackIds: waveSourceTrackIds,
           playedInWaveIds: wavePlayedIds,
           playedInWaveKeys: wavePlayedKeys,
@@ -2571,7 +3055,9 @@ export const useAppStore = create<AppStore>((set, get) => {
           waveNoRepeat: prev.waveNoRepeat,
         });
         // Exclude upcoming items only if they hit history/played/source (not upcomingIds itself)
-        const historyBlockIds = new Set<string>(prev.dislikedIds);
+        const historyBlockIds = new Set<string>(
+          resolveSkipDislikedSet(prev.skipDislikedTracks, prev.dislikedIds),
+        );
         const historyBlockKeys = new Set<string>();
         const protectedEnd = Math.min(
           prev.queue.length,
@@ -2812,6 +3298,21 @@ export const useAppStore = create<AppStore>((set, get) => {
       if (isTauriRuntime()) {
         void tauriApi.setTrayBehavior(closeToTray).catch(() => {});
       }
+    },
+
+    setSkipDislikedTracks: (skipDislikedTracks) => {
+      set({ skipDislikedTracks });
+      persistCurrentSettings();
+    },
+
+    setShowQuickAccessDock: (showQuickAccessDock) => {
+      set({ showQuickAccessDock });
+      persistCurrentSettings();
+    },
+
+    setUseNativeTitlebar: (useNativeTitlebar) => {
+      set({ useNativeTitlebar });
+      persistCurrentSettings();
     },
 
     setDiscordRpcEnabled: (discordRpcEnabled) => {
@@ -3492,6 +3993,7 @@ export const useAppStore = create<AppStore>((set, get) => {
           hasPlayedTrack: true,
           waveActive: fromWave,
           waveStationLabel: fromWave ? state.waveStationLabel : null,
+          wavePinnedTitle: fromWave ? state.wavePinnedTitle : null,
           repeat: fromWave && state.repeat === "all" ? "off" : state.repeat,
           playbackSource:
             opts?.source ??
@@ -3632,8 +4134,15 @@ export const useAppStore = create<AppStore>((set, get) => {
           curAfter.preferWordSync,
           curAfter.trackLyricsOverrides,
         );
-        const nextTrack =
-          curIdx >= 0 && curIdx + 1 < q.length ? q[curIdx + 1] : null;
+        const nextPlayableIdx = findNextPlayableQueueIndex(
+          q,
+          curIdx,
+          resolveSkipDislikedSet(
+            curAfter.skipDislikedTracks,
+            curAfter.dislikedIds,
+          ),
+        );
+        const nextTrack = nextPlayableIdx >= 0 ? q[nextPlayableIdx] : null;
         if (nextTrack && !curAfter.offlineIds.has(nextTrack.id)) {
           const nextLossless = resolvePreferLossless(
             curAfter.qualityMode,
@@ -3710,7 +4219,7 @@ export const useAppStore = create<AppStore>((set, get) => {
         let nextWaveIdx = findNextPlayableQueueIndex(
           state.queue,
           state.queueIndex,
-          state.dislikedIds,
+          resolveSkipDislikedSet(state.skipDislikedTracks, state.dislikedIds),
         );
         if (nextWaveIdx === -1) {
           await ensureWaveBuffer(true);
@@ -3718,7 +4227,7 @@ export const useAppStore = create<AppStore>((set, get) => {
           nextWaveIdx = findNextPlayableQueueIndex(
             fresh.queue,
             fresh.queueIndex,
-            fresh.dislikedIds,
+            resolveSkipDislikedSet(fresh.skipDislikedTracks, fresh.dislikedIds),
           );
           if (nextWaveIdx === -1) {
             await ensureWaveBuffer(true);
@@ -3726,7 +4235,10 @@ export const useAppStore = create<AppStore>((set, get) => {
             nextWaveIdx = findNextPlayableQueueIndex(
               retried.queue,
               retried.queueIndex,
-              retried.dislikedIds,
+              resolveSkipDislikedSet(
+                retried.skipDislikedTracks,
+                retried.dislikedIds,
+              ),
             );
             if (nextWaveIdx === -1) return;
             await retried.playTrack(retried.queue[nextWaveIdx], retried.queue, {
@@ -3748,7 +4260,8 @@ export const useAppStore = create<AppStore>((set, get) => {
       const fresh = get();
       const len = fresh.queue.length;
       const isDisliked = (i: number) =>
-        fresh.dislikedIds.has(fresh.queue[i]?.id ?? "");
+        fresh.skipDislikedTracks &&
+        isDislikedId(fresh.dislikedIds, fresh.queue[i]?.id);
       let nextIdx = fresh.queueIndex + 1;
 
       if (fresh.shuffle && fresh.userQueueCount === 0 && len > 1) {
@@ -3870,7 +4383,12 @@ export const useAppStore = create<AppStore>((set, get) => {
       }
       if (queue.length === 0) return;
 
-      const prevIdx = queueIndex - 1;
+      const isPrevDisliked = (i: number) =>
+        state.skipDislikedTracks && isDislikedId(state.dislikedIds, queue[i]?.id);
+      let prevIdx = queueIndex - 1;
+      while (prevIdx >= 0 && isPrevDisliked(prevIdx)) {
+        prevIdx -= 1;
+      }
       if (prevIdx >= 0) {
         await playTrack(queue[prevIdx], queue, { fromWave: waveActive });
         return;
@@ -3879,9 +4397,18 @@ export const useAppStore = create<AppStore>((set, get) => {
       // First track in queue and < 10s elapsed:
       // In an active stream there is no playlist wrap-around; otherwise wrap if repeat === "all".
       if (!waveActive && repeat === "all" && queue.length > 1) {
-        await playTrack(queue[queue.length - 1], queue, {
-          fromWave: false,
-        });
+        let wrapIdx = queue.length - 1;
+        while (wrapIdx > queueIndex && isPrevDisliked(wrapIdx)) {
+          wrapIdx -= 1;
+        }
+        if (wrapIdx > queueIndex) {
+          await playTrack(queue[wrapIdx], queue, {
+            fromWave: false,
+          });
+        } else {
+          audioEngine.seek(0);
+          set({ positionSec: 0 });
+        }
       } else {
         audioEngine.seek(0);
         set({ positionSec: 0 });
@@ -4656,6 +5183,7 @@ export const useAppStore = create<AppStore>((set, get) => {
         appendToQueue?: boolean;
         preserveTrackIds?: string[];
         freshSeed?: boolean;
+        pinnedTitle?: string | null;
       },
     ) => {
       const state = get();
@@ -4694,6 +5222,12 @@ export const useAppStore = create<AppStore>((set, get) => {
         waveNotice: null,
         waveStationId: targetStation,
         waveStationLabel: nextLabel,
+        wavePinnedTitle:
+          opts?.pinnedTitle !== undefined
+            ? opts.pinnedTitle
+            : appendToQueue
+              ? state.wavePinnedTitle
+              : null,
         ...(freshSeed || !appendToQueue
           ? { waveBatchId: null, waveSessionId: null }
           : {}),
@@ -4745,7 +5279,10 @@ export const useAppStore = create<AppStore>((set, get) => {
             : null,
           playHistory: state.playHistory,
           persistedWaveHistory,
-          dislikedIds: state.dislikedIds,
+          dislikedIds: resolveSkipDislikedSet(
+            state.skipDislikedTracks,
+            state.dislikedIds,
+          ),
           sourceTrackIds: waveSourceTrackIds,
           playedInWaveIds: combinedPlayedIds,
           playedInWaveKeys: combinedPlayedKeys,
@@ -4783,7 +5320,10 @@ export const useAppStore = create<AppStore>((set, get) => {
           initialQueueRefs: initialRefs,
           excludeIds,
           excludeKeys,
-          dislikedIds: state.dislikedIds,
+          dislikedIds: resolveSkipDislikedSet(
+            state.skipDislikedTracks,
+            state.dislikedIds,
+          ),
           currentTrackId: state.currentTrackRaw?.id ?? null,
           upcomingIds,
           upcomingKeys,
@@ -4946,6 +5486,7 @@ export const useAppStore = create<AppStore>((set, get) => {
         waveSessionId: null,
         waveNotice: null,
         waveStationLabel: null,
+        wavePinnedTitle: null,
         playbackSource: source ?? state.playbackSource,
       });
       pruneQueueStreamCache(nextQueue, state.queueIndex, state.currentTrack.id);
@@ -4960,8 +5501,12 @@ export const useAppStore = create<AppStore>((set, get) => {
       reportLocalStateToYnison(get());
     },
 
-    applyWaveSettings: async (settings) => {
-      set({ waveSettings: settings, waveSettingsOpen: false });
+    applyWaveSettings: async (settings, pinnedTitle) => {
+      set({
+        waveSettings: settings,
+        waveSettingsOpen: false,
+        wavePinnedTitle: pinnedTitle ?? null,
+      });
       const parts = [
         settings.activity,
         settings.moodEnergy,
@@ -5004,6 +5549,7 @@ export const useAppStore = create<AppStore>((set, get) => {
         set({ waveStationId: stationId });
         await get().startWave(true, stationId, get().waveStationLabel, {
           freshSeed: true,
+          pinnedTitle: pinnedTitle ?? null,
         });
       } catch (err) {
         set({ playbackError: `Ошибка настройки волны: ${String(err)}` });
@@ -5123,7 +5669,7 @@ export const useAppStore = create<AppStore>((set, get) => {
         }
       }
 
-      if (state.currentTrack.id === trackId) {
+      if (state.currentTrack.id === trackId && state.skipDislikedTracks) {
         await get().playNext();
       }
     },

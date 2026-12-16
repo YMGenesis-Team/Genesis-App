@@ -19,6 +19,7 @@ export function TitleBar() {
     history,
     historyIndex,
     searchQuery,
+    useNativeTitlebar,
     goBack,
     goForward,
     toggleSidebar,
@@ -64,7 +65,7 @@ export function TitleBar() {
 
   return (
     <header
-      data-tauri-drag-region
+      {...(useNativeTitlebar ? {} : { "data-tauri-drag-region": "" })}
       className="relative z-20 flex h-12 shrink-0 items-center justify-between bg-bg/30 px-3 backdrop-blur-md transition-colors duration-500"
     >
       <div className="flex items-center gap-1">
@@ -122,7 +123,7 @@ export function TitleBar() {
 
       {/* Window Controls */}
       <div className="flex items-center gap-0.5">
-        {isTauriRuntime() && (
+        {isTauriRuntime() && !useNativeTitlebar ? (
           <>
             <button
               aria-label="Свернуть окно"
@@ -146,6 +147,8 @@ export function TitleBar() {
               <X size={15} weight="bold" />
             </button>
           </>
+        ) : (
+          <div aria-hidden="true" className="w-[100px] shrink-0" />
         )}
       </div>
     </header>

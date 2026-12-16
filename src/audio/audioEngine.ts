@@ -5,11 +5,17 @@ export const EQ_FREQUENCIES = [
 const VOLUME_DB_RANGE = 50;
 const VOLUME_EXP_BASE = Math.pow(10, VOLUME_DB_RANGE / 20);
 
-/** Maps perceptual slider level [0, 1] to linear audio gain [0, 1] over a 50 dB curve. */
-export function volumeToGain(volume: number): number {
+export type VolumeCurveMode = "logarithmic" | "linear";
+
+/** Maps slider level [0, 1] to linear audio gain [0, 1] using either 50 dB logarithmic or legacy linear curve. */
+export function volumeToGain(
+  volume: number,
+  mode: VolumeCurveMode = "logarithmic",
+): number {
   const clamped = Math.max(0, Math.min(1, volume));
   if (clamped <= 0) return 0;
   if (clamped >= 1) return 1;
+  if (mode === "linear") return clamped;
   return (Math.pow(VOLUME_EXP_BASE, clamped) - 1) / (VOLUME_EXP_BASE - 1);
 }
 
@@ -108,6 +114,7 @@ class GenesisAudioEngine {
   private eqGains: number[] = Array(EQ_FREQUENCIES.length).fill(0);
   private eqEnabled = true;
   private volume = 0.78;
+  private volumeCurve: VolumeCurveMode = "logarithmic";
   private crossfadeSec = 0;
   private fadeOutTriggered = false;
   private outputDeviceId = "";
@@ -129,7 +136,7 @@ class GenesisAudioEngine {
     this.audio = new Audio();
     this.audio.crossOrigin = "anonymous";
     this.audio.preload = "auto";
-    this.audio.volume = volumeToGain(this.volume);
+    this.audio.volume = volumeToGain(this.volume, this.volumeCurve);
 
     this.audio.addEventListener("timeupdate", () => {
       if (this.useNativeAndroid()) return;
@@ -239,7 +246,7 @@ class GenesisAudioEngine {
     });
 
     const gain = ctx.createGain();
-    gain.gain.value = volumeToGain(this.volume);
+    gain.gain.value = volumeToGain(this.volume, this.volumeCurve);
 
     // Soft brickwall limiter prevents digital clipping/hiss when EQ bands are boosted
     const limiter = ctx.createDynamicsCompressor();
@@ -364,7 +371,7 @@ class GenesisAudioEngine {
         album: "",
         coverUrl: null,
       };
-      window.AndroidMedia.setVolume?.(volumeToGain(this.volume));
+      window.AndroidMedia.setVolume?.(volumeToGain(this.volume, this.volumeCurve));
       window.AndroidMedia.loadSource(
         url,
         Math.max(0, Math.round(startSec * 1000)),
@@ -410,12 +417,15 @@ class GenesisAudioEngine {
         this.gainNode.gain.cancelScheduledValues(now);
         this.gainNode.gain.setValueAtTime(0.0001, now);
         await this.audio.play();
-        this.rampGain(volumeToGain(this.volume), Math.min(this.crossfadeSec, 4));
+        this.rampGain(
+          volumeToGain(this.volume, this.volumeCurve),
+          Math.min(this.crossfadeSec, 4),
+        );
       } else {
         if (this.gainNode && this.ctx) {
           this.gainNode.gain.cancelScheduledValues(this.ctx.currentTime);
           this.gainNode.gain.setValueAtTime(
-            volumeToGain(this.volume),
+            volumeToGain(this.volume, this.volumeCurve),
             this.ctx.currentTime,
           );
         }
@@ -459,16 +469,21 @@ class GenesisAudioEngine {
     if (this.gainNode && this.ctx) {
       this.gainNode.gain.cancelScheduledValues(this.ctx.currentTime);
       this.gainNode.gain.setValueAtTime(
-        volumeToGain(this.volume),
+        volumeToGain(this.volume, this.volumeCurve),
         this.ctx.currentTime,
       );
     }
     this.syncAndroidMedia(!this.audio.paused);
   }
 
+  setVolumeCurve(mode: VolumeCurveMode): void {
+    this.volumeCurve = mode === "linear" ? "linear" : "logarithmic";
+    this.setVolume(this.volume);
+  }
+
   setVolume(vol: number): void {
     this.volume = Math.max(0, Math.min(1, vol));
-    const gain = volumeToGain(this.volume);
+    const gain = volumeToGain(this.volume, this.volumeCurve);
     if (this.useNativeAndroid() && window.AndroidMedia?.setVolume) {
       window.AndroidMedia.setVolume(gain);
       return;

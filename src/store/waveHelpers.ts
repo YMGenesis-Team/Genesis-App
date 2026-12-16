@@ -166,6 +166,16 @@ export function findLastNonLocalTrackId(
   return null;
 }
 
+export function isDislikedId(
+  dislikedIds: ReadonlySet<string>,
+  id: string | null | undefined,
+): boolean {
+  if (!id) return false;
+  if (dislikedIds.has(id)) return true;
+  const colonIdx = id.indexOf(":");
+  return colonIdx > 0 && dislikedIds.has(id.slice(0, colonIdx));
+}
+
 export function findNextPlayableQueueIndex(
   queue: readonly TrackItem[],
   startAfterIndex: number,
@@ -173,7 +183,7 @@ export function findNextPlayableQueueIndex(
 ): number {
   for (let i = Math.max(0, startAfterIndex + 1); i < queue.length; i += 1) {
     const t = queue[i];
-    if (t && !dislikedIds.has(t.id)) {
+    if (t && !isDislikedId(dislikedIds, t.id)) {
       return i;
     }
   }
@@ -188,7 +198,7 @@ export function countRemainingPlayableTracks(
   let count = 0;
   for (let i = Math.max(0, queueIndex + 1); i < queue.length; i += 1) {
     const t = queue[i];
-    if (t && !dislikedIds.has(t.id)) {
+    if (t && !isDislikedId(dislikedIds, t.id)) {
       count += 1;
     }
   }
@@ -393,7 +403,7 @@ export function buildRelaxedFallbackTracks(params: {
     recencyRankKey.set(key, idx);
   });
 
-  const nonDisliked = rawPool.filter((t) => !dislikedIds.has(t.id));
+  const nonDisliked = rawPool.filter((t) => !isDislikedId(dislikedIds, t.id));
   if (nonDisliked.length === 0) return [];
 
   const notUpcoming = nonDisliked.filter(
@@ -526,7 +536,7 @@ export async function fetchWaveBatchWithFallback(params: {
       if (batch.batchId) {
         trackBatchIds[tr.id] = batch.batchId;
       }
-      if (!dislikedIds.has(tr.id) && !rawPoolIds.has(tr.id)) {
+      if (!isDislikedId(dislikedIds, tr.id) && !rawPoolIds.has(tr.id)) {
         rawPoolIds.add(tr.id);
         rawPool.push(tr);
       }
@@ -534,7 +544,7 @@ export async function fetchWaveBatchWithFallback(params: {
       if (
         !excludeIds.has(tr.id) &&
         !excludeKeys.has(key) &&
-        !dislikedIds.has(tr.id) &&
+        !isDislikedId(dislikedIds, tr.id) &&
         !collectedIds.has(tr.id) &&
         !collectedKeys.has(key)
       ) {

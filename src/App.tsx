@@ -42,6 +42,7 @@ export function App() {
     likedIds,
     dislikedIds,
     closeToTray,
+    useNativeTitlebar,
     discordRpcEnabled,
     discordClientId,
     discordShowButton,
@@ -66,6 +67,7 @@ export function App() {
       likedIds: s.likedIds,
       dislikedIds: s.dislikedIds,
       closeToTray: s.closeToTray,
+      useNativeTitlebar: s.useNativeTitlebar,
       discordRpcEnabled: s.discordRpcEnabled,
       discordClientId: s.discordClientId,
       discordShowButton: s.discordShowButton,
@@ -406,6 +408,12 @@ export function App() {
     if (!isTauriRuntime() || bootstrap?.platform === "android") return;
     void tauriApi.setTrayBehavior(closeToTray).catch(() => {});
   }, [bootstrap?.platform, closeToTray]);
+
+  // Keep native vs custom window titlebar synced on desktop
+  useEffect(() => {
+    if (!isTauriRuntime() || bootstrap?.platform === "android") return;
+    void tauriApi.setWindowDecorations(useNativeTitlebar).catch(() => {});
+  }, [bootstrap?.platform, useNativeTitlebar]);
 
   // Sync Discord Rich Presence
   useEffect(() => {

@@ -131,9 +131,11 @@ export function PlayerBar() {
   return (
     <div className="relative z-20 flex shrink-0 flex-col">
       <footer
-        className={`relative z-20 flex h-20 shrink-0 items-center justify-between bg-bg/45 backdrop-blur-md transition-colors duration-500 ${
+        className={`relative z-20 flex h-20 shrink-0 items-center justify-between backdrop-blur-xl transition-colors duration-500 ${
+          isFillBar ? "bg-bg/25 pt-3" : "bg-bg/35"
+        } ${
           playerBarInset ? "gap-3 px-4 xl:gap-4 xl:px-5" : "gap-4 px-5"
-        } ${isFillBar ? "pt-3" : ""}`}
+        }`}
       >
       {/* Full-bar progress fill (when playerBarStyle === "fill") */}
       {isFillBar && hasPlayedTrack && (

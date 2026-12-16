@@ -511,6 +511,11 @@ async fn get_disliked_tracks(
 /// Lightweight ID sets used to mark disliked tracks and artist reactions across the UI.
 #[tauri::command]
 async fn get_library_ids(state: tauri::State<'_, AppState>) -> Result<LibraryIdsDto, String> {
+    let cached = state
+        .db
+        .get_json::<LibraryIdsDto>("library_ids")
+        .ok()
+        .flatten();
     let uid = state.resolve_uid().await?;
     let client = state.client.read().await.clone();
     let (dis_tracks, liked_art, dis_art) = tokio::join!(
@@ -519,14 +524,59 @@ async fn get_library_ids(state: tauri::State<'_, AppState>) -> Result<LibraryIds
         client.disliked_artist_ids(uid),
     );
     let dto = LibraryIdsDto {
-        disliked_track_ids: dis_tracks
-            .map(|refs| refs.into_iter().map(|r| r.id).collect())
-            .unwrap_or_default(),
-        liked_artist_ids: liked_art.unwrap_or_default(),
-        disliked_artist_ids: dis_art.unwrap_or_default(),
+        disliked_track_ids: match dis_tracks {
+            Ok(refs) => refs.into_iter().map(|r| r.id).collect(),
+            Err(_) => cached
+                .as_ref()
+                .map(|c| c.disliked_track_ids.clone())
+                .unwrap_or_default(),
+        },
+        liked_artist_ids: match liked_art {
+            Ok(v) => v,
+            Err(_) => cached
+                .as_ref()
+                .map(|c| c.liked_artist_ids.clone())
+                .unwrap_or_default(),
+        },
+        disliked_artist_ids: match dis_art {
+            Ok(v) => v,
+            Err(_) => cached
+                .as_ref()
+                .map(|c| c.disliked_artist_ids.clone())
+                .unwrap_or_default(),
+        },
     };
     let _ = state.db.set_json("library_ids", &dto);
     Ok(dto)
+}
+
+fn apply_window_decorations(window: &tauri::WebviewWindow, native: bool) -> Result<(), String> {
+    window.set_decorations(native).map_err(|e| e.to_string())?;
+    #[cfg(target_os = "windows")]
+    if native {
+        if let Ok(hwnd_raw) = window.hwnd() {
+            use windows::core::BOOL;
+            use windows::Win32::Foundation::HWND;
+            use windows::Win32::Graphics::Dwm::{
+                DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE,
+            };
+            let dark = BOOL(1);
+            unsafe {
+                let _ = DwmSetWindowAttribute(
+                    HWND(hwnd_raw.0),
+                    DWMWA_USE_IMMERSIVE_DARK_MODE,
+                    &dark as *const BOOL as *const std::ffi::c_void,
+                    std::mem::size_of::<BOOL>() as u32,
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn set_window_decorations(window: tauri::WebviewWindow, native: bool) -> Result<(), String> {
+    apply_window_decorations(&window, native)
 }
 
 #[tauri::command]
@@ -1977,6 +2027,23 @@ pub fn run() {
             app.manage(discord_rpc::DiscordRpcState::default());
             let _ = tray::init(app.handle());
             win_media::init(app.handle());
+            if let Some(saved_settings) = app
+                .state::<AppState>()
+                .db
+                .get_json::<serde_json::Value>("app_settings")
+                .ok()
+                .flatten()
+            {
+                if saved_settings
+                    .get("useNativeTitlebar")
+                    .and_then(|v| v.as_bool())
+                    == Some(true)
+                {
+                    if let Some(main_win) = app.get_webview_window("main") {
+                        let _ = apply_window_decorations(&main_win, true);
+                    }
+                }
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -2060,6 +2127,7 @@ pub fn run() {
             remove_offline_track,
             save_app_settings,
             load_app_settings,
+            set_window_decorations,
             scan_local_folder,
             get_local_library,
             remove_local_folder,

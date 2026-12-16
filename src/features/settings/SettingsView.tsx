@@ -278,6 +278,14 @@ const SETTINGS_SEARCH_INDEX: SearchEntry[] = [
     keywords: "бесконечный поток волна плейлист автопродолжение",
   },
   {
+    id: "setting-skip-disliked",
+    tab: "audio",
+    tabLabel: "Звук",
+    title: "Пропускать треки из «Не нравится»",
+    description: "Автоматически пропускать дизлайкнутые треки при переключении, в очередях и в «Моей волне»",
+    keywords: "дизлайк не нравится пропуск трек скип очередь волна",
+  },
+  {
     id: "setting-crossfade",
     tab: "audio",
     tabLabel: "Звук",
@@ -293,6 +301,14 @@ const SETTINGS_SEARCH_INDEX: SearchEntry[] = [
     title: "FckCensor (обход цензуры)",
     description: "Подмена зацензуренных и недоступных треков оригиналами",
     keywords: "цензура fckcensor обход оригиналы база",
+  },
+  {
+    id: "setting-volume-curve",
+    tab: "audio",
+    tabLabel: "Звук",
+    title: "Логика громкости",
+    description: "Психоакустическая (логарифмическая) или линейная шкала громкости",
+    keywords: "громкость кривая логарифмическая линейная шкала процент звук",
   },
   {
     id: "setting-equalizer",
@@ -326,6 +342,46 @@ const SETTINGS_SEARCH_INDEX: SearchEntry[] = [
     title: "Стиль «Моей волны»",
     description: "3D-сфера, волны, аудио-кольца или без визуализации",
     keywords: "волна сфера 3d кольца визуализация",
+  },
+  {
+    id: "setting-wave-title-invert",
+    tab: "appearance",
+    tabLabel: "Внешний вид",
+    title: "Инверсия надписи «Моя волна»",
+    description: "Попиксельная инверсия заголовка в зависимости от фона и волны",
+    keywords: "инверсия надпись моя волна заголовок цвет фон difference exclusion",
+  },
+  {
+    id: "setting-np-focus-delay",
+    tab: "appearance",
+    tabLabel: "Внешний вид",
+    title: "Сейчас играет: время до фокусировки",
+    description: "Через сколько секунд бездействия скрывать кнопки и включать фокус",
+    keywords: "сейчас играет фокус время задержка бездействие",
+  },
+  {
+    id: "setting-np-focus-gesture",
+    tab: "appearance",
+    tabLabel: "Внешний вид",
+    title: "Сейчас играет: выход из фокуса жестом",
+    description: "Выходить ли из фокусировки при встряхивании/движении мыши",
+    keywords: "сейчас играет фокус жест мышь выход",
+  },
+  {
+    id: "setting-np-focus-mode",
+    tab: "appearance",
+    tabLabel: "Внешний вид",
+    title: "Сейчас играет: вид фокусировки",
+    description: "Стандартный, Чистый текст или Модерн",
+    keywords: "сейчас играет фокус стандартный чистый текст модерн прогресс обложка лирики",
+  },
+  {
+    id: "setting-np-cover-effect",
+    tab: "appearance",
+    tabLabel: "Внешний вид",
+    title: "Сейчас играет: эффект обложки",
+    description: "Стандартный, Dissolve по краям или Пульс / Аура в такт басам",
+    keywords: "сейчас играет обложка эффект dissolve пульс аура ритм",
   },
   {
     id: "setting-timeline-wave",
@@ -404,6 +460,14 @@ const SETTINGS_SEARCH_INDEX: SearchEntry[] = [
     description: "Растягивает таблицы треков и карточки на всю ширину окна",
     keywords: "широкий экран ширина таблицы карточки",
     desktopOnly: true,
+  },
+  {
+    id: "setting-quick-access-dock",
+    tab: "appearance",
+    tabLabel: "Внешний вид",
+    title: "Панель быстрого доступа",
+    description: "Показывать нижнюю ленту «Быстрый доступ» на главном экране «Моя волна»",
+    keywords: "быстрый доступ лента главная панель скрыть док",
   },
   {
     id: "setting-hide-tabs",
@@ -496,6 +560,15 @@ const SETTINGS_SEARCH_INDEX: SearchEntry[] = [
     desktopOnly: true,
   },
   {
+    id: "setting-titlebar-mode",
+    tab: "system",
+    tabLabel: "Система",
+    title: "Заголовок окна (тайтлбар)",
+    description: "Переключение между модифицированным заголовком Genesis и стандартной рамкой Windows",
+    keywords: "тайтлбар заголовок окно рамка windows стандартный модифицированный",
+    desktopOnly: true,
+  },
+  {
     id: "setting-tray",
     tab: "system",
     tabLabel: "Система",
@@ -546,6 +619,19 @@ export function SettingsView() {
     renderQuality,
     reducedMotion,
     volumeDisplayMode,
+    volumeCurve,
+    npFocusDelaySec,
+    npFocusExitByGesture,
+    npFocusMode,
+    npFocusCoverScale,
+    npFocusLyricsScale,
+    npModernProgressPos,
+    npModernLyricsAlign,
+    npCoverEffect,
+    npCoverDissolveStrength,
+    npCoverDissolveSpeed,
+    npCoverDissolveAudioReactive,
+    npCoverPulseStrength,
     hotkeyHudLayout,
     hotkeyHudEdge,
     hotkeyHudMonitor,
@@ -553,9 +639,14 @@ export function SettingsView() {
     backdropStyle,
     backdropScope,
     waveVisualStyle,
+    waveTitleInvert,
+    waveTitleInvertMode,
+    waveTitleInvertStrength,
     wideLayout,
     hideTabLabels,
     endlessStream,
+    skipDislikedTracks,
+    showQuickAccessDock,
     crossfadeSec,
     uiScale,
     autoDownloadLiked,
@@ -591,6 +682,19 @@ export function SettingsView() {
     setRenderQuality,
     setReducedMotion,
     setVolumeDisplayMode,
+    setVolumeCurve,
+    setNpFocusDelaySec,
+    setNpFocusExitByGesture,
+    setNpFocusMode,
+    setNpFocusCoverScale,
+    setNpFocusLyricsScale,
+    setNpModernProgressPos,
+    setNpModernLyricsAlign,
+    setNpCoverEffect,
+    setNpCoverDissolveStrength,
+    setNpCoverDissolveSpeed,
+    setNpCoverDissolveAudioReactive,
+    setNpCoverPulseStrength,
     setHotkeyHudLayout,
     setHotkeyHudEdge,
     setHotkeyHudMonitor,
@@ -598,9 +702,14 @@ export function SettingsView() {
     setBackdropStyle,
     setBackdropScope,
     setWaveVisualStyle,
+    setWaveTitleInvert,
+    setWaveTitleInvertMode,
+    setWaveTitleInvertStrength,
     setWideLayout,
     setHideTabLabels,
     setEndlessStream,
+    setSkipDislikedTracks,
+    setShowQuickAccessDock,
     setCrossfadeSec,
     setUiScale,
     resetUiScale,
@@ -644,6 +753,19 @@ export function SettingsView() {
       renderQuality: s.renderQuality,
       reducedMotion: s.reducedMotion,
       volumeDisplayMode: s.volumeDisplayMode,
+      volumeCurve: s.volumeCurve,
+      npFocusDelaySec: s.npFocusDelaySec,
+      npFocusExitByGesture: s.npFocusExitByGesture,
+      npFocusMode: s.npFocusMode,
+      npFocusCoverScale: s.npFocusCoverScale,
+      npFocusLyricsScale: s.npFocusLyricsScale,
+      npModernProgressPos: s.npModernProgressPos,
+      npModernLyricsAlign: s.npModernLyricsAlign,
+      npCoverEffect: s.npCoverEffect,
+      npCoverDissolveStrength: s.npCoverDissolveStrength,
+      npCoverDissolveSpeed: s.npCoverDissolveSpeed,
+      npCoverDissolveAudioReactive: s.npCoverDissolveAudioReactive,
+      npCoverPulseStrength: s.npCoverPulseStrength,
       hotkeyHudLayout: s.hotkeyHudLayout,
       hotkeyHudEdge: s.hotkeyHudEdge,
       hotkeyHudMonitor: s.hotkeyHudMonitor,
@@ -651,9 +773,14 @@ export function SettingsView() {
       backdropStyle: s.backdropStyle,
       backdropScope: s.backdropScope,
       waveVisualStyle: s.waveVisualStyle,
+      waveTitleInvert: s.waveTitleInvert,
+      waveTitleInvertMode: s.waveTitleInvertMode,
+      waveTitleInvertStrength: s.waveTitleInvertStrength,
       wideLayout: s.wideLayout,
       hideTabLabels: s.hideTabLabels,
       endlessStream: s.endlessStream,
+      skipDislikedTracks: s.skipDislikedTracks,
+      showQuickAccessDock: s.showQuickAccessDock,
       crossfadeSec: s.crossfadeSec,
       uiScale: s.uiScale,
       autoDownloadLiked: s.autoDownloadLiked,
@@ -689,6 +816,19 @@ export function SettingsView() {
       setRenderQuality: s.setRenderQuality,
       setReducedMotion: s.setReducedMotion,
       setVolumeDisplayMode: s.setVolumeDisplayMode,
+      setVolumeCurve: s.setVolumeCurve,
+      setNpFocusDelaySec: s.setNpFocusDelaySec,
+      setNpFocusExitByGesture: s.setNpFocusExitByGesture,
+      setNpFocusMode: s.setNpFocusMode,
+      setNpFocusCoverScale: s.setNpFocusCoverScale,
+      setNpFocusLyricsScale: s.setNpFocusLyricsScale,
+      setNpModernProgressPos: s.setNpModernProgressPos,
+      setNpModernLyricsAlign: s.setNpModernLyricsAlign,
+      setNpCoverEffect: s.setNpCoverEffect,
+      setNpCoverDissolveStrength: s.setNpCoverDissolveStrength,
+      setNpCoverDissolveSpeed: s.setNpCoverDissolveSpeed,
+      setNpCoverDissolveAudioReactive: s.setNpCoverDissolveAudioReactive,
+      setNpCoverPulseStrength: s.setNpCoverPulseStrength,
       setHotkeyHudLayout: s.setHotkeyHudLayout,
       setHotkeyHudEdge: s.setHotkeyHudEdge,
       setHotkeyHudMonitor: s.setHotkeyHudMonitor,
@@ -696,9 +836,14 @@ export function SettingsView() {
       setBackdropStyle: s.setBackdropStyle,
       setBackdropScope: s.setBackdropScope,
       setWaveVisualStyle: s.setWaveVisualStyle,
+      setWaveTitleInvert: s.setWaveTitleInvert,
+      setWaveTitleInvertMode: s.setWaveTitleInvertMode,
+      setWaveTitleInvertStrength: s.setWaveTitleInvertStrength,
       setWideLayout: s.setWideLayout,
       setHideTabLabels: s.setHideTabLabels,
       setEndlessStream: s.setEndlessStream,
+      setSkipDislikedTracks: s.setSkipDislikedTracks,
+      setShowQuickAccessDock: s.setShowQuickAccessDock,
       setCrossfadeSec: s.setCrossfadeSec,
       setUiScale: s.setUiScale,
       resetUiScale: s.resetUiScale,
@@ -1574,6 +1719,20 @@ export function SettingsView() {
                       }
                     />
 
+                    <SettingsRow
+                      id="setting-skip-disliked"
+                      highlighted={highlightedId === "setting-skip-disliked"}
+                      title="Пропускать треки из «Не нравится»"
+                      description="Автоматически пропускать дизлайкнутые треки при переключении, в очередях и в «Моей волне»"
+                      control={
+                        <SettingsSwitch
+                          checked={skipDislikedTracks}
+                          label="Пропускать треки из «Не нравится»"
+                          onChange={setSkipDislikedTracks}
+                        />
+                      }
+                    />
+
                     {!isMobile && (
                       <div
                         id="setting-crossfade"
@@ -1637,6 +1796,29 @@ export function SettingsView() {
                         )}
                       </div>
                     )}
+
+                    <SettingsRow
+                      id="setting-volume-curve"
+                      highlighted={highlightedId === "setting-volume-curve"}
+                      stacked
+                      title="Логика громкости"
+                      description="Психоакустическая кривая (50 дБ) делает 1% тихим, а шаги к 100% — ощутимыми. Линейная сохраняет прежнее поведение"
+                      control={
+                        <SettingsSegmented
+                          ariaLabel="Логика громкости"
+                          columns={2}
+                          value={volumeCurve}
+                          onChange={setVolumeCurve}
+                          options={[
+                            {
+                              id: "logarithmic",
+                              label: "Психоакустическая (новая)",
+                            },
+                            { id: "linear", label: "Линейная (старая)" },
+                          ]}
+                        />
+                      }
+                    />
                   </SettingsGroup>
 
                   <SettingsGroup title="Фильтр каталога">
@@ -1895,6 +2077,52 @@ export function SettingsView() {
                         />
                       }
                     />
+
+                    <SettingsRow
+                      id="setting-wave-title-invert"
+                      highlighted={highlightedId === "setting-wave-title-invert"}
+                      title="Инверсия надписи «Моя волна»"
+                      description="Попиксельно инвертирует цвет заголовка «Моя волна» относительно фона и 3D-визуализации"
+                      control={
+                        <SettingsSwitch
+                          checked={waveTitleInvert}
+                          label="Инверсия надписи «Моя волна»"
+                          onChange={setWaveTitleInvert}
+                        />
+                      }
+                    />
+
+                    {waveTitleInvert && (
+                      <>
+                        <SettingsRow
+                          title="Режим инверсии"
+                          description="«Контрастная» даёт чистое вычитание цветов, «Мягкая» — более деликатный переход"
+                          control={
+                            <SettingsSegmented
+                              ariaLabel="Режим инверсии"
+                              columns={2}
+                              value={waveTitleInvertMode}
+                              onChange={setWaveTitleInvertMode}
+                              options={[
+                                { id: "difference", label: "Контрастная" },
+                                { id: "exclusion", label: "Мягкая" },
+                              ]}
+                            />
+                          }
+                        />
+
+                        <SettingsSliderRow
+                          title="Сила инверсии"
+                          description="Яркость и выраженность попиксельного контраста надписи"
+                          min={50}
+                          max={100}
+                          step={5}
+                          value={Math.round(waveTitleInvertStrength * 100)}
+                          valueLabel={`${Math.round(waveTitleInvertStrength * 100)}%`}
+                          onChange={(v) => setWaveTitleInvertStrength(v / 100)}
+                        />
+                      </>
+                    )}
                   </SettingsGroup>
 
                   <SettingsGroup title="Плеер и компоновка">
@@ -2047,6 +2275,20 @@ export function SettingsView() {
                       />
                     )}
 
+                    <SettingsRow
+                      id="setting-quick-access-dock"
+                      highlighted={highlightedId === "setting-quick-access-dock"}
+                      title="Панель быстрого доступа"
+                      description="Показывать нижнюю ленту «Быстрый доступ» на главном экране «Моя волна»"
+                      control={
+                        <SettingsSwitch
+                          checked={showQuickAccessDock}
+                          label="Панель быстрого доступа"
+                          onChange={setShowQuickAccessDock}
+                        />
+                      }
+                    />
+
                     {isMobile && (
                       <SettingsRow
                         id="setting-hide-tabs"
@@ -2060,6 +2302,193 @@ export function SettingsView() {
                             onChange={setHideTabLabels}
                           />
                         }
+                      />
+                    )}
+                  </SettingsGroup>
+
+                  <SettingsGroup title="Сейчас играет">
+                    <SettingsSliderRow
+                      id="setting-np-focus-delay"
+                      highlighted={highlightedId === "setting-np-focus-delay"}
+                      title="Время до фокусировки"
+                      description="Через сколько секунд бездействия скрывать интерфейс и включать режим фокуса (0 — выключено)"
+                      min={0}
+                      max={30}
+                      step={1}
+                      value={Math.min(30, Math.max(0, npFocusDelaySec))}
+                      valueLabel={
+                        npFocusDelaySec <= 0 ? "Выкл" : `${npFocusDelaySec} сек`
+                      }
+                      onChange={setNpFocusDelaySec}
+                    />
+
+                    {!isMobile && (
+                      <SettingsRow
+                        id="setting-np-focus-gesture"
+                        highlighted={highlightedId === "setting-np-focus-gesture"}
+                        title="Выходить из фокуса жестом"
+                        description="Выводить кнопки при быстром движении мышью. Если выключено — выход только по клику или клавише"
+                        control={
+                          <SettingsSwitch
+                            checked={npFocusExitByGesture}
+                            label="Выходить из фокуса жестом"
+                            onChange={setNpFocusExitByGesture}
+                          />
+                        }
+                      />
+                    )}
+
+                    <SettingsRow
+                      id="setting-np-focus-mode"
+                      highlighted={highlightedId === "setting-np-focus-mode"}
+                      stacked
+                      title="Вид фокусировки"
+                      description="Как выглядит экран «Сейчас играет» в режиме фокуса"
+                      control={
+                        <SettingsSegmented
+                          ariaLabel="Вид фокусировки"
+                          columns={3}
+                          value={npFocusMode}
+                          onChange={setNpFocusMode}
+                          options={[
+                            { id: "standard", label: "Стандартный" },
+                            { id: "clean_lyrics", label: "Чистый текст" },
+                            { id: "modern", label: "Модерн" },
+                          ]}
+                        />
+                      }
+                    />
+
+                    {npFocusMode === "standard" && (
+                      <SettingsSliderRow
+                        title="Увеличение обложки в фокусе"
+                        description="Насколько увеличивается обложка при входе в стандартный фокус"
+                        min={100}
+                        max={135}
+                        step={5}
+                        value={Math.round(npFocusCoverScale * 100)}
+                        valueLabel={`${Math.round(npFocusCoverScale * 100)}%`}
+                        onChange={(v) => setNpFocusCoverScale(v / 100)}
+                      />
+                    )}
+
+                    {npFocusMode === "modern" && (
+                      <>
+                        <SettingsRow
+                          title="Прогресс в режиме «Модерн»"
+                          description="Как отображается полоса прогресса в фокусе"
+                          control={
+                            <SettingsSegmented
+                              ariaLabel="Прогресс в режиме Модерн"
+                              columns={3}
+                              value={npModernProgressPos}
+                              onChange={setNpModernProgressPos}
+                              options={[
+                                { id: "title_fill", label: "На названии" },
+                                { id: "bottom", label: "Снизу" },
+                                { id: "top", label: "Сверху" },
+                              ]}
+                            />
+                          }
+                        />
+                        <SettingsRow
+                          title="Позиция текста в фокусе"
+                          description="Горизонтальное выравнивание текста песни в режиме «Модерн»"
+                          control={
+                            <SettingsSegmented
+                              ariaLabel="Позиция текста в фокусе"
+                              columns={3}
+                              value={npModernLyricsAlign}
+                              onChange={setNpModernLyricsAlign}
+                              options={[
+                                { id: "left", label: "Слева" },
+                                { id: "center", label: "По центру" },
+                                { id: "right", label: "Справа" },
+                              ]}
+                            />
+                          }
+                        />
+                      </>
+                    )}
+
+                    <SettingsSliderRow
+                      title="Увеличение текста в фокусе"
+                      description="Масштаб текста песен во время фокусировки"
+                      min={100}
+                      max={160}
+                      step={5}
+                      value={Math.round(npFocusLyricsScale * 100)}
+                      valueLabel={`${Math.round(npFocusLyricsScale * 100)}%`}
+                      onChange={(v) => setNpFocusLyricsScale(v / 100)}
+                    />
+
+                    <SettingsRow
+                      id="setting-np-cover-effect"
+                      highlighted={highlightedId === "setting-np-cover-effect"}
+                      stacked
+                      title="Эффект обложки"
+                      description="Визуальное оформление обложки на экране «Сейчас играет»"
+                      control={
+                        <SettingsSegmented
+                          ariaLabel="Эффект обложки"
+                          columns={3}
+                          value={npCoverEffect}
+                          onChange={setNpCoverEffect}
+                          options={[
+                            { id: "standard", label: "Стандартный" },
+                            { id: "dissolve", label: "Dissolve" },
+                            { id: "pulse", label: "Пульс / Аура" },
+                          ]}
+                        />
+                      }
+                    />
+
+                    {npCoverEffect === "dissolve" && (
+                      <>
+                        <SettingsSliderRow
+                          title="Сила Dissolve"
+                          description="Ширина и глубина растворения краёв обложки"
+                          min={20}
+                          max={100}
+                          step={5}
+                          value={Math.round(npCoverDissolveStrength * 100)}
+                          valueLabel={`${Math.round(npCoverDissolveStrength * 100)}%`}
+                          onChange={(v) => setNpCoverDissolveStrength(v / 100)}
+                        />
+                        <SettingsSliderRow
+                          title="Скорость анимации Dissolve"
+                          description="Базовая скорость процедурного движения и растворения краёв обложки"
+                          min={20}
+                          max={300}
+                          step={10}
+                          value={Math.round(npCoverDissolveSpeed * 100)}
+                          valueLabel={`${npCoverDissolveSpeed.toFixed(1)}×`}
+                          onChange={(v) => setNpCoverDissolveSpeed(v / 100)}
+                        />
+                        <SettingsRow
+                          title="Подстраивать под ритм"
+                          description="Ускоряет процедурную анимацию краёв и усиливает движение в такт басу"
+                          control={
+                            <SettingsSwitch
+                              checked={npCoverDissolveAudioReactive}
+                              label="Подстраивать Dissolve под ритм"
+                              onChange={setNpCoverDissolveAudioReactive}
+                            />
+                          }
+                        />
+                      </>
+                    )}
+
+                    {npCoverEffect === "pulse" && (
+                      <SettingsSliderRow
+                        title="Интенсивность пульсации"
+                        description="Яркость свечения-ореола и глубина дыхания обложки в такт музыке"
+                        min={30}
+                        max={100}
+                        step={5}
+                        value={Math.round(npCoverPulseStrength * 100)}
+                        valueLabel={`${Math.round(npCoverPulseStrength * 100)}%`}
+                        onChange={(v) => setNpCoverPulseStrength(v / 100)}
                       />
                     )}
                   </SettingsGroup>

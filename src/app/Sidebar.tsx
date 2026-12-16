@@ -1,11 +1,14 @@
 import {
+  Books,
   ChartBar,
   Disc,
   DotsSixVertical,
   DownloadSimple,
+  Fire,
   FolderSimple,
   GearSix,
   Heart,
+  HeartBreak,
   Playlist,
   PushPin,
   Sparkle,
@@ -16,6 +19,7 @@ import {
   playlistKey,
   useAppStore,
   type AppRoute,
+  type CollectionSectionId,
   type QuickAccessItem,
 } from "../store/appStore";
 import { usePinnedReorder } from "../utils/usePinnedReorder";
@@ -23,38 +27,50 @@ import { usePinnedReorder } from "../utils/usePinnedReorder";
 const MAIN_NAV = [
   { route: { view: "wave" } as AppRoute, label: "Моя волна", Icon: WaveIcon },
   { route: { view: "foryou" } as AppRoute, label: "Для вас", Icon: Sparkle },
-  { route: { view: "likes" } as AppRoute, label: "Мне нравится", Icon: Heart },
   {
-    route: { view: "playlists" } as AppRoute,
-    label: "Мои плейлисты",
-    Icon: Playlist,
-  },
-  {
-    route: { view: "offline" } as AppRoute,
-    label: "Скачанные",
-    Icon: DownloadSimple,
-  },
-  {
-    route: { view: "local" } as AppRoute,
-    label: "Локальные",
-    Icon: FolderSimple,
-  },
-  {
-    route: { view: "stats" } as AppRoute,
-    label: "Статистика",
-    Icon: ChartBar,
+    route: { view: "collection" } as AppRoute,
+    label: "Коллекция",
+    Icon: Books,
   },
 ];
+
+function SectionPinIcon({
+  section,
+  active,
+}: {
+  section: CollectionSectionId;
+  active: boolean;
+}) {
+  const cls = active ? "text-accent" : "text-fg/80";
+  switch (section) {
+    case "likes":
+      return <Heart size={16} weight="fill" className={cls} />;
+    case "playlists":
+      return <Playlist size={16} weight="duotone" className={cls} />;
+    case "offline":
+      return <DownloadSimple size={16} weight="duotone" className={cls} />;
+    case "local":
+      return <FolderSimple size={16} weight="duotone" className={cls} />;
+    case "stats":
+      return <ChartBar size={16} weight="duotone" className={cls} />;
+    case "favorites":
+      return <Fire size={16} weight="duotone" className={cls} />;
+    case "dislikes":
+      return <HeartBreak size={16} weight="duotone" className={cls} />;
+  }
+}
 
 export function Sidebar() {
   const {
     route,
     sidebarCollapsed,
+    playerBarInset,
     pinnedItems,
     playlists,
     likedPlaylists,
     likedTracks,
     offlineTracks,
+    dislikedIds,
     navigate,
     togglePinItem,
     reorderPinnedItems,
@@ -80,18 +96,22 @@ export function Sidebar() {
       navigate({ view: "album", albumId: item.albumId });
     } else if (item.kind === "artist") {
       navigate({ view: "artist", artistId: item.artistId });
+    } else if (item.kind === "section") {
+      navigate({ view: item.section });
     } else if (item.kind === "wave") {
       if (
         item.waveSettings &&
         (item.stationId === "user:onyourwave" ||
           item.stationId.startsWith("activity:"))
       ) {
-        void applyWaveSettings(item.waveSettings);
+        void applyWaveSettings(item.waveSettings, item.title);
       } else {
         if (item.waveSettings) {
           useAppStore.setState({ waveSettings: item.waveSettings });
         }
-        void startStationWave(item.stationId, item.title);
+        void startStationWave(item.stationId, item.title, {
+          pinnedTitle: item.title,
+        });
       }
     }
   }
@@ -106,8 +126,13 @@ export function Sidebar() {
     if (item.kind === "artist" && route.view === "artist") {
       return route.artistId === item.artistId;
     }
+    if (item.kind === "section") {
+      return route.view === item.section;
+    }
     return false;
   }
+
+  const totalPlaylists = playlists.length + likedPlaylists.length;
 
   function itemSubtitle(item: QuickAccessItem): string {
     if (item.kind === "playlist") {
@@ -119,10 +144,22 @@ export function Sidebar() {
     if (item.kind === "artist") {
       return "Исполнитель";
     }
+    if (item.kind === "section") {
+      switch (item.section) {
+        case "likes":
+          return `${likedTracks.length} треков`;
+        case "playlists":
+          return `${totalPlaylists} плейлистов`;
+        case "offline":
+          return `${offlineTracks.length} треков`;
+        case "dislikes":
+          return `${dislikedIds.size} треков`;
+        default:
+          return "Раздел";
+      }
+    }
     return "Волна";
   }
-
-  const totalPlaylists = playlists.length + likedPlaylists.length;
 
   const settingsActive = route.view === "settings";
 
@@ -158,7 +195,7 @@ export function Sidebar() {
               key={itemRoute.view}
               title={sidebarCollapsed ? label : undefined}
               onClick={() => navigate(itemRoute)}
-              className={`flex w-full items-center rounded-lg px-2.5 py-2 text-sm font-medium transition-colors ${
+              className={`flex w-full items-center rounded-xl px-2.5 py-2 text-sm font-medium transition-colors ${
                 sidebarCollapsed ? "justify-center" : "gap-3"
               } ${
                 active
@@ -171,26 +208,7 @@ export function Sidebar() {
                 weight={active ? "fill" : "regular"}
                 className={`shrink-0 ${active ? "text-accent" : ""}`}
               />
-              {!sidebarCollapsed && (
-                <>
-                  <span className="truncate">{label}</span>
-                  {itemRoute.view === "likes" && likedTracks.length > 0 && (
-                    <span className="ml-auto font-mono text-xs tabular-nums text-subtle">
-                      {likedTracks.length}
-                    </span>
-                  )}
-                  {itemRoute.view === "playlists" && totalPlaylists > 0 && (
-                    <span className="ml-auto font-mono text-xs tabular-nums text-subtle">
-                      {totalPlaylists}
-                    </span>
-                  )}
-                  {itemRoute.view === "offline" && offlineTracks.length > 0 && (
-                    <span className="ml-auto font-mono text-xs tabular-nums text-subtle">
-                      {offlineTracks.length}
-                    </span>
-                  )}
-                </>
-              )}
+              {!sidebarCollapsed && <span className="truncate">{label}</span>}
             </button>
           );
         })}
@@ -199,127 +217,144 @@ export function Sidebar() {
       {!sidebarCollapsed && pinnedItems.length > 0 && (
         <div className="flex items-center justify-between px-4 pb-2 pt-4 text-xs font-semibold text-subtle">
           <span>Закреплённые</span>
-          <span className="font-mono tabular-nums">
-            {pinnedItems.length}
-          </span>
+          <span className="font-mono tabular-nums">{pinnedItems.length}</span>
         </div>
       )}
 
       <div className="flex-1 space-y-0.5 overflow-y-auto px-2.5 pb-4">
         {pinnedItems.map((item) => {
-            const active = isItemActive(item);
-            const isDragged =
-              draggingId === item.id || touchDraggingId === item.id;
-            const isTarget = dragOverId === item.id;
-            const itemHandlers = getItemProps(item.id, true);
+          const active = isItemActive(item);
+          const isDragged =
+            draggingId === item.id || touchDraggingId === item.id;
+          const isTarget = dragOverId === item.id;
+          const itemHandlers = getItemProps(item.id, true);
 
-            return (
-              <div
-                key={item.id}
-                {...itemHandlers}
-                className={`group flex items-center rounded-lg transition-all hover:bg-fg/6 ${
-                  active ? "bg-fg/10" : ""
-                } ${isDragged ? "scale-[1.02] bg-accent/12 opacity-65 ring-1 ring-accent/50" : ""} ${
-                  isTarget ? "ring-1 ring-accent" : ""
+          return (
+            <div
+              key={item.id}
+              {...itemHandlers}
+              className={`group flex items-center rounded-xl transition-all hover:bg-fg/6 ${
+                active ? "bg-fg/10" : ""
+              } ${
+                isDragged
+                  ? "scale-[1.02] bg-accent/12 opacity-65 ring-1 ring-accent/50"
+                  : ""
+              } ${isTarget ? "ring-1 ring-accent" : ""}`}
+            >
+              {!sidebarCollapsed && (
+                <span
+                  aria-hidden="true"
+                  title="Перетащите для изменения порядка"
+                  className="hidden cursor-grab pl-1 text-subtle/60 opacity-0 transition-opacity group-hover:opacity-100 sm:inline-flex active:cursor-grabbing"
+                >
+                  <DotsSixVertical size={13} weight="bold" />
+                </span>
+              )}
+              <button
+                title={item.title}
+                onClick={() => openPinnedItem(item)}
+                onContextMenu={(e) => {
+                  itemHandlers.onContextMenu?.(e);
+                  if (!e.defaultPrevented) {
+                    e.preventDefault();
+                    togglePinItem(item);
+                  }
+                }}
+                className={`flex min-w-0 flex-1 items-center p-1.5 text-left ${
+                  sidebarCollapsed ? "justify-center" : "gap-2.5"
                 }`}
               >
-                {!sidebarCollapsed && (
-                  <span
-                    aria-hidden="true"
-                    title="Перетащите для изменения порядка"
-                    className="hidden cursor-grab pl-1 text-subtle/60 opacity-0 transition-opacity group-hover:opacity-100 sm:inline-flex active:cursor-grabbing"
-                  >
-                    <DotsSixVertical size={13} weight="bold" />
-                  </span>
-                )}
-                <button
-                  title={item.title}
-                  onClick={() => openPinnedItem(item)}
-                  onContextMenu={(e) => {
-                    itemHandlers.onContextMenu?.(e);
-                    if (!e.defaultPrevented) {
-                      e.preventDefault();
-                      togglePinItem(item);
-                    }
-                  }}
-                  className={`flex min-w-0 flex-1 items-center p-1.5 text-left ${
-                    sidebarCollapsed ? "justify-center" : "gap-2.5"
+                <div
+                  className={`h-8 w-8 shrink-0 overflow-hidden bg-surface-2 ${
+                    item.kind === "artist" ? "rounded-full" : "rounded-lg"
                   }`}
                 >
-                  <div
-                    className={`h-8 w-8 shrink-0 overflow-hidden bg-surface-2 ${
-                      item.kind === "artist" ? "rounded-full" : "rounded-md"
-                    }`}
-                  >
-                    {item.kind === "wave" ? (
-                      <div
-                        className="flex h-full w-full items-center justify-center"
-                        style={{
-                          background:
-                            "linear-gradient(135deg, rgba(var(--cover-rgb), 0.55), rgba(var(--cover-rgb-2), 0.35))",
-                        }}
-                      >
-                        <WaveIcon size={16} weight="duotone" className="text-fg" />
-                      </div>
-                    ) : item.coverUrl ? (
-                      <img
-                        src={item.coverUrl}
-                        alt={item.title}
-                        draggable={false}
-                        className="h-full w-full object-cover"
-                        loading="lazy"
-                      />
-                    ) : item.kind === "artist" ? (
-                      <div className="flex h-full w-full items-center justify-center text-subtle">
-                        <User size={16} weight="duotone" />
-                      </div>
-                    ) : item.kind === "album" ? (
-                      <div className="flex h-full w-full items-center justify-center text-subtle">
-                        <Disc size={16} weight="duotone" />
-                      </div>
-                    ) : (
-                      <div className="flex h-full w-full items-center justify-center text-subtle">
-                        <Playlist size={16} weight="regular" />
-                      </div>
-                    )}
-                  </div>
-                  {!sidebarCollapsed && (
-                    <div className="min-w-0 flex-1">
-                      <div
-                        className={`truncate text-xs font-medium ${
-                          active ? "text-fg" : "text-fg/75"
-                        }`}
-                      >
-                        {item.title}
-                      </div>
-                      <div className="truncate text-xs tabular-nums text-subtle">
-                        {itemSubtitle(item)}
-                      </div>
+                  {item.kind === "wave" ? (
+                    <div
+                      className="flex h-full w-full items-center justify-center"
+                      style={{
+                        background:
+                          "linear-gradient(135deg, rgba(var(--cover-rgb), 0.55), rgba(var(--cover-rgb-2), 0.35))",
+                      }}
+                    >
+                      <WaveIcon size={16} weight="duotone" className="text-fg" />
+                    </div>
+                  ) : item.kind === "section" ? (
+                    <div
+                      className="flex h-full w-full items-center justify-center"
+                      style={{
+                        background:
+                          item.section === "likes"
+                            ? "linear-gradient(135deg, rgba(var(--accent-rgb), 0.38), rgba(var(--cover-rgb-2), 0.28))"
+                            : "rgba(var(--cover-rgb), 0.14)",
+                      }}
+                    >
+                      <SectionPinIcon section={item.section} active={active} />
+                    </div>
+                  ) : item.coverUrl ? (
+                    <img
+                      src={item.coverUrl}
+                      alt={item.title}
+                      draggable={false}
+                      className="h-full w-full object-cover"
+                      loading="lazy"
+                    />
+                  ) : item.kind === "artist" ? (
+                    <div className="flex h-full w-full items-center justify-center text-subtle">
+                      <User size={16} weight="duotone" />
+                    </div>
+                  ) : item.kind === "album" ? (
+                    <div className="flex h-full w-full items-center justify-center text-subtle">
+                      <Disc size={16} weight="duotone" />
+                    </div>
+                  ) : (
+                    <div className="flex h-full w-full items-center justify-center text-subtle">
+                      <Playlist size={16} weight="regular" />
                     </div>
                   )}
-                </button>
-
+                </div>
                 {!sidebarCollapsed && (
-                  <button
-                    data-pin-unpin="true"
-                    aria-label="Открепить"
-                    title="Открепить"
-                    onClick={() => togglePinItem(item)}
-                    className="mr-1 rounded-md p-1 text-subtle opacity-0 transition-opacity hover:text-fg group-hover:opacity-100"
-                  >
-                    <PushPin size={13} weight="fill" />
-                  </button>
+                  <div className="min-w-0 flex-1">
+                    <div
+                      className={`truncate text-xs font-medium ${
+                        active ? "text-fg" : "text-fg/75"
+                      }`}
+                    >
+                      {item.title}
+                    </div>
+                    <div className="truncate text-xs tabular-nums text-subtle">
+                      {itemSubtitle(item)}
+                    </div>
+                  </div>
                 )}
-              </div>
-            );
-          })}
+              </button>
+
+              {!sidebarCollapsed && (
+                <button
+                  data-pin-unpin="true"
+                  aria-label="Открепить"
+                  title="Открепить"
+                  onClick={() => togglePinItem(item)}
+                  className="mr-1 rounded-md p-1 text-subtle opacity-0 transition-opacity hover:text-fg group-hover:opacity-100"
+                >
+                  <PushPin size={13} weight="fill" />
+                </button>
+              )}
+            </div>
+          );
+        })}
       </div>
-      {/* Settings pinned at the very bottom */}
-      <div className="mt-auto border-t border-border/45 px-2.5 py-2">
+
+      {/* Settings pinned at the very bottom without divider border */}
+      <div
+        className={`mt-auto px-2.5 py-2 ${
+          !playerBarInset ? "pb-[88px]" : ""
+        }`}
+      >
         <button
           title={sidebarCollapsed ? "Настройки" : undefined}
           onClick={() => navigate({ view: "settings" })}
-          className={`flex w-full items-center rounded-lg px-2.5 py-2 text-sm font-medium transition-colors ${
+          className={`flex w-full items-center rounded-xl px-2.5 py-2 text-sm font-medium transition-colors ${
             sidebarCollapsed ? "justify-center" : "gap-3"
           } ${
             settingsActive

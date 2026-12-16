@@ -10,6 +10,7 @@ import {
   User,
 } from "@phosphor-icons/react";
 import { WaveIcon } from "../../components/GenesisIcons";
+import { HorizontalShelf } from "../../components/HorizontalShelf";
 import { MarqueeText } from "../../components/MarqueeText";
 import {
   isTauriRuntime,
@@ -275,21 +276,23 @@ export function ForYouView({ scrollContainerRef: _ }: ForYouViewProps) {
           {/* 1. Настроили для вас (Horizontal Spotify Shelf) */}
           {feed.personalPlaylists.length > 0 && (
             <section className="space-y-3.5">
-              <div className={isMobile ? "px-4" : ""}>
-                <SectionHeader
-                  title="Настроили для вас"
-                  size="lg"
-                  onShowAll={
-                    feed.personalPlaylists.length > 3
-                      ? () => openSection("personal")
-                      : undefined
-                  }
-                />
-              </div>
-              <div
-                className={`flex snap-x gap-3.5 overflow-x-auto pb-1 [scrollbar-width:none] ${
-                  isMobile ? "px-4" : ""
-                }`}
+              <HorizontalShelf
+                isMobile={isMobile}
+                className={`flex snap-x gap-3.5 pb-1 ${isMobile ? "px-4" : ""}`}
+                renderHeader={(controls) => (
+                  <div className={isMobile ? "px-4" : ""}>
+                    <SectionHeader
+                      title="Настроили для вас"
+                      size="lg"
+                      onShowAll={
+                        feed.personalPlaylists.length > 3
+                          ? () => openSection("personal")
+                          : undefined
+                      }
+                      right={controls}
+                    />
+                  </div>
+                )}
               >
                 {feed.personalPlaylists.map((pl) => (
                   <div
@@ -344,28 +347,30 @@ export function ForYouView({ scrollContainerRef: _ }: ForYouViewProps) {
                     </div>
                   </div>
                 ))}
-              </div>
+              </HorizontalShelf>
             </section>
           )}
 
           {/* 2. Новые релизы (Horizontal Spotify Shelf) */}
           {feed.newReleases.length > 0 && (
             <section className="space-y-3.5">
-              <div className={isMobile ? "px-4" : ""}>
-                <SectionHeader
-                  title="Новые релизы"
-                  size="lg"
-                  onShowAll={
-                    feed.newReleases.length > 5
-                      ? () => openSection("newReleases")
-                      : undefined
-                  }
-                />
-              </div>
-              <div
-                className={`flex snap-x gap-3.5 overflow-x-auto pb-1 [scrollbar-width:none] ${
-                  isMobile ? "px-4" : ""
-                }`}
+              <HorizontalShelf
+                isMobile={isMobile}
+                className={`flex snap-x gap-3.5 pb-1 ${isMobile ? "px-4" : ""}`}
+                renderHeader={(controls) => (
+                  <div className={isMobile ? "px-4" : ""}>
+                    <SectionHeader
+                      title="Новые релизы"
+                      size="lg"
+                      onShowAll={
+                        feed.newReleases.length > 5
+                          ? () => openSection("newReleases")
+                          : undefined
+                      }
+                      right={controls}
+                    />
+                  </div>
+                )}
               >
                 {feed.newReleases.slice(0, 16).map((alb) => (
                   <div
@@ -408,24 +413,29 @@ export function ForYouView({ scrollContainerRef: _ }: ForYouViewProps) {
                     </div>
                   </div>
                 ))}
-              </div>
+              </HorizontalShelf>
             </section>
           )}
 
           {/* 3. Тренды · Чарт (Separate Category — Horizontal 4-row Track Columns) */}
           {feed.chartTracks.length > 0 && (
             <section className="space-y-3.5">
-              <div className={isMobile ? "px-4" : ""}>
-                <SectionHeader
-                  title="Тренды · Чарт"
-                  size="lg"
-                  onShowAll={() => openSection("chart")}
-                />
-              </div>
-              <div
-                className={`flex snap-x snap-mandatory gap-3 overflow-x-auto pb-1 [scrollbar-width:none] ${
+              <HorizontalShelf
+                isMobile={isMobile}
+                stepPx={360}
+                className={`flex snap-x snap-mandatory gap-3 pb-1 ${
                   isMobile ? "px-4" : ""
                 }`}
+                renderHeader={(controls) => (
+                  <div className={isMobile ? "px-4" : ""}>
+                    <SectionHeader
+                      title="Тренды · Чарт"
+                      size="lg"
+                      onShowAll={() => openSection("chart")}
+                      right={controls}
+                    />
+                  </div>
+                )}
               >
                 {chartColumns.map((col, colIdx) => (
                   <div
@@ -503,44 +513,45 @@ export function ForYouView({ scrollContainerRef: _ }: ForYouViewProps) {
                     })}
                   </div>
                 ))}
-              </div>
+              </HorizontalShelf>
             </section>
           )}
 
           {/* 4. Больше открытий (Horizontal Spotify Shelf) */}
           {feed.stations.length > 0 && (
             <section className="space-y-3.5">
-              <div className={`space-y-3 ${isMobile ? "px-4" : ""}`}>
-                <SectionHeader
-                  title="Больше открытий"
-                  size="lg"
-                  onShowAll={
-                    feed.stations.length > 6
-                      ? () => openSection("stations")
-                      : undefined
-                  }
-                />
-                <div className="flex gap-2 overflow-x-auto pb-0.5 [scrollbar-width:none]">
-                  {STATION_FILTERS.map((f) => (
-                    <button
-                      key={f.id}
-                      onClick={() => setStationFilter(f.id)}
-                      className={`shrink-0 rounded-full px-4 py-1.5 text-xs font-semibold transition-colors ${
-                        stationFilter === f.id
-                          ? "bg-accent text-accent-fg"
-                          : "bg-surface text-muted hover:bg-surface-2 hover:text-fg"
-                      }`}
-                    >
-                      {f.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div
-                className={`flex snap-x gap-3 overflow-x-auto pb-1 [scrollbar-width:none] ${
-                  isMobile ? "px-4" : ""
-                }`}
+              <HorizontalShelf
+                isMobile={isMobile}
+                className={`flex snap-x gap-3 pb-1 ${isMobile ? "px-4" : ""}`}
+                renderHeader={(controls) => (
+                  <div className={`space-y-3 ${isMobile ? "px-4" : ""}`}>
+                    <SectionHeader
+                      title="Больше открытий"
+                      size="lg"
+                      onShowAll={
+                        feed.stations.length > 6
+                          ? () => openSection("stations")
+                          : undefined
+                      }
+                      right={controls}
+                    />
+                    <div className="flex gap-2 overflow-x-auto pb-0.5 [scrollbar-width:none]">
+                      {STATION_FILTERS.map((f) => (
+                        <button
+                          key={f.id}
+                          onClick={() => setStationFilter(f.id)}
+                          className={`shrink-0 rounded-full px-4 py-1.5 text-xs font-semibold transition-colors ${
+                            stationFilter === f.id
+                              ? "bg-accent text-accent-fg"
+                              : "bg-surface text-muted hover:bg-surface-2 hover:text-fg"
+                          }`}
+                        >
+                          {f.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               >
                 {filteredStationsAll.slice(0, 14).map((st) => (
                   <button
@@ -572,78 +583,69 @@ export function ForYouView({ scrollContainerRef: _ }: ForYouViewProps) {
                     />
                   </button>
                 ))}
-              </div>
+              </HorizontalShelf>
             </section>
           )}
 
           {/* 5. В стиле (Horizontal Spotify Shelf — albums by similar artists) */}
           {topArtists.length > 0 && (
             <section className="space-y-3.5">
-              <div className={`space-y-3 ${isMobile ? "px-4" : ""}`}>
-                <SectionHeader
-                  title="В стиле"
-                  size="lg"
-                  onShowAll={
-                    selectedStyleArtist &&
-                    inStyleAlbums &&
-                    inStyleAlbums.length > 0
-                      ? () =>
-                          navigate({
-                            view: "inStyle",
-                            artistId: selectedStyleArtist.id,
-                            artistName: selectedStyleArtist.name,
-                          })
-                      : undefined
-                  }
-                />
-                <div className="flex gap-2 overflow-x-auto pb-0.5 [scrollbar-width:none]">
-                  {topArtists.map((art) => {
-                    const active = selectedStyleArtistId === art.id;
-                    return (
-                      <button
-                        key={art.id}
-                        onClick={() => setSelectedStyleArtistId(art.id)}
-                        className={`flex shrink-0 items-center gap-2 rounded-full py-1.5 pl-1.5 pr-4 text-xs font-semibold transition-colors ${
-                          active
-                            ? "bg-accent text-accent-fg"
-                            : "bg-surface text-muted hover:bg-surface-2 hover:text-fg"
-                        }`}
-                      >
-                        <div className="h-6 w-6 overflow-hidden rounded-full bg-surface-2">
-                          {art.coverUrl ? (
-                            <img
-                              src={art.coverUrl}
-                              alt={art.name}
-                              className="h-full w-full object-cover"
-                            />
-                          ) : (
-                            <div className="flex h-full w-full items-center justify-center">
-                              <User size={13} />
-                            </div>
-                          )}
-                        </div>
-                        {art.name}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {inStyleLoading && !inStyleAlbums && (
-                <div
-                  className={`py-6 text-xs text-muted ${
+              {inStyleAlbums && inStyleAlbums.length > 0 ? (
+                <HorizontalShelf
+                  isMobile={isMobile}
+                  className={`flex snap-x gap-3.5 pb-1 ${
                     isMobile ? "px-4" : ""
                   }`}
-                >
-                  Подбираем альбомы похожих исполнителей...
-                </div>
-              )}
-
-              {inStyleAlbums && inStyleAlbums.length > 0 && (
-                <div
-                  className={`flex snap-x gap-3.5 overflow-x-auto pb-1 [scrollbar-width:none] ${
-                    isMobile ? "px-4" : ""
-                  }`}
+                  renderHeader={(controls) => (
+                    <div className={`space-y-3 ${isMobile ? "px-4" : ""}`}>
+                      <SectionHeader
+                        title="В стиле"
+                        size="lg"
+                        onShowAll={
+                          selectedStyleArtist
+                            ? () =>
+                                navigate({
+                                  view: "inStyle",
+                                  artistId: selectedStyleArtist.id,
+                                  artistName: selectedStyleArtist.name,
+                                })
+                            : undefined
+                        }
+                        right={controls}
+                      />
+                      <div className="flex gap-2 overflow-x-auto pb-0.5 [scrollbar-width:none]">
+                        {topArtists.map((art) => {
+                          const active = selectedStyleArtistId === art.id;
+                          return (
+                            <button
+                              key={art.id}
+                              onClick={() => setSelectedStyleArtistId(art.id)}
+                              className={`flex shrink-0 items-center gap-2 rounded-full py-1.5 pl-1.5 pr-4 text-xs font-semibold transition-colors ${
+                                active
+                                  ? "bg-accent text-accent-fg"
+                                  : "bg-surface text-muted hover:bg-surface-2 hover:text-fg"
+                              }`}
+                            >
+                              <div className="h-6 w-6 overflow-hidden rounded-full bg-surface-2">
+                                {art.coverUrl ? (
+                                  <img
+                                    src={art.coverUrl}
+                                    alt={art.name}
+                                    className="h-full w-full object-cover"
+                                  />
+                                ) : (
+                                  <div className="flex h-full w-full items-center justify-center">
+                                    <User size={13} />
+                                  </div>
+                                )}
+                              </div>
+                              {art.name}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                 >
                   {inStyleAlbums.slice(0, 16).map((alb) => (
                     <div
@@ -688,6 +690,46 @@ export function ForYouView({ scrollContainerRef: _ }: ForYouViewProps) {
                       </div>
                     </div>
                   ))}
+                </HorizontalShelf>
+              ) : (
+                <div className={`space-y-3 ${isMobile ? "px-4" : ""}`}>
+                  <SectionHeader title="В стиле" size="lg" />
+                  <div className="flex gap-2 overflow-x-auto pb-0.5 [scrollbar-width:none]">
+                    {topArtists.map((art) => {
+                      const active = selectedStyleArtistId === art.id;
+                      return (
+                        <button
+                          key={art.id}
+                          onClick={() => setSelectedStyleArtistId(art.id)}
+                          className={`flex shrink-0 items-center gap-2 rounded-full py-1.5 pl-1.5 pr-4 text-xs font-semibold transition-colors ${
+                            active
+                              ? "bg-accent text-accent-fg"
+                              : "bg-surface text-muted hover:bg-surface-2 hover:text-fg"
+                          }`}
+                        >
+                          <div className="h-6 w-6 overflow-hidden rounded-full bg-surface-2">
+                            {art.coverUrl ? (
+                              <img
+                                src={art.coverUrl}
+                                alt={art.name}
+                                className="h-full w-full object-cover"
+                              />
+                            ) : (
+                              <div className="flex h-full w-full items-center justify-center">
+                                <User size={13} />
+                              </div>
+                            )}
+                          </div>
+                          {art.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {inStyleLoading && (
+                    <div className="py-6 text-xs text-muted">
+                      Подбираем альбомы похожих исполнителей...
+                    </div>
+                  )}
                 </div>
               )}
             </section>
@@ -696,21 +738,23 @@ export function ForYouView({ scrollContainerRef: _ }: ForYouViewProps) {
           {/* 6. Подборки и жанры (Horizontal Spotify Shelf) */}
           {feed.editorialPlaylists.length > 0 && (
             <section className="space-y-3.5">
-              <div className={isMobile ? "px-4" : ""}>
-                <SectionHeader
-                  title="Подборки и жанры"
-                  size="lg"
-                  onShowAll={
-                    feed.editorialPlaylists.length > 5
-                      ? () => openSection("editorial")
-                      : undefined
-                  }
-                />
-              </div>
-              <div
-                className={`flex snap-x gap-3.5 overflow-x-auto pb-1 [scrollbar-width:none] ${
-                  isMobile ? "px-4" : ""
-                }`}
+              <HorizontalShelf
+                isMobile={isMobile}
+                className={`flex snap-x gap-3.5 pb-1 ${isMobile ? "px-4" : ""}`}
+                renderHeader={(controls) => (
+                  <div className={isMobile ? "px-4" : ""}>
+                    <SectionHeader
+                      title="Подборки и жанры"
+                      size="lg"
+                      onShowAll={
+                        feed.editorialPlaylists.length > 5
+                          ? () => openSection("editorial")
+                          : undefined
+                      }
+                      right={controls}
+                    />
+                  </div>
+                )}
               >
                 {feed.editorialPlaylists.slice(0, 16).map((pl) => (
                   <div
@@ -766,7 +810,7 @@ export function ForYouView({ scrollContainerRef: _ }: ForYouViewProps) {
                     </div>
                   </div>
                 ))}
-              </div>
+              </HorizontalShelf>
             </section>
           )}
         </>

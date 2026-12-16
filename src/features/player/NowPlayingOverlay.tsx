@@ -4,10 +4,14 @@ import {
   CaretDown,
   Disc,
   DotsThree,
+  DownloadSimple,
+  FolderSimple,
   Heart,
   HeartBreak,
+  MusicNote,
   Pause,
   Play,
+  Playlist,
   Queue,
   Repeat,
   RepeatOnce,
@@ -15,11 +19,14 @@ import {
   SkipBack,
   SkipForward,
   SpeakerHigh,
+  User,
 } from "@phosphor-icons/react";
 import { tauriApi } from "../../api/tauriApi";
+import { audioEngine } from "../../audio/audioEngine";
 import { LyricsIcon, WaveIcon } from "../../components/GenesisIcons";
 import { MarqueeText } from "../../components/MarqueeText";
 import {
+  playlistKey,
   resolveEffectiveVisualColors,
   useAppStore,
 } from "../../store/appStore";
@@ -33,6 +40,7 @@ import { createThresholdHaptic, triggerHaptic } from "../../utils/haptics";
 import { useIsMobile } from "../../utils/isMobile";
 import { LyricsView, type LyricsAvailability } from "../lyrics/LyricsView";
 import { AudioBackdrop3D } from "../three/AudioBackdrop3D";
+import { NowPlayingCoverArt } from "./NowPlayingCoverArt";
 import { VolumeControl } from "./VolumeControl";
 import { WaveTimeline } from "./WaveTimeline";
 
@@ -49,6 +57,93 @@ function formatTime(sec: number): string {
   const m = Math.floor(s / 60);
   const r = s % 60;
   return `${m}:${r.toString().padStart(2, "0")}`;
+}
+
+function useLiveProgressRatio(active: boolean): number {
+  const { positionSec, durationSec, isPlaying, bootstrap, ynisonControlTargetId } =
+    useAppStore(
+      useShallow((s) => ({
+        positionSec: s.positionSec,
+        durationSec: s.currentTrack.durationSec,
+        isPlaying: s.isPlaying,
+        bootstrap: s.bootstrap,
+        ynisonControlTargetId: s.ynisonControlTargetId,
+      })),
+    );
+
+  const isRemote = Boolean(
+    ynisonControlTargetId &&
+      bootstrap?.deviceId &&
+      ynisonControlTargetId !== bootstrap.deviceId,
+  );
+  const [ratio, setRatio] = useState(() =>
+    durationSec > 0 ? Math.max(0, Math.min(1, positionSec / durationSec)) : 0,
+  );
+
+  useEffect(() => {
+    if (!active || durationSec <= 0) {
+      setRatio(
+        durationSec > 0 ? Math.max(0, Math.min(1, positionSec / durationSec)) : 0,
+      );
+      return;
+    }
+    if (!isPlaying || isRemote) {
+      setRatio(Math.max(0, Math.min(1, positionSec / durationSec)));
+      return;
+    }
+    let rafId = 0;
+    const tick = () => {
+      const r = Math.max(0, Math.min(1, audioEngine.currentTime() / durationSec));
+      setRatio(r);
+      rafId = window.requestAnimationFrame(tick);
+    };
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [active, isPlaying, isRemote, positionSec, durationSec]);
+
+  return ratio;
+}
+
+function ModernFocusProgressStrip({ position }: { position: "top" | "bottom" }) {
+  const ratio = useLiveProgressRatio(true);
+  return (
+    <div
+      aria-hidden="true"
+      className={`pointer-events-none fixed inset-x-0 z-30 h-[3px] bg-fg/15 ${
+        position === "top" ? "top-0" : "bottom-0"
+      }`}
+    >
+      <div
+        style={{ width: `${(ratio * 100).toFixed(2)}%` }}
+        className="h-full bg-accent shadow-[0_0_12px_rgba(var(--accent-rgb),0.75)] transition-[width] duration-75 ease-linear"
+      />
+    </div>
+  );
+}
+
+function ModernTitleFill({
+  title,
+  className = "",
+}: {
+  title: string;
+  className?: string;
+}) {
+  const ratio = useLiveProgressRatio(true);
+  const pct = (ratio * 100).toFixed(2);
+  return (
+    <span className={`relative inline-block max-w-full align-bottom ${className}`}>
+      <span className="block truncate text-fg/28">{title}</span>
+      <span
+        aria-hidden="true"
+        style={{
+          clipPath: `inset(0 ${(100 - Number(pct)).toFixed(2)}% 0 0)`,
+        }}
+        className="pointer-events-none absolute inset-0 block truncate text-accent"
+      >
+        {title}
+      </span>
+    </span>
+  );
 }
 
 function NowPlayingTimeline() {
@@ -98,6 +193,14 @@ export function NowPlayingOverlay() {
     shuffle,
     repeat,
     waveActive,
+    waveStationId,
+    waveStationLabel,
+    wavePinnedTitle,
+    waveSettings,
+    playbackSource,
+    pinnedItems,
+    playlists,
+    likedPlaylists,
     queue,
     queueIndex,
     playHistory,
@@ -106,6 +209,18 @@ export function NowPlayingOverlay() {
     bootstrap,
     ynisonState,
     ynisonControlTargetId,
+    npFocusDelaySec,
+    npFocusExitByGesture,
+    npFocusMode,
+    npFocusCoverScale,
+    npFocusLyricsScale,
+    npModernProgressPos,
+    npModernLyricsAlign,
+    npCoverEffect,
+    npCoverDissolveStrength,
+    npCoverDissolveSpeed,
+    npCoverDissolveAudioReactive,
+    npCoverPulseStrength,
     setDevicesPopoverOpen,
     setNowPlayingOpen,
     setNowPlayingSideMode,
@@ -136,6 +251,14 @@ export function NowPlayingOverlay() {
       shuffle: s.shuffle,
       repeat: s.repeat,
       waveActive: s.waveActive,
+      waveStationId: s.waveStationId,
+      waveStationLabel: s.waveStationLabel,
+      wavePinnedTitle: s.wavePinnedTitle,
+      waveSettings: s.waveSettings,
+      playbackSource: s.playbackSource,
+      pinnedItems: s.pinnedItems,
+      playlists: s.playlists,
+      likedPlaylists: s.likedPlaylists,
       queue: s.queue,
       queueIndex: s.queueIndex,
       playHistory: s.playHistory,
@@ -144,6 +267,18 @@ export function NowPlayingOverlay() {
       bootstrap: s.bootstrap,
       ynisonState: s.ynisonState,
       ynisonControlTargetId: s.ynisonControlTargetId,
+      npFocusDelaySec: s.npFocusDelaySec,
+      npFocusExitByGesture: s.npFocusExitByGesture,
+      npFocusMode: s.npFocusMode,
+      npFocusCoverScale: s.npFocusCoverScale,
+      npFocusLyricsScale: s.npFocusLyricsScale,
+      npModernProgressPos: s.npModernProgressPos,
+      npModernLyricsAlign: s.npModernLyricsAlign,
+      npCoverEffect: s.npCoverEffect,
+      npCoverDissolveStrength: s.npCoverDissolveStrength,
+      npCoverDissolveSpeed: s.npCoverDissolveSpeed,
+      npCoverDissolveAudioReactive: s.npCoverDissolveAudioReactive,
+      npCoverPulseStrength: s.npCoverPulseStrength,
       setDevicesPopoverOpen: s.setDevicesPopoverOpen,
       setNowPlayingOpen: s.setNowPlayingOpen,
       setNowPlayingSideMode: s.setNowPlayingSideMode,
@@ -178,6 +313,184 @@ export function NowPlayingOverlay() {
       null
     : null;
   const effectiveRepeat = waveActive && repeat === "all" ? "off" : repeat;
+
+  const sourceBadge = (() => {
+    const closeAndNavigate = (fn: () => void) => {
+      setNowPlayingOpen(false);
+      fn();
+    };
+
+    const cleanPrefix = (raw: string | null | undefined, prefixes: string[]) => {
+      let s = (raw ?? "").trim();
+      for (const p of prefixes) {
+        if (s.toLowerCase().startsWith(p.toLowerCase())) {
+          s = s.slice(p.length).trim();
+        }
+      }
+      return s.replace(/^«|»$/g, "").trim();
+    };
+
+    if (waveActive) {
+      const matchingPin = pinnedItems.find((p) => {
+        if (p.kind !== "wave") return false;
+        if (p.stationId !== waveStationId) return false;
+        if (!p.waveSettings) return true;
+        return (
+          (p.waveSettings.activity ?? null) === (waveSettings.activity ?? null) &&
+          (p.waveSettings.moodEnergy ?? null) === (waveSettings.moodEnergy ?? null) &&
+          (p.waveSettings.diversity ?? null) === (waveSettings.diversity ?? null) &&
+          (p.waveSettings.language ?? null) === (waveSettings.language ?? null)
+        );
+      });
+
+      const pinnedNameRaw = wavePinnedTitle || matchingPin?.title || null;
+      const pinnedClean = pinnedNameRaw
+        ? cleanPrefix(pinnedNameRaw, ["Волна:", "Волна"])
+        : "";
+
+      let label = "Моя волна";
+      let onClick = () => closeAndNavigate(() => navigate({ view: "wave" }));
+
+      if (pinnedClean) {
+        label = `Волна: «${pinnedClean}»`;
+      } else if (waveStationId.startsWith("playlist:")) {
+        const name = cleanPrefix(waveStationLabel, ["По плейлисту"]);
+        label = name ? `Волна по плейлисту «${name}»` : "Волна по плейлисту";
+        const plKey = waveStationId.slice("playlist:".length);
+        const foundPl = [...playlists, ...likedPlaylists].find(
+          (p) => playlistKey(p) === plKey,
+        );
+        if (foundPl) {
+          onClick = () =>
+            closeAndNavigate(() =>
+              navigate({ view: "playlist", playlist: foundPl }),
+            );
+        }
+      } else if (waveStationId.startsWith("artist:")) {
+        const name = cleanPrefix(waveStationLabel, ["По исполнителю", "По артисту"]);
+        label = name ? `Волна по артисту ${name}` : "Волна по артисту";
+        const artId = waveStationId.slice("artist:".length);
+        if (artId) {
+          onClick = () =>
+            closeAndNavigate(() => navigate({ view: "artist", artistId: artId }));
+        }
+      } else if (waveStationId.startsWith("album:")) {
+        const name = cleanPrefix(waveStationLabel, ["По альбому"]);
+        label = name ? `Волна по альбому «${name}»` : "Волна по альбому";
+        const albId = Number(waveStationId.slice("album:".length));
+        if (Number.isFinite(albId) && albId > 0) {
+          onClick = () =>
+            closeAndNavigate(() => navigate({ view: "album", albumId: albId }));
+        }
+      } else if (waveStationId.startsWith("track:")) {
+        const name = cleanPrefix(waveStationLabel, ["По треку"]);
+        label = name ? `Волна по треку «${name}»` : "Волна по треку";
+      } else if (waveStationLabel?.trim()) {
+        label = `Моя волна · ${waveStationLabel.trim()}`;
+      }
+
+      return { label, Icon: WaveIcon, isWave: true, onClick };
+    }
+
+    if (!playbackSource) return null;
+
+    switch (playbackSource.kind) {
+      case "playlist": {
+        const foundPl = playbackSource.id
+          ? [...playlists, ...likedPlaylists].find(
+              (p) => playlistKey(p) === playbackSource.id,
+            )
+          : undefined;
+        return {
+          label: playbackSource.title
+            ? `Плейлист «${playbackSource.title}»`
+            : "Плейлист",
+          Icon: Playlist,
+          isWave: false,
+          onClick: () =>
+            closeAndNavigate(() =>
+              foundPl
+                ? navigate({ view: "playlist", playlist: foundPl })
+                : navigate({ view: "playlists" }),
+            ),
+        };
+      }
+      case "album": {
+        const albId = playbackSource.id ? Number(playbackSource.id) : currentAlbumId;
+        return {
+          label: playbackSource.title
+            ? `Альбом «${playbackSource.title}»`
+            : "Альбом",
+          Icon: Disc,
+          isWave: false,
+          onClick: () => {
+            if (albId && Number.isFinite(albId) && albId > 0) {
+              closeAndNavigate(() => navigate({ view: "album", albumId: albId }));
+            }
+          },
+        };
+      }
+      case "artist":
+        return {
+          label: playbackSource.title
+            ? `Артист: ${playbackSource.title}`
+            : "Артист",
+          Icon: User,
+          isWave: false,
+          onClick: () => {
+            if (playbackSource.id) {
+              closeAndNavigate(() =>
+                navigate({ view: "artist", artistId: playbackSource.id! }),
+              );
+            }
+          },
+        };
+      case "likes":
+        return {
+          label: playbackSource.title || "Мне нравится",
+          Icon: Heart,
+          isWave: false,
+          onClick: () =>
+            closeAndNavigate(() =>
+              navigate({
+                view:
+                  playbackSource.title === "Любимые треки"
+                    ? "favorites"
+                    : "likes",
+              }),
+            ),
+        };
+      case "offline":
+        return {
+          label: "Скачанные",
+          Icon: DownloadSimple,
+          isWave: false,
+          onClick: () => closeAndNavigate(() => navigate({ view: "offline" })),
+        };
+      case "local":
+        return {
+          label: "Локальные",
+          Icon: FolderSimple,
+          isWave: false,
+          onClick: () => closeAndNavigate(() => navigate({ view: "local" })),
+        };
+      case "track":
+        return {
+          label: playbackSource.title || "Трек",
+          Icon: MusicNote,
+          isWave: false,
+          onClick: () => {
+            if (currentAlbumId) {
+              closeAndNavigate(() =>
+                navigate({ view: "album", albumId: currentAlbumId }),
+              );
+            }
+          },
+        };
+      default:
+        return null;
+    }
+  })();
   const repeatLabel =
     effectiveRepeat === "one"
       ? "Повтор текущего трека"
@@ -300,14 +613,15 @@ export function NowPlayingOverlay() {
     }
   }, [nowPlayingOpen, isMobile, rendered]);
 
-  // 10-second idle cinema mode (works for BOTH cover-only AND lyrics)
+  // Configurable idle focus mode (works for BOTH cover-only AND lyrics)
   useEffect(() => {
-    if (!nowPlayingOpen) {
+    if (!nowPlayingOpen || npFocusDelaySec <= 0) {
       setIdle(false);
       return;
     }
 
     const canIdle = sideMode === "none" || sideMode === "lyrics";
+    const delayMs = npFocusDelaySec * 1000;
 
     const scheduleIdle = () => {
       if (idleTimerRef.current !== null) {
@@ -319,7 +633,7 @@ export function NowPlayingOverlay() {
       }
       idleTimerRef.current = window.setTimeout(() => {
         setIdle(true);
-      }, 10_000);
+      }, delayMs);
     };
 
     const wake = () => {
@@ -345,6 +659,7 @@ export function NowPlayingOverlay() {
         scheduleIdle();
         return;
       }
+      if (!npFocusExitByGesture) return;
       const now = performance.now();
       const s = shakeRef.current;
       if (now - s.ts > 650) {
@@ -382,7 +697,15 @@ export function NowPlayingOverlay() {
       window.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("mousemove", onMouseMove);
     };
-  }, [nowPlayingOpen, sideMode, idle, isMobile, setNowPlayingOpen]);
+  }, [
+    nowPlayingOpen,
+    sideMode,
+    idle,
+    isMobile,
+    npFocusDelaySec,
+    npFocusExitByGesture,
+    setNowPlayingOpen,
+  ]);
 
   if (!rendered) return null;
 
@@ -395,11 +718,25 @@ export function NowPlayingOverlay() {
     queueIndex > 0 ? queue[queueIndex - 1] : playHistory[0] ?? null;
 
   const showLyricsPanel = sideMode === "lyrics" && lyricsStatus !== "empty";
+  const hasFoundLyrics = sideMode === "lyrics" && lyricsStatus === "found";
   const effectiveSideMode: SideMode =
     sideMode === "lyrics" && lyricsStatus === "empty" ? "none" : sideMode;
   const cinemaIdle = idle && (effectiveSideMode === "none" || showLyricsPanel);
+  const effectiveFocusMode = !cinemaIdle
+    ? "off"
+    : npFocusMode === "clean_lyrics"
+      ? hasFoundLyrics
+        ? "clean_lyrics"
+        : "standard"
+      : npFocusMode === "modern"
+        ? "modern"
+        : "standard";
   const mobileFullscreenLyrics =
-    isMobile && showLyricsPanel && cinemaIdle;
+    isMobile &&
+    cinemaIdle &&
+    ((showLyricsPanel && effectiveFocusMode === "standard") ||
+      effectiveFocusMode === "clean_lyrics" ||
+      (hasFoundLyrics && effectiveFocusMode === "modern"));
 
   function toggleSide(target: Exclude<SideMode, "none">) {
     setSideMode(sideMode === target ? "none" : target);
@@ -883,12 +1220,21 @@ export function NowPlayingOverlay() {
                 <CaretDown size={22} weight="bold" />
               </button>
 
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-muted">
-                {waveActive && (
-                  <>
-                    <WaveIcon size={15} weight="duotone" className="text-accent" />
-                    <span>Моя волна</span>
-                  </>
+              <div className="flex min-w-0 flex-1 items-center justify-center px-2">
+                {sourceBadge && (
+                  <button
+                    type="button"
+                    onClick={sourceBadge.onClick}
+                    title={sourceBadge.label}
+                    className="flex max-w-[54vw] items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold text-muted transition-colors active:bg-surface/60 active:text-fg"
+                  >
+                    <sourceBadge.Icon
+                      size={15}
+                      weight={sourceBadge.isWave ? "duotone" : "fill"}
+                      className="shrink-0 text-accent"
+                    />
+                    <span className="truncate">{sourceBadge.label}</span>
+                  </button>
                 )}
               </div>
 
@@ -938,13 +1284,22 @@ export function NowPlayingOverlay() {
 
             <div
               data-tauri-drag-region
-              className="flex items-center gap-2 text-xs font-semibold text-muted"
+              className="flex min-w-0 flex-1 items-center justify-center px-4"
             >
-              {waveActive && (
-                <>
-                  <WaveIcon size={16} weight="duotone" className="text-accent" />
-                  <span>Моя волна</span>
-                </>
+              {sourceBadge && (
+                <button
+                  type="button"
+                  onClick={sourceBadge.onClick}
+                  title={sourceBadge.label}
+                  className="flex max-w-[380px] items-center gap-2 rounded-full px-3 py-1 text-xs font-semibold text-muted transition-colors hover:bg-surface/55 hover:text-fg"
+                >
+                  <sourceBadge.Icon
+                    size={16}
+                    weight={sourceBadge.isWave ? "duotone" : "fill"}
+                    className="shrink-0 text-accent"
+                  />
+                  <span className="truncate">{sourceBadge.label}</span>
+                </button>
               )}
             </div>
 
@@ -1000,7 +1355,50 @@ export function NowPlayingOverlay() {
                     </div>
                   </div>
                 )}
-                <LyricsView clean onAvailabilityChange={setLyricsStatus} />
+                <LyricsView
+                  clean
+                  fontScale={cinemaIdle ? npFocusLyricsScale : 1}
+                  align={
+                    effectiveFocusMode === "clean_lyrics"
+                      ? "center"
+                      : effectiveFocusMode === "modern"
+                        ? npModernLyricsAlign
+                        : "left"
+                  }
+                  onAvailabilityChange={setLyricsStatus}
+                />
+                {isMobile &&
+                  effectiveFocusMode === "modern" &&
+                  hasFoundLyrics && (
+                    <div className="mt-3 flex shrink-0 items-center gap-3 pb-2">
+                      <div className="h-12 w-12 shrink-0">
+                        <NowPlayingCoverArt
+                          coverUrl={currentCoverUrl}
+                          title={currentTrack.title}
+                          effect={npCoverEffect}
+                          dissolveStrength={npCoverDissolveStrength}
+                          dissolveSpeed={npCoverDissolveSpeed}
+                          dissolveAudioReactive={npCoverDissolveAudioReactive}
+                          pulseStrength={npCoverPulseStrength}
+                          isPlaying={isPlaying}
+                          roundedClassName="rounded-xl"
+                          iconSize={22}
+                        />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="font-display truncate text-base font-bold text-fg">
+                          {npModernProgressPos === "title_fill" ? (
+                            <ModernTitleFill title={currentTrack.title} />
+                          ) : (
+                            currentTrack.title
+                          )}
+                        </div>
+                        <div className="truncate text-xs text-muted">
+                          {currentTrack.artist}
+                        </div>
+                      </div>
+                    </div>
+                  )}
               </div>
             )}
 
@@ -1102,31 +1500,41 @@ export function NowPlayingOverlay() {
                   onTouchMove={onCoverTouchMove}
                   onTouchEnd={onCoverTouchEnd}
                   onTouchCancel={onCoverTouchEnd}
-                  className={`relative z-10 aspect-square w-full overflow-hidden rounded-3xl bg-surface shadow-[0_24px_64px_rgba(0,0,0,0.6)] ${
-                    cinemaIdle ? "max-w-[360px]" : "max-w-[320px]"
+                  style={
+                    effectiveFocusMode === "standard"
+                      ? {
+                          transform: `scale(${npFocusCoverScale})`,
+                        }
+                      : undefined
+                  }
+                  className={`relative z-10 w-full transition-transform duration-700 ease-out ${
+                    effectiveFocusMode === "standard"
+                      ? "max-w-[320px]"
+                      : "max-w-[320px]"
                   }`}
                 >
-                  {currentCoverUrl ? (
-                    <img
-                      src={currentCoverUrl}
-                      alt={currentTrack.title}
-                      className="h-full w-full object-cover"
-                    />
-                  ) : (
-                    <div className="flex h-full w-full items-center justify-center text-subtle">
-                      <Disc size={80} weight="duotone" />
-                    </div>
-                  )}
-
-                  {heartBurst && (
-                    <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-bg/25">
-                      <Heart
-                        size={76}
-                        weight="fill"
-                        className="animate-overlay-enter text-accent drop-shadow-2xl"
-                      />
-                    </div>
-                  )}
+                  <NowPlayingCoverArt
+                    coverUrl={currentCoverUrl}
+                    title={currentTrack.title}
+                    effect={npCoverEffect}
+                    dissolveStrength={npCoverDissolveStrength}
+                    dissolveSpeed={npCoverDissolveSpeed}
+                    dissolveAudioReactive={npCoverDissolveAudioReactive}
+                    pulseStrength={npCoverPulseStrength}
+                    isPlaying={isPlaying}
+                    roundedClassName="rounded-3xl"
+                    iconSize={80}
+                  >
+                    {heartBurst && (
+                      <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-bg/25">
+                        <Heart
+                          size={76}
+                          weight="fill"
+                          className="animate-overlay-enter text-accent drop-shadow-2xl"
+                        />
+                      </div>
+                    )}
+                  </NowPlayingCoverArt>
                 </div>
 
                 <div className="mt-5 w-full min-w-0 text-center">
@@ -1134,7 +1542,12 @@ export function NowPlayingOverlay() {
                     onClick={openAlbum}
                     className="font-display block w-full max-w-full text-xl font-bold text-fg"
                   >
-                    <MarqueeText center>{currentTrack.title}</MarqueeText>
+                    {effectiveFocusMode === "modern" &&
+                    npModernProgressPos === "title_fill" ? (
+                      <ModernTitleFill title={currentTrack.title} />
+                    ) : (
+                      <MarqueeText center>{currentTrack.title}</MarqueeText>
+                    )}
                   </button>
                   <MarqueeText center className="mt-1 text-sm text-muted">
                     {(currentTrackRaw?.artists ?? []).length > 0
@@ -1155,9 +1568,15 @@ export function NowPlayingOverlay() {
               </div>
             ) : null}
 
-            {/* Thumb-Zone Controls (hidden in mobile fullscreen lyrics idle mode) */}
+            {/* Thumb-Zone Controls (hidden in mobile fullscreen lyrics idle or modern cover focus) */}
             {!mobileFullscreenLyrics && (
-              <div className="mt-3 shrink-0 space-y-3">
+              <div
+                className={`mt-3 shrink-0 space-y-3 transition-opacity duration-500 ${
+                  effectiveFocusMode === "modern"
+                    ? "pointer-events-none h-0 overflow-hidden opacity-0"
+                    : "opacity-100"
+                }`}
+              >
                 <NowPlayingTimeline />
 
                 {/* Large Thumb-Friendly Primary Transport */}
@@ -1288,48 +1707,100 @@ export function NowPlayingOverlay() {
           /* DESKTOP LAYOUT */
           <div
             className={`relative z-10 mx-auto flex min-h-0 w-full max-w-6xl flex-1 items-center px-8 pb-8 pt-2 ${
-              effectiveSideMode === "none"
+              effectiveFocusMode === "clean_lyrics"
                 ? "justify-center"
-                : "flex-row items-center gap-12"
+                : effectiveFocusMode === "modern" && hasFoundLyrics
+                  ? "justify-center"
+                  : effectiveSideMode === "none"
+                    ? "justify-center"
+                    : "flex-row items-center gap-12"
             }`}
           >
             {/* Artwork + Meta + WaveTimeline + Transport */}
             <div
-              className={`flex flex-col items-center transition-[max-width,transform] duration-700 ease-out ${
-                effectiveSideMode === "none"
-                  ? cinemaIdle
-                    ? "w-full max-w-[min(490px,54vh)] translate-y-4"
-                    : "w-full max-w-[min(410px,46vh)]"
-                  : cinemaIdle
-                    ? "w-full max-w-[min(440px,48vh)] shrink-0 translate-y-3"
-                    : "w-full max-w-[min(380px,44vh)] shrink-0"
-              }`}
+              style={
+                effectiveFocusMode === "standard"
+                  ? {
+                      transform: `translateY(${cinemaIdle ? 14 : 0}px) scale(${npFocusCoverScale})`,
+                    }
+                  : undefined
+              }
+              className={
+                effectiveFocusMode === "clean_lyrics"
+                  ? "hidden"
+                  : effectiveFocusMode === "modern" && hasFoundLyrics
+                    ? "fixed bottom-8 left-8 z-20 flex max-w-[44vw] flex-row items-center gap-4 text-left transition-all duration-700 ease-out"
+                    : `flex flex-col items-center transition-[max-width,transform] duration-700 ease-out ${
+                        effectiveSideMode === "none"
+                          ? "w-full max-w-[min(410px,46vh)]"
+                          : "w-full max-w-[min(380px,44vh)] shrink-0"
+                      }`
+              }
             >
-              <div className="aspect-square w-full overflow-hidden rounded-2xl bg-surface shadow-[0_28px_72px_rgba(0,0,0,0.65)]">
-                {currentCoverUrl ? (
-                  <img
-                    src={currentCoverUrl}
-                    alt={currentTrack.title}
-                    className="h-full w-full object-cover"
-                  />
-                ) : (
-                  <div className="flex h-full w-full items-center justify-center text-subtle">
-                    <Disc size={84} weight="duotone" />
-                  </div>
-                )}
+              <div
+                className={
+                  effectiveFocusMode === "modern" && hasFoundLyrics
+                    ? "h-20 w-20 shrink-0"
+                    : "w-full"
+                }
+              >
+                <NowPlayingCoverArt
+                  coverUrl={currentCoverUrl}
+                  title={currentTrack.title}
+                  effect={npCoverEffect}
+                  dissolveStrength={npCoverDissolveStrength}
+                  dissolveSpeed={npCoverDissolveSpeed}
+                  dissolveAudioReactive={npCoverDissolveAudioReactive}
+                  pulseStrength={npCoverPulseStrength}
+                  isPlaying={isPlaying}
+                  roundedClassName={
+                    effectiveFocusMode === "modern" && hasFoundLyrics
+                      ? "rounded-xl"
+                      : "rounded-2xl"
+                  }
+                  iconSize={
+                    effectiveFocusMode === "modern" && hasFoundLyrics ? 32 : 84
+                  }
+                />
               </div>
 
-              <div className="mt-6 w-full text-center">
+              <div
+                className={
+                  effectiveFocusMode === "modern" && hasFoundLyrics
+                    ? "min-w-0 flex-1 text-left"
+                    : "mt-6 w-full text-center"
+                }
+              >
                 {currentAlbumId ? (
                   <button
                     onClick={openAlbum}
-                    className="font-display max-w-full truncate text-xl font-bold tracking-tight text-fg transition-colors hover:text-accent hover:underline"
+                    className={`font-display block max-w-full truncate font-bold tracking-tight text-fg transition-colors hover:text-accent hover:underline ${
+                      effectiveFocusMode === "modern" && hasFoundLyrics
+                        ? "text-lg"
+                        : "mx-auto text-xl"
+                    }`}
                   >
-                    {currentTrack.title}
+                    {effectiveFocusMode === "modern" &&
+                    npModernProgressPos === "title_fill" ? (
+                      <ModernTitleFill title={currentTrack.title} />
+                    ) : (
+                      currentTrack.title
+                    )}
                   </button>
                 ) : (
-                  <h1 className="font-display truncate text-xl font-bold tracking-tight text-fg">
-                    {currentTrack.title}
+                  <h1
+                    className={`font-display truncate font-bold tracking-tight text-fg ${
+                      effectiveFocusMode === "modern" && hasFoundLyrics
+                        ? "text-lg"
+                        : "text-xl"
+                    }`}
+                  >
+                    {effectiveFocusMode === "modern" &&
+                    npModernProgressPos === "title_fill" ? (
+                      <ModernTitleFill title={currentTrack.title} />
+                    ) : (
+                      currentTrack.title
+                    )}
                   </h1>
                 )}
                 <p className="mt-1 truncate text-sm text-muted">
@@ -1348,19 +1819,24 @@ export function NowPlayingOverlay() {
                   ) : (
                     <span>{currentTrack.artist}</span>
                   )}
-                  {currentTrack.album ? ` — ${currentTrack.album}` : ""}
+                  {currentTrack.album &&
+                  !(effectiveFocusMode === "modern" && hasFoundLyrics)
+                    ? ` — ${currentTrack.album}`
+                    : ""}
                 </p>
               </div>
 
-              <div className="mt-5 w-full">
-                <NowPlayingTimeline />
-              </div>
+              {effectiveFocusMode !== "modern" && (
+                <div className="mt-5 w-full">
+                  <NowPlayingTimeline />
+                </div>
+              )}
 
               {/* Row 1: Primary Transport */}
               <div
                 className={`mt-4 flex items-center justify-center gap-5 transition-[opacity,transform] duration-500 ${
                   cinemaIdle
-                    ? "pointer-events-none translate-y-3 opacity-0"
+                    ? "pointer-events-none h-0 translate-y-3 overflow-hidden opacity-0"
                     : "translate-y-0 opacity-100"
                 }`}
               >
@@ -1418,7 +1894,7 @@ export function NowPlayingOverlay() {
               <div
                 className={`mt-3 flex items-center justify-center gap-1 rounded-full bg-surface/55 px-2.5 py-1 backdrop-blur-md ring-1 ring-border/40 transition-[opacity,transform] duration-500 ${
                   cinemaIdle
-                    ? "pointer-events-none translate-y-3 opacity-0"
+                    ? "pointer-events-none h-0 translate-y-3 overflow-hidden opacity-0"
                     : "translate-y-0 opacity-100"
                 }`}
               >
@@ -1550,17 +2026,44 @@ export function NowPlayingOverlay() {
               <div
                 className={
                   showLyricsPanel
-                    ? `flex h-full min-h-0 flex-1 flex-col px-4 transition-[max-height] duration-700 ${
-                        cinemaIdle ? "max-h-[84vh]" : "max-h-[600px]"
-                      }`
+                    ? effectiveFocusMode === "clean_lyrics"
+                      ? "mx-auto flex h-[84vh] min-h-0 w-full max-w-4xl flex-col px-6 transition-all duration-700"
+                      : effectiveFocusMode === "modern"
+                        ? `flex h-[82vh] min-h-0 w-full max-w-4xl flex-col px-4 pb-24 transition-all duration-700 ${
+                            npModernLyricsAlign === "left"
+                              ? "mr-auto"
+                              : npModernLyricsAlign === "right"
+                                ? "ml-auto"
+                                : "mx-auto"
+                          }`
+                        : `flex h-full min-h-0 flex-1 flex-col px-4 transition-[max-height] duration-700 ${
+                            cinemaIdle ? "max-h-[84vh]" : "max-h-[600px]"
+                          }`
                     : "hidden"
                 }
               >
-                <LyricsView clean onAvailabilityChange={setLyricsStatus} />
+                <LyricsView
+                  clean
+                  fontScale={cinemaIdle ? npFocusLyricsScale : 1}
+                  align={
+                    effectiveFocusMode === "clean_lyrics"
+                      ? "center"
+                      : effectiveFocusMode === "modern"
+                        ? npModernLyricsAlign
+                        : "left"
+                  }
+                  onAvailabilityChange={setLyricsStatus}
+                />
               </div>
             )}
           </div>
         )}
+
+        {effectiveFocusMode === "modern" &&
+          (npModernProgressPos === "top" ||
+            npModernProgressPos === "bottom") && (
+            <ModernFocusProgressStrip position={npModernProgressPos} />
+          )}
 
         {isRemoteControlling && (
           <button

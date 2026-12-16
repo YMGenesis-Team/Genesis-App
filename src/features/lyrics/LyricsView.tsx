@@ -22,9 +22,13 @@ import {
 
 export type LyricsAvailability = "loading" | "found" | "empty";
 
+export type LyricsAlign = "left" | "center" | "right";
+
 interface LyricsViewProps {
   compact?: boolean;
   clean?: boolean;
+  fontScale?: number;
+  align?: LyricsAlign;
   onAvailabilityChange?: (status: LyricsAvailability) => void;
 }
 
@@ -65,6 +69,8 @@ function formatOffset(sec: number): string {
 export function LyricsView({
   compact = false,
   clean = false,
+  fontScale = 1,
+  align = "left",
   onAvailabilityChange,
 }: LyricsViewProps) {
   const {
@@ -635,6 +641,26 @@ export function LyricsView({
     );
   }
 
+  const safeFontScale = Math.max(0.85, Math.min(1.8, fontScale));
+  const alignTextCls =
+    align === "center"
+      ? "text-center"
+      : align === "right"
+        ? "text-right"
+        : "text-left";
+  const alignJustifyCls =
+    align === "center"
+      ? "justify-center text-center"
+      : align === "right"
+        ? "justify-end text-right"
+        : "justify-start text-left";
+  const alignOriginCls =
+    align === "center"
+      ? "origin-center"
+      : align === "right"
+        ? "origin-right"
+        : "origin-left";
+
   if (!lyrics.hasSync) {
     return (
       <div
@@ -644,7 +670,12 @@ export function LyricsView({
         className="flex-1 overflow-y-auto overflow-x-hidden px-2 py-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         <div
-          className={`whitespace-pre-line break-words [hyphens:auto] leading-relaxed text-fg/85 ${
+          style={
+            !compact && safeFontScale !== 1
+              ? { fontSize: `${(1.125 * safeFontScale).toFixed(3)}rem` }
+              : undefined
+          }
+          className={`whitespace-pre-line break-words [hyphens:auto] leading-relaxed text-fg/85 transition-[font-size] duration-500 ${alignTextCls} ${
             compact ? "text-sm" : "text-lg font-medium"
           }`}
         >
@@ -688,12 +719,19 @@ export function LyricsView({
                 key={`${line.timeSec}-${i}`}
                 ref={isCurrent ? activeLineRef : undefined}
                 className={`min-w-0 max-w-full transition-[opacity,transform] duration-300 ${
-                  isCurrent ? "origin-left scale-[1.02]" : ""
+                  isCurrent ? `${alignOriginCls} scale-[1.02]` : ""
                 }`}
               >
                 {hasWords ? (
                   <div
-                    className={`flex min-w-0 max-w-full flex-wrap items-baseline leading-snug ${
+                    style={
+                      !compact && safeFontScale !== 1
+                        ? {
+                            fontSize: `calc(clamp(1.35rem, 2.25vw, 1.875rem) * ${safeFontScale})`,
+                          }
+                        : undefined
+                    }
+                    className={`flex min-w-0 max-w-full flex-wrap items-baseline leading-snug transition-[font-size] duration-500 ${alignJustifyCls} ${
                       compact
                         ? "text-sm font-semibold"
                         : "font-display text-2xl font-bold sm:text-3xl"
@@ -713,7 +751,14 @@ export function LyricsView({
                 ) : (
                   <button
                     onClick={() => handleLyricSeek(line.timeSec)}
-                    className={`block w-full break-words [hyphens:auto] text-left transition-[color,opacity] duration-300 ${
+                    style={
+                      !compact && safeFontScale !== 1
+                        ? {
+                            fontSize: `calc(clamp(1.35rem, 2.25vw, 1.875rem) * ${safeFontScale})`,
+                          }
+                        : undefined
+                    }
+                    className={`block w-full break-words [hyphens:auto] transition-[color,opacity,font-size] duration-300 ${alignTextCls} ${
                       compact
                         ? "text-sm leading-snug"
                         : "font-display text-2xl leading-snug sm:text-3xl"

@@ -73,7 +73,10 @@ export function LocalFilesView({
   function playShuffled() {
     if (filtered.length === 0) return;
     const idx = Math.floor(Math.random() * filtered.length);
-    void playTrack(filtered[idx], filtered, { fromWave: false });
+    void playTrack(filtered[idx], filtered, {
+      fromWave: false,
+      source: { kind: "local", title: "Локальные" },
+    });
   }
 
   return (
@@ -96,7 +99,10 @@ export function LocalFilesView({
             disabled={filtered.length === 0}
             onClick={() =>
               filtered[0] &&
-              void playTrack(filtered[0], filtered, { fromWave: false })
+              void playTrack(filtered[0], filtered, {
+                fromWave: false,
+                source: { kind: "local", title: "Локальные" },
+              })
             }
             className="flex items-center gap-2 rounded-full bg-accent px-5 py-2 text-xs font-bold text-accent-fg transition-transform hover:scale-105 disabled:opacity-40"
           >

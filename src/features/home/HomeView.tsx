@@ -4,8 +4,13 @@ import {
   ArrowsClockwise,
   CaretLeft,
   CaretRight,
+  ChartBar,
   Disc,
+  DownloadSimple,
+  Fire,
+  FolderSimple,
   Heart,
+  HeartBreak,
   Playlist,
   PushPin,
   SlidersHorizontal,
@@ -36,6 +41,9 @@ export function HomeView() {
     accentMode,
     customAccentRgb,
     waveVisualStyle,
+    waveTitleInvert,
+    waveTitleInvertMode,
+    waveTitleInvertStrength,
     waveStationId,
     waveStationLabel,
     waveSettings,
@@ -43,6 +51,7 @@ export function HomeView() {
     pinnedItems,
     recentItems,
     likedTracks,
+    showQuickAccessDock,
     toggleWave,
     refreshWaveFresh,
     applyWaveSettings,
@@ -65,6 +74,9 @@ export function HomeView() {
       accentMode: s.accentMode,
       customAccentRgb: s.customAccentRgb,
       waveVisualStyle: s.waveVisualStyle,
+      waveTitleInvert: s.waveTitleInvert,
+      waveTitleInvertMode: s.waveTitleInvertMode,
+      waveTitleInvertStrength: s.waveTitleInvertStrength,
       waveStationId: s.waveStationId,
       waveStationLabel: s.waveStationLabel,
       waveSettings: s.waveSettings,
@@ -72,6 +84,7 @@ export function HomeView() {
       pinnedItems: s.pinnedItems,
       recentItems: s.recentItems,
       likedTracks: s.likedTracks,
+      showQuickAccessDock: s.showQuickAccessDock,
       toggleWave: s.toggleWave,
       refreshWaveFresh: s.refreshWaveFresh,
       applyWaveSettings: s.applyWaveSettings,
@@ -132,7 +145,10 @@ export function HomeView() {
       out.push(item);
     };
 
-    for (const item of pinnedItems) push(item);
+    for (const item of pinnedItems) {
+      if (item.kind === "section" && item.section === "likes") continue;
+      push(item);
+    }
     for (const r of recentItems) push(r);
     for (const pl of playlists.slice(0, 12)) {
       push({
@@ -164,27 +180,31 @@ export function HomeView() {
       navigate({ view: "album", albumId: item.albumId });
     } else if (item.kind === "artist") {
       navigate({ view: "artist", artistId: item.artistId });
+    } else if (item.kind === "section") {
+      navigate({ view: item.section });
     } else if (item.kind === "wave") {
       if (
         item.waveSettings &&
         (item.stationId === "user:onyourwave" ||
           item.stationId.startsWith("activity:"))
       ) {
-        void applyWaveSettings(item.waveSettings);
+        void applyWaveSettings(item.waveSettings, item.title);
       } else {
         if (item.waveSettings) {
           useAppStore.setState({ waveSettings: item.waveSettings });
         }
-        void startStationWave(item.stationId, item.title);
+        void startStationWave(item.stationId, item.title, {
+          pinnedTitle: item.title,
+        });
       }
     }
   }
 
   return (
-    <div className="relative isolate flex h-full flex-col overflow-hidden">
+    <div className="relative flex h-full flex-col overflow-hidden">
       {/* Full-page "Волны" shader when selected */}
       {isFullPageWave && (
-        <div className="pointer-events-none absolute inset-0 z-0">
+        <div className="pointer-events-none absolute inset-0">
           <WaveVisualStage
             style="original"
             isPlaying={isPlaying}
@@ -194,10 +214,14 @@ export function HomeView() {
         </div>
       )}
 
-      {/* Centered Full-Viewport My Wave Stage */}
-      <section className="relative z-10 flex flex-1 flex-col items-center justify-center px-4 sm:px-8">
+      {/* Centered Full-Viewport My Wave Stage (no z-index/transform isolation so mix-blend-mode blends per-pixel) */}
+      <section
+        className={`relative flex flex-1 flex-col items-center justify-center px-4 sm:px-8 ${
+          !isMobile && !showQuickAccessDock ? "pb-20" : ""
+        }`}
+      >
         {!isFullPageWave && (
-          <div className="pointer-events-none absolute inset-0 z-0">
+          <div className="pointer-events-none absolute inset-0">
             <WaveVisualStage
               style={waveVisualStyle}
               isPlaying={isPlaying}
@@ -206,23 +230,45 @@ export function HomeView() {
             />
           </div>
         )}
-        <div
-          aria-hidden="true"
-          style={{
-            background:
-              "radial-gradient(circle at 50% 48%, rgba(12, 13, 18, 0.56) 0%, transparent 62%)",
-          }}
-          className="pointer-events-none absolute inset-0 z-0"
-        />
+        {!waveTitleInvert && (
+          <div
+            aria-hidden="true"
+            style={{
+              background:
+                "radial-gradient(circle at 50% 48%, rgba(12, 13, 18, 0.56) 0%, transparent 62%)",
+            }}
+            className="pointer-events-none absolute inset-0"
+          />
+        )}
 
         {/* Centered Typography & Controls (clean title without Play icon) */}
-        <div className="relative z-10 flex w-full max-w-full flex-col items-center text-center">
+        <div className="relative flex w-full max-w-full flex-col items-center text-center">
           <button
             onClick={() => void toggleWave()}
             aria-label={wavePlaying ? "Пауза Моей волны" : "Включить Мою волну"}
-            className="group transition-transform duration-200 hover:scale-[1.03] active:scale-[0.98]"
+            style={
+              waveTitleInvert
+                ? { mixBlendMode: waveTitleInvertMode }
+                : undefined
+            }
+            className={
+              waveTitleInvert
+                ? "group transition-opacity duration-200 hover:opacity-85 active:opacity-70"
+                : "group transition-transform duration-200 hover:scale-[1.03] active:scale-[0.98]"
+            }
           >
-            <h1 className="font-display text-4xl font-extrabold tracking-tight text-fg transition-colors group-hover:text-accent sm:text-6xl">
+            <h1
+              style={
+                waveTitleInvert
+                  ? { color: `rgba(255, 255, 255, ${waveTitleInvertStrength})` }
+                  : undefined
+              }
+              className={`font-display text-4xl font-extrabold tracking-tight sm:text-6xl ${
+                waveTitleInvert
+                  ? ""
+                  : "text-fg transition-colors group-hover:text-accent"
+              }`}
+            >
               Моя волна
             </h1>
           </button>
@@ -351,7 +397,12 @@ export function HomeView() {
       </section>
 
       {/* Bottom Compact Quick Access Cover Dock */}
-      <section className="relative z-10 shrink-0 px-4 pb-4 pt-1 sm:px-8 lg:px-10">
+      {showQuickAccessDock && (
+      <section
+        className={`relative z-10 shrink-0 px-4 pt-1 sm:px-8 lg:px-10 ${
+          isMobile ? "pb-4" : "pb-24"
+        }`}
+      >
         <div className="mb-1 flex items-center justify-between">
           <h2 className="text-xs font-semibold tracking-wide text-subtle">
             Быстрый доступ
@@ -443,6 +494,27 @@ export function HomeView() {
                     >
                       <WaveIcon size={24} weight="duotone" className="text-fg" />
                     </div>
+                  ) : item.kind === "section" ? (
+                    <div
+                      className="flex h-full w-full items-center justify-center"
+                      style={{
+                        background: "rgba(var(--cover-rgb), 0.16)",
+                      }}
+                    >
+                      {item.section === "offline" ? (
+                        <DownloadSimple size={24} weight="duotone" className="text-fg" />
+                      ) : item.section === "stats" ? (
+                        <ChartBar size={24} weight="duotone" className="text-fg" />
+                      ) : item.section === "local" ? (
+                        <FolderSimple size={24} weight="duotone" className="text-fg" />
+                      ) : item.section === "favorites" ? (
+                        <Fire size={24} weight="duotone" className="text-fg" />
+                      ) : item.section === "dislikes" ? (
+                        <HeartBreak size={24} weight="duotone" className="text-fg" />
+                      ) : (
+                        <Playlist size={24} weight="duotone" className="text-fg" />
+                      )}
+                    </div>
                   ) : item.coverUrl ? (
                     <img
                       src={item.coverUrl}
@@ -475,6 +547,7 @@ export function HomeView() {
           })}
         </div>
       </section>
+      )}
     </div>
   );
 }

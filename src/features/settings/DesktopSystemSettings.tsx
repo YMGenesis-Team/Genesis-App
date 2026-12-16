@@ -5,6 +5,7 @@ import {
   SettingsGroup,
   SettingsRow,
   SettingsSectionHeader,
+  SettingsSegmented,
   SettingsSwitch,
 } from "./SettingsPrimitives";
 
@@ -15,10 +16,12 @@ export function DesktopSystemSettings({
 }) {
   const {
     closeToTray,
+    useNativeTitlebar,
     discordRpcEnabled,
     discordClientId,
     discordShowButton,
     setCloseToTray,
+    setUseNativeTitlebar,
     setDiscordRpcEnabled,
     setDiscordClientId,
     setDiscordShowButton,
@@ -65,6 +68,26 @@ export function DesktopSystemSettings({
       />
 
       <SettingsGroup title="Окно и автозапуск">
+        <SettingsRow
+          id="setting-titlebar-mode"
+          highlighted={highlightedId === "setting-titlebar-mode"}
+          stacked
+          title="Заголовок окна (тайтлбар)"
+          description="Модифицированный встроен в интерфейс Genesis, стандартный использует системную рамку Windows"
+          control={
+            <SettingsSegmented
+              ariaLabel="Заголовок окна"
+              columns={2}
+              value={useNativeTitlebar ? "native" : "custom"}
+              onChange={(v) => setUseNativeTitlebar(v === "native")}
+              options={[
+                { id: "custom", label: "Модифицированный" },
+                { id: "native", label: "Стандартный" },
+              ]}
+            />
+          }
+        />
+
         <SettingsRow
           id="setting-tray"
           highlighted={highlightedId === "setting-tray"}

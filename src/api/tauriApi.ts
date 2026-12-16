@@ -438,6 +438,8 @@ export const tauriApi = {
   saveAppSettings: (settings: unknown) =>
     invoke<void>("save_app_settings", { settings }),
   loadAppSettings: () => invoke<unknown>("load_app_settings"),
+  setWindowDecorations: (native: boolean) =>
+    invoke<void>("set_window_decorations", { native }),
   scanLocalFolder: (folderPath: string) =>
     invoke<TrackItem[]>("scan_local_folder", { folderPath }),
   getLocalLibrary: () => invoke<[string[], TrackItem[]]>("get_local_library"),

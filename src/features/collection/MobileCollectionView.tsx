@@ -213,18 +213,22 @@ export function MobileCollectionView() {
       navigate({ view: "album", albumId: item.albumId });
     } else if (item.kind === "artist") {
       navigate({ view: "artist", artistId: item.artistId });
+    } else if (item.kind === "section") {
+      navigate({ view: item.section });
     } else if (item.kind === "wave") {
       if (
         item.waveSettings &&
         (item.stationId === "user:onyourwave" ||
           item.stationId.startsWith("activity:"))
       ) {
-        void applyWaveSettings(item.waveSettings);
+        void applyWaveSettings(item.waveSettings, item.title);
       } else {
         if (item.waveSettings) {
           useAppStore.setState({ waveSettings: item.waveSettings });
         }
-        void startStationWave(item.stationId, item.title);
+        void startStationWave(item.stationId, item.title, {
+          pinnedTitle: item.title,
+        });
       }
     }
   }
@@ -436,6 +440,32 @@ export function MobileCollectionView() {
                         }}
                       >
                         <WaveIcon size={28} weight="duotone" className="text-fg" />
+                      </div>
+                    ) : item.kind === "section" ? (
+                      <div
+                        className="flex h-full w-full items-center justify-center"
+                        style={{
+                          background:
+                            item.section === "likes"
+                              ? "linear-gradient(135deg, rgba(var(--accent-rgb), 0.36), rgba(var(--cover-rgb-2), 0.28))"
+                              : "rgba(var(--cover-rgb), 0.14)",
+                        }}
+                      >
+                        {item.section === "likes" ? (
+                          <Heart size={28} weight="fill" className="text-accent" />
+                        ) : item.section === "offline" ? (
+                          <ArrowDown size={28} weight="bold" className="text-fg" />
+                        ) : item.section === "stats" ? (
+                          <ChartBar size={28} weight="duotone" className="text-fg" />
+                        ) : item.section === "local" ? (
+                          <FolderOpen size={28} weight="duotone" className="text-fg" />
+                        ) : item.section === "favorites" ? (
+                          <Fire size={28} weight="duotone" className="text-fg" />
+                        ) : item.section === "dislikes" ? (
+                          <HeartBreak size={28} weight="duotone" className="text-fg" />
+                        ) : (
+                          <Playlist size={28} weight="duotone" className="text-fg" />
+                        )}
                       </div>
                     ) : item.coverUrl ? (
                       <img
