@@ -4519,7 +4519,7 @@ export const useAppStore = create<AppStore>((set, get) => {
       const version =
         mode === "available" && upd?.latestVersion
           ? upd.latestVersion
-          : state.bootstrap?.version ?? upd?.currentVersion ?? "1.8.0-wave-dedup-session";
+          : state.bootstrap?.version ?? upd?.currentVersion ?? "1.7.4-wave-hud-changelog-volume";
 
       let notes =
         mode === "available"
