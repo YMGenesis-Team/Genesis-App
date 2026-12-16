@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+## [v1.8.1-android-decorations-fix] - 2026-12-17
+
+### Исправления
+- **Android**: исправлена сборка Rust-бэкенда (`set_decorations` ограничен только десктоп-платформами).
+
 ## [v1.8.0-desktop-collection-now-playing-customization] - 2026-12-17
 
 ### Новое
