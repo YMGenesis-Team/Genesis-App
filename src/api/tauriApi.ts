@@ -744,6 +744,7 @@ export interface UpdateState {
   releaseNotes: string | null;
   releaseUrl: string | null;
   downloadProgress: number;
+  downloadedPath?: string | null;
   error: string | null;
   autoUpdateEnabled: boolean;
 }

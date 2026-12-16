@@ -5003,6 +5003,16 @@ export const useAppStore = create<AppStore>((set, get) => {
 
     installDownloadedUpdate: async (relaunch = true) => {
       if (!isTauriRuntime()) return;
+      const curState = get();
+      const downloadedPath = curState.updateState?.downloadedPath;
+      if (
+        (curState.bootstrap?.platform === "android" || isMobilePlatform()) &&
+        downloadedPath &&
+        typeof window !== "undefined" &&
+        window.AndroidUpdater?.installApk?.(downloadedPath)
+      ) {
+        return;
+      }
       try {
         await tauriApi.installDownloadedUpdate(relaunch);
       } catch (err) {

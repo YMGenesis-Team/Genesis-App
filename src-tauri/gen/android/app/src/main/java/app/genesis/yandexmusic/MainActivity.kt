@@ -21,6 +21,7 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.MediaStore
+import android.provider.Settings
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.ViewGroup
@@ -36,6 +37,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import java.io.File
 import java.lang.ref.WeakReference
 
@@ -75,6 +77,9 @@ class MainActivity : TauriActivity() {
 
   @Volatile
   private var pendingDeepLinkUrl: String? = null
+
+  @Volatile
+  private var pendingInstallApkFile: File? = null
 
   private val restoreSettingsLauncher = registerForActivityResult(
     ActivityResultContracts.OpenDocument()
@@ -195,6 +200,11 @@ class MainActivity : TauriActivity() {
     super.onResume()
     isActivityVisible = true
     MediaPlaybackService.pushPositionSnapshotToJs()
+    val pendingApk = pendingInstallApkFile
+    if (pendingApk != null && (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls())) {
+      pendingInstallApkFile = null
+      launchApkInstaller(pendingApk)
+    }
   }
 
   override fun onPause() {
@@ -223,6 +233,71 @@ class MainActivity : TauriActivity() {
     webView.addJavascriptInterface(AndroidNetworkBridge(), "AndroidNetwork")
     webView.addJavascriptInterface(AndroidLinksBridge(), "AndroidLinks")
     webView.addJavascriptInterface(AndroidSettingsBackupBridge(), "AndroidSettingsBackup")
+    webView.addJavascriptInterface(AndroidUpdaterBridge(), "AndroidUpdater")
+  }
+
+  private fun launchApkInstaller(apkFile: File): Boolean {
+    if (!apkFile.exists() || !apkFile.isFile || apkFile.length() <= 0L) {
+      return false
+    }
+    return try {
+      val cacheRootPath = cacheDir.canonicalPath
+      val apkCanonical = apkFile.canonicalPath
+      val targetFile = if (
+        apkCanonical.startsWith(cacheRootPath + File.separator) ||
+        apkCanonical == cacheRootPath
+      ) {
+        apkFile
+      } else {
+        val updatesCacheDir = File(cacheDir, "updates").apply { mkdirs() }
+        val copied = File(updatesCacheDir, "genesis-update.apk")
+        apkFile.copyTo(copied, overwrite = true)
+        copied
+      }
+
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+        pendingInstallApkFile = targetFile
+        val permIntent = Intent(
+          Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+          Uri.parse("package:$packageName")
+        ).apply {
+          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runOnUiThread {
+          try {
+            startActivity(permIntent)
+          } catch (_: Exception) {
+            pendingInstallApkFile = null
+          }
+        }
+        return true
+      }
+
+      pendingInstallApkFile = null
+      val apkUri = FileProvider.getUriForFile(this, "$packageName.fileprovider", targetFile)
+      val installIntent = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(apkUri, "application/vnd.android.package-archive")
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+      runOnUiThread {
+        try {
+          startActivity(installIntent)
+        } catch (_: Exception) {
+        }
+      }
+      true
+    } catch (_: Exception) {
+      false
+    }
+  }
+
+  inner class AndroidUpdaterBridge {
+    @JavascriptInterface
+    fun installApk(apkPath: String): Boolean {
+      if (apkPath.isBlank()) return false
+      return launchApkInstaller(File(apkPath))
+    }
   }
 
   inner class AndroidSettingsBackupBridge {

@@ -24,6 +24,9 @@ declare global {
     AndroidLinks?: {
       consumePendingUrl?: () => string | null;
     };
+    AndroidUpdater?: {
+      installApk?: (apkPath: string) => boolean;
+    };
     __genesisOpenExternalUrl?: (url: string) => void;
     __genesisRemoteVolumeStep?: (delta: number) => void;
   }

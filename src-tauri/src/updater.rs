@@ -43,6 +43,7 @@ pub struct UpdateStateDto {
     pub release_notes: Option<String>,
     pub release_url: Option<String>,
     pub download_progress: u8,
+    pub downloaded_path: Option<String>,
     pub error: Option<String>,
     pub auto_update_enabled: bool,
 }
@@ -317,6 +318,7 @@ impl UpdateManager {
                 release_notes: None,
                 release_url: None,
                 download_progress: 0,
+                downloaded_path: None,
                 error: None,
                 auto_update_enabled,
             }),
@@ -389,6 +391,7 @@ impl UpdateManager {
             st.status = UpdateStatus::Checking;
             st.error = None;
             st.download_progress = 0;
+            st.downloaded_path = None;
         }
         self.emit_state(app).await;
 
@@ -472,6 +475,7 @@ impl UpdateManager {
                 None => true,
             };
             if cache_valid {
+                let ready_path = final_path.to_string_lossy().to_string();
                 *self.downloaded_file.write().await = Some(final_path);
                 let mut st = self.state.write().await;
                 st.status = UpdateStatus::Ready;
@@ -479,6 +483,7 @@ impl UpdateManager {
                 st.release_url = Some(release.html_url);
                 st.release_notes = resolved_notes;
                 st.download_progress = 100;
+                st.downloaded_path = Some(ready_path);
                 drop(st);
                 self.emit_state(app).await;
                 return self.get_state().await;
@@ -516,10 +521,12 @@ impl UpdateManager {
             .await
         {
             Ok(()) => {
+                let ready_path = final_path.to_string_lossy().to_string();
                 *self.downloaded_file.write().await = Some(final_path);
                 let mut st = self.state.write().await;
                 st.status = UpdateStatus::Ready;
                 st.download_progress = 100;
+                st.downloaded_path = Some(ready_path);
                 st.error = None;
                 drop(st);
                 self.emit_state(app).await;
@@ -528,6 +535,7 @@ impl UpdateManager {
                 let mut st = self.state.write().await;
                 st.status = UpdateStatus::Available;
                 st.download_progress = 0;
+                st.downloaded_path = None;
                 st.error = Some("Релиз ещё собирается на GitHub, попробуйте позже".to_string());
                 drop(st);
                 self.emit_state(app).await;
@@ -535,6 +543,7 @@ impl UpdateManager {
             Err(err) => {
                 let mut st = self.state.write().await;
                 st.status = UpdateStatus::Error;
+                st.downloaded_path = None;
                 st.error = Some(err);
                 drop(st);
                 self.emit_state(app).await;
