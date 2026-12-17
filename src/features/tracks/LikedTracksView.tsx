@@ -40,14 +40,14 @@ interface LikedTracksViewProps {
 
 /** Shared "Мне нравится" view for mobile and desktop with mood picks and local->global search. */
 export function LikedTracksView({ scrollContainerRef }: LikedTracksViewProps) {
-  const { account, likedTracks, likedLoading, wideLayout, playTrack } =
+  const { account, likedTracks, likedLoading, wideLayout, playList } =
     useAppStore(
       useShallow((s) => ({
         account: s.account,
         likedTracks: s.likedTracks,
         likedLoading: s.likedLoading,
         wideLayout: s.wideLayout,
-        playTrack: s.playTrack,
+        playList: s.playList,
       })),
     );
 
@@ -345,17 +345,15 @@ export function LikedTracksView({ scrollContainerRef }: LikedTracksViewProps) {
 
   function handlePlayAll() {
     if (displayTracks.length === 0) return;
-    void playTrack(displayTracks[0], displayTracks, {
-      fromWave: false,
+    void playList(displayTracks, {
       source: playbackSource,
     });
   }
 
   function handlePlayShuffled() {
     if (displayTracks.length === 0) return;
-    const idx = Math.floor(Math.random() * displayTracks.length);
-    void playTrack(displayTracks[idx], displayTracks, {
-      fromWave: false,
+    void playList(displayTracks, {
+      shuffle: true,
       source: playbackSource,
     });
   }

@@ -1345,6 +1345,13 @@ interface AppStore {
       source?: PlaybackSource;
     },
   ) => Promise<void>;
+  playList: (
+    tracks: TrackItem[],
+    opts?: {
+      shuffle?: boolean;
+      source?: PlaybackSource;
+    },
+  ) => Promise<void>;
   playNext: () => Promise<void>;
   playPrev: () => Promise<void>;
   seekTo: (sec: number) => void;
@@ -4194,6 +4201,22 @@ export const useAppStore = create<AppStore>((set, get) => {
           playbackError: `Не удалось подготовить трек: ${msg}`,
         });
       }
+    },
+
+    playList: async (tracks, opts) => {
+      if (tracks.length === 0) return;
+      const state = get();
+      const nonDisliked = state.skipDislikedTracks
+        ? tracks.filter((t) => !isDislikedId(state.dislikedIds, t.id))
+        : tracks;
+      const candidates = nonDisliked.length > 0 ? nonDisliked : tracks;
+      const chosen = opts?.shuffle
+        ? candidates[Math.floor(Math.random() * candidates.length)]
+        : candidates[0];
+      await state.playTrack(chosen, tracks, {
+        fromWave: false,
+        source: opts?.source,
+      });
     },
 
     playNext: async () => {

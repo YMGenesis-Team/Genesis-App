@@ -16,7 +16,7 @@ export function LocalFilesView({
 }: {
   scrollContainerRef: React.RefObject<HTMLElement | null>;
 }) {
-  const { wideLayout, playTrack } = useAppStore();
+  const { wideLayout, playList } = useAppStore();
   const [folders, setFolders] = useState<string[]>([]);
   const [tracks, setTracks] = useState<TrackItem[]>([]);
   const [folderInput, setFolderInput] = useState("");
@@ -72,9 +72,8 @@ export function LocalFilesView({
 
   function playShuffled() {
     if (filtered.length === 0) return;
-    const idx = Math.floor(Math.random() * filtered.length);
-    void playTrack(filtered[idx], filtered, {
-      fromWave: false,
+    void playList(filtered, {
+      shuffle: true,
       source: { kind: "local", title: "Локальные" },
     });
   }
@@ -98,9 +97,7 @@ export function LocalFilesView({
           <button
             disabled={filtered.length === 0}
             onClick={() =>
-              filtered[0] &&
-              void playTrack(filtered[0], filtered, {
-                fromWave: false,
+              void playList(filtered, {
                 source: { kind: "local", title: "Локальные" },
               })
             }

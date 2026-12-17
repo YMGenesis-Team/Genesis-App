@@ -34,7 +34,7 @@ export function PlaylistsView() {
     togglePinPlaylist,
     createPlaylist,
     deletePlaylist,
-    playTrack,
+    playList,
     addTracksToQueue,
     navigate,
     setAuthModalOpen,
@@ -47,7 +47,7 @@ export function PlaylistsView() {
       togglePinPlaylist: s.togglePinPlaylist,
       createPlaylist: s.createPlaylist,
       deletePlaylist: s.deletePlaylist,
-      playTrack: s.playTrack,
+      playList: s.playList,
       addTracksToQueue: s.addTracksToQueue,
       navigate: s.navigate,
       setAuthModalOpen: s.setAuthModalOpen,
@@ -170,8 +170,7 @@ export function PlaylistsView() {
     try {
       const tracks = await tauriApi.getPlaylistTracks(pl.uid, pl.kind);
       if (tracks.length > 0) {
-        await playTrack(tracks[0], tracks, {
-          fromWave: false,
+        await playList(tracks, {
           source: {
             kind: "playlist",
             id: `${pl.uid}_${pl.kind}`,

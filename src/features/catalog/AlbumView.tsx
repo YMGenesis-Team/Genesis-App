@@ -17,9 +17,9 @@ interface AlbumViewProps {
 }
 
 export function AlbumView({ albumId, scrollContainerRef }: AlbumViewProps) {
-  const { playTrack, navigate, pushRecentItem, pinnedItems, togglePinItem, wideLayout } = useAppStore(
+  const { playList, navigate, pushRecentItem, pinnedItems, togglePinItem, wideLayout } = useAppStore(
     useShallow((s) => ({
-      playTrack: s.playTrack,
+      playList: s.playList,
       navigate: s.navigate,
       pushRecentItem: s.pushRecentItem,
       pinnedItems: s.pinnedItems,
@@ -78,9 +78,8 @@ export function AlbumView({ albumId, scrollContainerRef }: AlbumViewProps) {
 
   function playShuffled() {
     if (!album || album.tracks.length === 0) return;
-    const idx = Math.floor(Math.random() * album.tracks.length);
-    void playTrack(album.tracks[idx], album.tracks, {
-      fromWave: false,
+    void playList(album.tracks, {
+      shuffle: true,
       source: { kind: "album", id: String(album.id), title: album.title },
     });
   }
@@ -162,9 +161,7 @@ export function AlbumView({ albumId, scrollContainerRef }: AlbumViewProps) {
               <button
                 disabled={album.tracks.length === 0}
                 onClick={() =>
-                  album.tracks[0] &&
-                  void playTrack(album.tracks[0], album.tracks, {
-                    fromWave: false,
+                  void playList(album.tracks, {
                     source: { kind: "album", id: String(album.id), title: album.title },
                   })
                 }

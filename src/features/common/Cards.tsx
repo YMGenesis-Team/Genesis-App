@@ -38,8 +38,8 @@ export function AlbumCard({
   album: AlbumSummary;
   subtitle?: "year" | "artist";
 }) {
-  const { navigate, playTrack } = useAppStore(
-    useShallow((s) => ({ navigate: s.navigate, playTrack: s.playTrack })),
+  const { navigate, playList } = useAppStore(
+    useShallow((s) => ({ navigate: s.navigate, playList: s.playList })),
   );
 
   async function quickPlay(e: React.MouseEvent) {
@@ -47,7 +47,9 @@ export function AlbumCard({
     try {
       const details = await tauriApi.getAlbumDetails(album.id);
       if (details.tracks.length > 0) {
-        await playTrack(details.tracks[0], details.tracks, { fromWave: false });
+        await playList(details.tracks, {
+          source: { kind: "album", id: String(album.id), title: album.title },
+        });
       }
     } catch (err) {
       console.error("Failed to quick play album:", err);
@@ -136,10 +138,10 @@ export function PlaylistCard({
   onTogglePin?: () => void;
   onContextMenu?: (e: React.MouseEvent) => void;
 }) {
-  const { navigate, playTrack, addTracksToQueue } = useAppStore(
+  const { navigate, playList, addTracksToQueue } = useAppStore(
     useShallow((s) => ({
       navigate: s.navigate,
-      playTrack: s.playTrack,
+      playList: s.playList,
       addTracksToQueue: s.addTracksToQueue,
     })),
   );
@@ -149,8 +151,7 @@ export function PlaylistCard({
     try {
       const tracks = await tauriApi.getPlaylistTracks(playlist.uid, playlist.kind);
       if (tracks.length > 0) {
-        await playTrack(tracks[0], tracks, {
-          fromWave: false,
+        await playList(tracks, {
           source: {
             kind: "playlist",
             id: `${playlist.uid}_${playlist.kind}`,

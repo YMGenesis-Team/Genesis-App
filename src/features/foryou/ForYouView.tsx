@@ -57,6 +57,7 @@ export function ForYouView({ scrollContainerRef: _ }: ForYouViewProps) {
     loadForYouFeed,
     navigate,
     playTrack,
+    playList,
     addTracksToQueue,
     startStationWave,
     setAuthModalOpen,
@@ -73,6 +74,7 @@ export function ForYouView({ scrollContainerRef: _ }: ForYouViewProps) {
       loadForYouFeed: s.loadForYouFeed,
       navigate: s.navigate,
       playTrack: s.playTrack,
+      playList: s.playList,
       addTracksToQueue: s.addTracksToQueue,
       startStationWave: s.startStationWave,
       setAuthModalOpen: s.setAuthModalOpen,
@@ -194,8 +196,7 @@ export function ForYouView({ scrollContainerRef: _ }: ForYouViewProps) {
     try {
       const details = await tauriApi.getAlbumDetails(alb.id);
       if (details.tracks.length > 0) {
-        await playTrack(details.tracks[0], details.tracks, {
-          fromWave: false,
+        await playList(details.tracks, {
           source: { kind: "album", id: String(alb.id), title: alb.title },
         });
       }
@@ -209,8 +210,7 @@ export function ForYouView({ scrollContainerRef: _ }: ForYouViewProps) {
     try {
       const tracks = await tauriApi.getPlaylistTracks(pl.uid, pl.kind);
       if (tracks.length > 0) {
-        await playTrack(tracks[0], tracks, {
-          fromWave: false,
+        await playList(tracks, {
           source: {
             kind: "playlist",
             id: `${pl.uid}_${pl.kind}`,

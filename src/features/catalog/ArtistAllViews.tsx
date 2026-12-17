@@ -24,7 +24,7 @@ export function ArtistTracksView({
   artistName: string;
   scrollContainerRef: React.RefObject<HTMLElement | null>;
 }) {
-  const { playTrack } = useAppStore();
+  const { playList } = useAppStore();
   const [tracks, setTracks] = useState<TrackItem[]>([]);
   const [total, setTotal] = useState<number>(0);
   const [page, setPage] = useState(0);
@@ -85,8 +85,7 @@ export function ArtistTracksView({
 
   function playShuffled() {
     if (filtered.length === 0) return;
-    const idx = Math.floor(Math.random() * filtered.length);
-    void playTrack(filtered[idx], filtered, { fromWave: false });
+    void playList(filtered, { shuffle: true });
   }
 
   const hasMore = tracks.length < total;
@@ -105,10 +104,7 @@ export function ArtistTracksView({
           <div className="flex flex-wrap items-center gap-2.5">
             <button
               disabled={filtered.length === 0}
-              onClick={() =>
-                filtered[0] &&
-                void playTrack(filtered[0], filtered, { fromWave: false })
-              }
+              onClick={() => void playList(filtered)}
               className="flex items-center gap-2 rounded-full bg-accent px-5 py-2 text-xs font-bold text-accent-fg transition-transform hover:scale-105 disabled:opacity-40"
             >
               <Play size={14} weight="fill" />

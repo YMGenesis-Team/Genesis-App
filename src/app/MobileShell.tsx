@@ -143,7 +143,7 @@ export function MobileShell() {
     navigate,
     goBack,
     togglePlay,
-    playTrack,
+    playList,
     addTracksToQueue,
     playNext,
     playPrev,
@@ -203,7 +203,7 @@ export function MobileShell() {
       navigate: s.navigate,
       goBack: s.goBack,
       togglePlay: s.togglePlay,
-      playTrack: s.playTrack,
+      playList: s.playList,
       addTracksToQueue: s.addTracksToQueue,
       playNext: s.playNext,
       playPrev: s.playPrev,
@@ -1163,9 +1163,7 @@ export function MobileShell() {
                     type="button"
                     disabled={playlistTracks.length === 0}
                     onClick={() =>
-                      playlistTracks[0] &&
-                      void playTrack(playlistTracks[0], playlistTracks, {
-                        fromWave: false,
+                      void playList(playlistTracks, {
                         source: {
                           kind: "playlist",
                           id: `${route.playlist.uid}_${route.playlist.kind}`,

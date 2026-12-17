@@ -1627,7 +1627,7 @@ export function NowPlayingOverlay() {
                   : "mt-3 grid-rows-[1fr] translate-y-0 opacity-100"
               }`}
             >
-              <div className="space-y-3 overflow-hidden">
+              <div className="space-y-3 overflow-hidden px-1 py-1.5">
                 <NowPlayingTimeline />
 
                 {/* Large Thumb-Friendly Primary Transport + Capsule */}
@@ -1638,7 +1638,7 @@ export function NowPlayingOverlay() {
                       : "grid-rows-[1fr] translate-y-0 opacity-100"
                   }`}
                 >
-                  <div className="space-y-3 overflow-hidden">
+                  <div className="space-y-3 overflow-hidden px-1 py-1.5">
                 <div className="flex items-center justify-between px-1">
                   <button
                     aria-label={disliked ? "Убрать дизлайк" : "Не нравится"}
@@ -1849,10 +1849,10 @@ export function NowPlayingOverlay() {
                 className={`grid w-full transition-[grid-template-rows,opacity,margin] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                   effectiveFocusMode === "modern"
                     ? "pointer-events-none mt-0 grid-rows-[0fr] opacity-0"
-                    : "mt-5 grid-rows-[1fr] opacity-100"
+                    : "mt-4 grid-rows-[1fr] opacity-100"
                 }`}
               >
-                <div className="overflow-hidden">
+                <div className="overflow-hidden py-1">
                   <NowPlayingTimeline />
                 </div>
               </div>
@@ -1862,10 +1862,10 @@ export function NowPlayingOverlay() {
                 className={`grid w-full transition-[grid-template-rows,opacity,transform,margin] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                   cinemaIdle
                     ? "pointer-events-none mt-0 grid-rows-[0fr] translate-y-2 opacity-0"
-                    : "mt-4 grid-rows-[1fr] translate-y-0 opacity-100"
+                    : "mt-2 grid-rows-[1fr] translate-y-0 opacity-100"
                 }`}
               >
-                <div className="flex flex-col items-center overflow-hidden">
+                <div className="flex flex-col items-center overflow-hidden px-3 py-2">
                   {/* Row 1: Primary Transport */}
                   <div className="flex items-center justify-center gap-5">
                 <button

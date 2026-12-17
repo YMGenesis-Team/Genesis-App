@@ -64,6 +64,7 @@ export function FavoriteTracksView() {
     isPlaying,
     wideLayout,
     playTrack,
+    playList,
     openTrackMenu,
   } = useAppStore(
     useShallow((s) => ({
@@ -73,6 +74,7 @@ export function FavoriteTracksView() {
       isPlaying: s.isPlaying,
       wideLayout: s.wideLayout,
       playTrack: s.playTrack,
+      playList: s.playList,
       openTrackMenu: s.openTrackMenu,
     })),
   );
@@ -130,9 +132,8 @@ export function FavoriteTracksView() {
 
   function playShuffled() {
     if (trackList.length === 0) return;
-    const idx = Math.floor(Math.random() * trackList.length);
-    void playTrack(trackList[idx], trackList, {
-      fromWave: false,
+    void playList(trackList, {
+      shuffle: true,
       source: { kind: "likes", title: "Любимые треки" },
     });
   }
@@ -179,9 +180,7 @@ export function FavoriteTracksView() {
               type="button"
               disabled={trackList.length === 0}
               onClick={() =>
-                trackList[0] &&
-                void playTrack(trackList[0], trackList, {
-                  fromWave: false,
+                void playList(trackList, {
                   source: { kind: "likes", title: "Любимые треки" },
                 })
               }

@@ -28,7 +28,7 @@ const SIMILAR_PREVIEW_LIMIT = 6;
 
 export function ArtistView({ artistId, scrollContainerRef }: ArtistViewProps) {
   const {
-    playTrack,
+    playList,
     startStationWave,
     navigate,
     likedArtistIds,
@@ -40,7 +40,7 @@ export function ArtistView({ artistId, scrollContainerRef }: ArtistViewProps) {
     pushRecentItem,
   } = useAppStore(
     useShallow((s) => ({
-      playTrack: s.playTrack,
+      playList: s.playList,
       startStationWave: s.startStationWave,
       navigate: s.navigate,
       likedArtistIds: s.likedArtistIds,
@@ -188,15 +188,9 @@ export function ArtistView({ artistId, scrollContainerRef }: ArtistViewProps) {
               <button
                 disabled={profile.popularTracks.length === 0}
                 onClick={() =>
-                  profile.popularTracks[0] &&
-                  void playTrack(
-                    profile.popularTracks[0],
-                    profile.popularTracks,
-                    {
-                      fromWave: false,
-                      source: { kind: "artist", id: profile.id, title: profile.name },
-                    },
-                  )
+                  void playList(profile.popularTracks, {
+                    source: { kind: "artist", id: profile.id, title: profile.name },
+                  })
                 }
                 className="flex items-center gap-2 rounded-full bg-accent px-6 py-2.5 text-xs font-bold text-accent-fg transition-transform hover:scale-105 disabled:opacity-40"
               >

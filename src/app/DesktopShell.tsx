@@ -123,6 +123,7 @@ export function DesktopShell() {
     pushRecentItem,
     loadForYouFeed,
     playTrack,
+    playList,
     addTracksToQueue,
     navigate,
   } = useAppStore(
@@ -175,6 +176,7 @@ export function DesktopShell() {
       pushRecentItem: s.pushRecentItem,
       loadForYouFeed: s.loadForYouFeed,
       playTrack: s.playTrack,
+      playList: s.playList,
       addTracksToQueue: s.addTracksToQueue,
       navigate: s.navigate,
     })),
@@ -284,8 +286,7 @@ export function DesktopShell() {
 
   function playShuffled(tracks: TrackItem[], source?: PlaybackSource) {
     if (tracks.length === 0) return;
-    const idx = Math.floor(Math.random() * tracks.length);
-    void playTrack(tracks[idx], tracks, { fromWave: false, source });
+    void playList(tracks, { shuffle: true, source });
   }
 
   const showMainBackdrop =
@@ -446,9 +447,7 @@ export function DesktopShell() {
                     <button
                       disabled={offlineTracks.length === 0}
                       onClick={() =>
-                        offlineTracks[0] &&
-                        void playTrack(offlineTracks[0], offlineTracks, {
-                          fromWave: false,
+                        void playList(offlineTracks, {
                           source: { kind: "offline", title: "Скачанные" },
                         })
                       }
@@ -634,19 +633,13 @@ export function DesktopShell() {
                         <button
                           disabled={filteredPlaylistTracks.length === 0}
                           onClick={() =>
-                            filteredPlaylistTracks[0] &&
-                            void playTrack(
-                              filteredPlaylistTracks[0],
-                              filteredPlaylistTracks,
-                              {
-                                fromWave: false,
-                                source: {
-                                  kind: "playlist",
-                                  id: playlistKey(route.playlist),
-                                  title: route.playlist.title,
-                                },
+                            void playList(filteredPlaylistTracks, {
+                              source: {
+                                kind: "playlist",
+                                id: playlistKey(route.playlist),
+                                title: route.playlist.title,
                               },
-                            )
+                            })
                           }
                           className="flex items-center gap-2 rounded-full bg-accent px-6 py-2.5 text-xs font-bold text-accent-fg transition-transform hover:scale-105 disabled:opacity-40"
                         >
