@@ -32,6 +32,8 @@ import {
   type CollectionSectionId,
 } from "../../store/appStore";
 import { formatPlayCount } from "../tracks/FavoriteTracksView";
+import { useTranslation } from "react-i18next";
+import i18n from "../../i18n";
 
 function chunkTracks(
   list: TrackItem[],
@@ -48,10 +50,10 @@ function chunkTracks(
 function formatHours(sec: number): string {
   const hours = sec / 3600;
   if (hours >= 1) {
-    return `${hours.toFixed(1).replace(".", ",")} ч`;
+    return i18n.t("collection.arg0_ch", { arg0: hours.toFixed(1).replace(".", ",") });
   }
   const mins = Math.max(1, Math.round(sec / 60));
-  return `${mins} мин`;
+  return i18n.t("collection.arg0_min", { arg0: mins });
 }
 
 function DesktopTrackColumns({
@@ -67,6 +69,7 @@ function DesktopTrackColumns({
   playCounts?: Record<string, number>;
   headerContent: (controls: React.ReactNode) => React.ReactNode;
 }) {
+  const { t } = useTranslation();
   const {
     currentTrackId,
     isPlaying,
@@ -166,8 +169,8 @@ function DesktopTrackColumns({
 
                 {isOffline && (
                   <span
-                    title="Скачано оффлайн"
-                    aria-label="Скачано"
+                    title={t("collection.skachano_offlayn")}
+                    aria-label={t("collection.skachano")}
                     className="flex h-5 w-5 shrink-0 items-center justify-center text-accent"
                   >
                     <ArrowDown size={13} weight="bold" />
@@ -175,7 +178,7 @@ function DesktopTrackColumns({
                 )}
                 <button
                   type="button"
-                  aria-label={`Действия: ${tr.title}`}
+                  aria-label={t("collection.deystviya_arg0", { arg0: tr.title })}
                   onClick={(e) =>
                     openTrackMenu(tr, e.clientX, e.clientY, tracks, source)
                   }
@@ -193,6 +196,7 @@ function DesktopTrackColumns({
 }
 
 export function DesktopCollectionView() {
+  const { t } = useTranslation();
   const {
     account,
     wideLayout,
@@ -321,18 +325,17 @@ export function DesktopCollectionView() {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-4 px-8 py-16 text-center">
         <h1 className="font-display text-3xl font-extrabold text-fg">
-          Коллекция
+          {t("collection.kollektsiya")}
         </h1>
         <p className="max-w-md text-sm text-muted">
-          Войди в Яндекс ID, чтобы открыть «Мне нравится», любимые треки,
-          исполнителей, плейлисты, альбомы и статистику.
+          {t("collection.voydi_v_yandeks_id_chtoby_a3b66")}
         </p>
         <button
           type="button"
           onClick={() => setAuthModalOpen(true)}
           className="rounded-full bg-accent px-6 py-2.5 text-xs font-bold text-accent-fg transition-transform hover:scale-105"
         >
-          Войти в Яндекс ID
+          {t("collection.voyti_v_yandeks_id")}
         </button>
       </div>
     );
@@ -356,7 +359,7 @@ export function DesktopCollectionView() {
   }[] = [
     {
       id: "playlists",
-      label: "Плейлисты",
+      label: t("collection.pleylisty"),
       sub: `${playlists.length}`,
       Icon: Playlist,
       pinSection: "playlists",
@@ -364,46 +367,46 @@ export function DesktopCollectionView() {
     },
     {
       id: "albums",
-      label: "Альбомы",
+      label: t("collection.albomy"),
       sub: `${likedAlbums.length}`,
       Icon: Record,
       onClick: () => navigate({ view: "likedAlbums" }),
     },
     {
       id: "offline",
-      label: "Скачанное",
-      sub: `${offlineTracks.length} треков`,
+      label: t("collection.skachannoe"),
+      sub: t("collection.arg0_trekov", { arg0: offlineTracks.length }),
       Icon: ArrowDown,
       pinSection: "offline",
       onClick: () => navigate({ view: "offline" }),
     },
     {
       id: "likedPlaylists",
-      label: "Подборки",
+      label: t("collection.podborki"),
       sub: `${likedPlaylists.length}`,
       Icon: Heart,
       onClick: () => navigate({ view: "collectionPlaylists" }),
     },
     {
       id: "stats",
-      label: "Статистика",
-      sub: "За 30 дней",
+      label: t("collection.statistika"),
+      sub: t("collection.za_30_dney"),
       Icon: ChartBar,
       pinSection: "stats",
       onClick: () => navigate({ view: "stats" }),
     },
     {
       id: "local",
-      label: "Файлы",
-      sub: "Локальные",
+      label: t("collection.fayly"),
+      sub: t("collection.lokalnye"),
       Icon: FolderOpen,
       pinSection: "local",
       onClick: () => navigate({ view: "local" }),
     },
     {
       id: "dislikes",
-      label: "Не нравится",
-      sub: `${dislikedIds.size} скрытых`,
+      label: t("collection.ne_nravitsya"),
+      sub: t("collection.arg0_skrytykh", { arg0: dislikedIds.size }),
       Icon: HeartBreak,
       pinSection: "dislikes",
       onClick: () => navigate({ view: "dislikes" }),
@@ -417,12 +420,12 @@ export function DesktopCollectionView() {
       <button
         type="button"
         aria-label={
-          isPinned ? `Открепить «${label}»` : `Закрепить «${label}»`
+          isPinned ? t("collection.otkrepit_arg0", { arg0: label }) : t("collection.zakrepit_arg0", { arg0: label })
         }
         title={
           isPinned
-            ? "Открепить из боковой панели"
-            : "Закрепить в боковой панели"
+            ? t("collection.otkrepit_iz_bokovoy_paneli")
+            : t("collection.zakrepit_v_bokovoy_paneli")
         }
         onClick={() => togglePinItem(pinItem)}
         className={`flex h-7 w-7 items-center justify-center rounded-full transition-colors ${
@@ -445,7 +448,7 @@ export function DesktopCollectionView() {
       {/* 1. Top "Моя волна по коллекции" Banner */}
       <button
         type="button"
-        onClick={() => void startStationWave("user:onyourwave", "По коллекции")}
+        onClick={() => void startStationWave("user:onyourwave", t("collection.po_kollektsii"))}
         style={{
           background:
             "linear-gradient(100deg, rgba(var(--cover-rgb), 0.72) 0%, rgba(var(--cover-rgb-2), 0.45) 100%)",
@@ -458,10 +461,10 @@ export function DesktopCollectionView() {
           </div>
           <div>
             <div className="font-display text-base font-extrabold tracking-tight text-fg">
-              Моя волна по коллекции
+              {t("collection.moya_volna_po_kollektsii")}
             </div>
             <div className="text-xs text-fg/75">
-              Бесконечный поток на основе ваших любимых треков и плейлистов
+              {t("collection.beskonechnyy_potok_na_osnove_vashikh")}
             </div>
           </div>
         </div>
@@ -476,7 +479,7 @@ export function DesktopCollectionView() {
           <DesktopTrackColumns
             tracks={likedTracks}
             sourceKind="likes"
-            sourceTitle="Мне нравится"
+            sourceTitle={t("collection.mne_nravitsya")}
             headerContent={(controls) => (
               <div className="flex items-center justify-between gap-4">
                 <button
@@ -495,7 +498,7 @@ export function DesktopCollectionView() {
                   </div>
                   <div>
                     <div className="flex items-center gap-1 font-display text-xl font-extrabold tracking-tight text-fg group-hover:text-accent">
-                      <span>Мне нравится</span>
+                      <span>{t("collection.mne_nravitsya")}</span>
                       <CaretRight
                         size={17}
                         weight="bold"
@@ -503,13 +506,13 @@ export function DesktopCollectionView() {
                       />
                     </div>
                     <div className="text-xs tabular-nums text-muted">
-                      {likedTracks.length} треков
+                      {likedTracks.length} {t("collection.trekov")}
                     </div>
                   </div>
                 </button>
 
                 <div className="flex items-center gap-2">
-                  {renderPinToggle("likes", "Мне нравится")}
+                  {renderPinToggle("likes", t("collection.mne_nravitsya"))}
                   {controls}
                 </div>
               </div>
@@ -529,14 +532,14 @@ export function DesktopCollectionView() {
               </div>
               <div>
                 <div className="font-display text-xl font-extrabold tracking-tight text-fg">
-                  Мне нравится
+                  {t("collection.mne_nravitsya")}
                 </div>
                 <div className="text-xs text-muted">
-                  Ставь лайки трекам, чтобы они появились здесь.
+                  {t("collection.stav_layki_trekam_chtoby_oni")}
                 </div>
               </div>
             </div>
-            {renderPinToggle("likes", "Мне нравится")}
+            {renderPinToggle("likes", t("collection.mne_nravitsya"))}
           </div>
         )}
       </section>
@@ -547,7 +550,7 @@ export function DesktopCollectionView() {
           <DesktopTrackColumns
             tracks={secondaryTracks}
             sourceKind={secondaryHasFavorites ? "likes" : "offline"}
-            sourceTitle={secondaryHasFavorites ? "Любимые треки" : "Скачанные"}
+            sourceTitle={secondaryHasFavorites ? t("collection.lyubimye_treki") : t("collection.skachannye")}
             playCounts={secondaryHasFavorites ? favoritePlayCounts : undefined}
             headerContent={(controls) => (
               <div className="flex items-center justify-between gap-4">
@@ -570,7 +573,7 @@ export function DesktopCollectionView() {
                   <div>
                     <div className="flex items-center gap-1 font-display text-xl font-extrabold tracking-tight text-fg group-hover:text-accent">
                       <span>
-                        {secondaryHasFavorites ? "Любимые треки" : "Скачанное"}
+                        {secondaryHasFavorites ? t("collection.lyubimye_treki") : t("collection.skachannoe")}
                       </span>
                       <CaretRight
                         size={17}
@@ -580,8 +583,8 @@ export function DesktopCollectionView() {
                     </div>
                     <div className="text-xs text-muted">
                       {secondaryHasFavorites
-                        ? "Самые прослушиваемые треки"
-                        : `${offlineTracks.length} треков в памяти`}
+                        ? t("collection.samye_proslushivaemye_treki")
+                        : t("collection.arg0_trekov_v_pamyati", { arg0: offlineTracks.length })}
                     </div>
                   </div>
                 </button>
@@ -589,7 +592,7 @@ export function DesktopCollectionView() {
                 <div className="flex items-center gap-2">
                   {renderPinToggle(
                     secondarySectionId,
-                    secondaryHasFavorites ? "Любимые треки" : "Скачанное",
+                    secondaryHasFavorites ? t("collection.lyubimye_treki") : t("collection.skachannoe"),
                   )}
                   {controls}
                 </div>
@@ -608,7 +611,7 @@ export function DesktopCollectionView() {
             renderHeader={(controls) => (
               <div className="flex items-center justify-between gap-4">
                 <div className="flex items-center gap-1 font-display text-xl font-extrabold tracking-tight text-fg">
-                  <span>Любимые исполнители</span>
+                  <span>{t("collection.lyubimye_ispolniteli")}</span>
                   <CaretRight size={17} weight="bold" className="text-muted" />
                 </div>
                 {controls}
@@ -657,7 +660,7 @@ export function DesktopCollectionView() {
                 <div className="text-xs tabular-nums text-muted">
                   {art.seconds > 0
                     ? formatHours(art.seconds)
-                    : `${art.count} треков`}
+                    : t("collection.arg0_trekov", { arg0: art.count })}
                 </div>
               </button>
             ))}
@@ -669,10 +672,10 @@ export function DesktopCollectionView() {
       <section className="space-y-3.5">
         <div className="flex items-center justify-between gap-4">
           <h2 className="font-display text-xl font-extrabold tracking-tight text-fg">
-            Ещё у вас в Коллекции
+            {t("collection.eshchyo_u_vas_v_kollektsii")}
           </h2>
           <span className="text-xs text-subtle">
-            Закрепляй нужные разделы в меню слева
+            {t("collection.zakreplyay_nuzhnye_razdely_v_menyu")}
           </span>
         </div>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
@@ -706,13 +709,13 @@ export function DesktopCollectionView() {
                     type="button"
                     aria-label={
                       isPinned
-                        ? `Открепить «${label}»`
-                        : `Закрепить «${label}»`
+                        ? t("collection.otkrepit_arg0", { arg0: label })
+                        : t("collection.zakrepit_arg0", { arg0: label })
                     }
                     title={
                       isPinned
-                        ? "Открепить из боковой панели"
-                        : "Закрепить в боковой панели"
+                        ? t("collection.otkrepit_iz_bokovoy_paneli")
+                        : t("collection.zakrepit_v_bokovoy_paneli")
                     }
                     onClick={() => togglePinItem(pinItem)}
                     className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors ${

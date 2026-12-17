@@ -1,3 +1,4 @@
+import i18n from "../i18n";
 export const EQ_FREQUENCIES = [
   32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000,
 ] as const;
@@ -194,7 +195,7 @@ class GenesisAudioEngine {
     this.audio.addEventListener("error", () => {
       if (this.useNativeAndroid()) return;
       const code = this.audio.error?.code;
-      this.callbacks?.onError(`Ошибка декодирования аудио (код ${code ?? "unknown"})`);
+      this.callbacks?.onError(i18n.t("audio.oshibka_dekodirovaniya_audio_kod_arg0", { arg0: code ?? "unknown" }));
     });
   }
 
@@ -315,8 +316,8 @@ class GenesisAudioEngine {
         label:
           d.label ||
           (d.deviceId === "default"
-            ? "Системное устройство по умолчанию"
-            : `Аудиовыход ${idx + 1}`),
+            ? i18n.t("audio.sistemnoe_ustroystvo_po_umolchaniyu")
+            : i18n.t("audio.audiovykhod_arg0", { arg0: idx + 1 })),
       }));
     } catch {
       return [];
@@ -657,7 +658,7 @@ class GenesisAudioEngine {
         const message =
           typeof payload?.message === "string" && payload.message
             ? payload.message
-            : "Ошибка нативного аудиоплеера";
+            : i18n.t("audio.oshibka_nativnogo_audiopleera");
         this.callbacks?.onError(message);
       }
     };

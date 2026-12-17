@@ -1,6 +1,8 @@
 import type { ReactNode } from "react";
 import { ArrowLeft, CaretRight } from "@phosphor-icons/react";
 import { useAppStore } from "../../store/appStore";
+import { formatNumber } from "../../utils/formatLocale";
+import { useTranslation } from "react-i18next";
 
 interface SectionHeaderProps {
   title: string;
@@ -57,17 +59,19 @@ interface ShowAllButtonProps {
 }
 
 /** Quiet "show everything" affordance placed at the end of a truncated list or shelf. */
-export function ShowAllButton({ onClick, count, label = "Показать все" }: ShowAllButtonProps) {
+export function ShowAllButton({ onClick, count, label }: ShowAllButtonProps) {
+  const { t } = useTranslation();
+  const resolvedLabel = label ?? t("common.pokazat_vse");
   return (
     <div className="flex justify-center pt-1">
       <button
         onClick={onClick}
         className="group flex items-center gap-2 rounded-full px-5 py-2 text-xs font-semibold text-muted transition-colors hover:bg-hover hover:text-fg"
       >
-        {label}
+        {resolvedLabel}
         {count != null && count > 0 && (
           <span className="font-mono tabular-nums text-subtle group-hover:text-muted">
-            {count.toLocaleString("ru-RU")}
+            {formatNumber(count)}
           </span>
         )}
         <CaretRight
@@ -89,6 +93,7 @@ interface PageHeaderProps {
 
 /** Header for "show all" pages: back button, small eyebrow (source), big title. */
 export function PageHeader({ eyebrow, title, meta, actions }: PageHeaderProps) {
+  const { t } = useTranslation();
   const goBack = useAppStore((s) => s.goBack);
   return (
     <header className="space-y-4">
@@ -97,7 +102,7 @@ export function PageHeader({ eyebrow, title, meta, actions }: PageHeaderProps) {
         className="flex items-center gap-1.5 rounded-full py-1 pr-3 text-xs font-semibold text-muted transition-colors hover:text-fg"
       >
         <ArrowLeft size={14} weight="bold" />
-        Назад
+        {t("common.nazad")}
       </button>
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="min-w-0 space-y-1">

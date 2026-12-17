@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 interface ExpandableDescriptionProps {
   text?: string | null;
@@ -9,6 +10,7 @@ export function ExpandableDescription({
   text,
   className = "",
 }: ExpandableDescriptionProps) {
+  const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
   const [canExpand, setCanExpand] = useState(false);
   const pRef = useRef<HTMLParagraphElement>(null);
@@ -44,7 +46,7 @@ export function ExpandableDescription({
           onClick={() => setExpanded((v) => !v)}
           className="text-xs font-semibold text-accent transition-opacity hover:opacity-80"
         >
-          {expanded ? "Свернуть" : "Подробнее"}
+          {expanded ? t("components.svernut") : t("components.podrobnee")}
         </button>
       )}
     </div>

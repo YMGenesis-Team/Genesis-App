@@ -1,8 +1,19 @@
-const RU_DATE_FORMAT = new Intl.DateTimeFormat("ru-RU", {
-  day: "numeric",
-  month: "long",
-  year: "numeric",
-});
+import { getIntlLocale } from "../i18n";
+
+const dateFormatCache = new Map<string, Intl.DateTimeFormat>();
+
+function getReleaseDateFormatter(locale: string): Intl.DateTimeFormat {
+  let fmt = dateFormatCache.get(locale);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat(locale, {
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+    });
+    dateFormatCache.set(locale, fmt);
+  }
+  return fmt;
+}
 
 export function formatReleaseDate(
   releaseDate?: string | null,
@@ -12,7 +23,11 @@ export function formatReleaseDate(
   if (raw) {
     const parsed = new Date(raw);
     if (!Number.isNaN(parsed.getTime())) {
-      return RU_DATE_FORMAT.format(parsed).replace(/\s*г\.?$/i, "").trim();
+      const locale = getIntlLocale();
+      const formatted = getReleaseDateFormatter(locale).format(parsed);
+      return locale.startsWith("ru")
+        ? formatted.replace(/\s*г\.?$/i, "").trim()
+        : formatted.trim();
     }
   }
   return year ? String(year) : null;

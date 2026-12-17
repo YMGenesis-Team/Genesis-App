@@ -7,6 +7,7 @@ import {
   type WheelEvent,
 } from "react";
 import { CaretLeft, CaretRight } from "@phosphor-icons/react";
+import { useTranslation } from "react-i18next";
 
 interface HorizontalShelfProps {
   isMobile?: boolean;
@@ -23,6 +24,7 @@ export function HorizontalShelf({
   renderHeader,
   children,
 }: HorizontalShelfProps) {
+  const { t } = useTranslation();
   const scrollerRef = useRef<HTMLDivElement>(null);
   const [canLeft, setCanLeft] = useState(false);
   const [canRight, setCanRight] = useState(false);
@@ -74,7 +76,7 @@ export function HorizontalShelf({
       <div className="flex shrink-0 items-center gap-1">
         <button
           type="button"
-          aria-label="Прокрутить влево"
+          aria-label={t("components.prokrutit_vlevo")}
           disabled={!canLeft}
           onClick={() => scrollBy(-stepPx)}
           className="flex h-7 w-7 items-center justify-center rounded-full bg-surface/70 text-fg/80 ring-1 ring-border/40 transition-colors hover:bg-surface-2 hover:text-fg disabled:pointer-events-none disabled:opacity-30"
@@ -83,7 +85,7 @@ export function HorizontalShelf({
         </button>
         <button
           type="button"
-          aria-label="Прокрутить вправо"
+          aria-label={t("components.prokrutit_vpravo")}
           disabled={!canRight}
           onClick={() => scrollBy(stepPx)}
           className="flex h-7 w-7 items-center justify-center rounded-full bg-surface/70 text-fg/80 ring-1 ring-border/40 transition-colors hover:bg-surface-2 hover:text-fg disabled:pointer-events-none disabled:opacity-30"

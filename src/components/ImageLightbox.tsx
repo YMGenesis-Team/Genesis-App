@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CaretLeft, CaretRight, X } from "@phosphor-icons/react";
+import { useTranslation } from "react-i18next";
 
 declare global {
   interface Window {
@@ -37,6 +38,7 @@ export function ImageLightbox({
   alt,
   onClose,
 }: ImageLightboxProps) {
+  const { t } = useTranslation();
   const gallery = useMemo(() => {
     const list = (images ?? []).filter((u): u is string => Boolean(u));
     if (list.length > 0) return list;
@@ -276,7 +278,7 @@ export function ImageLightbox({
 
       <button
         type="button"
-        aria-label="Закрыть изображение"
+        aria-label={t("components.zakryt_izobrazhenie")}
         onClick={onClose}
         style={{ top: "max(16px, env(safe-area-inset-top))" }}
         className="absolute right-4 z-20 flex h-10 w-10 items-center justify-center rounded-full bg-white/12 text-white backdrop-blur-md transition-colors hover:bg-white/22 active:bg-white/25"
@@ -288,7 +290,7 @@ export function ImageLightbox({
         <>
           <button
             type="button"
-            aria-label="Предыдущее фото"
+            aria-label={t("components.predydushchee_foto")}
             onClick={(e) => {
               e.stopPropagation();
               goPrev();
@@ -299,7 +301,7 @@ export function ImageLightbox({
           </button>
           <button
             type="button"
-            aria-label="Следующее фото"
+            aria-label={t("components.sleduyushchee_foto")}
             onClick={(e) => {
               e.stopPropagation();
               goNext();
@@ -352,7 +354,7 @@ export function ImageLightbox({
                 <button
                   key={`${url}-${idx}`}
                   type="button"
-                  aria-label={`Фото ${idx + 1}`}
+                  aria-label={t("components.foto_arg0", { arg0: idx + 1 })}
                   onClick={(e) => {
                     e.stopPropagation();
                     setActiveIndex(idx);
@@ -368,8 +370,8 @@ export function ImageLightbox({
           )}
           <div className="pointer-events-none text-center text-xs text-white/55">
             {hasMultiple
-              ? "Колесо мыши, стрелки или свайп — переключение фото · двойной клик — зум"
-              : "Двойной тап или сведение пальцев для зума · свайп вниз для закрытия"}
+              ? t("components.koleso_myshi_strelki_ili_svayp")
+              : t("components.dvoynoy_tap_ili_svedenie_paltsev")}
           </div>
         </div>
       )}

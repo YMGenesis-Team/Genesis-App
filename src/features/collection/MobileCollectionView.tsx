@@ -27,6 +27,8 @@ import { MarqueeText } from "../../components/MarqueeText";
 import { useAppStore, type QuickAccessItem } from "../../store/appStore";
 import { usePinnedReorder } from "../../utils/usePinnedReorder";
 import { formatPlayCount } from "../tracks/FavoriteTracksView";
+import { useTranslation } from "react-i18next";
+import i18n from "../../i18n";
 
 function chunkTracks(list: TrackItem[], size: number, maxCols: number): TrackItem[][] {
   const cols: TrackItem[][] = [];
@@ -39,10 +41,10 @@ function chunkTracks(list: TrackItem[], size: number, maxCols: number): TrackIte
 function formatHours(sec: number): string {
   const hours = sec / 3600;
   if (hours >= 1) {
-    return `${hours.toFixed(1).replace(".", ",")} ч`;
+    return i18n.t("collection.arg0_ch", { arg0: hours.toFixed(1).replace(".", ",") });
   }
   const mins = Math.max(1, Math.round(sec / 60));
-  return `${mins} мин`;
+  return i18n.t("collection.arg0_min", { arg0: mins });
 }
 
 function TrackColumnsCarousel({
@@ -54,6 +56,7 @@ function TrackColumnsCarousel({
   sourceKind: "likes" | "offline";
   playCounts?: Record<string, number>;
 }) {
+  const { t } = useTranslation();
   const {
     currentTrackId,
     isPlaying,
@@ -140,14 +143,14 @@ function TrackColumnsCarousel({
 
                 {isOffline && (
                   <span
-                    aria-label="Скачано"
+                    aria-label={t("collection.skachano")}
                     className="flex h-5 w-5 shrink-0 items-center justify-center text-accent"
                   >
                     <ArrowDown size={14} weight="bold" />
                   </span>
                 )}
                 <button
-                  aria-label={`Действия: ${tr.title}`}
+                  aria-label={t("collection.deystviya_arg0", { arg0: tr.title })}
                   onClick={(e) => openTrackMenu(tr, e.clientX, e.clientY)}
                   className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted active:bg-hover active:text-fg"
                 >
@@ -163,6 +166,7 @@ function TrackColumnsCarousel({
 }
 
 export function MobileCollectionView() {
+  const { t } = useTranslation();
   const {
     account,
     likedTracks,
@@ -314,15 +318,15 @@ export function MobileCollectionView() {
   if (!account) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-4 px-8 py-16 text-center">
-        <h1 className="font-display text-2xl font-bold text-fg">Коллекция</h1>
+        <h1 className="font-display text-2xl font-bold text-fg">{t("collection.kollektsiya")}</h1>
         <p className="text-sm text-muted">
-          Войди в Яндекс ID, чтобы открыть «Мне нравится», альбомы, плейлисты и скачанные треки.
+          {t("collection.voydi_v_yandeks_id_chtoby")}
         </p>
         <button
           onClick={() => setAuthModalOpen(true)}
           className="rounded-full bg-accent px-6 py-2.5 text-xs font-bold text-accent-fg"
         >
-          Войти в Яндекс ID
+          {t("collection.voyti_v_yandeks_id")}
         </button>
       </div>
     );
@@ -336,43 +340,43 @@ export function MobileCollectionView() {
   const gridItems = [
     {
       id: "playlists",
-      label: "Плейлисты",
+      label: t("collection.pleylisty"),
       sub: `${playlists.length}`,
       Icon: Playlist,
       onClick: () => navigate({ view: "collectionPlaylists" }),
     },
     {
       id: "albums",
-      label: "Альбомы",
+      label: t("collection.albomy"),
       sub: `${likedAlbums.length}`,
       Icon: Record,
       onClick: () => navigate({ view: "likedAlbums" }),
     },
     {
       id: "offline",
-      label: "Скачанное",
+      label: t("collection.skachannoe"),
       sub: `${offlineTracks.length}`,
       Icon: ArrowDown,
       onClick: () => navigate({ view: "offline" }),
     },
     {
       id: "likedPlaylists",
-      label: "Подборки",
+      label: t("collection.podborki"),
       sub: `${likedPlaylists.length}`,
       Icon: Heart,
       onClick: () => navigate({ view: "collectionPlaylists" }),
     },
     {
       id: "stats",
-      label: "Статистика",
-      sub: "За 30 дней",
+      label: t("collection.statistika"),
+      sub: t("collection.za_30_dney"),
       Icon: ChartBar,
       onClick: () => navigate({ view: "stats" }),
     },
     {
       id: "local",
-      label: "Файлы",
-      sub: "Локальные",
+      label: t("collection.fayly"),
+      sub: t("collection.lokalnye"),
       Icon: FolderOpen,
       onClick: () => navigate({ view: "local" }),
     },
@@ -384,7 +388,7 @@ export function MobileCollectionView() {
       <div className="px-4">
         <button
           onClick={() =>
-            void startStationWave("user:onyourwave", "По коллекции")
+            void startStationWave("user:onyourwave", t("collection.po_kollektsii"))
           }
           style={{
             background:
@@ -393,7 +397,7 @@ export function MobileCollectionView() {
           className="flex w-full items-center justify-center gap-2.5 rounded-2xl px-4 py-3 text-sm font-bold text-fg shadow-md active:scale-[0.99]"
         >
           <WaveIcon size={18} weight="fill" />
-          <span>Моя волна по коллекции</span>
+          <span>{t("collection.moya_volna_po_kollektsii")}</span>
         </button>
       </div>
 
@@ -403,7 +407,7 @@ export function MobileCollectionView() {
           <div className="flex items-center gap-2 px-4">
             <PushPin size={17} weight="fill" className="text-accent" />
             <h2 className="font-display text-lg font-extrabold tracking-tight text-fg">
-              Закреплённые
+              {t("collection.zakreplyonnye")}
             </h2>
             <span className="rounded-full bg-surface-2 px-2 py-0.5 text-[11px] font-bold tabular-nums text-muted">
               {pinnedItems.length}
@@ -522,11 +526,11 @@ export function MobileCollectionView() {
           </div>
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1 font-display text-lg font-extrabold tracking-tight text-fg">
-              <span>Мне нравится</span>
+              <span>{t("collection.mne_nravitsya")}</span>
               <CaretRight size={17} weight="bold" className="text-muted" />
             </div>
             <div className="text-xs tabular-nums text-muted">
-              {likedTracks.length} треков
+              {likedTracks.length} {t("collection.trekov")}
             </div>
           </div>
         </button>
@@ -535,7 +539,7 @@ export function MobileCollectionView() {
           <TrackColumnsCarousel tracks={likedTracks} sourceKind="likes" />
         ) : (
           <p className="px-4 text-xs text-muted">
-            Ставь лайки трекам, чтобы они появились здесь.
+            {t("collection.stav_layki_trekam_chtoby_oni")}
           </p>
         )}
       </section>
@@ -561,14 +565,14 @@ export function MobileCollectionView() {
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1 font-display text-lg font-extrabold tracking-tight text-fg">
                 <span>
-                  {secondaryHasFavorites ? "Любимые треки" : "Скачанное"}
+                  {secondaryHasFavorites ? t("collection.lyubimye_treki") : t("collection.skachannoe")}
                 </span>
                 <CaretRight size={17} weight="bold" className="text-muted" />
               </div>
               <div className="text-xs text-muted">
                 {secondaryHasFavorites
-                  ? "Самые прослушиваемые треки"
-                  : `${offlineTracks.length} треков в памяти`}
+                  ? t("collection.samye_proslushivaemye_treki")
+                  : t("collection.arg0_trekov_v_pamyati", { arg0: offlineTracks.length })}
               </div>
             </div>
           </button>
@@ -585,7 +589,7 @@ export function MobileCollectionView() {
       {favoriteArtists.length > 0 && (
         <section className="space-y-3">
           <div className="flex items-center gap-1 px-4 font-display text-lg font-extrabold tracking-tight text-fg">
-            <span>Любимые исполнители</span>
+            <span>{t("collection.lyubimye_ispolniteli")}</span>
             <CaretRight size={17} weight="bold" className="text-muted" />
           </div>
 
@@ -631,7 +635,7 @@ export function MobileCollectionView() {
                 <div className="text-xs tabular-nums text-muted">
                   {art.seconds > 0
                     ? formatHours(art.seconds)
-                    : `${art.count} треков`}
+                    : t("collection.arg0_trekov", { arg0: art.count })}
                 </div>
               </button>
             ))}
@@ -642,7 +646,7 @@ export function MobileCollectionView() {
       {/* 5. "Ещё у вас в Коллекции" 2-column grid */}
       <section className="space-y-3 px-4">
         <h2 className="font-display text-lg font-extrabold tracking-tight text-fg">
-          Ещё у вас в Коллекции
+          {t("collection.eshchyo_u_vas_v_kollektsii")}
         </h2>
         <div className="grid grid-cols-2 gap-2.5">
           {gridItems.map(({ id, label, sub, Icon, onClick }) => (
@@ -677,7 +681,7 @@ export function MobileCollectionView() {
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-danger/15 text-danger">
               <HeartBreak size={18} weight="fill" />
             </div>
-            <span className="text-sm font-bold text-fg">Ваши дизлайки</span>
+            <span className="text-sm font-bold text-fg">{t("collection.vashi_dizlayki")}</span>
           </div>
           <div className="flex items-center gap-1.5 text-xs tabular-nums text-muted">
             {dislikedIds.size > 0 && <span>{dislikedIds.size}</span>}

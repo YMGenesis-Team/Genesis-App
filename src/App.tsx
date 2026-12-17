@@ -18,6 +18,8 @@ import { audioEngine } from "./audio/audioEngine";
 import { HotkeyHud } from "./features/player/HotkeyHud";
 import { useAppStore } from "./store/appStore";
 import { openYandexMusicUrl } from "./utils/yandexLinks";
+import { buildSystemLabels, changeAppLanguage } from "./i18n";
+import { useTranslation } from "react-i18next";
 
 declare global {
   interface Window {
@@ -33,6 +35,7 @@ declare global {
 }
 
 export function App() {
+  const { t } = useTranslation();
   const {
     bootstrap,
     account,
@@ -160,6 +163,15 @@ export function App() {
       .then(async (info) => {
         setBootstrap(info);
         await hydrateSettingsFromDb();
+        void changeAppLanguage(useAppStore.getState().language).then(
+          (effective) => {
+            if (info.platform !== "android") {
+              void tauriApi
+                .setAppLanguage(effective, buildSystemLabels())
+                .catch(() => {});
+            }
+          },
+        );
         void useAppStore.getState().checkPostUpdateWhatsNew();
         await useAppStore.getState().syncGlobalHotkeysToBackend();
         void tauriApi
@@ -492,7 +504,7 @@ export function App() {
       s.triggerHotkeyHud(
         {
           kind: "volume",
-          title: dev?.title ?? "Громкость",
+          title: dev?.title ?? t("common.gromkost"),
           progress: Math.round(nextVol * 100),
         },
         "app",

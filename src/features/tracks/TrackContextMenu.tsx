@@ -30,28 +30,31 @@ import {
 } from "../../store/appStore";
 import { useIsMobile } from "../../utils/isMobile";
 import { useClampedMenuPosition } from "../../utils/useClampedMenuPosition";
+import { useTranslation } from "react-i18next";
+import i18n from "../../i18n";
 
-const PROVIDER_OPTIONS: { id: LyricsProviderId | null; label: string }[] = [
-  { id: null, label: "Авто" },
+const PROVIDER_OPTIONS: { id: LyricsProviderId | null; labelKey?: string; label?: string }[] = [
+  { id: null, labelKey: "tracks.avto" },
   { id: "better_lyrics", label: "Better Lyrics" },
   { id: "lrcmux", label: "LrcMux" },
   { id: "lrclib", label: "LRCLIB" },
-  { id: "yandex", label: "Яндекс" },
+  { id: "yandex", labelKey: "tracks.yandeks" },
 ];
 
-const SYNC_MODE_OPTIONS: { id: TrackLyricsSyncMode; label: string }[] = [
-  { id: "default", label: "Авто" },
-  { id: "word", label: "Пословно" },
-  { id: "line", label: "Построчно" },
+const SYNC_MODE_OPTIONS: { id: TrackLyricsSyncMode; labelKey: string }[] = [
+  { id: "default", labelKey: "tracks.avto" },
+  { id: "word", labelKey: "tracks.poslovno" },
+  { id: "line", labelKey: "tracks.postrochno" },
 ];
 
 function formatMenuOffset(sec: number): string {
   const rounded = Math.round(sec * 100) / 100;
   const v = Object.is(rounded, -0) ? 0 : rounded;
-  return `${v > 0 ? "+" : ""}${v.toFixed(1)}с`;
+  return i18n.t("tracks.arg0_arg1_s", { arg0: v > 0 ? "+" : "", arg1: v.toFixed(1) });
 }
 
 export function TrackContextMenu() {
+  const { t } = useTranslation();
   const {
     route,
     account,
@@ -297,7 +300,7 @@ export function TrackContextMenu() {
 
       <MenuButton
         icon={<Queue size={18} />}
-        label="Слушать далее"
+        label={t("tracks.slushat_dalee")}
         onClick={() => {
           playNextInQueue(track);
           closeTrackMenu();
@@ -305,7 +308,7 @@ export function TrackContextMenu() {
       />
       <MenuButton
         icon={<ListPlus size={18} />}
-        label="Добавить в очередь"
+        label={t("tracks.dobavit_v_ochered")}
         onClick={() => {
           addToQueueEnd(track);
           closeTrackMenu();
@@ -313,7 +316,7 @@ export function TrackContextMenu() {
       />
       <MenuButton
         icon={<ListDashes size={18} />}
-        label="Очередь отсюда"
+        label={t("tracks.ochered_otsyuda")}
         onClick={() => {
           queueFromHere(
             track,
@@ -325,15 +328,15 @@ export function TrackContextMenu() {
       />
       <MenuButton
         icon={<WaveIcon size={18} />}
-        label="Волна по треку"
+        label={t("tracks.volna_po_treku")}
         onClick={() => {
           closeTrackMenu();
-          void startStationWave(`track:${track.id}`, `По треку «${track.title}»`);
+          void startStationWave(`track:${track.id}`, t("tracks.po_treku_arg0", { arg0: track.title }));
         }}
       />
       <MenuButton
         icon={<Palette size={18} />}
-        label="Сделать цветом приложения"
+        label={t("tracks.sdelat_tsvetom_prilozheniya")}
         onClick={() => {
           closeTrackMenu();
           void setAccentFromTrack(track);
@@ -344,12 +347,12 @@ export function TrackContextMenu() {
 
       <MenuButton
         icon={<Heart size={18} weight={liked ? "fill" : "regular"} />}
-        label={liked ? "Убрать из любимых" : "Мне нравится"}
+        label={liked ? t("tracks.ubrat_iz_lyubimykh") : t("tracks.mne_nravitsya")}
         onClick={() => void handleToggleLike()}
       />
       <MenuButton
         icon={<HeartBreak size={18} weight={disliked ? "fill" : "regular"} />}
-        label={disliked ? "Убрать дизлайк" : "Не нравится"}
+        label={disliked ? t("tracks.ubrat_dizlayk") : t("tracks.ne_nravitsya")}
         danger
         onClick={() => {
           closeTrackMenu();
@@ -374,8 +377,8 @@ export function TrackContextMenu() {
               </span>
               <span className="truncate">
                 {isLocalTrack
-                  ? "Загрузить в плейлист"
-                  : "Добавить в плейлист"}
+                  ? t("tracks.zagruzit_v_pleylist")
+                  : t("tracks.dobavit_v_pleylist")}
               </span>
             </span>
             <span className="shrink-0 text-muted">
@@ -398,7 +401,7 @@ export function TrackContextMenu() {
                     autoFocus
                     value={quickTitle}
                     onChange={(e) => setQuickTitle(e.target.value)}
-                    placeholder="Название..."
+                    placeholder={t("tracks.nazvanie")}
                     className="min-w-0 flex-1 rounded-lg bg-surface px-2 py-1 text-xs text-fg placeholder:text-subtle focus-visible:ring-1 focus-visible:ring-accent"
                   />
                   <button
@@ -415,13 +418,13 @@ export function TrackContextMenu() {
                   className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs font-semibold text-accent transition-colors hover:bg-hover"
                 >
                   <Plus size={13} weight="bold" />
-                  Новый плейлист...
+                  {t("tracks.novyy_pleylist")}
                 </button>
               )}
 
               {ownedPlaylists.length === 0 ? (
                 <div className="px-2 py-1.5 text-xs text-subtle">
-                  Нет своих плейлистов
+                  {t("tracks.net_svoikh_pleylistov")}
                 </div>
               ) : (
                 ownedPlaylists.map((pl) => {
@@ -448,7 +451,7 @@ export function TrackContextMenu() {
           {activeOwnedPlaylist && !isLocalTrack && (
             <MenuButton
               icon={<Trash size={18} />}
-              label="Удалить из этого плейлиста"
+              label={t("tracks.udalit_iz_etogo_pleylista")}
               danger
               onClick={() => void handleRemoveFromActivePlaylist()}
             />
@@ -469,7 +472,7 @@ export function TrackContextMenu() {
       {track.albumId && (
         <MenuButton
           icon={<Disc size={18} />}
-          label="Перейти к альбому"
+          label={t("tracks.pereyti_k_albomu")}
           onClick={() => {
             closeTrackMenu();
             setNowPlayingOpen(false);
@@ -511,10 +514,10 @@ export function TrackContextMenu() {
         icon={isOffline ? <Trash size={18} /> : <DownloadSimple size={18} />}
         label={
           isDownloading
-            ? "Скачивается..."
+            ? t("tracks.skachivaetsya")
             : isOffline
-              ? "Удалить из скачанных"
-              : "Скачать оффлайн"
+              ? t("tracks.udalit_iz_skachannykh")
+              : t("tracks.skachat_offlayn")
         }
         onClick={() => {
           closeTrackMenu();
@@ -525,7 +528,7 @@ export function TrackContextMenu() {
 
       <MenuButton
         icon={<Link size={18} />}
-        label="Скопировать ссылку"
+        label={t("tracks.skopirovat_ssylku")}
         onClick={handleCopyLink}
       />
 
@@ -540,7 +543,7 @@ export function TrackContextMenu() {
           <span className="shrink-0 text-muted">
             <LyricsIcon size={18} />
           </span>
-          <span className="truncate">Настройки субтитров</span>
+          <span className="truncate">{t("tracks.nastroyki_subtitrov")}</span>
           {trackOverride && (
             <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />
           )}
@@ -558,10 +561,10 @@ export function TrackContextMenu() {
         <div className="mb-1 ml-2 space-y-2.5 border-l border-border py-1.5 pl-2.5 pr-1">
           <div className="space-y-1">
             <div className="flex items-center justify-between text-[11px] text-muted">
-              <span>Сдвиг (оффсет)</span>
+              <span>{t("tracks.sdvig_offset")}</span>
               {lyricsOffsetSec !== 0 && (
                 <span className="text-[10px] text-subtle">
-                  итого {formatMenuOffset(lyricsOffsetSec + trackOffsetSec)}
+                  {t("tracks.itogo")}{" "}{formatMenuOffset(lyricsOffsetSec + trackOffsetSec)}
                 </span>
               )}
             </div>
@@ -593,7 +596,7 @@ export function TrackContextMenu() {
                 onClick={() =>
                   setTrackLyricsOverride(trackMeta, { offsetSec: 0 })
                 }
-                title="Сбросить сдвиг трека"
+                title={t("tracks.sbrosit_sdvig_treka")}
                 className={`min-w-[48px] rounded-lg px-1.5 py-1 font-mono text-[11px] font-bold tabular-nums transition-colors ${
                   trackOffsetSec !== 0
                     ? "bg-accent/20 text-accent"
@@ -628,7 +631,7 @@ export function TrackContextMenu() {
           </div>
 
           <div className="space-y-1">
-            <div className="text-[11px] text-muted">Режим</div>
+            <div className="text-[11px] text-muted">{t("tracks.rezhim")}</div>
             <div className="grid grid-cols-3 gap-1">
               {SYNC_MODE_OPTIONS.map((opt) => (
                 <button
@@ -643,14 +646,14 @@ export function TrackContextMenu() {
                       : "bg-surface text-muted hover:bg-hover hover:text-fg"
                   }`}
                 >
-                  {opt.label}
+                  {t(opt.labelKey)}
                 </button>
               ))}
             </div>
           </div>
 
           <div className="space-y-1">
-            <div className="text-[11px] text-muted">Источник</div>
+            <div className="text-[11px] text-muted">{t("tracks.istochnik")}</div>
             <div className="flex flex-wrap gap-1">
               {PROVIDER_OPTIONS.map((opt) => (
                 <button
@@ -665,7 +668,7 @@ export function TrackContextMenu() {
                       : "bg-surface text-muted hover:bg-hover hover:text-fg"
                   }`}
                 >
-                  {opt.label}
+                  {opt.labelKey ? t(opt.labelKey) : opt.label}
                 </button>
               ))}
             </div>
@@ -678,7 +681,7 @@ export function TrackContextMenu() {
               className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-surface px-2 py-1 text-[11px] font-medium text-muted transition-colors hover:bg-danger/15 hover:text-danger"
             >
               <ArrowCounterClockwise size={12} weight="bold" />
-              Сбросить для трека
+              {t("tracks.sbrosit_dlya_treka")}
             </button>
           )}
         </div>
@@ -691,7 +694,7 @@ export function TrackContextMenu() {
       <div className="fixed inset-0 z-50 flex flex-col justify-end">
         <button
           type="button"
-          aria-label="Закрыть меню"
+          aria-label={t("tracks.zakryt_menyu")}
           onClick={closeTrackMenu}
           className="absolute inset-0 bg-bg/65 backdrop-blur-xs"
         />

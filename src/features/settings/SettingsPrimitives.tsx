@@ -1,22 +1,25 @@
 import { useId, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 
 export function SettingsSectionHeader({
   title,
   description,
   action,
-  eyebrow = "Раздел",
+  eyebrow,
 }: {
   title: string;
   description?: string;
   action?: ReactNode;
   eyebrow?: string;
 }) {
+  const { t } = useTranslation();
+  const resolvedEyebrow = eyebrow === undefined ? t("settings.razdel") : eyebrow;
   return (
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div className="min-w-0">
-        {eyebrow && (
+        {resolvedEyebrow && (
           <div className="mb-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-accent/85">
-            {eyebrow}
+            {resolvedEyebrow}
           </div>
         )}
         <h2 className="font-display text-lg font-bold tracking-tight text-fg/95 [text-wrap:balance]">

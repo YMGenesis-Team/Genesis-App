@@ -21,16 +21,18 @@ import {
   type TrackItem,
 } from "../../api/tauriApi";
 import { useAppStore, type ForYouSectionId } from "../../store/appStore";
+import { formatNumber } from "../../utils/formatLocale";
 import { useIsMobile } from "../../utils/isMobile";
 import { SectionHeader } from "../common/Section";
+import { useTranslation } from "react-i18next";
 
 const STATION_FILTERS = [
-  { id: "all", label: "Топ" },
-  { id: "genre", label: "По жанру" },
-  { id: "mood", label: "Под настроение" },
-  { id: "activity", label: "Под занятие" },
-  { id: "epoch", label: "По эпохе" },
-  { id: "language", label: "По языку" },
+  { id: "all", labelKey: "foryou.top" },
+  { id: "genre", labelKey: "foryou.po_zhanru" },
+  { id: "mood", labelKey: "foryou.pod_nastroenie" },
+  { id: "activity", labelKey: "foryou.pod_zanyatie" },
+  { id: "epoch", labelKey: "foryou.po_epokhe" },
+  { id: "language", labelKey: "foryou.po_yazyku" },
 ] as const;
 
 interface ForYouViewProps {
@@ -46,6 +48,7 @@ function chunkChart(tracks: TrackItem[], rows: number): TrackItem[][] {
 }
 
 export function ForYouView({ scrollContainerRef: _ }: ForYouViewProps) {
+  const { t } = useTranslation();
   const {
     account,
     likedTracks,
@@ -175,17 +178,16 @@ export function ForYouView({ scrollContainerRef: _ }: ForYouViewProps) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-4 px-6 py-16 text-center">
         <h1 className="font-display text-2xl font-bold text-fg">
-          Персональные рекомендации «Для вас»
+          {t("foryou.personalnye_rekomendatsii_dlya_vas")}
         </h1>
         <p className="max-w-md text-sm text-muted">
-          Войди в аккаунт Яндекс ID, чтобы видеть новые релизы, персональные
-          плейлисты, волны открытий и чарт.
+          {t("foryou.voydi_v_akkaunt_yandeks_id")}
         </p>
         <button
           onClick={() => setAuthModalOpen(true)}
           className="min-h-[44px] rounded-full bg-accent px-6 py-2.5 text-xs font-bold text-accent-fg"
         >
-          Войти в аккаунт
+          {t("foryou.voyti_v_akkaunt")}
         </button>
       </div>
     );
@@ -252,21 +254,21 @@ export function ForYouView({ scrollContainerRef: _ }: ForYouViewProps) {
     >
       {loading && !feed && (
         <div className="py-16 text-center text-sm text-muted">
-          Собираем персональную витрину...
+          {t("foryou.sobiraem_personalnuyu_vitrinu")}
         </div>
       )}
 
       {!loading && !feed && (
         <div className="flex flex-col items-center justify-center gap-3 py-16 text-center">
           <div className="text-sm text-muted">
-            Не удалось загрузить персональную витрину.
+            {t("foryou.ne_udalos_zagruzit_personalnuyu_vitrinu")}
           </div>
           <button
             type="button"
             onClick={() => void loadForYouFeed(true)}
             className="min-h-[40px] rounded-full bg-fg/10 px-5 py-2 text-xs font-semibold text-fg ring-1 ring-border/60 transition-colors hover:bg-fg/15"
           >
-            Обновить
+            {t("foryou.obnovit")}
           </button>
         </div>
       )}
@@ -282,7 +284,7 @@ export function ForYouView({ scrollContainerRef: _ }: ForYouViewProps) {
                 renderHeader={(controls) => (
                   <div className={isMobile ? "px-4" : ""}>
                     <SectionHeader
-                      title="Настроили для вас"
+                      title={t("foryou.nastroili_dlya_vas")}
                       size="lg"
                       onShowAll={
                         feed.personalPlaylists.length > 3
@@ -317,16 +319,16 @@ export function ForYouView({ scrollContainerRef: _ }: ForYouViewProps) {
                       {!isMobile && (
                         <div className="absolute bottom-3 right-3 flex translate-y-1.5 items-center gap-1.5 opacity-0 transition-[opacity,transform] group-hover:translate-y-0 group-hover:opacity-100">
                           <button
-                            aria-label={`Добавить ${pl.title} в очередь`}
-                            title="Добавить в очередь"
+                            aria-label={t("foryou.dobavit_arg0_v_ochered", { arg0: pl.title })}
+                            title={t("foryou.dobavit_v_ochered")}
                             onClick={(e) => void quickQueuePlaylist(e, pl)}
                             className="flex h-9 w-9 items-center justify-center rounded-full bg-surface-2/95 text-fg shadow-xl transition-colors hover:bg-surface hover:text-accent"
                           >
                             <ListPlus size={15} weight="bold" />
                           </button>
                           <button
-                            aria-label={`Слушать ${pl.title}`}
-                            title="Слушать"
+                            aria-label={t("foryou.slushat_arg0", { arg0: pl.title })}
+                            title={t("foryou.slushat")}
                             onClick={(e) => void quickPlayPlaylist(e, pl)}
                             className="flex h-10 w-10 items-center justify-center rounded-full bg-accent text-accent-fg shadow-xl"
                           >
@@ -360,7 +362,7 @@ export function ForYouView({ scrollContainerRef: _ }: ForYouViewProps) {
                 renderHeader={(controls) => (
                   <div className={isMobile ? "px-4" : ""}>
                     <SectionHeader
-                      title="Новые релизы"
+                      title={t("foryou.novye_relizy")}
                       size="lg"
                       onShowAll={
                         feed.newReleases.length > 5
@@ -394,7 +396,7 @@ export function ForYouView({ scrollContainerRef: _ }: ForYouViewProps) {
                       )}
                       {!isMobile && (
                         <button
-                          aria-label={`Слушать ${alb.title}`}
+                          aria-label={t("foryou.slushat_arg0", { arg0: alb.title })}
                           onClick={(e) => void quickPlayAlbum(e, alb)}
                           className="absolute bottom-3 right-3 flex h-10 w-10 translate-y-1.5 items-center justify-center rounded-full bg-accent text-accent-fg opacity-0 shadow-xl transition-[opacity,transform] group-hover:translate-y-0 group-hover:opacity-100"
                         >
@@ -408,7 +410,7 @@ export function ForYouView({ scrollContainerRef: _ }: ForYouViewProps) {
                       </div>
                       <div className="truncate text-xs text-muted">
                         {alb.artist}
-                        {alb.releaseType === "single" ? " · сингл" : ""}
+                        {alb.releaseType === "single" ? t("foryou.singl") : ""}
                       </div>
                     </div>
                   </div>
@@ -429,7 +431,7 @@ export function ForYouView({ scrollContainerRef: _ }: ForYouViewProps) {
                 renderHeader={(controls) => (
                   <div className={isMobile ? "px-4" : ""}>
                     <SectionHeader
-                      title="Тренды · Чарт"
+                      title={t("foryou.trendy_chart")}
                       size="lg"
                       onShowAll={() => openSection("chart")}
                       right={controls}
@@ -502,7 +504,7 @@ export function ForYouView({ scrollContainerRef: _ }: ForYouViewProps) {
                             </div>
                           </button>
                           <button
-                            aria-label={`Действия: ${tr.title}`}
+                            aria-label={t("foryou.deystviya_arg0", { arg0: tr.title })}
                             onClick={(e) => openTrackMenu(tr, e.clientX, e.clientY)}
                             className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted hover:text-fg active:bg-hover"
                           >
@@ -526,7 +528,7 @@ export function ForYouView({ scrollContainerRef: _ }: ForYouViewProps) {
                 renderHeader={(controls) => (
                   <div className={`space-y-3 ${isMobile ? "px-4" : ""}`}>
                     <SectionHeader
-                      title="Больше открытий"
+                      title={t("foryou.bolshe_otkrytiy")}
                       size="lg"
                       onShowAll={
                         feed.stations.length > 6
@@ -546,7 +548,7 @@ export function ForYouView({ scrollContainerRef: _ }: ForYouViewProps) {
                               : "bg-surface text-muted hover:bg-surface-2 hover:text-fg"
                           }`}
                         >
-                          {f.label}
+                          {t(f.labelKey)}
                         </button>
                       ))}
                     </div>
@@ -599,7 +601,7 @@ export function ForYouView({ scrollContainerRef: _ }: ForYouViewProps) {
                   renderHeader={(controls) => (
                     <div className={`space-y-3 ${isMobile ? "px-4" : ""}`}>
                       <SectionHeader
-                        title="В стиле"
+                        title={t("foryou.v_stile")}
                         size="lg"
                         onShowAll={
                           selectedStyleArtist
@@ -671,7 +673,7 @@ export function ForYouView({ scrollContainerRef: _ }: ForYouViewProps) {
                         )}
                         {!isMobile && (
                           <button
-                            aria-label={`Слушать ${alb.title}`}
+                            aria-label={t("foryou.slushat_arg0", { arg0: alb.title })}
                             onClick={(e) => void quickPlayAlbum(e, alb)}
                             className="absolute bottom-2.5 right-2.5 flex h-9 w-9 items-center justify-center rounded-full bg-accent text-accent-fg opacity-0 shadow-lg transition-opacity group-hover:opacity-100"
                           >
@@ -685,7 +687,7 @@ export function ForYouView({ scrollContainerRef: _ }: ForYouViewProps) {
                         </div>
                         <div className="truncate text-xs text-muted">
                           {alb.artist}
-                          {alb.releaseType === "single" ? " · сингл" : ""}
+                          {alb.releaseType === "single" ? t("foryou.singl") : ""}
                         </div>
                       </div>
                     </div>
@@ -693,7 +695,7 @@ export function ForYouView({ scrollContainerRef: _ }: ForYouViewProps) {
                 </HorizontalShelf>
               ) : (
                 <div className={`space-y-3 ${isMobile ? "px-4" : ""}`}>
-                  <SectionHeader title="В стиле" size="lg" />
+                  <SectionHeader title={t("foryou.v_stile")} size="lg" />
                   <div className="flex gap-2 overflow-x-auto pb-0.5 [scrollbar-width:none]">
                     {topArtists.map((art) => {
                       const active = selectedStyleArtistId === art.id;
@@ -727,7 +729,7 @@ export function ForYouView({ scrollContainerRef: _ }: ForYouViewProps) {
                   </div>
                   {inStyleLoading && (
                     <div className="py-6 text-xs text-muted">
-                      Подбираем альбомы похожих исполнителей...
+                      {t("foryou.podbiraem_albomy_pokhozhikh_ispolniteley")}
                     </div>
                   )}
                 </div>
@@ -744,7 +746,7 @@ export function ForYouView({ scrollContainerRef: _ }: ForYouViewProps) {
                 renderHeader={(controls) => (
                   <div className={isMobile ? "px-4" : ""}>
                     <SectionHeader
-                      title="Подборки и жанры"
+                      title={t("foryou.podborki_i_zhanry")}
                       size="lg"
                       onShowAll={
                         feed.editorialPlaylists.length > 5
@@ -779,16 +781,16 @@ export function ForYouView({ scrollContainerRef: _ }: ForYouViewProps) {
                       {!isMobile && (
                         <div className="absolute bottom-2.5 right-2.5 flex items-center gap-1.5 opacity-0 transition-opacity group-hover:opacity-100">
                           <button
-                            aria-label={`Добавить ${pl.title} в очередь`}
-                            title="Добавить в очередь"
+                            aria-label={t("foryou.dobavit_arg0_v_ochered", { arg0: pl.title })}
+                            title={t("foryou.dobavit_v_ochered")}
                             onClick={(e) => void quickQueuePlaylist(e, pl)}
                             className="flex h-8 w-8 items-center justify-center rounded-full bg-surface-2/95 text-fg shadow-lg transition-colors hover:bg-surface hover:text-accent"
                           >
                             <ListPlus size={14} weight="bold" />
                           </button>
                           <button
-                            aria-label={`Слушать ${pl.title}`}
-                            title="Слушать"
+                            aria-label={t("foryou.slushat_arg0", { arg0: pl.title })}
+                            title={t("foryou.slushat")}
                             onClick={(e) => void quickPlayPlaylist(e, pl)}
                             className="flex h-9 w-9 items-center justify-center rounded-full bg-accent text-accent-fg shadow-lg"
                           >
@@ -804,7 +806,7 @@ export function ForYouView({ scrollContainerRef: _ }: ForYouViewProps) {
                       {pl.likesCount != null && (
                         <div className="flex items-center gap-1 text-xs tabular-nums text-muted">
                           <Heart size={11} />
-                          {pl.likesCount.toLocaleString("ru-RU")}
+                          {formatNumber(pl.likesCount)}
                         </div>
                       )}
                     </div>

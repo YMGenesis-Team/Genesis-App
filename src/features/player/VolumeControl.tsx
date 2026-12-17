@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { DynamicSpeakerIcon } from "../../components/SpeakerIcon";
 import { useAppStore } from "../../store/appStore";
+import { useTranslation } from "react-i18next";
 
 interface VolumeControlProps {
   direction?: "up" | "down";
@@ -11,6 +12,7 @@ export function VolumeControl({
   direction = "up",
   variant = "popover",
 }: VolumeControlProps) {
+  const { t } = useTranslation();
   const { volume, setVolume, volumeDisplayMode } = useAppStore();
   const [open, setOpen] = useState(false);
   const [dragging, setDragging] = useState(false);
@@ -80,7 +82,7 @@ export function VolumeControl({
       ref={trackRef}
       role="slider"
       tabIndex={expanded ? 0 : -1}
-      aria-label="Громкость"
+      aria-label={t("player.gromkost")}
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={pct}
@@ -130,8 +132,8 @@ export function VolumeControl({
   const triggerButton = (
     <button
       type="button"
-      aria-label={pct === 0 ? "Включить звук" : `Громкость ${pct}%`}
-      title={`Громкость ${pct}%`}
+      aria-label={pct === 0 ? t("player.vklyuchit_zvuk") : t("player.gromkost_arg0", { arg0: pct })}
+      title={t("player.gromkost_arg0", { arg0: pct })}
       onClick={toggleMute}
       onWheel={handleWheel}
       className={`flex h-9 shrink-0 items-center justify-center ${buttonRadius} text-muted transition-colors hover:bg-hover hover:text-fg ${

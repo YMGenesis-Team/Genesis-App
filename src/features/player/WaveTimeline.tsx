@@ -6,6 +6,7 @@ import {
   getTargetFrameIntervalMs,
   isEffectiveReducedMotion,
 } from "../../utils/animationPerf";
+import { useTranslation } from "react-i18next";
 
 interface WaveTimelineProps {
   currentSec: number;
@@ -22,6 +23,7 @@ export function WaveTimeline({
   waveEnabled,
   onSeek,
 }: WaveTimelineProps) {
+  const { t } = useTranslation();
   const appInBackground = useAppStore((s) => s.appInBackground);
   const timelineAccentColor = useAppStore((s) => s.timelineAccentColor);
   const animationFps = useAppStore((s) => s.animationFps);
@@ -262,7 +264,7 @@ export function WaveTimeline({
       ref={wrapRef}
       role="slider"
       tabIndex={0}
-      aria-label="Перемотка трека"
+      aria-label={t("player.peremotka_treka")}
       aria-valuemin={0}
       aria-valuemax={Math.round(safeDur)}
       aria-valuenow={Math.round(ratio * safeDur)}

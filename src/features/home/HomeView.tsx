@@ -27,8 +27,10 @@ import {
 import { usePinnedReorder } from "../../utils/usePinnedReorder";
 import { WaveVisualStage } from "../three/WaveVisualStage";
 import { useIsMobile } from "../../utils/isMobile";
+import { useTranslation } from "react-i18next";
 
 export function HomeView() {
+  const { t } = useTranslation();
   const {
     account,
     isPlaying,
@@ -245,7 +247,7 @@ export function HomeView() {
         <div className="relative flex w-full max-w-full flex-col items-center text-center">
           <button
             onClick={() => void toggleWave()}
-            aria-label={wavePlaying ? "Пауза Моей волны" : "Включить Мою волну"}
+            aria-label={wavePlaying ? t("home.pauza_moey_volny") : t("home.vklyuchit_moyu_volnu")}
             style={
               waveTitleInvert
                 ? { mixBlendMode: waveTitleInvertMode }
@@ -269,7 +271,7 @@ export function HomeView() {
                   : "text-fg transition-colors group-hover:text-accent"
               }`}
             >
-              Моя волна
+              {t("home.moya_volna")}
             </h1>
           </button>
 
@@ -284,28 +286,28 @@ export function HomeView() {
                 <span>{currentTrack.artist}</span>
               </span>
             ) : (
-              <span>Нажми, чтобы запустить бесконечный поток</span>
+              <span>{t("home.nazhmi_chtoby_zapustit_beskonechnyy_potok")}</span>
             )}
           </div>
 
           {/* Wave Context / Seed Indicator */}
           {(() => {
             const settingLabels: Record<string, string> = {
-              "wake-up": "Проснуться",
-              road: "В дороге",
-              work: "Работа",
-              workout: "Тренировка",
-              sleep: "Перед сном",
-              active: "Бодрое",
-              fun: "Весёлое",
-              calm: "Спокойное",
-              sad: "Грустное",
-              favorite: "Любимое",
-              discover: "Новое",
-              popular: "Популярное",
-              russian: "Русский",
-              "not-russian": "Иностранный",
-              "without-words": "Без слов",
+              "wake-up": t("home.prosnutsya"),
+              road: t("home.v_doroge"),
+              work: t("home.rabota"),
+              workout: t("home.trenirovka"),
+              sleep: t("home.pered_snom"),
+              active: t("home.bodroe"),
+              fun: t("home.vesyoloe"),
+              calm: t("home.spokoynoe"),
+              sad: t("home.grustnoe"),
+              favorite: t("home.lyubimoe"),
+              discover: t("home.novoe"),
+              popular: t("home.populyarnoe"),
+              russian: t("home.russkiy"),
+              "not-russian": t("home.inostrannyy"),
+              "without-words": t("home.bez_slov"),
             };
             const activeFilters = [
               waveSettings.activity,
@@ -318,10 +320,10 @@ export function HomeView() {
 
             let seedText = waveStationLabel;
             if (!seedText) {
-              if (waveStationId.startsWith("track:")) seedText = "По треку";
-              else if (waveStationId.startsWith("album:")) seedText = "По альбому";
-              else if (waveStationId.startsWith("artist:")) seedText = "По исполнителю";
-              else if (waveStationId.startsWith("playlist:")) seedText = "По плейлисту";
+              if (waveStationId.startsWith("track:")) seedText = t("home.po_treku");
+              else if (waveStationId.startsWith("album:")) seedText = t("home.po_albomu");
+              else if (waveStationId.startsWith("artist:")) seedText = t("home.po_ispolnitelyu");
+              else if (waveStationId.startsWith("playlist:")) seedText = t("home.po_pleylistu");
               else if (activeFilters.length > 0) seedText = activeFilters.join(" · ");
               else if (waveStationId !== "user:onyourwave") seedText = waveStationId;
             }
@@ -335,12 +337,12 @@ export function HomeView() {
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-bg/45 px-3 py-1 text-xs font-medium text-fg/80 ring-1 ring-border/50">
                   <WaveIcon size={13} weight="duotone" className="text-accent" />
                   <span className="max-w-[260px] truncate">
-                    {seedText || "Персональный поток"}
+                    {seedText || t("home.personalnyy_potok")}
                   </span>
                 </span>
                 {isCustomSeed && account && (
                   <button
-                    aria-label="Сбросить настройки волны"
+                    aria-label={t("home.sbrosit_nastroyki_volny")}
                     onClick={() =>
                       void applyWaveSettings({
                         activity: null,
@@ -366,13 +368,13 @@ export function HomeView() {
                   className="flex min-h-[44px] items-center gap-2 rounded-full bg-bg/45 px-5 py-2 text-xs font-semibold text-fg ring-1 ring-border/50 transition-colors hover:bg-bg/65"
                 >
                   <SlidersHorizontal size={15} weight="bold" />
-                  Настроить
+                  {t("home.nastroit")}
                 </button>
                 {!isMobile && (
                   <button
                     onClick={() => void refreshWaveFresh()}
                     disabled={isBuffering}
-                    title="Запустить волну заново без учёта предыдущей"
+                    title={t("home.zapustit_volnu_zanovo_bez_uchyota")}
                     className="flex min-h-[44px] items-center gap-2 rounded-full bg-bg/45 px-5 py-2 text-xs font-semibold text-fg ring-1 ring-border/50 transition-colors hover:bg-bg/65 disabled:opacity-60"
                   >
                     <ArrowsClockwise
@@ -380,7 +382,7 @@ export function HomeView() {
                       weight="bold"
                       className={isBuffering ? "animate-spin text-accent" : ""}
                     />
-                    Обновить волну
+                    {t("home.obnovit_volnu")}
                   </button>
                 )}
               </>
@@ -389,7 +391,7 @@ export function HomeView() {
                 onClick={() => setAuthModalOpen(true)}
                 className="min-h-[44px] rounded-full bg-bg/45 px-5 py-2 text-xs font-semibold text-fg ring-1 ring-border/50 transition-colors hover:bg-bg/65"
               >
-                Войти в Яндекс ID
+                {t("home.voyti_v_yandeks_id")}
               </button>
             )}
           </div>
@@ -405,19 +407,19 @@ export function HomeView() {
       >
         <div className="mb-1 flex items-center justify-between">
           <h2 className="text-xs font-semibold tracking-wide text-subtle">
-            Быстрый доступ
+            {t("home.bystryy_dostup")}
           </h2>
           {canScroll && (
             <div className="flex items-center gap-1">
               <button
-                aria-label="Прокрутить влево"
+                aria-label={t("home.prokrutit_vlevo")}
                 onClick={() => scrollStrip(-280)}
                 className="flex h-6 w-6 items-center justify-center rounded-full text-subtle transition-colors hover:bg-hover hover:text-fg"
               >
                 <CaretLeft size={14} weight="bold" />
               </button>
               <button
-                aria-label="Прокрутить вправо"
+                aria-label={t("home.prokrutit_vpravo")}
                 onClick={() => scrollStrip(280)}
                 className="flex h-6 w-6 items-center justify-center rounded-full text-subtle transition-colors hover:bg-hover hover:text-fg"
               >
@@ -441,7 +443,7 @@ export function HomeView() {
           {/* Liked Tracks Dock Tile */}
           <button
             onClick={() => navigate({ view: "likes" })}
-            title={`Мне нравится · ${likedTracks.length} треков`}
+            title={t("home.mne_nravitsya_arg0_trekov", { arg0: likedTracks.length })}
             className="group flex w-20 shrink-0 flex-col items-center gap-2 text-center"
           >
             <div
@@ -454,7 +456,7 @@ export function HomeView() {
               <Heart size={24} weight="fill" className="text-fg" />
             </div>
             <span className="w-full truncate text-xs font-medium text-fg/75 transition-colors group-hover:text-fg">
-              Любимое
+              {t("home.lyubimoe")}
             </span>
           </button>
 

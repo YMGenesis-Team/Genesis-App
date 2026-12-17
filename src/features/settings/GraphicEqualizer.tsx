@@ -3,27 +3,28 @@ import { ArrowCounterClockwise } from "@phosphor-icons/react";
 import { EQ_FREQUENCIES } from "../../audio/audioEngine";
 import { useAppStore } from "../../store/appStore";
 import { SettingsSwitch } from "./SettingsPrimitives";
+import { useTranslation } from "react-i18next";
 
-const RU_PRESETS: { id: string; label: string; gains: number[] }[] = [
-  { id: "flat", label: "Ровный", gains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
+const RU_PRESETS: { id: string; labelKey: string; gains: number[] }[] = [
+  { id: "flat", labelKey: "settings.rovnyy", gains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
   {
     id: "bass",
-    label: "Усиление баса",
+    labelKey: "settings.usilenie_basa",
     gains: [6, 5, 3.5, 1.5, 0, 0, 0, 0.5, 1, 1.5],
   },
   {
     id: "vocal",
-    label: "Вокал",
+    labelKey: "settings.vokal",
     gains: [-2, -1, 0, 2, 4, 4, 2.5, 1, 0, -1],
   },
   {
     id: "electronic",
-    label: "Электроника",
+    labelKey: "settings.elektronika",
     gains: [4.5, 3.5, 1, 0, -1.5, 1, 2.5, 3.5, 4, 4.5],
   },
   {
     id: "rock",
-    label: "Рок",
+    labelKey: "settings.rok",
     gains: [4, 3, 1.5, -1, -1.5, 0.5, 2.5, 3.5, 3.5, 3],
   },
 ];
@@ -56,6 +57,7 @@ function buildSmoothCurvePath(points: { x: number; y: number }[]): string {
 }
 
 export function GraphicEqualizer() {
+  const { t } = useTranslation();
   const { eqEnabled, eqBands, setEqEnabled, setEqBand, setEqPreset } =
     useAppStore();
   const [draggingIdx, setDraggingIdx] = useState<number | null>(null);
@@ -100,11 +102,11 @@ export function GraphicEqualizer() {
         <div className="flex items-center gap-3">
           <SettingsSwitch
             checked={eqEnabled}
-            label="Включить эквалайзер"
+            label={t("settings.vklyuchit_ekvalayzer")}
             onChange={setEqEnabled}
           />
           <span className="text-sm font-semibold text-fg">
-            {eqEnabled ? "Эквалайзер активен" : "Эквалайзер выключен"}
+            {eqEnabled ? t("settings.ekvalayzer_aktiven") : t("settings.ekvalayzer_vyklyuchen")}
           </span>
         </div>
 
@@ -125,15 +127,15 @@ export function GraphicEqualizer() {
                     : "bg-fg/[0.06] text-muted ring-1 ring-border/45 hover:bg-fg/10 hover:text-fg"
                 }`}
               >
-                {preset.label}
+                {t(preset.labelKey)}
               </button>
             );
           })}
 
           <button
             type="button"
-            aria-label="Сбросить полосы в 0 дБ"
-            title="Сбросить полосы в 0 дБ"
+            aria-label={t("settings.sbrosit_polosy_v_0_db")}
+            title={t("settings.sbrosit_polosy_v_0_db")}
             onClick={() => setEqPreset(RU_PRESETS[0].gains)}
             className="ml-1 flex h-7 w-7 items-center justify-center rounded-full bg-fg/[0.06] text-muted ring-1 ring-border/45 transition-colors hover:bg-fg/10 hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
           >
@@ -229,7 +231,7 @@ export function GraphicEqualizer() {
                     }}
                     role="slider"
                     tabIndex={0}
-                    aria-label={`${freq} Гц`}
+                    aria-label={t("settings.arg0_gts", { arg0: freq })}
                     aria-valuemin={-12}
                     aria-valuemax={12}
                     aria-valuenow={eqBands[idx]}
@@ -287,7 +289,7 @@ export function GraphicEqualizer() {
         {/* Frequency Labels Row */}
         <div className="mt-2 flex items-center gap-2">
           <div className="w-10 shrink-0 text-right font-mono text-xs text-subtle">
-            Гц
+            {t("settings.gts")}
           </div>
           <div className="grid flex-1 grid-cols-10 text-center font-mono text-xs text-muted">
             {EQ_FREQUENCIES.map((freq) => (

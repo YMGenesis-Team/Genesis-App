@@ -20,23 +20,26 @@ import {
   type ListeningStats,
 } from "../../api/tauriApi";
 import { useAppStore } from "../../store/appStore";
+import { formatLocaleDate, formatLocaleTime } from "../../utils/formatLocale";
+import { useTranslation } from "react-i18next";
+import i18n from "../../i18n";
 
 type StatsPeriod = "week" | "month" | "year" | "all";
 
-const PERIODS: { id: StatsPeriod; label: string }[] = [
-  { id: "week", label: "Неделя" },
-  { id: "month", label: "Месяц" },
-  { id: "year", label: "Год" },
-  { id: "all", label: "Всё время" },
+const PERIODS: { id: StatsPeriod; labelKey: string }[] = [
+  { id: "week", labelKey: "stats.nedelya" },
+  { id: "month", labelKey: "stats.mesyats" },
+  { id: "year", labelKey: "stats.god" },
+  { id: "all", labelKey: "stats.vsyo_vremya" },
 ];
 
 function formatDurationLong(seconds: number): string {
   const s = Math.max(0, Math.round(seconds));
   const h = Math.floor(s / 3600);
   const m = Math.floor((s % 3600) / 60);
-  if (h > 0) return `${h} ч ${m} мин`;
-  if (m > 0) return `${m} мин`;
-  return `${s} сек`;
+  if (h > 0) return i18n.t("stats.arg0_ch_arg1_min", { arg0: h, arg1: m });
+  if (m > 0) return i18n.t("stats.arg0_min", { arg0: m });
+  return i18n.t("stats.arg0_sek", { arg0: s });
 }
 
 function formatDayShort(dayKey: string): string {
@@ -46,21 +49,22 @@ function formatDayShort(dayKey: string): string {
 }
 
 function formatSyncTimeAgo(unixSec: number | null | undefined): string {
-  if (!unixSec) return "ещё не было";
+  if (!unixSec) return i18n.t("stats.eshchyo_ne_bylo");
   const diff = Math.max(0, Math.floor(Date.now() / 1000) - unixSec);
-  if (diff < 30) return "только что";
-  if (diff < 60) return `${diff} с назад`;
+  if (diff < 30) return i18n.t("stats.tolko_chto");
+  if (diff < 60) return i18n.t("stats.arg0_s_nazad", { arg0: diff });
   const mins = Math.floor(diff / 60);
-  if (mins < 60) return `${mins} мин назад`;
+  if (mins < 60) return i18n.t("stats.arg0_min_nazad", { arg0: mins });
   const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours} ч назад`;
-  return new Date(unixSec * 1000).toLocaleDateString("ru-RU", {
+  if (hours < 24) return i18n.t("stats.arg0_ch_nazad", { arg0: hours });
+  return formatLocaleDate(unixSec * 1000, {
     day: "2-digit",
     month: "2-digit",
   });
 }
 
 export function StatsView() {
+  const { t } = useTranslation();
   const {
     wideLayout,
     statsSyncStatus,
@@ -108,7 +112,7 @@ export function StatsView() {
     try {
       await syncStatsNow();
       await load(period);
-      setSyncMessage("Синхронизация завершена");
+      setSyncMessage(t("stats.sinkhronizatsiya_zavershena"));
     } catch (err) {
       setSyncMessage(String(err));
     } finally {
@@ -124,7 +128,7 @@ export function StatsView() {
       await syncStatsWithAddress(addr);
       await load(period);
       setManualAddr("");
-      setSyncMessage(`Синхронизация с ${addr} выполнена`);
+      setSyncMessage(t("stats.sinkhronizatsiya_s_arg0_vypolnena", { arg0: addr }));
     } catch (err) {
       setSyncMessage(String(err));
     } finally {
@@ -178,18 +182,15 @@ export function StatsView() {
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="space-y-1">
           <h1 className="font-display text-3xl font-extrabold tracking-tight text-fg sm:text-4xl">
-            Статистика
+            {t("stats.statistika")}
           </h1>
           {statsSyncStatus?.lastSyncAt && (
             <p className="text-xs text-muted">
-              Последняя синхронизация:{" "}
-              {new Date(statsSyncStatus.lastSyncAt * 1000).toLocaleTimeString(
-                "ru-RU",
-                {
-                  hour: "2-digit",
-                  minute: "2-digit",
-                },
-              )}
+              {t("stats.poslednyaya_sinkhronizatsiya")}{" "}
+              {formatLocaleTime(statsSyncStatus.lastSyncAt * 1000, {
+                hour: "2-digit",
+                minute: "2-digit",
+              })}
             </p>
           )}
         </div>
@@ -206,7 +207,7 @@ export function StatsView() {
               weight="bold"
               className={syncing ? "animate-pulse" : ""}
             />
-            {syncing ? "Синхронизация..." : "Синхронизировать"}
+            {syncing ? t("stats.sinkhronizatsiya") : t("stats.sinkhronizirovat")}
           </button>
           <div className="flex items-center gap-1 rounded-full bg-surface/80 p-1">
             {PERIODS.map((p) => (
@@ -219,7 +220,7 @@ export function StatsView() {
                     : "text-muted hover:text-fg"
                 }`}
               >
-                {p.label}
+                {t(p.labelKey)}
               </button>
             ))}
           </div>
@@ -233,7 +234,7 @@ export function StatsView() {
             }`}
           >
             <Trash size={14} weight="bold" />
-            {confirmClear ? "Точно сбросить?" : "Сбросить"}
+            {confirmClear ? t("stats.tochno_sbrosit") : t("stats.sbrosit")}
           </button>
         </div>
       </div>
@@ -243,7 +244,7 @@ export function StatsView() {
         <div className="rounded-2xl bg-surface/75 ring-1 ring-border/55 p-5">
           <div className="flex items-center gap-2 text-xs font-semibold text-muted">
             <Clock size={15} weight="duotone" className="text-accent" />
-            Время прослушивания
+            {t("stats.vremya_proslushivaniya")}
           </div>
           <div className="mt-2 font-display text-2xl font-extrabold tabular-nums text-fg">
             {loading && !stats
@@ -255,7 +256,7 @@ export function StatsView() {
         <div className="rounded-2xl bg-surface/75 ring-1 ring-border/55 p-5">
           <div className="flex items-center gap-2 text-xs font-semibold text-muted">
             <Fire size={15} weight="duotone" className="text-accent" />
-            Дней подряд
+            {t("stats.dney_podryad")}
           </div>
           <div className="mt-2 font-display text-2xl font-extrabold tabular-nums text-fg">
             {loading && !stats ? "—" : `${stats?.streakDays ?? 0}`}
@@ -265,7 +266,7 @@ export function StatsView() {
         <div className="rounded-2xl bg-surface/75 ring-1 ring-border/55 p-5">
           <div className="flex items-center gap-2 text-xs font-semibold text-muted">
             <MusicNotes size={15} weight="duotone" className="text-accent" />
-            Прослушиваний
+            {t("stats.proslushivaniy_ff56d")}
           </div>
           <div className="mt-2 font-display text-2xl font-extrabold tabular-nums text-fg">
             {loading && !stats ? "—" : `${stats?.totalPlays ?? 0}`}
@@ -275,13 +276,13 @@ export function StatsView() {
         <div className="rounded-2xl bg-surface/75 ring-1 ring-border/55 p-5">
           <div className="flex items-center gap-2 text-xs font-semibold text-muted">
             <ChartBar size={15} weight="duotone" className="text-accent" />
-            Уникальных
+            {t("stats.unikalnykh")}
           </div>
           <div className="mt-2 font-display text-2xl font-extrabold tabular-nums text-fg">
             {loading && !stats ? "—" : `${stats?.uniqueTracks ?? 0}`}
           </div>
           <div className="mt-0.5 text-xs text-muted">
-            {stats?.uniqueArtists ?? 0} исполнителей
+            {stats?.uniqueArtists ?? 0} {t("stats.ispolniteley")}
           </div>
         </div>
       </div>
@@ -292,13 +293,13 @@ export function StatsView() {
         <div className="space-y-4 rounded-2xl bg-surface/75 ring-1 ring-border/55 p-5">
           <div className="flex items-center justify-between">
             <h2 className="font-display text-sm font-bold text-fg">
-              Активность по дням
+              {t("stats.aktivnost_po_dnyam")}
             </h2>
-            <span className="text-xs text-subtle">Последние дни</span>
+            <span className="text-xs text-subtle">{t("stats.poslednie_dni")}</span>
           </div>
           {!stats || stats.dailyActivity.length === 0 ? (
             <div className="flex h-36 items-center justify-center text-xs text-muted">
-              Пока нет данных за выбранный период
+              {t("stats.poka_net_dannykh_za_vybrannyy")}
             </div>
           ) : (
             <div className="flex h-36 items-end gap-2 pt-2">
@@ -307,7 +308,7 @@ export function StatsView() {
                 return (
                   <div
                     key={d.dayKey}
-                    title={`${d.dayKey}: ${formatDurationLong(d.seconds)} (${d.plays} треков)`}
+                    title={t("stats.arg0_arg1_arg2_trekov", { arg0: d.dayKey, arg1: formatDurationLong(d.seconds), arg2: d.plays })}
                     className="flex h-full flex-1 flex-col items-center justify-end gap-1.5"
                   >
                     <div
@@ -328,7 +329,7 @@ export function StatsView() {
         <div className="space-y-4 rounded-2xl bg-surface/75 ring-1 ring-border/55 p-5">
           <div className="flex items-center justify-between">
             <h2 className="font-display text-sm font-bold text-fg">
-              Ритм по часам суток
+              {t("stats.ritm_po_chasam_sutok")}
             </h2>
             <span className="text-xs text-subtle">00:00 — 23:00</span>
           </div>
@@ -368,20 +369,20 @@ export function StatsView() {
         <div className="space-y-3 rounded-2xl bg-surface/75 ring-1 ring-border/55 p-5">
           <div className="flex items-center justify-between gap-2">
             <h2 className="font-display text-sm font-bold text-fg">
-              Топ треков
+              {t("stats.top_trekov")}
             </h2>
             <button
               type="button"
               onClick={() => navigate({ view: "favorites" })}
               className="flex items-center gap-1 text-xs font-semibold text-accent transition-opacity hover:opacity-80"
             >
-              Все любимые треки
+              {t("stats.vse_lyubimye_treki")}
               <CaretRight size={13} weight="bold" />
             </button>
           </div>
           {!stats || stats.topTracks.length === 0 ? (
             <div className="py-8 text-center text-xs text-muted">
-              Послушай несколько треков — и здесь появится твой топ
+              {t("stats.poslushay_neskolko_trekov_i_zdes")}
             </div>
           ) : (
             <div className="space-y-1.5">
@@ -431,11 +432,11 @@ export function StatsView() {
         {/* Top Artists */}
         <div className="space-y-3 rounded-2xl bg-surface/75 ring-1 ring-border/55 p-5">
           <h2 className="font-display text-sm font-bold text-fg">
-            Топ исполнителей
+            {t("stats.top_ispolniteley")}
           </h2>
           {!stats || stats.topArtists.length === 0 ? (
             <div className="py-8 text-center text-xs text-muted">
-              Здесь появятся твои самые прослушиваемые исполнители
+              {t("stats.zdes_poyavyatsya_tvoi_samye_proslushivaemy")}
             </div>
           ) : (
             <div className="space-y-1.5">
@@ -465,7 +466,7 @@ export function StatsView() {
                       {a.artist}
                     </div>
                     <div className="text-xs text-muted">
-                      {a.plays} прослушиваний
+                      {a.plays} {t("stats.proslushivaniy")}
                     </div>
                   </div>
                   <div className="shrink-0 font-mono text-xs font-bold tabular-nums text-fg">
@@ -485,10 +486,10 @@ export function StatsView() {
             <WifiHigh size={17} weight="duotone" className="text-accent" />
             <div>
               <h2 className="font-display text-sm font-bold text-fg">
-                Синхронизация между устройствами
+                {t("stats.sinkhronizatsiya_mezhdu_ustroystvami")}
               </h2>
               <p className="text-xs text-muted">
-                Прямой обмен по Wi-Fi или Tailscale без дублирования событий
+                {t("stats.pryamoy_obmen_po_wi_fi")}
               </p>
               <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
                 <span
@@ -498,7 +499,7 @@ export function StatsView() {
                       : "bg-surface-2 text-subtle"
                   }`}
                 >
-                  Статистика: {syncPreferences.syncStats ? "вкл" : "выкл"}
+                  {t("stats.statistika_a04dc")}{" "}{syncPreferences.syncStats ? t("stats.vkl") : t("stats.vykl")}
                 </span>
                 <span
                   className={`rounded-full px-2 py-0.5 font-medium ${
@@ -507,7 +508,7 @@ export function StatsView() {
                       : "bg-surface-2 text-subtle"
                   }`}
                 >
-                  Субтитры: {syncPreferences.syncLyrics ? "вкл" : "выкл"}
+                  {t("stats.subtitry")}{" "}{syncPreferences.syncLyrics ? t("stats.vkl") : t("stats.vykl")}
                 </span>
                 <span
                   className={`rounded-full px-2 py-0.5 font-medium ${
@@ -516,27 +517,27 @@ export function StatsView() {
                       : "bg-surface-2 text-subtle"
                   }`}
                 >
-                  Закрепы: {syncPreferences.syncPins ? "вкл" : "выкл"}
+                  {t("stats.zakrepy")}{" "}{syncPreferences.syncPins ? t("stats.vkl") : t("stats.vykl")}
                 </span>
                 <button
                   type="button"
                   onClick={() => navigate({ view: "settings", tab: "general" })}
                   className="rounded-full bg-fg/[0.06] px-2.5 py-0.5 font-semibold text-fg/80 transition-colors hover:bg-fg/[0.12] hover:text-fg"
                 >
-                  Настроить
+                  {t("stats.nastroit")}
                 </button>
               </div>
             </div>
           </div>
 
           <div className="flex items-center gap-2 rounded-xl bg-bg/55 px-3 py-1.5 text-xs ring-1 ring-border/45">
-            <span className="text-muted">Адрес:</span>
+            <span className="text-muted">{t("stats.adres")}</span>
             <span className="font-mono font-semibold text-fg">
               {localEndpoint}
             </span>
             <button
               type="button"
-              aria-label="Скопировать адрес"
+              aria-label={t("stats.skopirovat_adres")}
               onClick={() => void handleCopyEndpoint()}
               className="flex h-6 w-6 items-center justify-center rounded-md text-muted transition-colors hover:bg-hover hover:text-fg"
             >
@@ -552,7 +553,7 @@ export function StatsView() {
         {(statsSyncStatus?.discoveredPeers.length ?? 0) > 0 && (
           <div className="space-y-2">
             <div className="text-[11px] font-semibold uppercase tracking-wider text-subtle">
-              Найдены в сети
+              {t("stats.naydeny_v_seti")}
             </div>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               {statsSyncStatus!.discoveredPeers.map((peer) => (
@@ -574,7 +575,7 @@ export function StatsView() {
                     onClick={() => void handleSyncPeer(peer.address)}
                     className="shrink-0 rounded-full bg-accent/15 px-3 py-1 text-xs font-semibold text-accent transition-colors hover:bg-accent hover:text-accent-fg disabled:opacity-50"
                   >
-                    Синхр.
+                    {t("stats.sinkhr")}
                   </button>
                 </div>
               ))}
@@ -585,7 +586,7 @@ export function StatsView() {
         {(statsSyncStatus?.syncedPeers.length ?? 0) > 0 && (
           <div className="space-y-2">
             <div className="text-[11px] font-semibold uppercase tracking-wider text-subtle">
-              История соединений
+              {t("stats.istoriya_soedineniy")}
             </div>
             <div className="space-y-1.5">
               {statsSyncStatus!.syncedPeers.map((peer) => (
@@ -599,8 +600,8 @@ export function StatsView() {
                     </div>
                     <div className="truncate text-[11px] text-muted">
                       {formatSyncTimeAgo(peer.lastSyncAt)} · +
-                      {peer.totalSyncedIn} получено / ↑{peer.totalSyncedOut}{" "}
-                      отправлено
+                      {peer.totalSyncedIn} {t("stats.polucheno")}{peer.totalSyncedOut}{" "}
+                      {t("stats.otpravleno")}
                       {peer.lastAddr ? ` · ${peer.lastAddr}` : ""}
                     </div>
                   </div>
@@ -612,17 +613,17 @@ export function StatsView() {
                         onClick={() => void handleSyncPeer(peer.lastAddr)}
                         className="rounded-full bg-fg/10 px-3 py-1 text-xs font-semibold text-fg/90 transition-colors hover:bg-accent hover:text-accent-fg disabled:opacity-50"
                       >
-                        Обновить
+                        {t("stats.obnovit")}
                       </button>
                     )}
                     <button
                       type="button"
-                      title="Отвязать устройство из истории синхронизации"
+                      title={t("stats.otvyazat_ustroystvo_iz_istorii_sinkhroniza")}
                       onClick={() => void removeStatsSyncPeer(peer.peerDeviceId)}
                       className="inline-flex items-center gap-1 rounded-full bg-danger/12 px-2.5 py-1 text-xs font-semibold text-danger transition-colors hover:bg-danger hover:text-white"
                     >
                       <LinkBreak size={13} weight="bold" />
-                      Отвязать
+                      {t("stats.otvyazat")}
                     </button>
                   </div>
                 </div>
@@ -644,7 +645,7 @@ export function StatsView() {
             type="text"
             value={manualAddr}
             onChange={(e) => setManualAddr(e.target.value)}
-            placeholder="Подключить по IP:порт (например 192.168.1.42:54321)"
+            placeholder={t("stats.podklyuchit_po_ip_port_naprimer")}
             className="min-w-[220px] flex-1 rounded-xl bg-bg/60 px-3 py-2 font-mono text-xs text-fg ring-1 ring-border/45 placeholder:font-sans placeholder:text-subtle focus:ring-accent"
           />
           <button
@@ -652,7 +653,7 @@ export function StatsView() {
             disabled={syncing || !manualAddr.trim()}
             className="rounded-xl bg-surface-2 px-4 py-2 text-xs font-semibold text-fg ring-1 ring-border/45 transition-colors hover:bg-accent hover:text-accent-fg disabled:opacity-45"
           >
-            Подключить
+            {t("stats.podklyuchit")}
           </button>
         </form>
 

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { tauriApi, type HotkeyHudShowEvent } from "../../api/tauriApi";
+import { changeAppLanguage } from "../../i18n";
 import { HotkeyHudCard } from "./HotkeyHudCard";
 
 export function HotkeyOverlayWindow() {
@@ -57,6 +58,12 @@ export function HotkeyOverlayWindow() {
       }
     });
 
+    const unlistenLang = listen<string>("app:language-changed", (e) => {
+      if (typeof e.payload === "string" && e.payload.trim()) {
+        void changeAppLanguage(e.payload);
+      }
+    });
+
     void tauriApi
       .hotkeyHudReady()
       .then((pending) => {
@@ -69,6 +76,7 @@ export function HotkeyOverlayWindow() {
     return () => {
       unlistenShow.then((fn) => fn());
       unlistenHide.then((fn) => fn());
+      unlistenLang.then((fn) => fn());
     };
   }, []);
 

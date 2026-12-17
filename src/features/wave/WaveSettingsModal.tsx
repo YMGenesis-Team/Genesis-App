@@ -17,39 +17,41 @@ import {
   MAX_WAVE_HISTORY_WINDOW,
   MIN_WAVE_HISTORY_WINDOW,
 } from "../../store/waveHelpers";
+import { useTranslation } from "react-i18next";
 
 const LANGUAGES = [
-  { id: null, label: "Любой" },
-  { id: "russian", label: "Русский" },
-  { id: "not-russian", label: "Иностранный" },
-  { id: "without-words", label: "Без слов" },
+  { id: null, labelKey: "wave.lyuboy" },
+  { id: "russian", labelKey: "wave.russkiy" },
+  { id: "not-russian", labelKey: "wave.inostrannyy" },
+  { id: "without-words", labelKey: "wave.bez_slov" },
 ] as const;
 
 const MOODS = [
-  { id: null, label: "Любое" },
-  { id: "active", label: "Бодрое" },
-  { id: "fun", label: "Весёлое" },
-  { id: "calm", label: "Спокойное" },
-  { id: "sad", label: "Грустное" },
+  { id: null, labelKey: "wave.lyuboe" },
+  { id: "active", labelKey: "wave.bodroe" },
+  { id: "fun", labelKey: "wave.vesyoloe" },
+  { id: "calm", labelKey: "wave.spokoynoe" },
+  { id: "sad", labelKey: "wave.grustnoe" },
 ] as const;
 
 const CHARACTERS = [
-  { id: null, label: "Обычная" },
-  { id: "favorite", label: "Любимое" },
-  { id: "discover", label: "Незнакомое" },
-  { id: "popular", label: "Популярное" },
+  { id: null, labelKey: "wave.obychnaya" },
+  { id: "favorite", labelKey: "wave.lyubimoe" },
+  { id: "discover", labelKey: "wave.neznakomoe" },
+  { id: "popular", labelKey: "wave.populyarnoe" },
 ] as const;
 
 const ACTIVITIES = [
-  { id: null, label: "Без занятия" },
-  { id: "wake-up", label: "Проснуться" },
-  { id: "road", label: "В дороге" },
-  { id: "work", label: "Работа" },
-  { id: "workout", label: "Тренировка" },
-  { id: "sleep", label: "Перед сном" },
+  { id: null, labelKey: "wave.bez_zanyatiya" },
+  { id: "wake-up", labelKey: "wave.prosnutsya" },
+  { id: "road", labelKey: "wave.v_doroge" },
+  { id: "work", labelKey: "wave.rabota" },
+  { id: "workout", labelKey: "wave.trenirovka" },
+  { id: "sleep", labelKey: "wave.pered_snom" },
 ] as const;
 
 export function WaveSettingsModal() {
+  const { t } = useTranslation();
   const {
     waveSettingsOpen,
     waveSettings,
@@ -95,7 +97,7 @@ export function WaveSettingsModal() {
   function buildDefaultWavePinTitle(): string {
     const labelMap: Record<string, string> = {};
     for (const item of [...ACTIVITIES, ...MOODS, ...CHARACTERS, ...LANGUAGES]) {
-      if (item.id) labelMap[item.id] = item.label;
+      if (item.id) labelMap[item.id] = t(item.labelKey);
     }
     const chosen = [
       draft.activity ? labelMap[draft.activity] : null,
@@ -103,7 +105,7 @@ export function WaveSettingsModal() {
       draft.diversity ? labelMap[draft.diversity] : null,
       draft.language ? labelMap[draft.language] : null,
     ].filter(Boolean) as string[];
-    const prefix = isCustomStation && waveStationLabel ? waveStationLabel : "Волна";
+    const prefix = isCustomStation && waveStationLabel ? waveStationLabel : t("wave.volna");
     if (chosen.length === 0) return prefix;
     return `${prefix} · ${chosen.slice(0, 3).join(" · ")}`;
   }
@@ -168,26 +170,26 @@ export function WaveSettingsModal() {
     <div className="fixed inset-0 z-50 flex justify-end">
       <button
         type="button"
-        aria-label="Закрыть настройку волны"
+        aria-label={t("wave.zakryt_nastroyku_volny")}
         onClick={() => setWaveSettingsOpen(false)}
         className="absolute inset-0 bg-bg/45 backdrop-blur-xs"
       />
       <div
         role="dialog"
-        aria-label="Настройка волны"
+        aria-label={t("wave.nastroyka_volny")}
         className="animate-slide-right relative z-10 flex h-full w-full max-w-sm flex-col border-l border-border/50 bg-bg/80 p-6 shadow-2xl backdrop-blur-xl"
       >
         <div className="flex items-center justify-between">
           <div>
             <h2 className="font-display text-lg font-bold text-fg">
-              Настройка волны
+              {t("wave.nastroyka_volny")}
             </h2>
             <p className="mt-0.5 text-xs text-muted">
-              Собери настроение для бесконечного потока
+              {t("wave.soberi_nastroenie_dlya_beskonechnogo_potok")}
             </p>
           </div>
           <button
-            aria-label="Закрыть"
+            aria-label={t("wave.zakryt")}
             onClick={() => setWaveSettingsOpen(false)}
             className="flex h-8 w-8 items-center justify-center rounded-full text-muted transition-colors hover:bg-hover hover:text-fg"
           >
@@ -198,28 +200,28 @@ export function WaveSettingsModal() {
         <div className="mt-7 flex-1 space-y-6 overflow-y-auto pr-1">
           <Section
             icon={<Heartbeat size={15} weight="duotone" />}
-            title="Настроение"
+            title={t("wave.nastroenie")}
             options={MOODS}
             value={draft.moodEnergy}
             onChange={(moodEnergy) => setDraft((d) => ({ ...d, moodEnergy }))}
           />
           <Section
             icon={<Compass size={15} weight="duotone" />}
-            title="Под занятие"
+            title={t("wave.pod_zanyatie")}
             options={ACTIVITIES}
             value={draft.activity}
             onChange={(activity) => setDraft((d) => ({ ...d, activity }))}
           />
           <Section
             icon={<Sparkle size={15} weight="duotone" />}
-            title="По характеру"
+            title={t("wave.po_kharakteru")}
             options={CHARACTERS}
             value={draft.diversity}
             onChange={(diversity) => setDraft((d) => ({ ...d, diversity }))}
           />
           <Section
             icon={<Globe size={15} weight="duotone" />}
-            title="Язык"
+            title={t("wave.yazyk")}
             options={LANGUAGES}
             value={draft.language}
             onChange={(language) => setDraft((d) => ({ ...d, language }))}
@@ -232,15 +234,15 @@ export function WaveSettingsModal() {
                   <span className="text-accent">
                     <ClockCounterClockwise size={15} weight="duotone" />
                   </span>
-                  Память истории волны
+                  {t("wave.pamyat_istorii_volny")}
                 </div>
                 <span className="font-mono tabular-nums font-semibold text-accent">
-                  {draftHistoryWindow} треков
+                  {draftHistoryWindow} {t("wave.trekov")}
                 </span>
               </div>
               <input
                 type="range"
-                aria-label="Память истории волны"
+                aria-label={t("wave.pamyat_istorii_volny")}
                 min={MIN_WAVE_HISTORY_WINDOW}
                 max={MAX_WAVE_HISTORY_WINDOW}
                 step={1}
@@ -249,26 +251,24 @@ export function WaveSettingsModal() {
                 className="genesis-slider w-full"
               />
               <p className="text-[11px] leading-relaxed text-muted">
-                Сколько последних треков учитывать, чтобы они не повторялись в
-                потоке (для плейлистов и артистов — ~50 треков и весь исходный
-                список).
+                {t("wave.skolko_poslednikh_trekov_uchityvat_chtoby")}
               </p>
             </div>
 
             <div className="flex items-center justify-between gap-3 rounded-2xl bg-fg/[0.04] px-3.5 py-3 ring-1 ring-border/45">
               <div className="min-w-0">
                 <div className="text-xs font-semibold text-fg">
-                  Не повторять треки
+                  {t("wave.ne_povtoryat_treki")}
                 </div>
                 <p className="mt-0.5 text-[11px] leading-snug text-muted">
-                  Пропускать треки, которые уже звучали в текущей волне
+                  {t("wave.propuskat_treki_kotorye_uzhe_zvuchali")}
                 </p>
               </div>
               <button
                 type="button"
                 role="switch"
                 aria-checked={draftNoRepeat}
-                aria-label="Не повторять треки"
+                aria-label={t("wave.ne_povtoryat_treki")}
                 onClick={() => setDraftNoRepeat((v) => !v)}
                 className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${
                   draftNoRepeat ? "bg-accent" : "bg-surface-2"
@@ -309,7 +309,7 @@ export function WaveSettingsModal() {
                   setPinPromptOpen(false);
                 }
               }}
-              placeholder="Название закреплённой волны..."
+              placeholder={t("wave.nazvanie_zakreplyonnoy_volny")}
               className="min-w-0 flex-1 rounded-xl bg-bg/60 px-3 py-1.5 text-xs text-fg outline-none ring-1 ring-border focus:ring-accent"
               autoFocus
             />
@@ -331,7 +331,7 @@ export function WaveSettingsModal() {
               className="inline-flex items-center gap-1 rounded-full bg-accent px-3.5 py-1.5 text-xs font-bold text-accent-fg"
             >
               <Check size={13} weight="bold" />
-              Сохранить
+              {t("wave.sokhranit")}
             </button>
           </div>
         )}
@@ -344,7 +344,7 @@ export function WaveSettingsModal() {
               className="flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-medium text-muted transition-colors hover:bg-hover hover:text-fg disabled:opacity-35"
             >
               <ArrowCounterClockwise size={14} weight="bold" />
-              Сбросить
+              {t("wave.sbrosit")}
             </button>
             <button
               type="button"
@@ -375,14 +375,14 @@ export function WaveSettingsModal() {
                 size={14}
                 weight={isAlreadyPinned || pinSavedNotice ? "fill" : "regular"}
               />
-              {isAlreadyPinned ? "Открепить" : "Закрепить"}
+              {isAlreadyPinned ? t("wave.otkrepit") : t("wave.zakrepit")}
             </button>
           </div>
           <button
             onClick={() => void handleApply()}
             className="rounded-full bg-accent px-6 py-2.5 text-xs font-bold text-accent-fg shadow-lg transition-transform hover:scale-[1.03] active:scale-[0.98]"
           >
-            Применить
+            {t("wave.primenit")}
           </button>
         </div>
       </div>
@@ -399,10 +399,11 @@ function Section({
 }: {
   icon: React.ReactNode;
   title: string;
-  options: readonly { id: string | null; label: string }[];
+  options: readonly { id: string | null; labelKey: string }[];
   value: string | null;
   onChange: (val: string | null) => void;
 }) {
+  const { t } = useTranslation();
   return (
     <div className="space-y-2.5">
       <div className="flex items-center gap-2 text-xs font-semibold text-muted">
@@ -414,7 +415,7 @@ function Section({
           const active = value === opt.id;
           return (
             <button
-              key={opt.label}
+              key={opt.labelKey}
               onClick={() => onChange(opt.id)}
               className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ${
                 active
@@ -422,7 +423,7 @@ function Section({
                   : "bg-fg/[0.06] text-muted ring-1 ring-border/50 hover:bg-hover hover:text-fg"
               }`}
             >
-              {opt.label}
+              {t(opt.labelKey)}
             </button>
           );
         })}

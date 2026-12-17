@@ -15,41 +15,42 @@ import {
 } from "../../api/tauriApi";
 import { useAppStore } from "../../store/appStore";
 import { SettingsSectionHeader, SettingsSwitch } from "./SettingsPrimitives";
+import { useTranslation } from "react-i18next";
 
 const ACTION_OPTIONS: {
   id: GlobalHotkeyAction;
-  label: string;
+  labelKey: string;
   hasPercent: boolean;
   defaultPercent?: number;
   minPercent?: number;
 }[] = [
   {
     id: "volume_up",
-    label: "Громкость +",
+    labelKey: "settings.gromkost_4fca3",
     hasPercent: true,
     defaultPercent: 5,
     minPercent: 1,
   },
   {
     id: "volume_down",
-    label: "Громкость −",
+    labelKey: "settings.gromkost_068fd",
     hasPercent: true,
     defaultPercent: 5,
     minPercent: 1,
   },
   {
     id: "volume_set",
-    label: "Громкость =",
+    labelKey: "settings.gromkost_256d7",
     hasPercent: true,
     defaultPercent: 50,
     minPercent: 0,
   },
-  { id: "next_track", label: "Следующий трек", hasPercent: false },
-  { id: "prev_track", label: "Предыдущий трек", hasPercent: false },
-  { id: "stop", label: "Стоп", hasPercent: false },
-  { id: "play_pause", label: "Пауза / Плей", hasPercent: false },
-  { id: "like", label: "Лайк", hasPercent: false },
-  { id: "dislike", label: "Дизлайк", hasPercent: false },
+  { id: "next_track", labelKey: "settings.sleduyushchiy_trek", hasPercent: false },
+  { id: "prev_track", labelKey: "settings.predydushchiy_trek", hasPercent: false },
+  { id: "stop", labelKey: "settings.stop", hasPercent: false },
+  { id: "play_pause", labelKey: "settings.pauza_pley", hasPercent: false },
+  { id: "like", labelKey: "settings.layk", hasPercent: false },
+  { id: "dislike", labelKey: "settings.dizlayk", hasPercent: false },
 ];
 
 const MODIFIER_CODES = new Set([
@@ -125,34 +126,34 @@ function getShortcutParts(b: GlobalHotkeyBinding): string[] {
   return parts;
 }
 
-const KEY_TOOLTIPS: Record<string, string> = {
-  ".": "Точка",
-  ",": "Запятая",
-  "/": "Слэш",
-  "\\": "Обратный слэш",
-  ";": "Точка с запятой",
-  "'": "Апостроф",
-  "`": "Тильда / Ё",
-  "−": "Минус",
-  "=": "Равно",
-  "[": "Левая скобка",
-  "]": "Правая скобка",
+const KEY_TOOLTIP_KEYS: Record<string, string> = {
+  ".": "settings.tochka",
+  ",": "settings.zapyataya",
+  "/": "settings.slesh",
+  "\\": "settings.obratnyy_slesh",
+  ";": "settings.tochka_s_zapyatoy",
+  "'": "settings.apostrof",
+  "`": "settings.tilda_yo",
+  "−": "settings.minus",
+  "=": "settings.ravno",
+  "[": "settings.levaya_skobka",
+  "]": "settings.pravaya_skobka",
 };
 
-const SINGLE_PUNCTUATION_KEYS = new Set(Object.keys(KEY_TOOLTIPS));
+const SINGLE_PUNCTUATION_KEYS = new Set(Object.keys(KEY_TOOLTIP_KEYS));
 
 const DISPLAY_MODE_OPTIONS: {
   id: HotkeyDisplayMode;
-  label: string;
-  hint: string;
+  labelKey: string;
+  hintKey: string;
 }[] = [
-  { id: "app", label: "В приложении", hint: "Показывать только в приложении" },
+  { id: "app", labelKey: "settings.v_prilozhenii", hintKey: "settings.pokazyvat_tolko_v_prilozhenii" },
   {
     id: "global",
-    label: "Глобально",
-    hint: "Показывать глобально поверх окон",
+    labelKey: "settings.globalno",
+    hintKey: "settings.pokazyvat_globalno_poverkh_okon",
   },
-  { id: "none", label: "Не показывать", hint: "Не показывать отклик" },
+  { id: "none", labelKey: "settings.ne_pokazyvat", hintKey: "settings.ne_pokazyvat_otklik" },
 ];
 
 function PercentStepper({
@@ -166,6 +167,7 @@ function PercentStepper({
   max?: number;
   onChange: (next: number) => void;
 }) {
+  const { t } = useTranslation();
   const [draft, setDraft] = useState<string | null>(null);
 
   const commitDraft = (raw: string | null) => {
@@ -183,8 +185,8 @@ function PercentStepper({
     <div className="flex min-h-[38px] items-center justify-between gap-1 rounded-xl bg-bg/60 px-1.5 ring-1 ring-border/45">
       <button
         type="button"
-        aria-label="Уменьшить процент"
-        title="Уменьшить (Shift: на 5%)"
+        aria-label={t("settings.umenshit_protsent")}
+        title={t("settings.umenshit_shift_na_5")}
         disabled={value <= min}
         onClick={(e) => {
           const delta = e.shiftKey ? 5 : 1;
@@ -199,8 +201,8 @@ function PercentStepper({
         <input
           type="text"
           inputMode="numeric"
-          aria-label="Значение громкости в процентах"
-          title="Кликните для ввода с клавиатуры"
+          aria-label={t("settings.znachenie_gromkosti_v_protsentakh")}
+          title={t("settings.kliknite_dlya_vvoda_s_klaviatury")}
           value={draft ?? String(value)}
           onFocus={(e) => {
             setDraft(String(value));
@@ -238,8 +240,8 @@ function PercentStepper({
 
       <button
         type="button"
-        aria-label="Увеличить процент"
-        title="Увеличить (Shift: на 5%)"
+        aria-label={t("settings.uvelichit_protsent")}
+        title={t("settings.uvelichit_shift_na_5")}
         disabled={value >= max}
         onClick={(e) => {
           const delta = e.shiftKey ? 5 : 1;
@@ -261,6 +263,7 @@ function makeBindingId(): string {
 }
 
 export function GlobalHotkeysSection() {
+  const { t } = useTranslation();
   const {
     globalHotkeys,
     hotkeyErrors,
@@ -341,8 +344,8 @@ export function GlobalHotkeysSection() {
   return (
     <div id="setting-hotkeys" className="scroll-mt-6 space-y-6">
       <SettingsSectionHeader
-        title="Глобальные бинды"
-        description="Горячие клавиши работают поверх любых окон и игр. Можно настроить сколько угодно сочетаний и выбрать, где показывать отклик"
+        title={t("settings.globalnye_bindy")}
+        description={t("settings.goryachie_klavishi_rabotayut_poverkh_lyuby")}
         action={
           <button
             type="button"
@@ -350,7 +353,7 @@ export function GlobalHotkeysSection() {
             className="flex min-h-[38px] items-center gap-1.5 rounded-full border border-accent/80 bg-accent/15 px-4 py-1.5 text-xs font-bold text-fg ring-1 ring-fg/15 transition-colors hover:bg-accent hover:text-accent-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
           >
             <Plus size={14} weight="bold" />
-            Добавить бинд
+            {t("settings.dobavit_bind")}
           </button>
         }
       />
@@ -359,11 +362,10 @@ export function GlobalHotkeysSection() {
         <div className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-border/60 bg-surface/40 px-5 py-9 text-center">
           <Keyboard size={26} weight="duotone" className="text-fg/65" />
           <div className="text-sm font-semibold text-fg">
-            Глобальных биндов пока нет
+            {t("settings.globalnykh_bindov_poka_net")}
           </div>
           <p className="max-w-md text-xs leading-relaxed text-fg/75 [text-wrap:pretty]">
-            Нажми «Добавить бинд», выбери действие (громкость, переключение
-            трека, стоп, лайк или дизлайк) и задай любое сочетание клавиш
+            {t("settings.nazhmi_dobavit_bind_vyberi_deystvie")}
           </p>
         </div>
       ) : (
@@ -403,7 +405,7 @@ export function GlobalHotkeysSection() {
                     }`}
                   >
                     {isRecording ? (
-                      <span className="font-mono">Нажмите клавиши… (Esc)</span>
+                      <span className="font-mono">{t("settings.nazhmite_klavishi_esc")}</span>
                     ) : keyParts.length > 0 ? (
                       <span className="flex flex-wrap items-center gap-1">
                         {keyParts.map((part, i) => {
@@ -417,7 +419,7 @@ export function GlobalHotkeysSection() {
                                 </span>
                               )}
                               <kbd
-                                title={KEY_TOOLTIPS[part]}
+                                title={KEY_TOOLTIP_KEYS[part] ? t(KEY_TOOLTIP_KEYS[part]) : undefined}
                                 className={`inline-flex items-center justify-center rounded-md bg-surface-2 py-0.5 font-mono ring-1 shadow-[0_1px_0_rgba(255,255,255,0.1)] ${
                                   isPunctuation
                                     ? "min-w-[30px] px-2 text-sm font-extrabold leading-none text-white ring-border-strong"
@@ -431,14 +433,14 @@ export function GlobalHotkeysSection() {
                         })}
                       </span>
                     ) : (
-                      <span>Нажать сочетание…</span>
+                      <span>{t("settings.nazhat_sochetanie")}</span>
                     )}
                   </button>
 
                   {/* Col 2: Action selector */}
                   <select
-                    aria-label="Действие бинда"
-                    title={actionMeta.label}
+                    aria-label={t("settings.deystvie_binda")}
+                    title={t(actionMeta.labelKey)}
                     value={bind.action}
                     onChange={(e) => {
                       const nextAction = e.target.value as GlobalHotkeyAction;
@@ -456,7 +458,7 @@ export function GlobalHotkeysSection() {
                   >
                     {ACTION_OPTIONS.map((opt) => (
                       <option key={opt.id} value={opt.id}>
-                        {opt.label}
+                        {t(opt.labelKey)}
                       </option>
                     ))}
                   </select>
@@ -477,18 +479,18 @@ export function GlobalHotkeysSection() {
                   {/* Col 4: Display mode selector */}
                   <select
                     value={currentDisplayMode}
-                    title={displayMeta.hint}
+                    title={t(displayMeta.hintKey)}
                     onChange={(e) =>
                       updateGlobalHotkey(bind.id, {
                         displayMode: e.target.value as HotkeyDisplayMode,
                       })
                     }
-                    aria-label="Где показывать уведомление"
+                    aria-label={t("settings.gde_pokazyvat_uvedomlenie")}
                     className="genesis-select w-full"
                   >
                     {DISPLAY_MODE_OPTIONS.map((opt) => (
-                      <option key={opt.id} value={opt.id} title={opt.hint}>
-                        {opt.label}
+                      <option key={opt.id} value={opt.id} title={t(opt.hintKey)}>
+                        {t(opt.labelKey)}
                       </option>
                     ))}
                   </select>
@@ -497,7 +499,7 @@ export function GlobalHotkeysSection() {
                   <div className="flex items-center justify-end gap-2">
                     <SettingsSwitch
                       checked={bind.enabled}
-                      label="Включить бинд"
+                      label={t("settings.vklyuchit_bind")}
                       onChange={(enabled) =>
                         updateGlobalHotkey(bind.id, { enabled })
                       }
@@ -508,8 +510,8 @@ export function GlobalHotkeysSection() {
                         if (isRecording) setRecordingId(null);
                         removeGlobalHotkey(bind.id);
                       }}
-                      title="Удалить бинд"
-                      aria-label="Удалить бинд"
+                      title={t("settings.udalit_bind")}
+                      aria-label={t("settings.udalit_bind")}
                       className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-fg/55 transition-colors hover:bg-danger/15 hover:text-danger focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                     >
                       <Trash size={17} weight="bold" />

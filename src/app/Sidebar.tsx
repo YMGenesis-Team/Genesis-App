@@ -23,13 +23,14 @@ import {
   type QuickAccessItem,
 } from "../store/appStore";
 import { usePinnedReorder } from "../utils/usePinnedReorder";
+import { useTranslation } from "react-i18next";
 
 const MAIN_NAV = [
-  { route: { view: "wave" } as AppRoute, label: "Моя волна", Icon: WaveIcon },
-  { route: { view: "foryou" } as AppRoute, label: "Для вас", Icon: Sparkle },
+  { route: { view: "wave" } as AppRoute, labelKey: "app.moya_volna", Icon: WaveIcon },
+  { route: { view: "foryou" } as AppRoute, labelKey: "app.dlya_vas", Icon: Sparkle },
   {
     route: { view: "collection" } as AppRoute,
-    label: "Коллекция",
+    labelKey: "app.kollektsiya",
     Icon: Books,
   },
 ];
@@ -61,6 +62,7 @@ function SectionPinIcon({
 }
 
 export function Sidebar() {
+  const { t } = useTranslation();
   const {
     route,
     sidebarCollapsed,
@@ -136,29 +138,29 @@ export function Sidebar() {
 
   function itemSubtitle(item: QuickAccessItem): string {
     if (item.kind === "playlist") {
-      return `${item.playlist.trackCount} треков`;
+      return t("app.arg0_trekov", { arg0: item.playlist.trackCount });
     }
     if (item.kind === "album") {
-      return item.subtitle || "Альбом";
+      return item.subtitle || t("app.albom");
     }
     if (item.kind === "artist") {
-      return "Исполнитель";
+      return t("app.ispolnitel");
     }
     if (item.kind === "section") {
       switch (item.section) {
         case "likes":
-          return `${likedTracks.length} треков`;
+          return t("app.arg0_trekov", { arg0: likedTracks.length });
         case "playlists":
-          return `${totalPlaylists} плейлистов`;
+          return t("app.arg0_pleylistov", { arg0: totalPlaylists });
         case "offline":
-          return `${offlineTracks.length} треков`;
+          return t("app.arg0_trekov", { arg0: offlineTracks.length });
         case "dislikes":
-          return `${dislikedIds.size} треков`;
+          return t("app.arg0_trekov", { arg0: dislikedIds.size });
         default:
-          return "Раздел";
+          return t("app.razdel");
       }
     }
-    return "Волна";
+    return t("app.volna");
   }
 
   const settingsActive = route.view === "settings";
@@ -188,7 +190,8 @@ export function Sidebar() {
       </div>
 
       <nav className="space-y-0.5 px-2.5 py-2">
-        {MAIN_NAV.map(({ route: itemRoute, label, Icon }) => {
+        {MAIN_NAV.map(({ route: itemRoute, labelKey, Icon }) => {
+          const label = t(labelKey);
           const active = route.view === itemRoute.view;
           return (
             <button
@@ -216,7 +219,7 @@ export function Sidebar() {
 
       {!sidebarCollapsed && pinnedItems.length > 0 && (
         <div className="flex items-center justify-between px-4 pb-2 pt-4 text-xs font-semibold text-subtle">
-          <span>Закреплённые</span>
+          <span>{t("app.zakreplyonnye")}</span>
           <span className="font-mono tabular-nums">{pinnedItems.length}</span>
         </div>
       )}
@@ -244,7 +247,7 @@ export function Sidebar() {
               {!sidebarCollapsed && (
                 <span
                   aria-hidden="true"
-                  title="Перетащите для изменения порядка"
+                  title={t("app.peretashchite_dlya_izmeneniya_poryadka")}
                   className="hidden cursor-grab pl-1 text-subtle/60 opacity-0 transition-opacity group-hover:opacity-100 sm:inline-flex active:cursor-grabbing"
                 >
                   <DotsSixVertical size={13} weight="bold" />
@@ -332,8 +335,8 @@ export function Sidebar() {
               {!sidebarCollapsed && (
                 <button
                   data-pin-unpin="true"
-                  aria-label="Открепить"
-                  title="Открепить"
+                  aria-label={t("app.otkrepit")}
+                  title={t("app.otkrepit")}
                   onClick={() => togglePinItem(item)}
                   className="mr-1 rounded-md p-1 text-subtle opacity-0 transition-opacity hover:text-fg group-hover:opacity-100"
                 >
@@ -352,7 +355,7 @@ export function Sidebar() {
         }`}
       >
         <button
-          title={sidebarCollapsed ? "Настройки" : undefined}
+          title={sidebarCollapsed ? t("app.nastroyki") : undefined}
           onClick={() => navigate({ view: "settings" })}
           className={`flex w-full items-center rounded-xl px-2.5 py-2 text-sm font-medium transition-colors ${
             sidebarCollapsed ? "justify-center" : "gap-3"
@@ -367,7 +370,7 @@ export function Sidebar() {
             weight={settingsActive ? "fill" : "regular"}
             className={`shrink-0 ${settingsActive ? "text-accent" : ""}`}
           />
-          {!sidebarCollapsed && <span className="truncate">Настройки</span>}
+          {!sidebarCollapsed && <span className="truncate">{t("app.nastroyki")}</span>}
         </button>
       </div>
     </aside>

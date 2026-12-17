@@ -19,22 +19,30 @@ import {
 import { MarqueeText } from "../../components/MarqueeText";
 import { useAppStore } from "../../store/appStore";
 import { useIsMobile } from "../../utils/isMobile";
+import { useTranslation } from "react-i18next";
+import i18n from "../../i18n";
 
 type FavoritePeriod = "all" | "month" | "week";
 
-const PERIODS: { id: FavoritePeriod; label: string }[] = [
-  { id: "all", label: "Всё время" },
-  { id: "month", label: "Месяц" },
-  { id: "week", label: "Неделя" },
+const PERIODS: { id: FavoritePeriod; labelKey: string }[] = [
+  { id: "all", labelKey: "tracks.vsyo_vremya" },
+  { id: "month", labelKey: "tracks.mesyats" },
+  { id: "week", labelKey: "tracks.nedelya" },
 ];
 
 export function formatPlayCount(count: number): string {
-  const mod100 = count % 100;
-  const mod10 = count % 10;
-  if (mod100 >= 11 && mod100 <= 14) return `${count} прослушиваний`;
-  if (mod10 === 1) return `${count} прослушивание`;
-  if (mod10 >= 2 && mod10 <= 4) return `${count} прослушивания`;
-  return `${count} прослушиваний`;
+  const lang = i18n.resolvedLanguage ?? "ru";
+  if (lang === "ru" || lang === "uk" || lang === "be") {
+    const mod100 = count % 100;
+    const mod10 = count % 10;
+    if (mod100 >= 11 && mod100 <= 14) return i18n.t("tracks.arg0_proslushivaniy", { arg0: count });
+    if (mod10 === 1) return i18n.t("tracks.arg0_proslushivanie", { arg0: count });
+    if (mod10 >= 2 && mod10 <= 4) return i18n.t("tracks.arg0_proslushivaniya", { arg0: count });
+    return i18n.t("tracks.arg0_proslushivaniy", { arg0: count });
+  }
+  return count === 1
+    ? i18n.t("tracks.arg0_proslushivanie", { arg0: count })
+    : i18n.t("tracks.arg0_proslushivaniy", { arg0: count });
 }
 
 function statToTrackItem(
@@ -57,6 +65,7 @@ function statToTrackItem(
 }
 
 export function FavoriteTracksView() {
+  const { t } = useTranslation();
   const {
     likedTracks,
     offlineTracks,
@@ -134,7 +143,7 @@ export function FavoriteTracksView() {
     if (trackList.length === 0) return;
     void playList(trackList, {
       shuffle: true,
-      source: { kind: "likes", title: "Любимые треки" },
+      source: { kind: "likes", title: t("tracks.lyubimye_treki") },
     });
   }
 
@@ -167,11 +176,10 @@ export function FavoriteTracksView() {
                 isMobile ? "text-2xl" : "text-4xl"
               }`}
             >
-              Любимые треки
+              {t("tracks.lyubimye_treki")}
             </h1>
             <p className="mt-1 text-xs text-muted">
-              Самые прослушиваемые треки · отсортировано по количеству
-              прослушиваний
+              {t("tracks.samye_proslushivaemye_treki_otsortirovano")}
             </p>
           </div>
 
@@ -181,13 +189,13 @@ export function FavoriteTracksView() {
               disabled={trackList.length === 0}
               onClick={() =>
                 void playList(trackList, {
-                  source: { kind: "likes", title: "Любимые треки" },
+                  source: { kind: "likes", title: t("tracks.lyubimye_treki") },
                 })
               }
               className="flex min-h-[38px] items-center gap-2 rounded-full bg-accent px-5 py-2 text-xs font-bold text-accent-fg transition-transform hover:scale-105 disabled:opacity-40"
             >
               <Play size={14} weight="fill" />
-              Слушать
+              {t("tracks.slushat")}
             </button>
             <button
               type="button"
@@ -196,7 +204,7 @@ export function FavoriteTracksView() {
               className="flex min-h-[38px] items-center gap-2 rounded-full bg-surface/85 px-4 py-2 text-xs font-semibold text-fg transition-colors hover:bg-surface-2 disabled:opacity-40"
             >
               <Shuffle size={14} weight="bold" />
-              Перемешать
+              {t("tracks.peremeshat")}
             </button>
           </div>
         </div>
@@ -216,7 +224,7 @@ export function FavoriteTracksView() {
                   : "text-muted hover:text-fg"
               }`}
             >
-              {p.label}
+              {t(p.labelKey)}
             </button>
           ))}
         </div>
@@ -226,13 +234,13 @@ export function FavoriteTracksView() {
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Фильтр по названию или артисту..."
+            placeholder={t("tracks.filtr_po_nazvaniyu_ili_artistu")}
             className="w-full bg-transparent text-xs text-fg placeholder:text-subtle"
           />
           {query && (
             <button
               type="button"
-              aria-label="Очистить поиск"
+              aria-label={t("tracks.ochistit_poisk")}
               onClick={() => setQuery("")}
               className="text-muted hover:text-fg"
             >
@@ -246,13 +254,13 @@ export function FavoriteTracksView() {
       {loading ? (
         <div className="flex items-center justify-center gap-2 py-12 text-xs text-muted">
           <CircleNotch size={20} weight="bold" className="animate-spin text-accent" />
-          Загружаем любимые треки...
+          {t("tracks.zagruzhaem_lyubimye_treki")}
         </div>
       ) : filteredRows.length === 0 ? (
         <div className="rounded-2xl bg-surface/60 px-6 py-12 text-center text-xs text-muted">
           {query
-            ? `Ничего не найдено по запросу «${query}»`
-            : "Послушай треки подольше, чтобы здесь появился твой личный топ."}
+            ? t("tracks.nichego_ne_naydeno_po_zaprosu", { arg0: query })
+            : t("tracks.poslushay_treki_podolshe_chtoby_zdes")}
         </div>
       ) : (
         <div className="space-y-1">
@@ -266,7 +274,7 @@ export function FavoriteTracksView() {
                   e.preventDefault();
                   openTrackMenu(tr, e.clientX, e.clientY, trackList, {
                     kind: "likes",
-                    title: "Любимые треки",
+                    title: t("tracks.lyubimye_treki"),
                   });
                 }}
                 className={`group flex items-center gap-3 rounded-xl px-2.5 py-2 transition-colors ${
@@ -282,7 +290,7 @@ export function FavoriteTracksView() {
                   onClick={() =>
                     void playTrack(tr, trackList, {
                       fromWave: false,
-                      source: { kind: "likes", title: "Любимые треки" },
+                      source: { kind: "likes", title: t("tracks.lyubimye_treki") },
                     })
                   }
                   className="flex min-w-0 flex-1 items-center gap-3 text-left"
@@ -320,7 +328,7 @@ export function FavoriteTracksView() {
                       {row.title}
                     </MarqueeText>
                     <MarqueeText className="text-xs text-muted">
-                      {row.artist || "Неизвестный исполнитель"}
+                      {row.artist || t("tracks.neizvestnyy_ispolnitel")}
                     </MarqueeText>
                   </div>
                 </button>
@@ -331,11 +339,11 @@ export function FavoriteTracksView() {
 
                 <button
                   type="button"
-                  aria-label={`Действия: ${row.title}`}
+                  aria-label={t("tracks.deystviya_arg0", { arg0: row.title })}
                   onClick={(e) =>
                     openTrackMenu(tr, e.clientX, e.clientY, trackList, {
                       kind: "likes",
-                      title: "Любимые треки",
+                      title: t("tracks.lyubimye_treki"),
                     })
                   }
                   className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-muted transition-colors hover:bg-hover hover:text-fg"

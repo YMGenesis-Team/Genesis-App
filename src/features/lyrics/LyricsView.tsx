@@ -19,6 +19,8 @@ import {
   type LyricsProviderId,
   type TrackLyricsSyncMode,
 } from "../../store/appStore";
+import { useTranslation } from "react-i18next";
+import i18n from "../../i18n";
 
 export type LyricsAvailability = "loading" | "found" | "empty";
 
@@ -43,17 +45,10 @@ function insertSoftHyphens(text: string): string {
   });
 }
 
-const PROVIDER_LABELS: Record<LyricsProviderId, string> = {
-  better_lyrics: "Better Lyrics",
-  lrcmux: "LrcMux",
-  lrclib: "LRCLIB",
-  yandex: "Яндекс",
-};
-
-const SYNC_MODE_OPTIONS: { id: TrackLyricsSyncMode; label: string }[] = [
-  { id: "default", label: "По умолч." },
-  { id: "word", label: "Пословно" },
-  { id: "line", label: "Построчно" },
+const SYNC_MODE_OPTIONS: { id: TrackLyricsSyncMode; labelKey: string }[] = [
+  { id: "default", labelKey: "lyrics.po_umolch" },
+  { id: "word", labelKey: "lyrics.poslovno_65785" },
+  { id: "line", labelKey: "lyrics.postrochno_4ea65" },
 ];
 
 function roundOffset(val: number): number {
@@ -64,7 +59,7 @@ function roundOffset(val: number): number {
 function formatOffset(sec: number): string {
   const v = roundOffset(sec);
   const sign = v > 0 ? "+" : "";
-  return `${sign}${v.toFixed(1)}с`;
+  return i18n.t("lyrics.arg0_arg1_s", { arg0: sign, arg1: v.toFixed(1) });
 }
 
 export function LyricsView({
@@ -75,6 +70,7 @@ export function LyricsView({
   align = "left",
   onAvailabilityChange,
 }: LyricsViewProps) {
+  const { t } = useTranslation();
   const {
     currentTrack,
     currentCoverUrl,
@@ -440,19 +436,19 @@ export function LyricsView({
         <span>
           {lyrics?.source ? (
             <>
-              Источник: <span className="text-muted">{lyrics.source}</span>
+              {t("lyrics.istochnik")}{" "}<span className="text-muted">{lyrics.source}</span>
               {forceLineMode
-                ? " · построчно (трек)"
+                ? t("lyrics.postrochno_trek")
                 : lyrics.hasWordSync
-                  ? " · пословно"
+                  ? t("lyrics.poslovno")
                   : lyrics.hasSync
                     ? effectiveSimulateWordSync
-                      ? " · имитация пословно"
-                      : " · построчно"
-                    : " · без синхронизации"}
+                      ? t("lyrics.imitatsiya_poslovno")
+                      : t("lyrics.postrochno")
+                    : t("lyrics.bez_sinkhronizatsii")}
             </>
           ) : (
-            "Источник не выбран"
+            t("lyrics.istochnik_ne_vybran")
           )}
         </span>
         <div className="flex items-center gap-1.5">
@@ -460,11 +456,11 @@ export function LyricsView({
             <button
               type="button"
               onClick={() => resetTrackLyricsOverride(currentTrack.id)}
-              title="Сбросить настройки субтитров для трека"
+              title={t("lyrics.sbrosit_nastroyki_subtitrov_dlya_treka")}
               className="flex items-center gap-1 rounded-full px-2.5 py-1 text-xs text-muted transition-colors hover:bg-hover hover:text-fg"
             >
               <ArrowCounterClockwise size={12} weight="bold" />
-              Сбросить
+              {t("lyrics.sbrosit")}
             </button>
           )}
           <button
@@ -473,7 +469,7 @@ export function LyricsView({
             className="flex items-center gap-1 rounded-full px-2.5 py-1 text-xs text-muted transition-colors hover:bg-hover hover:text-fg"
           >
             <ArrowClockwise size={12} weight="bold" />
-            Обновить
+            {t("lyrics.obnovit")}
           </button>
         </div>
       </div>
@@ -482,11 +478,11 @@ export function LyricsView({
       <div className="space-y-2 rounded-2xl bg-surface/55 p-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-[11px] font-medium text-muted">
-            Сдвиг для трека
+            {t("lyrics.sdvig_dlya_treka")}
             {lyricsOffsetSec !== 0 && (
               <span className="text-subtle">
                 {" "}
-                (итого {formatOffset(totalOffsetSec)})
+                {t("lyrics.itogo")}{" "}{formatOffset(totalOffsetSec)})
               </span>
             )}
           </span>
@@ -518,7 +514,7 @@ export function LyricsView({
               onClick={() =>
                 setTrackLyricsOverride(trackMeta, { offsetSec: 0 })
               }
-              title="Сбросить сдвиг трека в 0"
+              title={t("lyrics.sbrosit_sdvig_treka_v_0")}
               className={`min-h-[28px] min-w-[54px] rounded-lg px-2 py-1 font-mono text-[11px] font-bold tabular-nums transition-colors ${
                 trackOffsetSec !== 0
                   ? "bg-accent/20 text-accent"
@@ -553,7 +549,7 @@ export function LyricsView({
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="text-[11px] font-medium text-muted">Режим</span>
+          <span className="text-[11px] font-medium text-muted">{t("lyrics.rezhim")}</span>
           <div className="flex flex-wrap items-center gap-1">
             {SYNC_MODE_OPTIONS.map((opt) => {
               const active = trackSyncMode === opt.id;
@@ -570,7 +566,7 @@ export function LyricsView({
                       : "bg-surface-2/70 text-muted hover:bg-hover hover:text-fg"
                   }`}
                 >
-                  {opt.label}
+                  {t(opt.labelKey)}
                 </button>
               );
             })}
@@ -600,14 +596,20 @@ export function LyricsView({
                   : "bg-surface/65 text-muted hover:bg-surface-2 hover:text-fg"
               }`}
             >
-              {PROVIDER_LABELS[pid]}
+              {pid === "yandex"
+                ? t("lyrics.yandeks")
+                : pid === "better_lyrics"
+                  ? "Better Lyrics"
+                  : pid === "lrcmux"
+                    ? "LrcMux"
+                    : "LRCLIB"}
             </button>
           );
         })}
       </div>
 
       {lyrics && lyrics.writers.length > 0 && (
-        <div>Авторы: {lyrics.writers.join(", ")}</div>
+        <div>{t("lyrics.avtory")}{" "}{lyrics.writers.join(", ")}</div>
       )}
     </div>
   );
@@ -615,7 +617,7 @@ export function LyricsView({
   const cleanWritersFooter =
     lyrics && lyrics.writers.length > 0 ? (
       <div className="mt-10 text-xs text-subtle/80">
-        Авторы: {lyrics.writers.join(", ")}
+        {t("lyrics.avtory")}{" "}{lyrics.writers.join(", ")}
       </div>
     ) : null;
 
@@ -625,7 +627,7 @@ export function LyricsView({
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-xs text-muted">
         <LyricsIcon size={28} weight="duotone" className="text-subtle" />
-        Включи трек, чтобы увидеть текст песни.
+        {t("lyrics.vklyuchi_trek_chtoby_uvidet_tekst")}
       </div>
     );
   }
@@ -634,7 +636,7 @@ export function LyricsView({
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-xs text-muted">
         <CircleNotch size={22} weight="bold" className="animate-spin text-accent" />
-        Ищем текст песни...
+        {t("lyrics.ishchem_tekst_pesni")}
       </div>
     );
   }
@@ -645,8 +647,8 @@ export function LyricsView({
         <LyricsIcon size={30} weight="duotone" className="text-subtle" />
         <div className="text-sm font-medium text-muted">
           {clean
-            ? "Текст песни не найден"
-            : "Текст не найден в выбранном источнике"}
+            ? t("lyrics.tekst_pesni_ne_nayden")
+            : t("lyrics.tekst_ne_nayden_v_vybrannom")}
         </div>
         {!clean && <div className="w-full max-w-sm">{providerFooter}</div>}
       </div>
@@ -800,7 +802,7 @@ export function LyricsView({
           className="absolute bottom-4 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1.5 rounded-full bg-surface-2/95 px-3.5 py-1.5 text-xs font-semibold text-fg shadow-xl ring-1 ring-border/70 backdrop-blur-md transition-all hover:bg-accent hover:text-accent-fg"
         >
           <Crosshair size={14} weight="bold" />
-          <span>К текущей строке</span>
+          <span>{t("lyrics.k_tekushchey_stroke")}</span>
         </button>
       )}
     </div>

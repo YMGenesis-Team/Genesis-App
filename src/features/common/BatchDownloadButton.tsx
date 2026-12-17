@@ -2,6 +2,7 @@ import { Check, CircleNotch, DownloadSimple } from "@phosphor-icons/react";
 import { useShallow } from "zustand/react/shallow";
 import type { TrackItem } from "../../api/tauriApi";
 import { useAppStore } from "../../store/appStore";
+import { useTranslation } from "react-i18next";
 
 interface BatchDownloadButtonProps {
   batchKey: string;
@@ -14,6 +15,7 @@ export function BatchDownloadButton({
   tracks,
   compact = false,
 }: BatchDownloadButtonProps) {
+  const { t } = useTranslation();
   const { batchDownload, offlineIds, toggleBatchDownload } = useAppStore(
     useShallow((s) => ({
       batchDownload: s.batchDownload,
@@ -36,7 +38,7 @@ export function BatchDownloadButton({
     return (
       <button
         type="button"
-        title="Нажмите, чтобы остановить скачивание"
+        title={t("common.nazhmite_chtoby_ostanovit_skachivanie")}
         onClick={() => toggleBatchDownload(batchKey, tracks)}
         className={`flex items-center gap-1.5 rounded-full bg-accent/20 font-semibold text-accent transition-colors hover:bg-accent/30 ${
           compact ? "min-h-[38px] px-3.5 py-1.5 text-xs" : "px-4 py-2.5 text-xs"
@@ -46,7 +48,7 @@ export function BatchDownloadButton({
         <span className="tabular-nums">
           {compact
             ? `${batchDownload.completed}/${batchDownload.total}`
-            : `Остановить (${batchDownload.completed}/${batchDownload.total})`}
+            : t("common.ostanovit_arg0_arg1", { arg0: batchDownload.completed, arg1: batchDownload.total })}
         </span>
       </button>
     );
@@ -57,13 +59,13 @@ export function BatchDownloadButton({
       <button
         type="button"
         disabled
-        title="Все треки скачаны"
+        title={t("common.vse_treki_skachany")}
         className={`flex items-center gap-1.5 rounded-full bg-emerald-500/15 font-semibold text-emerald-400 ${
           compact ? "min-h-[38px] px-3.5 py-1.5 text-xs" : "px-4 py-2.5 text-xs"
         }`}
       >
         <Check size={14} weight="bold" />
-        <span>Скачано</span>
+        <span>{t("common.skachano")}</span>
       </button>
     );
   }
@@ -72,14 +74,14 @@ export function BatchDownloadButton({
     <button
       type="button"
       disabled={downloadable.length === 0}
-      title="Скачать все треки по порядку"
+      title={t("common.skachat_vse_treki_po_poryadku")}
       onClick={() => toggleBatchDownload(batchKey, tracks)}
       className={`flex items-center gap-1.5 rounded-full bg-surface/85 font-semibold text-fg transition-colors hover:bg-surface-2 disabled:opacity-40 ${
         compact ? "min-h-[38px] px-3.5 py-1.5 text-xs" : "px-4 py-2.5 text-xs"
       }`}
     >
       <DownloadSimple size={15} weight="bold" />
-      <span>Скачать</span>
+      <span>{t("common.skachat")}</span>
     </button>
   );
 }

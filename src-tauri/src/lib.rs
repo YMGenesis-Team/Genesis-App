@@ -970,6 +970,56 @@ async fn get_artist_profile(
         .map_err(|e| e.to_string())
 }
 
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LocalizedSystemLabels {
+    tray_play_pause: String,
+    tray_next: String,
+    tray_prev: String,
+    tray_like: String,
+    tray_show: String,
+    tray_quit: String,
+    thumb_dislike: String,
+    thumb_undislike: String,
+    thumb_prev: String,
+    thumb_play: String,
+    thumb_pause: String,
+    thumb_next: String,
+    thumb_like: String,
+    thumb_unlike: String,
+}
+
+#[tauri::command]
+fn set_app_language(
+    app: tauri::AppHandle,
+    language: String,
+    labels: LocalizedSystemLabels,
+) -> Result<(), String> {
+    tray::update_labels(
+        &app,
+        &tray::TrayLabels {
+            play_pause: &labels.tray_play_pause,
+            next: &labels.tray_next,
+            prev: &labels.tray_prev,
+            like: &labels.tray_like,
+            show: &labels.tray_show,
+            quit: &labels.tray_quit,
+        },
+    );
+    win_media::update_labels(win_media::ThumbLabels {
+        dislike: labels.thumb_dislike,
+        undislike: labels.thumb_undislike,
+        prev: labels.thumb_prev,
+        play: labels.thumb_play,
+        pause: labels.thumb_pause,
+        next: labels.thumb_next,
+        like: labels.thumb_like,
+        unlike: labels.thumb_unlike,
+    });
+    let _ = app.emit("app:language-changed", language);
+    Ok(())
+}
+
 #[tauri::command]
 async fn set_album_presave(
     state: tauri::State<'_, AppState>,
@@ -2254,6 +2304,7 @@ pub fn run() {
             tray::set_tray_behavior,
             tray::get_autostart_status,
             tray::set_autostart_status,
+            set_app_language,
             discord_rpc::update_discord_rpc,
             priority::get_priority_status,
             priority::set_high_priority_background,

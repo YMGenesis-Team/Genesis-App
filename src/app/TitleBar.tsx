@@ -12,8 +12,10 @@ import {
 import { isTauriRuntime } from "../api/tauriApi";
 import { useAppStore } from "../store/appStore";
 import { openYandexMusicUrl, parseYandexMusicUrl } from "../utils/yandexLinks";
+import { useTranslation } from "react-i18next";
 
 export function TitleBar() {
+  const { t } = useTranslation();
   const {
     route,
     history,
@@ -70,7 +72,7 @@ export function TitleBar() {
     >
       <div className="flex items-center gap-1">
         <button
-          aria-label="Свернуть или развернуть меню"
+          aria-label={t("app.svernut_ili_razvernut_menyu")}
           onClick={toggleSidebar}
           className="flex h-8 w-8 items-center justify-center rounded-lg text-fg/75 transition-colors hover:bg-hover hover:text-fg"
         >
@@ -78,7 +80,7 @@ export function TitleBar() {
         </button>
 
         <button
-          aria-label="Назад"
+          aria-label={t("app.nazad")}
           disabled={!canBack}
           onClick={goBack}
           className="flex h-8 w-8 items-center justify-center rounded-lg text-fg/75 transition-colors hover:bg-hover hover:text-fg disabled:opacity-25"
@@ -86,7 +88,7 @@ export function TitleBar() {
           <CaretLeft size={16} weight="bold" />
         </button>
         <button
-          aria-label="Вперёд"
+          aria-label={t("app.vperyod")}
           disabled={!canForward}
           onClick={goForward}
           className="flex h-8 w-8 items-center justify-center rounded-lg text-fg/75 transition-colors hover:bg-hover hover:text-fg disabled:opacity-25"
@@ -107,7 +109,7 @@ export function TitleBar() {
         />
         <input
           ref={searchInputRef}
-          aria-label="Поиск по каталогу"
+          aria-label={t("app.poisk_po_katalogu")}
           value={searchQuery}
           onChange={(e) => {
             const val = e.target.value;
@@ -116,7 +118,7 @@ export function TitleBar() {
               void openYandexMusicUrl(val.trim());
             }
           }}
-          placeholder="Поиск или ссылка Яндекс Музыки..."
+          placeholder={t("app.poisk_ili_ssylka_yandeks_muzyki")}
           className="w-full bg-transparent text-xs text-fg placeholder:text-subtle"
         />
       </form>
@@ -126,21 +128,21 @@ export function TitleBar() {
         {isTauriRuntime() && !useNativeTitlebar ? (
           <>
             <button
-              aria-label="Свернуть окно"
+              aria-label={t("app.svernut_okno")}
               onClick={() => void getCurrentWindow().minimize()}
               className="flex h-8 w-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-hover hover:text-fg"
             >
               <Minus size={15} weight="bold" />
             </button>
             <button
-              aria-label="Развернуть окно"
+              aria-label={t("app.razvernut_okno")}
               onClick={() => void getCurrentWindow().toggleMaximize()}
               className="flex h-8 w-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-hover hover:text-fg"
             >
               <Square size={13} weight="bold" />
             </button>
             <button
-              aria-label="Закрыть окно"
+              aria-label={t("app.zakryt_okno")}
               onClick={() => void getCurrentWindow().close()}
               className="flex h-8 w-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-danger/80 hover:text-white"
             >

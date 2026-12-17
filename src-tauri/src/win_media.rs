@@ -1,6 +1,33 @@
 use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
 
+#[derive(Debug, Clone)]
+pub struct ThumbLabels {
+    pub dislike: String,
+    pub undislike: String,
+    pub prev: String,
+    pub play: String,
+    pub pause: String,
+    pub next: String,
+    pub like: String,
+    pub unlike: String,
+}
+
+impl Default for ThumbLabels {
+    fn default() -> Self {
+        Self {
+            dislike: "Не нравится".to_string(),
+            undislike: "Убрать дизлайк".to_string(),
+            prev: "Предыдущий трек".to_string(),
+            play: "Воспроизвести".to_string(),
+            pause: "Пауза".to_string(),
+            next: "Следующий трек".to_string(),
+            like: "Мне нравится".to_string(),
+            unlike: "Убрать из любимых".to_string(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WindowsMediaUpdate {
@@ -25,7 +52,7 @@ pub struct WindowsMediaActionEvent {
 
 #[cfg(target_os = "windows")]
 mod imp {
-    use super::{WindowsMediaActionEvent, WindowsMediaUpdate};
+    use super::{ThumbLabels, WindowsMediaActionEvent, WindowsMediaUpdate};
     use std::cell::{Cell, RefCell};
     use std::ffi::c_void;
     use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
@@ -110,6 +137,7 @@ mod imp {
         thumb_dirty: bool,
         cover_updated: bool,
         taskbar_reset_needed: bool,
+        labels: ThumbLabels,
     }
 
     struct SyncSnapshot {
@@ -130,6 +158,7 @@ mod imp {
         thumb_dirty: bool,
         cover_updated: bool,
         taskbar_reset_needed: bool,
+        labels: ThumbLabels,
     }
 
     // Main-UI-thread-only COM/WinRT/GDI state. Never accessed under STATE mutex.
@@ -212,6 +241,7 @@ mod imp {
                 thumb_dirty: true,
                 cover_updated: false,
                 taskbar_reset_needed: false,
+                labels: ThumbLabels::default(),
             }));
 
             let orig = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, subclass_wndproc as *const () as isize);
@@ -496,12 +526,12 @@ mod imp {
                     icons.dislike
                 },
                 if snap.is_disliked {
-                    "Убрать дизлайк"
+                    &snap.labels.undislike
                 } else {
-                    "Не нравится"
+                    &snap.labels.dislike
                 },
             ),
-            make(BTN_PREV, icons.prev, "Предыдущий трек"),
+            make(BTN_PREV, icons.prev, &snap.labels.prev),
             make(
                 BTN_PLAY_PAUSE,
                 if snap.is_playing {
@@ -510,12 +540,12 @@ mod imp {
                     icons.play
                 },
                 if snap.is_playing {
-                    "Пауза"
+                    &snap.labels.pause
                 } else {
-                    "Воспроизвести"
+                    &snap.labels.play
                 },
             ),
-            make(BTN_NEXT, icons.next, "Следующий трек"),
+            make(BTN_NEXT, icons.next, &snap.labels.next),
             make(
                 BTN_LIKE,
                 if snap.is_liked {
@@ -524,9 +554,9 @@ mod imp {
                     icons.like
                 },
                 if snap.is_liked {
-                    "Убрать из любимых"
+                    &snap.labels.unlike
                 } else {
-                    "Мне нравится"
+                    &snap.labels.like
                 },
             ),
         ]
@@ -563,6 +593,7 @@ mod imp {
             thumb_dirty,
             cover_updated,
             taskbar_reset_needed,
+            labels: st.labels.clone(),
         })
     }
 
@@ -1008,6 +1039,23 @@ mod imp {
         }
     }
 
+    pub fn update_labels(labels: ThumbLabels) {
+        let Some(lock) = STATE.get() else {
+            return;
+        };
+        let hwnd_opt = {
+            let Ok(mut st) = lock.lock() else {
+                return;
+            };
+            st.labels = labels;
+            st.thumb_dirty = true;
+            Some(HWND(st.hwnd_raw as *mut c_void))
+        };
+        if let Some(hwnd) = hwnd_opt {
+            post_sync_ui(hwnd);
+        }
+    }
+
     pub fn shutdown() {
         let hwnd_opt = STATE
             .get()
@@ -1026,6 +1074,13 @@ pub fn init(app: &AppHandle) {
     imp::init(app);
     #[cfg(not(target_os = "windows"))]
     let _ = app;
+}
+
+pub fn update_labels(labels: ThumbLabels) {
+    #[cfg(target_os = "windows")]
+    imp::update_labels(labels);
+    #[cfg(not(target_os = "windows"))]
+    let _ = labels;
 }
 
 pub fn shutdown() {

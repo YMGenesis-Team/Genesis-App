@@ -14,12 +14,14 @@ import { useAppStore } from "../../store/appStore";
 import { useIsMobile } from "../../utils/isMobile";
 import { BatchDownloadButton } from "../common/BatchDownloadButton";
 import { TrackList } from "./TrackList";
+import { useTranslation } from "react-i18next";
+import i18n from "../../i18n";
 
 const LIKED_MOODS = [
-  { id: "active", label: "Бодрое" },
-  { id: "fun", label: "Весёлое" },
-  { id: "calm", label: "Спокойное" },
-  { id: "sad", label: "Грустное" },
+  { id: "active", labelKey: "tracks.bodroe" },
+  { id: "fun", labelKey: "tracks.vesyoloe" },
+  { id: "calm", labelKey: "tracks.spokoynoe" },
+  { id: "sad", labelKey: "tracks.grustnoe" },
 ] as const;
 
 type LikedMoodId = (typeof LIKED_MOODS)[number]["id"];
@@ -30,8 +32,8 @@ function formatTotalDuration(tracks: TrackItem[]): string {
   );
   const hours = Math.floor(totalSec / 3600);
   const mins = Math.floor((totalSec % 3600) / 60);
-  if (hours > 0) return `${hours} ч ${mins} мин`;
-  return `${mins} мин`;
+  if (hours > 0) return i18n.t("tracks.arg0_ch_arg1_min", { arg0: hours, arg1: mins });
+  return i18n.t("tracks.arg0_min", { arg0: mins });
 }
 
 interface LikedTracksViewProps {
@@ -40,6 +42,7 @@ interface LikedTracksViewProps {
 
 /** Shared "Мне нравится" view for mobile and desktop with mood picks and local->global search. */
 export function LikedTracksView({ scrollContainerRef }: LikedTracksViewProps) {
+  const { t } = useTranslation();
   const {
     account,
     likedTracks,
@@ -191,7 +194,7 @@ export function LikedTracksView({ scrollContainerRef }: LikedTracksViewProps) {
       if (moodReqRef.current === reqId) {
         setMoodTracks([]);
         setMoodHasMore(false);
-        setMoodError("Не удалось загрузить подборку по настроению.");
+        setMoodError(t("tracks.ne_udalos_zagruzit_podborku_po"));
       }
     } finally {
       await tauriApi.updateWaveSettings(savedWaveSettings).catch(() => {});
@@ -358,12 +361,13 @@ export function LikedTracksView({ scrollContainerRef }: LikedTracksViewProps) {
   const showingGlobal =
     isGlobalFallback && !globalLoading && globalQueried === trimmedQuery;
   const displayTracks = showingGlobal ? globalTracks : localFiltered;
-  const activeMoodLabel = LIKED_MOODS.find((m) => m.id === selectedMood)?.label;
+  const activeMoodKey = LIKED_MOODS.find((m) => m.id === selectedMood)?.labelKey;
+  const activeMoodLabel = activeMoodKey ? t(activeMoodKey) : undefined;
   const playbackSource = showingGlobal
     ? undefined
     : {
         kind: "likes" as const,
-        title: activeMoodLabel ? `Мне нравится · ${activeMoodLabel}` : "Мне нравится",
+        title: activeMoodLabel ? t("tracks.mne_nravitsya_arg0", { arg0: activeMoodLabel }) : t("tracks.mne_nravitsya"),
       };
 
   function handlePlayAll() {
@@ -396,7 +400,7 @@ export function LikedTracksView({ scrollContainerRef }: LikedTracksViewProps) {
                 : "bg-surface/85 text-fg hover:bg-surface-2 active:bg-surface-2"
             }`}
           >
-            {m.label}
+            {t(m.labelKey)}
           </button>
         );
       })}
@@ -405,7 +409,7 @@ export function LikedTracksView({ scrollContainerRef }: LikedTracksViewProps) {
           type="button"
           onClick={() => void selectMood(selectedMood, true)}
           disabled={moodLoading}
-          aria-label="Обновить подборку по настроению"
+          aria-label={t("tracks.obnovit_podborku_po_nastroeniyu")}
           className="flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-full bg-surface/65 px-3.5 py-1.5 text-xs font-medium text-muted transition-colors hover:bg-surface-2 hover:text-fg disabled:opacity-45"
         >
           <ArrowClockwise
@@ -413,7 +417,7 @@ export function LikedTracksView({ scrollContainerRef }: LikedTracksViewProps) {
             weight="bold"
             className={moodLoading ? "animate-spin" : ""}
           />
-          Обновить
+          {t("tracks.obnovit")}
         </button>
       )}
     </div>
@@ -431,10 +435,10 @@ export function LikedTracksView({ scrollContainerRef }: LikedTracksViewProps) {
         className="shrink-0 text-subtle"
       />
       <input
-        aria-label="Поиск в «Мне нравится»"
+        aria-label={t("tracks.poisk_v_mne_nravitsya")}
         value={query}
         onChange={(e) => setQuery(e.target.value)}
-        placeholder="Поиск в «Мне нравится»..."
+        placeholder={t("tracks.poisk_v_mne_nravitsya_26992")}
         className={`w-full bg-transparent text-fg placeholder:text-subtle focus-visible:outline-none ${
           isMobile ? "text-base" : "text-xs"
         }`}
@@ -442,7 +446,7 @@ export function LikedTracksView({ scrollContainerRef }: LikedTracksViewProps) {
       {query.length > 0 && (
         <button
           type="button"
-          aria-label="Очистить поиск"
+          aria-label={t("tracks.ochistit_poisk")}
           onClick={() => setQuery("")}
           className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-surface-2 text-muted hover:text-fg"
         >
@@ -454,20 +458,20 @@ export function LikedTracksView({ scrollContainerRef }: LikedTracksViewProps) {
 
   const subtitleText = selectedMood
     ? moodLoading
-      ? `Собираем любимые под настроение «${activeMoodLabel}»...`
-      : `Подборка «${activeMoodLabel}» · ${moodTracks.length} треков`
+      ? t("tracks.sobiraem_lyubimye_pod_nastroenie_arg0", { arg0: activeMoodLabel })
+      : t("tracks.podborka_arg0_arg1_trekov", { arg0: activeMoodLabel, arg1: moodTracks.length })
     : likedLoading
-      ? "Загружаем всю медиатеку..."
+      ? t("tracks.zagruzhaem_vsyu_mediateku")
       : isMobile
-        ? `${likedTracks.length} треков`
-        : `${likedTracks.length} треков · ${formatTotalDuration(likedTracks)}`;
+        ? t("tracks.arg0_trekov", { arg0: likedTracks.length })
+        : t("tracks.arg0_trekov_arg1", { arg0: likedTracks.length, arg1: formatTotalDuration(likedTracks) });
 
   const listBody = (
     <>
       {selectedMood && moodLoading ? (
         <div className="flex items-center justify-center gap-2.5 py-16 text-sm text-muted">
           <CircleNotch size={18} weight="bold" className="animate-spin text-accent" />
-          Собираем любимые треки под настроение «{activeMoodLabel}»...
+          {t("tracks.sobiraem_lyubimye_treki_pod_nastroenie")}{activeMoodLabel}»...
         </div>
       ) : selectedMood && moodError ? (
         <div className="py-12 text-center text-sm text-muted">{moodError}</div>
@@ -476,17 +480,17 @@ export function LikedTracksView({ scrollContainerRef }: LikedTracksViewProps) {
           {globalLoading ? (
             <div className="flex items-center justify-center gap-2.5 py-12 text-xs text-muted">
               <CircleNotch size={16} weight="bold" className="animate-spin text-accent" />
-              В «Мне нравится» не найдено — ищем по всей Яндекс Музыке...
+              {t("tracks.v_mne_nravitsya_ne_naydeno")}
             </div>
           ) : (
             <>
               <div className="rounded-xl bg-surface/75 px-3.5 py-2 text-xs text-muted">
-                В «Мне нравится» не найдено — результаты по всей Яндекс Музыке
+                {t("tracks.v_mne_nravitsya_ne_naydeno_94a53")}
               </div>
               <TrackList
                 tracks={globalTracks}
                 scrollContainerRef={scrollContainerRef}
-                emptyText={`По запросу «${trimmedQuery}» ничего не найдено.`}
+                emptyText={t("tracks.po_zaprosu_arg0_nichego_ne", { arg0: trimmedQuery })}
               />
             </>
           )}
@@ -499,12 +503,12 @@ export function LikedTracksView({ scrollContainerRef }: LikedTracksViewProps) {
             playbackSource={playbackSource}
             emptyText={
               likedLoading
-                ? "Загружаем все твои любимые треки..."
+                ? t("tracks.zagruzhaem_vse_tvoi_lyubimye_treki")
                 : selectedMood
-                  ? `Нет треков под настроение «${activeMoodLabel}».`
+                  ? t("tracks.net_trekov_pod_nastroenie_arg0", { arg0: activeMoodLabel })
                   : account
-                    ? "Список любимых треков пуст."
-                    : "Войди в аккаунт, чтобы видеть любимые треки."
+                    ? t("tracks.spisok_lyubimykh_trekov_pust")
+                    : t("tracks.voydi_v_akkaunt_chtoby_videt")
             }
           />
           {selectedMood && !trimmedQuery && moodTracks.length > 0 && moodHasMore && (
@@ -518,7 +522,7 @@ export function LikedTracksView({ scrollContainerRef }: LikedTracksViewProps) {
                 {moodLoadingMore && (
                   <CircleNotch size={14} weight="bold" className="animate-spin text-accent" />
                 )}
-                {moodLoadingMore ? "Подгружаем ещё треки..." : "Загрузить ещё"}
+                {moodLoadingMore ? t("tracks.podgruzhaem_eshchyo_treki") : t("tracks.zagruzit_eshchyo")}
               </button>
             </div>
           )}
@@ -533,7 +537,7 @@ export function LikedTracksView({ scrollContainerRef }: LikedTracksViewProps) {
         <div className="flex items-end justify-between gap-3">
           <div className="min-w-0">
             <h1 className="font-display text-2xl font-extrabold text-fg">
-              Мне нравится
+              {t("tracks.mne_nravitsya")}
             </h1>
             <div className="mt-0.5 text-xs text-muted">{subtitleText}</div>
           </div>
@@ -550,11 +554,11 @@ export function LikedTracksView({ scrollContainerRef }: LikedTracksViewProps) {
               className="flex min-h-[40px] items-center gap-1.5 rounded-full bg-accent px-4 py-2 text-xs font-bold text-accent-fg disabled:opacity-40"
             >
               <Play size={13} weight="fill" />
-              Слушать
+              {t("tracks.slushat")}
             </button>
             <button
               type="button"
-              aria-label="Перемешать"
+              aria-label={t("tracks.peremeshat")}
               disabled={displayTracks.length === 0}
               onClick={handlePlayShuffled}
               className="flex h-10 w-10 items-center justify-center rounded-full bg-surface/90 text-fg disabled:opacity-40"
@@ -597,7 +601,7 @@ export function LikedTracksView({ scrollContainerRef }: LikedTracksViewProps) {
             </div>
             <div className="min-w-0 flex-1 space-y-3">
               <h1 className="font-display text-4xl font-extrabold tracking-tight text-fg sm:text-5xl">
-                Мне нравится
+                {t("tracks.mne_nravitsya")}
               </h1>
               <div className="text-sm text-muted">{subtitleText}</div>
               <div className="flex flex-wrap items-center gap-3 pt-1">
@@ -608,7 +612,7 @@ export function LikedTracksView({ scrollContainerRef }: LikedTracksViewProps) {
                   className="flex items-center gap-2 rounded-full bg-accent px-6 py-2.5 text-xs font-bold text-accent-fg transition-transform hover:scale-105 disabled:opacity-40"
                 >
                   <Play size={14} weight="fill" />
-                  Слушать
+                  {t("tracks.slushat")}
                 </button>
                 <button
                   type="button"
@@ -617,7 +621,7 @@ export function LikedTracksView({ scrollContainerRef }: LikedTracksViewProps) {
                   className="flex items-center gap-2 rounded-full bg-surface/85 px-5 py-2.5 text-xs font-semibold text-fg transition-colors hover:bg-surface-2 disabled:opacity-40"
                 >
                   <Shuffle size={15} weight="bold" />
-                  Перемешать
+                  {t("tracks.peremeshat")}
                 </button>
                 <BatchDownloadButton
                   batchKey={selectedMood ? `likes:${selectedMood}` : "likes"}
@@ -628,8 +632,8 @@ export function LikedTracksView({ scrollContainerRef }: LikedTracksViewProps) {
                     type="button"
                     disabled={refreshing || likedLoading}
                     onClick={() => void handleRefreshList()}
-                    aria-label="Обновить «Мне нравится»"
-                    title="Обновить список"
+                    aria-label={t("tracks.obnovit_mne_nravitsya")}
+                    title={t("tracks.obnovit_spisok")}
                     className="flex h-9 w-9 items-center justify-center rounded-full bg-surface/85 text-muted transition-colors hover:bg-surface-2 hover:text-fg disabled:opacity-45"
                   >
                     <ArrowClockwise

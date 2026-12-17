@@ -2,6 +2,7 @@ import { Fragment, useEffect, type ReactNode } from "react";
 import { ArrowSquareOut, DownloadSimple, Sparkle, X } from "@phosphor-icons/react";
 import { useAppStore } from "../../store/appStore";
 import { openYandexMusicUrl } from "../../utils/yandexLinks";
+import { useTranslation } from "react-i18next";
 
 function renderInlineMarkdown(text: string): ReactNode[] {
   const nodes: ReactNode[] = [];
@@ -120,6 +121,7 @@ function ReleaseNotesMarkdown({ markdown }: { markdown: string }) {
 }
 
 export function WhatsNewModal() {
+  const { t } = useTranslation();
   const {
     whatsNewModal,
     updateState,
@@ -155,14 +157,14 @@ export function WhatsNewModal() {
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       <button
         type="button"
-        aria-label="Закрыть окно изменений"
+        aria-label={t("updates.zakryt_okno_izmeneniy")}
         onClick={closeWhatsNew}
         className="absolute inset-0 bg-bg/60 backdrop-blur-xs"
       />
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="Что нового"
+        aria-label={t("updates.chto_novogo")}
         className="relative z-10 flex max-h-[82vh] w-full max-w-lg flex-col overflow-hidden rounded-3xl border border-border/60 bg-surface/95 shadow-2xl backdrop-blur-xl"
       >
         <div className="flex items-start justify-between gap-4 border-b border-border/50 px-6 py-5">
@@ -176,7 +178,7 @@ export function WhatsNewModal() {
             </div>
             <div className="min-w-0">
               <h2 className="font-display text-lg font-bold text-fg">
-                {isAvailableMode ? "Доступно обновление" : "Что нового в Genesis"}
+                {isAvailableMode ? t("updates.dostupno_obnovlenie") : t("updates.chto_novogo_v_genesis")}
               </h2>
               <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-muted">
                 <span className="rounded-md bg-accent/15 px-2 py-0.5 font-mono text-[11px] font-bold text-accent">
@@ -184,8 +186,8 @@ export function WhatsNewModal() {
                 </span>
                 <span>
                   {isAvailableMode
-                    ? "Список изменений новой версии"
-                    : "Установленная версия"}
+                    ? t("updates.spisok_izmeneniy_novoy_versii")
+                    : t("updates.ustanovlennaya_versiya")}
                 </span>
               </div>
             </div>
@@ -193,7 +195,7 @@ export function WhatsNewModal() {
 
           <button
             type="button"
-            aria-label="Закрыть"
+            aria-label={t("updates.zakryt")}
             onClick={closeWhatsNew}
             className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted transition-colors hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
           >
@@ -206,7 +208,7 @@ export function WhatsNewModal() {
             <ReleaseNotesMarkdown markdown={whatsNewModal.notes} />
           ) : (
             <p className="text-xs leading-relaxed text-muted">
-              Описание изменений для этой версии пока не опубликовано.
+              {t("updates.opisanie_izmeneniy_dlya_etoy_versii")}
             </p>
           )}
         </div>
@@ -219,7 +221,7 @@ export function WhatsNewModal() {
               className="inline-flex items-center gap-1.5 text-xs font-semibold text-muted transition-colors hover:text-fg"
             >
               <ArrowSquareOut size={14} weight="bold" />
-              Открыть на GitHub
+              {t("updates.otkryt_na_github")}
             </button>
           ) : (
             <span />
@@ -233,7 +235,7 @@ export function WhatsNewModal() {
                   onClick={closeWhatsNew}
                   className="rounded-full bg-fg/[0.08] px-4 py-2 text-xs font-semibold text-fg transition-colors hover:bg-fg/[0.14]"
                 >
-                  Позже
+                  {t("updates.pozzhe")}
                 </button>
                 <button
                   type="button"
@@ -243,7 +245,7 @@ export function WhatsNewModal() {
                   }}
                   className="rounded-full bg-accent px-4 py-2 text-xs font-bold text-accent-fg transition-transform hover:scale-[1.02] active:scale-[0.98]"
                 >
-                  {isMobile ? "Установить" : "Перезапустить и обновить"}
+                  {isMobile ? t("updates.ustanovit") : t("updates.perezapustit_i_obnovit")}
                 </button>
               </>
             ) : isAvailableToDownload ? (
@@ -253,7 +255,7 @@ export function WhatsNewModal() {
                   onClick={closeWhatsNew}
                   className="rounded-full bg-fg/[0.08] px-4 py-2 text-xs font-semibold text-fg transition-colors hover:bg-fg/[0.14]"
                 >
-                  Закрыть
+                  {t("updates.zakryt")}
                 </button>
                 <button
                   type="button"
@@ -263,7 +265,7 @@ export function WhatsNewModal() {
                   }}
                   className="rounded-full bg-accent px-4 py-2 text-xs font-bold text-accent-fg transition-transform hover:scale-[1.02] active:scale-[0.98]"
                 >
-                  Скачать
+                  {t("updates.skachat")}
                 </button>
               </>
             ) : (
@@ -272,7 +274,7 @@ export function WhatsNewModal() {
                 onClick={closeWhatsNew}
                 className="rounded-full bg-accent px-5 py-2 text-xs font-bold text-accent-fg transition-transform hover:scale-[1.02] active:scale-[0.98]"
               >
-                Понятно
+                {t("updates.ponyatno")}
               </button>
             )}
           </div>

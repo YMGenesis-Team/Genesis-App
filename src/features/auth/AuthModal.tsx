@@ -7,6 +7,7 @@ import {
   type DeviceCodeResponse,
 } from "../../api/tauriApi";
 import { useAppStore } from "../../store/appStore";
+import { useTranslation } from "react-i18next";
 
 type AuthTab = "oauth" | "device" | "token";
 
@@ -21,6 +22,7 @@ declare global {
 }
 
 export function AuthModal() {
+  const { t } = useTranslation();
   const { authModalOpen, bootstrap, setAuthModalOpen, setAccount } =
     useAppStore();
   const isAndroid = bootstrap?.platform === "android";
@@ -67,8 +69,8 @@ export function AuthModal() {
         } else if (res.status === "expired" || res.status === "denied") {
           setError(
             res.status === "expired"
-              ? "Код истёк — запроси новый."
-              : "Вход отклонён пользователем.",
+              ? t("auth.kod_istyok_zaprosi_novyy")
+              : t("auth.vkhod_otklonyon_polzovatelem"),
           );
           setDeviceData(null);
         }
@@ -87,7 +89,7 @@ export function AuthModal() {
 
   async function handleOAuthWindow() {
     if (!isTauriRuntime()) {
-      setError("Вход работает внутри приложения Tauri.");
+      setError(t("auth.vkhod_rabotaet_vnutri_prilozheniya_tauri"));
       return;
     }
     setError(null);
@@ -123,7 +125,7 @@ export function AuthModal() {
 
   async function handleStartDevice(autoOpenBrowser = false) {
     if (!isTauriRuntime()) {
-      setError("Device Flow работает внутри приложения Tauri.");
+      setError(t("auth.device_flow_rabotaet_vnutri_prilozheniya"));
       return;
     }
     setError(null);
@@ -156,7 +158,7 @@ export function AuthModal() {
   async function handleTokenSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!isTauriRuntime()) {
-      setError("Проверка токена работает внутри приложения Tauri.");
+      setError(t("auth.proverka_tokena_rabotaet_vnutri_prilozheni"));
       return;
     }
     setError(null);
@@ -179,14 +181,14 @@ export function AuthModal() {
         <div className="mb-5 flex items-center justify-between">
           <div>
             <h2 className="font-display text-lg font-bold text-fg">
-              Вход в Яндекс Музыку
+              {t("auth.vkhod_v_yandeks_muzyku")}
             </h2>
             <p className="text-xs text-muted">
-              Токен хранится локально и защищённо
+              {t("auth.token_khranitsya_lokalno_i_zashchishchyonn")}
             </p>
           </div>
           <button
-            aria-label="Закрыть"
+            aria-label={t("auth.zakryt")}
             onClick={() => setAuthModalOpen(false)}
             className="flex h-8 w-8 items-center justify-center rounded-full text-muted hover:bg-hover hover:text-fg"
           >
@@ -198,9 +200,9 @@ export function AuthModal() {
         <div className="mb-5 grid grid-cols-3 gap-1 rounded-xl bg-surface-2 p-1 text-xs">
           {(
             [
-              { id: "oauth", label: "Яндекс ID", icon: SignIn },
-              { id: "device", label: "По коду", icon: QrCode },
-              { id: "token", label: "Токен", icon: Key },
+              { id: "oauth", label: t("auth.yandeks_id"), icon: SignIn },
+              { id: "device", label: t("auth.po_kodu"), icon: QrCode },
+              { id: "token", label: t("auth.token"), icon: Key },
             ] as const
           ).map(({ id, label, icon: Icon }) => (
             <button
@@ -222,15 +224,14 @@ export function AuthModal() {
         {tab === "oauth" && (
           <div className="space-y-4">
             <p className="text-xs leading-relaxed text-muted">
-              Откроется официальная страница входа Яндекс ID прямо внутри
-              приложения. После авторизации окно закроется автоматически.
+              {t("auth.otkroetsya_ofitsialnaya_stranitsa_vkhoda_y")}
             </p>
             <button
               disabled={busy}
               onClick={() => void handleOAuthWindow()}
               className="w-full rounded-full bg-accent py-3 text-sm font-bold text-accent-fg transition-opacity hover:opacity-90 disabled:opacity-50"
             >
-              {busy ? "Открываем Яндекс ID..." : "Войти через Яндекс ID"}
+              {busy ? t("auth.otkryvaem_yandeks_id") : t("auth.voyti_cherez_yandeks_id")}
             </button>
           </div>
         )}
@@ -240,23 +241,22 @@ export function AuthModal() {
             {!deviceData ? (
               <>
                 <p className="text-xs leading-relaxed text-muted">
-                  Одноразовый код скопируется автоматически и откроет страницу
-                  подтверждения Яндекс ID.
+                  {t("auth.odnorazovyy_kod_skopiruetsya_avtomatichesk")}
                 </p>
                 <button
                   disabled={busy}
                   onClick={() => void handleStartDevice(false)}
                   className="w-full rounded-full bg-accent py-3 text-sm font-bold text-accent-fg transition-opacity hover:opacity-90 disabled:opacity-50"
                 >
-                  {busy ? "Запрашиваем код..." : "Получить код входа"}
+                  {busy ? t("auth.zaprashivaem_kod") : t("auth.poluchit_kod_vkhoda")}
                 </button>
               </>
             ) : (
               <div className="space-y-3.5 rounded-2xl bg-surface-2 p-4 text-center">
                 <div className="text-xs text-muted">
                   {copied
-                    ? "Код скопирован в буфер обмена!"
-                    : "Введи этот код на странице подтверждения:"}
+                    ? t("auth.kod_skopirovan_v_bufer_obmena")
+                    : t("auth.vvedi_etot_kod_na_stranitse")}
                 </div>
                 <div className="font-mono text-2xl font-bold tracking-[0.25em] text-accent">
                   {deviceData.user_code}
@@ -270,10 +270,10 @@ export function AuthModal() {
                   ) : (
                     <Copy size={15} weight="bold" />
                   )}
-                  Скопировать и открыть {deviceData.verification_url.replace("https://", "")}
+                  {t("auth.skopirovat_i_otkryt")}{" "}{deviceData.verification_url.replace("https://", "")}
                 </button>
                 <div className="text-xs text-subtle">
-                  Ожидаем подтверждения...
+                  {t("auth.ozhidaem_podtverzhdeniya")}
                 </div>
               </div>
             )}
@@ -283,7 +283,7 @@ export function AuthModal() {
         {tab === "token" && (
           <form onSubmit={handleTokenSubmit} className="space-y-3">
             <p className="text-xs text-muted">
-              Запасной способ: вставь свой OAuth-токен Яндекс Музыки напрямую.
+              {t("auth.zapasnoy_sposob_vstav_svoy_oauth")}
             </p>
             <input
               type="password"
@@ -297,7 +297,7 @@ export function AuthModal() {
               disabled={busy || !tokenInput.trim()}
               className="w-full rounded-full bg-accent py-3 text-sm font-bold text-accent-fg transition-opacity hover:opacity-90 disabled:opacity-50"
             >
-              {busy ? "Проверяем токен..." : "Войти по токену"}
+              {busy ? t("auth.proveryaem_token") : t("auth.voyti_po_tokenu")}
             </button>
           </form>
         )}

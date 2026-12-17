@@ -10,6 +10,7 @@ import {
 import { audioEngine, type AudioOutputDevice } from "../../audio/audioEngine";
 import { useAppStore } from "../../store/appStore";
 import { useIsMobile } from "../../utils/isMobile";
+import { useTranslation } from "react-i18next";
 
 interface EqPopoverButtonProps {
   direction?: "up" | "down";
@@ -23,6 +24,7 @@ function formatRemaining(endsAt: number): string {
 }
 
 export function EqPopoverButton({ direction = "up" }: EqPopoverButtonProps) {
+  const { t } = useTranslation();
   const {
     qualityLabel,
     qualityMode,
@@ -101,7 +103,7 @@ export function EqPopoverButton({ direction = "up" }: EqPopoverButtonProps) {
   const panelBody = (
     <>
       <div className="px-2 pb-1.5 pt-0.5 text-xs font-semibold text-subtle">
-        Качество аудиопотока
+        {t("player.kachestvo_audiopotoka")}
       </div>
 
       <button
@@ -112,8 +114,8 @@ export function EqPopoverButton({ direction = "up" }: EqPopoverButtonProps) {
         className="flex w-full items-center justify-between rounded-xl px-2.5 py-2.5 text-left transition-colors hover:bg-hover"
       >
         <div>
-          <div className="text-xs font-semibold text-fg">Авто · Wi-Fi Lossless</div>
-          <div className="text-xs text-muted">FLAC по Wi-Fi, AAC в мобильной сети</div>
+          <div className="text-xs font-semibold text-fg">{t("player.avto_wi_fi_lossless")}</div>
+          <div className="text-xs text-muted">{t("player.flac_po_wi_fi_aac")}</div>
         </div>
         {qualityMode === "auto" && (
           <Check size={15} weight="bold" className="text-accent" />
@@ -128,8 +130,8 @@ export function EqPopoverButton({ direction = "up" }: EqPopoverButtonProps) {
         className="flex w-full items-center justify-between rounded-xl px-2.5 py-2.5 text-left transition-colors hover:bg-hover"
       >
         <div>
-          <div className="text-xs font-semibold text-fg">Всегда Lossless · FLAC</div>
-          <div className="text-xs text-muted">Без сжатия, до 24-бит</div>
+          <div className="text-xs font-semibold text-fg">{t("player.vsegda_lossless_flac")}</div>
+          <div className="text-xs text-muted">{t("player.bez_szhatiya_do_24_bit")}</div>
         </div>
         {qualityMode === "lossless" && (
           <Check size={15} weight="bold" className="text-accent" />
@@ -145,9 +147,9 @@ export function EqPopoverButton({ direction = "up" }: EqPopoverButtonProps) {
       >
         <div>
           <div className="text-xs font-semibold text-fg">
-            Высокое · AAC / MP3
+            {t("player.vysokoe_aac_mp3")}
           </div>
-          <div className="text-xs text-muted">До 320 кбит/с, экономия</div>
+          <div className="text-xs text-muted">{t("player.do_320_kbit_s_ekonomiya")}</div>
         </div>
         {qualityMode === "high" && (
           <Check size={15} weight="bold" className="text-accent" />
@@ -157,9 +159,9 @@ export function EqPopoverButton({ direction = "up" }: EqPopoverButtonProps) {
       {/* Crossfade slider */}
       <div className="my-2 border-t border-border pt-2.5">
         <div className="flex items-center justify-between px-2 text-xs">
-          <span className="font-semibold text-fg">Кроссфейд</span>
+          <span className="font-semibold text-fg">{t("player.krossfeyd")}</span>
           <span className="font-mono tabular-nums text-muted">
-            {crossfadeSec === 0 ? "Выкл" : `${crossfadeSec} с`}
+            {crossfadeSec === 0 ? t("player.vykl") : t("player.arg0_s", { arg0: crossfadeSec })}
           </span>
         </div>
         <div className="px-2 pt-1.5">
@@ -170,7 +172,7 @@ export function EqPopoverButton({ direction = "up" }: EqPopoverButtonProps) {
             step={1}
             value={crossfadeSec}
             onChange={(e) => setCrossfadeSec(Number(e.target.value))}
-            aria-label="Кроссфейд между треками"
+            aria-label={t("player.krossfeyd_mezhdu_trekami")}
             className="genesis-slider w-full"
           />
         </div>
@@ -181,7 +183,7 @@ export function EqPopoverButton({ direction = "up" }: EqPopoverButtonProps) {
         <div className="flex items-center justify-between px-2 text-xs">
           <span className="flex items-center gap-1.5 font-semibold text-fg">
             <MoonStars size={14} weight="duotone" className="text-accent" />
-            Таймер сна
+            {t("player.taymer_sna")}
           </span>
           {sleepTimerMode === "countdown" && sleepTimerEndsAt && (
             <span className="font-mono tabular-nums text-accent">
@@ -189,7 +191,7 @@ export function EqPopoverButton({ direction = "up" }: EqPopoverButtonProps) {
             </span>
           )}
           {sleepTimerMode === "end_of_track" && (
-            <span className="text-accent">Конец трека</span>
+            <span className="text-accent">{t("player.konets_treka")}</span>
           )}
         </div>
         <div className="mt-2 grid grid-cols-3 gap-1.5 px-1.5">
@@ -199,7 +201,7 @@ export function EqPopoverButton({ direction = "up" }: EqPopoverButtonProps) {
               onClick={() => setSleepTimer("countdown", m)}
               className="rounded-lg bg-fg/8 px-2 py-1.5 text-xs font-semibold text-muted ring-1 ring-border/50 transition-colors hover:bg-hover hover:text-fg"
             >
-              {m} мин
+              {m} {t("player.min")}
             </button>
           ))}
           <button
@@ -210,7 +212,7 @@ export function EqPopoverButton({ direction = "up" }: EqPopoverButtonProps) {
                 : "bg-fg/8 text-muted ring-1 ring-border/50 hover:bg-hover hover:text-fg"
             }`}
           >
-            Трек
+            {t("player.trek")}
           </button>
           <button
             onClick={() => setSleepTimer("off")}
@@ -220,7 +222,7 @@ export function EqPopoverButton({ direction = "up" }: EqPopoverButtonProps) {
                 : "bg-danger/15 text-danger hover:bg-danger/25"
             }`}
           >
-            Выкл
+            {t("player.vykl")}
           </button>
         </div>
       </div>
@@ -230,13 +232,13 @@ export function EqPopoverButton({ direction = "up" }: EqPopoverButtonProps) {
         <div className="my-2 border-t border-border pt-2.5">
           <div className="flex items-center gap-1.5 px-2 pb-1.5 text-xs font-semibold text-fg">
             <SpeakerHigh size={14} weight="duotone" className="text-muted" />
-            Аудиовыход
+            {t("player.audiovykhod")}
           </div>
           <div className="px-1.5">
             <select
               value={audioOutputId || "default"}
               onChange={(e) => setAudioOutputId(e.target.value)}
-              aria-label="Устройство вывода звука"
+              aria-label={t("player.ustroystvo_vyvoda_zvuka")}
               className="genesis-select w-full"
             >
               {outputs.map((dev) => (
@@ -257,7 +259,7 @@ export function EqPopoverButton({ direction = "up" }: EqPopoverButtonProps) {
             className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-xs font-medium text-muted transition-colors hover:bg-hover hover:text-fg"
           >
             <Faders size={15} weight="regular" />
-            Открыть эквалайзер в настройках
+            {t("player.otkryt_ekvalayzer_v_nastroykakh")}
           </button>
         </>
       )}
@@ -267,8 +269,8 @@ export function EqPopoverButton({ direction = "up" }: EqPopoverButtonProps) {
   return (
     <div ref={containerRef} className="relative flex items-center">
       <button
-        aria-label={`Качество потока: ${qualityLabel}`}
-        title={`Звук и поток: ${qualityLabel}`}
+        aria-label={t("player.kachestvo_potoka_arg0", { arg0: qualityLabel })}
+        title={t("player.zvuk_i_potok_arg0", { arg0: qualityLabel })}
         onClick={() => setOpen((v) => !v)}
         className="relative flex h-9 w-9 items-center justify-center rounded-lg text-muted transition-colors hover:bg-hover hover:text-fg"
       >
@@ -283,7 +285,7 @@ export function EqPopoverButton({ direction = "up" }: EqPopoverButtonProps) {
           <div className="fixed inset-0 z-[70] flex flex-col justify-end">
             <button
               type="button"
-              aria-label="Закрыть настройки звука"
+              aria-label={t("player.zakryt_nastroyki_zvuka")}
               onClick={() => setOpen(false)}
               className="absolute inset-0 bg-bg/65 backdrop-blur-xs"
             />

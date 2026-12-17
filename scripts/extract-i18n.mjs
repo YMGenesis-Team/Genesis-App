@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Extracts Russian (Cyrillic) UI & backend strings from `src/` and `src-tauri/src/`
- * into i18next-compatible nested JSON locale files:
+ * using the TypeScript AST (for .ts/.tsx) and Rust lexer (for .rs), writing:
  *   - src/i18n/locales/ru.json (source locale)
  *   - src/i18n/locales/en.json (official EN template, preserving existing translations)
  */
@@ -9,6 +9,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import ts from "typescript";
 
 const ROOT = process.cwd();
 const LOCALES_DIR = path.join(ROOT, "src", "i18n", "locales");
@@ -81,12 +82,28 @@ function shortHash(text) {
   return crypto.createHash("sha1").update(text).digest("hex").slice(0, 5);
 }
 
-function isIgnoredCallContext(src, startIdx) {
+function isConsoleCall(node) {
+  let cur = node.parent;
+  while (cur) {
+    if (ts.isCallExpression(cur)) {
+      const expr = cur.expression;
+      if (
+        ts.isPropertyAccessExpression(expr) &&
+        ts.isIdentifier(expr.expression) &&
+        expr.expression.text === "console"
+      ) {
+        return true;
+      }
+    }
+    cur = cur.parent;
+  }
+  return false;
+}
+
+function isIgnoredRustContext(src, startIdx) {
   const lineStart = src.lastIndexOf("\n", startIdx - 1) + 1;
   const prefix = src.slice(lineStart, startIdx);
-  return /(?:console\.\w+|tracing::\w+|println!|eprintln!|debug_assert!)\s*\(/.test(
-    prefix,
-  );
+  return /(?:tracing::\w+|println!|eprintln!|debug_assert!)\s*\(/.test(prefix);
 }
 
 function unescapeString(raw) {
@@ -103,131 +120,41 @@ function normalizeText(text) {
   return text.replace(/\s+/g, " ").trim();
 }
 
-function extractFromTsLike(src) {
+function extractFromTsAst(file, src) {
   const results = [];
-  const len = src.length;
-  let i = 0;
+  const kind = file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+  const sf = ts.createSourceFile(file, src, ts.ScriptTarget.Latest, true, kind);
 
-  while (i < len) {
-    const ch = src[i];
-    const next = src[i + 1];
-
-    // Line comment
-    if (ch === "/" && next === "/") {
-      const nl = src.indexOf("\n", i + 2);
-      i = nl === -1 ? len : nl + 1;
-      continue;
-    }
-
-    // Block comment
-    if (ch === "/" && next === "*") {
-      const end = src.indexOf("*/", i + 2);
-      i = end === -1 ? len : end + 2;
-      continue;
-    }
-
-    // JSX comment {/* ... */}
-    if (ch === "{" && next === "/" && src[i + 2] === "*") {
-      const end = src.indexOf("*/}", i + 3);
-      i = end === -1 ? len : end + 3;
-      continue;
-    }
-
-    // Quoted string literal ('...' or "...")
-    if (ch === '"' || ch === "'") {
-      const quote = ch;
-      const start = i;
-      i += 1;
-      let raw = "";
-      while (i < len) {
-        if (src[i] === "\\") {
-          raw += src.slice(i, i + 2);
-          i += 2;
-          continue;
-        }
-        if (src[i] === quote) {
-          i += 1;
-          break;
-        }
-        if (src[i] === "\n") {
-          break;
-        }
-        raw += src[i];
-        i += 1;
-      }
-      const val = normalizeText(unescapeString(raw));
-      if (CYRILLIC_RE.test(val) && !isIgnoredCallContext(src, start)) {
+  function visit(node) {
+    if (ts.isJsxText(node)) {
+      const val = normalizeText(node.text);
+      if (CYRILLIC_RE.test(val)) {
         results.push(val);
       }
-      continue;
-    }
-
-    // Template literal `...`
-    if (ch === "`") {
-      const start = i;
-      i += 1;
-      let combined = "";
-      let exprCount = 0;
-      while (i < len) {
-        if (src[i] === "\\") {
-          combined += src.slice(i, i + 2);
-          i += 2;
-          continue;
-        }
-        if (src[i] === "$" && src[i + 1] === "{") {
-          i += 2;
-          let depth = 1;
-          while (i < len && depth > 0) {
-            if (src[i] === "{") depth += 1;
-            else if (src[i] === "}") depth -= 1;
-            i += 1;
-          }
-          combined += `{{arg${exprCount}}}`;
-          exprCount += 1;
-          continue;
-        }
-        if (src[i] === "`") {
-          i += 1;
-          break;
-        }
-        combined += src[i];
-        i += 1;
-      }
-      const val = normalizeText(unescapeString(combined));
-      if (CYRILLIC_RE.test(val) && !isIgnoredCallContext(src, start)) {
-        results.push(val);
-      }
-      continue;
-    }
-
-    // JSX text between '>' and '<'
-    if (ch === ">" && src[i - 1] !== "=" && src[i - 1] !== "-") {
-      let j = i + 1;
-      let chunk = "";
-      let valid = true;
-      while (j < len) {
-        const c = src[j];
-        if (c === "<") break;
-        if (c === "{" || c === "}") {
-          valid = false;
-          break;
-        }
-        chunk += c;
-        j += 1;
-      }
-      if (valid && src[j] === "<") {
-        const val = normalizeText(chunk);
-        if (CYRILLIC_RE.test(val)) {
-          results.push(val);
-        }
-        i = j;
-        continue;
+    } else if (
+      (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) &&
+      CYRILLIC_RE.test(node.text) &&
+      !isConsoleCall(node)
+    ) {
+      const val = normalizeText(node.text);
+      if (val) results.push(val);
+    } else if (ts.isTemplateExpression(node) && !isConsoleCall(node)) {
+      const hasCyrillic =
+        CYRILLIC_RE.test(node.head.text) ||
+        node.templateSpans.some((sp) => CYRILLIC_RE.test(sp.literal.text));
+      if (hasCyrillic) {
+        let combined = node.head.text;
+        node.templateSpans.forEach((sp, idx) => {
+          combined += `{{arg${idx}}}${sp.literal.text}`;
+        });
+        const val = normalizeText(combined);
+        if (val) results.push(val);
       }
     }
-
-    i += 1;
+    ts.forEachChild(node, visit);
   }
 
+  visit(sf);
   return results;
 }
 
@@ -240,14 +167,12 @@ function extractFromRust(src) {
     const ch = src[i];
     const next = src[i + 1];
 
-    // Line comment
     if (ch === "/" && next === "/") {
       const nl = src.indexOf("\n", i + 2);
       i = nl === -1 ? len : nl + 1;
       continue;
     }
 
-    // Block comment
     if (ch === "/" && next === "*") {
       let depth = 1;
       i += 2;
@@ -265,7 +190,6 @@ function extractFromRust(src) {
       continue;
     }
 
-    // Raw string r#"..."# or r"..."
     if (ch === "r" && (next === '"' || next === "#")) {
       let hashes = 0;
       let k = i + 1;
@@ -281,14 +205,13 @@ function extractFromRust(src) {
         const raw = end === -1 ? src.slice(i) : src.slice(i, end);
         i = end === -1 ? len : end + closing.length;
         const val = normalizeText(raw);
-        if (CYRILLIC_RE.test(val) && !isIgnoredCallContext(src, start)) {
+        if (CYRILLIC_RE.test(val) && !isIgnoredRustContext(src, start)) {
           results.push(val);
         }
         continue;
       }
     }
 
-    // Standard string "..."
     if (ch === '"' && src[i - 1] !== "'" && src[i - 1] !== "b") {
       const start = i;
       i += 1;
@@ -307,7 +230,7 @@ function extractFromRust(src) {
         i += 1;
       }
       const val = normalizeText(unescapeString(raw));
-      if (CYRILLIC_RE.test(val) && !isIgnoredCallContext(src, start)) {
+      if (CYRILLIC_RE.test(val) && !isIgnoredRustContext(src, start)) {
         results.push(val);
       }
       continue;
@@ -331,7 +254,7 @@ function main() {
     const ns = getNamespace(file);
     const extracted = file.endsWith(".rs")
       ? extractFromRust(content)
-      : extractFromTsLike(content);
+      : extractFromTsAst(file, content);
     if (!nsStrings.has(ns)) nsStrings.set(ns, new Set());
     const set = nsStrings.get(ns);
     for (const s of extracted) {

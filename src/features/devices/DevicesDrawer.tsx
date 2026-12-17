@@ -16,6 +16,8 @@ import {
 } from "@phosphor-icons/react";
 import { isTauriRuntime, type YnisonDevice } from "../../api/tauriApi";
 import { useAppStore } from "../../store/appStore";
+import { useTranslation } from "react-i18next";
+import i18n from "../../i18n";
 
 function renderDeviceIcon(type: string) {
   switch (type) {
@@ -36,26 +38,27 @@ function renderDeviceIcon(type: string) {
 }
 
 function deviceTypeLabel(dev: YnisonDevice): string {
-  if (dev.isCurrent) return "Это устройство";
+  if (dev.isCurrent) return i18n.t("devices.eto_ustroystvo");
   switch (dev.deviceType) {
     case "speaker":
-      return "Яндекс Станция";
+      return i18n.t("devices.yandeks_stantsiya");
     case "mobile":
-      return dev.appName ? `Телефон · ${dev.appName}` : "Мобильное устройство";
+      return dev.appName ? i18n.t("devices.telefon_arg0", { arg0: dev.appName }) : i18n.t("devices.mobilnoe_ustroystvo");
     case "tv":
-      return "Телевизор";
+      return i18n.t("devices.televizor");
     case "web":
-      return "Браузер";
+      return i18n.t("devices.brauzer");
     case "dlna":
       return "DLNA";
     case "chromecast":
       return "Chromecast";
     default:
-      return dev.appName ? `ПК · ${dev.appName}` : "Компьютер";
+      return dev.appName ? i18n.t("devices.pk_arg0", { arg0: dev.appName }) : i18n.t("devices.kompyuter");
   }
 }
 
 export function DevicesDrawer({ onSelected }: { onSelected?: () => void }) {
+  const { t } = useTranslation();
   const {
     bootstrap,
     ynisonState,
@@ -100,7 +103,7 @@ export function DevicesDrawer({ onSelected }: { onSelected?: () => void }) {
     if (!isTauriRuntime() || refreshing) return;
     setRefreshing(true);
     if (showFeedback) {
-      setStatusHint("Поиск устройств...");
+      setStatusHint(t("devices.poisk_ustroystv_9f203"));
     }
     try {
       await Promise.all([
@@ -110,7 +113,7 @@ export function DevicesDrawer({ onSelected }: { onSelected?: () => void }) {
       if (showFeedback) {
         const count =
           useAppStore.getState().ynisonState?.devices.length ?? 0;
-        setStatusHint(`Найдено: ${count}`);
+        setStatusHint(t("devices.naydeno_arg0", { arg0: count }));
         if (statusTimerRef.current !== null) {
           window.clearTimeout(statusTimerRef.current);
         }
@@ -147,7 +150,7 @@ export function DevicesDrawer({ onSelected }: { onSelected?: () => void }) {
     <div className="flex flex-col gap-2.5">
       <div className="flex items-center justify-between gap-2 px-0.5">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="text-xs font-semibold text-fg">Подключение</span>
+          <span className="text-xs font-semibold text-fg">{t("devices.podklyuchenie")}</span>
           <span
             className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
               connState === "connected"
@@ -167,16 +170,16 @@ export function DevicesDrawer({ onSelected }: { onSelected?: () => void }) {
               }`}
             />
             {connState === "connected"
-              ? "Онлайн"
+              ? t("devices.onlayn")
               : connState === "connecting"
-                ? "Подключение"
-                : "Офлайн"}
+                ? t("devices.podklyuchenie")
+                : t("devices.oflayn")}
           </span>
         </div>
 
         <button
           type="button"
-          aria-label="Поиск устройств"
+          aria-label={t("devices.poisk_ustroystv")}
           disabled={refreshing}
           onClick={() => void refresh(true)}
           className="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-xl bg-fg/[0.08] px-3 text-[11px] font-semibold text-fg/90 transition-all hover:bg-fg/[0.15] active:scale-95 disabled:opacity-65"
@@ -186,7 +189,7 @@ export function DevicesDrawer({ onSelected }: { onSelected?: () => void }) {
             weight="bold"
             className={refreshing ? "animate-spin text-accent" : ""}
           />
-          <span>{refreshing ? "Поиск..." : "Поиск"}</span>
+          <span>{refreshing ? t("devices.poisk_dd4c3") : t("devices.poisk")}</span>
         </button>
       </div>
 
@@ -205,8 +208,7 @@ export function DevicesDrawer({ onSelected }: { onSelected?: () => void }) {
       <div className="max-h-72 space-y-1.5 overflow-y-auto pr-0.5">
         {visibleDevices.length === 0 ? (
           <div className="rounded-xl bg-bg/45 px-3 py-4 text-center text-xs text-muted">
-            Нет активных устройств. Войди в Яндекс ID на другом устройстве или
-            нажми «Поиск» для Станции, DLNA и Chromecast.
+            {t("devices.net_aktivnykh_ustroystv_voydi_v")}
           </div>
         ) : (
           visibleDevices.map((dev) => {
@@ -246,7 +248,7 @@ export function DevicesDrawer({ onSelected }: { onSelected?: () => void }) {
                       <div className="flex items-center gap-1.5 text-[11px] text-muted">
                         <span className="truncate">{deviceTypeLabel(dev)}</span>
                         {dev.isActive && (
-                          <span className="shrink-0 text-accent">· Играет</span>
+                          <span className="shrink-0 text-accent">{t("devices.igraet")}</span>
                         )}
                       </div>
                     </div>
@@ -262,8 +264,8 @@ export function DevicesDrawer({ onSelected }: { onSelected?: () => void }) {
                   {!dev.isCurrent && !isSelected && (
                     <button
                       type="button"
-                      title="Скрыть устройство из списка"
-                      aria-label={`Скрыть ${dev.title}`}
+                      title={t("devices.skryt_ustroystvo_iz_spiska")}
+                      aria-label={t("devices.skryt_arg0", { arg0: dev.title })}
                       onClick={() => hideYnisonDevice(dev.deviceId)}
                       className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted/75 transition-colors hover:bg-fg/10 hover:text-fg"
                     >
@@ -279,7 +281,7 @@ export function DevicesDrawer({ onSelected }: { onSelected?: () => void }) {
                       type="range"
                       min={0}
                       max={100}
-                      aria-label={`Громкость ${dev.title}`}
+                      aria-label={t("devices.gromkost_arg0", { arg0: dev.title })}
                       value={Math.round(dev.volume * 100)}
                       onChange={(e) =>
                         setRemoteDeviceVolume(
@@ -308,7 +310,7 @@ export function DevicesDrawer({ onSelected }: { onSelected?: () => void }) {
             className="inline-flex min-h-[30px] items-center gap-1.5 rounded-lg px-2 text-[11px] font-medium text-muted transition-colors hover:bg-fg/[0.06] hover:text-fg"
           >
             <Eye size={13} weight="bold" />
-            <span>Показать скрытые ({hiddenCount})</span>
+            <span>{t("devices.pokazat_skrytye")}{hiddenCount})</span>
           </button>
         ) : (
           <span />
@@ -321,7 +323,7 @@ export function DevicesDrawer({ onSelected }: { onSelected?: () => void }) {
             className="inline-flex min-h-[30px] items-center gap-1.5 rounded-xl bg-accent/15 px-3 text-[11px] font-semibold text-accent transition-colors hover:bg-accent/25"
           >
             <PlugsConnected size={14} weight="bold" />
-            <span>Подключиться</span>
+            <span>{t("devices.podklyuchitsya")}</span>
           </button>
         ) : (
           <button
@@ -330,7 +332,7 @@ export function DevicesDrawer({ onSelected }: { onSelected?: () => void }) {
             className="inline-flex min-h-[30px] items-center gap-1.5 rounded-xl bg-danger/12 px-3 text-[11px] font-semibold text-danger transition-colors hover:bg-danger/22"
           >
             <Plugs size={14} weight="bold" />
-            <span>Отключиться</span>
+            <span>{t("devices.otklyuchitsya")}</span>
           </button>
         )}
       </div>

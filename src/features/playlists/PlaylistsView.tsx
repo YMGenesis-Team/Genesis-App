@@ -17,6 +17,7 @@ import { isTauriRuntime, tauriApi, type PlaylistItem } from "../../api/tauriApi"
 import { playlistKey, useAppStore } from "../../store/appStore";
 import { useClampedMenuPosition } from "../../utils/useClampedMenuPosition";
 import { ALBUM_GRID, PlaylistCard } from "../common/Cards";
+import { useTranslation } from "react-i18next";
 
 type PlaylistFilter = "all" | "mine" | "liked";
 
@@ -27,6 +28,7 @@ interface PlaylistMenuState {
 }
 
 export function PlaylistsView() {
+  const { t } = useTranslation();
   const {
     account,
     playlists,
@@ -168,17 +170,16 @@ export function PlaylistsView() {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-4 px-8 py-20 text-center">
         <h1 className="font-display text-2xl font-bold text-fg">
-          Мои плейлисты
+          {t("playlists.moi_pleylisty")}
         </h1>
         <p className="max-w-md text-sm text-muted">
-          Войди в аккаунт Яндекс ID, чтобы видеть свои и сохранённые плейлисты и
-          закреплять нужные в боковой панели.
+          {t("playlists.voydi_v_akkaunt_yandeks_id")}
         </p>
         <button
           onClick={() => setAuthModalOpen(true)}
           className="rounded-full bg-accent px-6 py-2.5 text-xs font-bold text-accent-fg"
         >
-          Войти в аккаунт
+          {t("playlists.voyti_v_akkaunt")}
         </button>
       </div>
     );
@@ -230,7 +231,7 @@ export function PlaylistsView() {
         navigate({ view: "playlist", playlist: created });
       }
     } catch (err) {
-      setActionError(`Не удалось создать плейлист: ${String(err)}`);
+      setActionError(t("playlists.ne_udalos_sozdat_pleylist_arg0", { arg0: String(err) }));
     } finally {
       setCreating(false);
     }
@@ -248,7 +249,7 @@ export function PlaylistsView() {
     try {
       await deletePlaylist(pl);
     } catch (err) {
-      setActionError(`Не удалось удалить плейлист: ${String(err)}`);
+      setActionError(t("playlists.ne_udalos_udalit_pleylist_arg0", { arg0: String(err) }));
     }
   }
 
@@ -257,11 +258,10 @@ export function PlaylistsView() {
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="space-y-1">
           <h1 className="font-display text-3xl font-extrabold tracking-tight text-fg sm:text-4xl">
-            Мои плейлисты
+            {t("playlists.moi_pleylisty")}
           </h1>
           <p className="text-xs text-muted">
-            Нажми на булавку или кликни правой кнопкой, чтобы закрепить плейлист
-            в боковой панели
+            {t("playlists.nazhmi_na_bulavku_ili_klikni")}
           </p>
         </div>
 
@@ -269,10 +269,10 @@ export function PlaylistsView() {
           <div className="flex w-full items-center gap-2 rounded-full bg-surface/80 px-3.5 py-2 sm:w-60">
             <MagnifyingGlass size={15} weight="regular" className="text-subtle" />
             <input
-              aria-label="Поиск плейлиста"
+              aria-label={t("playlists.poisk_pleylista")}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Поиск плейлиста..."
+              placeholder={t("playlists.poisk_pleylista_ac859")}
               className="w-full bg-transparent text-xs text-fg placeholder:text-subtle focus-visible:outline-none"
             />
           </div>
@@ -280,8 +280,8 @@ export function PlaylistsView() {
             type="button"
             disabled={refreshing}
             onClick={() => void handleRefreshPlaylists()}
-            aria-label="Обновить плейлисты"
-            title="Обновить плейлисты"
+            aria-label={t("playlists.obnovit_pleylisty")}
+            title={t("playlists.obnovit_pleylisty")}
             className="flex h-9 w-9 items-center justify-center rounded-full bg-surface/85 text-muted transition-colors hover:bg-surface-2 hover:text-fg disabled:opacity-45"
           >
             <ArrowClockwise
@@ -298,7 +298,7 @@ export function PlaylistsView() {
             className="flex items-center gap-1.5 rounded-full bg-accent px-4 py-2 text-xs font-bold text-accent-fg transition-opacity hover:opacity-90"
           >
             <Plus size={14} weight="bold" />
-            Создать плейлист
+            {t("playlists.sozdat_pleylist")}
           </button>
         </div>
       </div>
@@ -312,7 +312,7 @@ export function PlaylistsView() {
             autoFocus
             value={newTitle}
             onChange={(e) => setNewTitle(e.target.value)}
-            placeholder="Название нового плейлиста..."
+            placeholder={t("playlists.nazvanie_novogo_pleylista")}
             className="min-w-[220px] flex-1 rounded-xl bg-surface-2 px-3.5 py-2 text-xs font-medium text-fg placeholder:text-subtle focus-visible:ring-2 focus-visible:ring-accent/40"
           />
           <div className="flex items-center gap-1 rounded-xl bg-surface-2 p-1">
@@ -326,7 +326,7 @@ export function PlaylistsView() {
               }`}
             >
               <LockSimple size={13} weight="bold" />
-              Приватный
+              {t("playlists.privatnyy")}
             </button>
             <button
               type="button"
@@ -338,7 +338,7 @@ export function PlaylistsView() {
               }`}
             >
               <Globe size={13} weight="bold" />
-              Публичный
+              {t("playlists.publichnyy")}
             </button>
           </div>
           <button
@@ -346,11 +346,11 @@ export function PlaylistsView() {
             disabled={!newTitle.trim() || creating}
             className="rounded-xl bg-accent px-4 py-2 text-xs font-bold text-accent-fg disabled:opacity-40"
           >
-            {creating ? "Создание..." : "Создать"}
+            {creating ? t("playlists.sozdanie") : t("playlists.sozdat")}
           </button>
           <button
             type="button"
-            aria-label="Отменить"
+            aria-label={t("playlists.otmenit")}
             onClick={() => setCreateOpen(false)}
             className="flex h-8 w-8 items-center justify-center rounded-xl text-muted hover:bg-surface-2 hover:text-fg"
           >
@@ -371,10 +371,10 @@ export function PlaylistsView() {
           [
             {
               id: "all",
-              label: `Все (${playlists.length + likedPlaylists.length})`,
+              label: t("playlists.vse_arg0", { arg0: playlists.length + likedPlaylists.length }),
             },
-            { id: "mine", label: `Мои (${playlists.length})` },
-            { id: "liked", label: `Лайкнутые (${likedPlaylists.length})` },
+            { id: "mine", label: t("playlists.moi_arg0", { arg0: playlists.length }) },
+            { id: "liked", label: t("playlists.layknutye_arg0", { arg0: likedPlaylists.length }) },
           ] as const
         ).map((tab) => (
           <button
@@ -396,8 +396,8 @@ export function PlaylistsView() {
           <Playlist size={36} weight="duotone" className="text-subtle" />
           <div className="text-sm text-muted">
             {search.trim()
-              ? "Плейлисты по запросу не найдены."
-              : "В этой категории пока нет плейлистов."}
+              ? t("playlists.pleylisty_po_zaprosu_ne_naydeny")
+              : t("playlists.v_etoy_kategorii_poka_net")}
           </div>
         </div>
       ) : (
@@ -438,14 +438,14 @@ export function PlaylistsView() {
             className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-fg transition-colors hover:bg-hover"
           >
             <Play size={15} weight="fill" className="text-muted" />
-            Слушать плейлист
+            {t("playlists.slushat_pleylist")}
           </button>
           <button
             onClick={() => void quickAddToQueue(menu.playlist)}
             className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-fg transition-colors hover:bg-hover"
           >
             <ListPlus size={15} weight="bold" className="text-muted" />
-            Добавить в очередь
+            {t("playlists.dobavit_v_ochered")}
           </button>
           <button
             onClick={() => {
@@ -455,7 +455,7 @@ export function PlaylistsView() {
             className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-fg transition-colors hover:bg-hover"
           >
             <Playlist size={15} className="text-muted" />
-            Открыть
+            {t("playlists.otkryt")}
           </button>
           <button
             onClick={() => {
@@ -476,8 +476,8 @@ export function PlaylistsView() {
               }
             />
             {pinnedKeys.has(playlistKey(menu.playlist))
-              ? "Открепить из панели"
-              : "Закрепить в панели"}
+              ? t("playlists.otkrepit_iz_paneli")
+              : t("playlists.zakrepit_v_paneli")}
           </button>
           {menu.playlist.uid === account.account.uid && (
             <>
@@ -488,8 +488,8 @@ export function PlaylistsView() {
               >
                 <Trash size={15} weight="bold" />
                 {confirmDeleteKey === playlistKey(menu.playlist)
-                  ? "Нажми ещё раз для удаления"
-                  : "Удалить плейлист"}
+                  ? t("playlists.nazhmi_eshchyo_raz_dlya_udaleniya")
+                  : t("playlists.udalit_pleylist")}
               </button>
             </>
           )}

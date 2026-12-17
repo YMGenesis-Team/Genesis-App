@@ -26,6 +26,7 @@ import { EqPopoverButton } from "./EqPopoverButton";
 import { FillProgressBackdrop } from "./FillProgressBackdrop";
 import { VolumeControl } from "./VolumeControl";
 import { WaveTimeline } from "./WaveTimeline";
+import { useTranslation } from "react-i18next";
 
 function formatTime(sec: number): string {
   if (!Number.isFinite(sec) || sec < 0) return "0:00";
@@ -35,6 +36,7 @@ function formatTime(sec: number): string {
 }
 
 export function PlayerBar() {
+  const { t } = useTranslation();
   const {
     currentTrack,
     currentTrackRaw,
@@ -76,12 +78,12 @@ export function PlayerBar() {
   const effectiveRepeat = waveActive && repeat === "all" ? "off" : repeat;
   const repeatTitle =
     effectiveRepeat === "one"
-      ? "Повтор текущего трека"
+      ? t("player.povtor_tekushchego_treka")
       : effectiveRepeat === "all"
-        ? "Повтор списка"
+        ? t("player.povtor_spiska")
         : waveActive
-          ? "Повтор: выкл (в потоке только повтор трека)"
-          : "Повтор: выкл";
+          ? t("player.povtor_vykl_v_potoke_tolko")
+          : t("player.povtor_vykl");
   const waveInBar = timelineWaveMode === "everywhere";
   const isFillBar = playerBarStyle === "fill";
   const ourDeviceId = bootstrap?.deviceId;
@@ -155,7 +157,7 @@ export function PlayerBar() {
         <div
           ref={seekStripRef}
           role="slider"
-          aria-label="Перемотка трека"
+          aria-label={t("player.peremotka_treka")}
           aria-valuemin={0}
           aria-valuemax={Math.round(currentTrack.durationSec)}
           aria-valuenow={Math.round(positionSec)}
@@ -230,7 +232,7 @@ export function PlayerBar() {
         }`}
       >
         <button
-          aria-label="Развернуть экран «Сейчас играет»"
+          aria-label={t("player.razvernut_ekran_seychas_igraet")}
           onClick={() => hasPlayedTrack && setNowPlayingOpen(true)}
           className="group relative h-14 w-14 shrink-0 overflow-hidden rounded-lg bg-surface-2 shadow-lg"
         >
@@ -298,7 +300,7 @@ export function PlayerBar() {
       <div className="relative z-10 flex max-w-xl flex-1 flex-col items-center gap-1">
         <div className={`flex items-center gap-3.5 ${isFillBar ? "mt-2" : ""}`}>
           <button
-            aria-label="Перемешать"
+            aria-label={t("player.peremeshat")}
             onClick={toggleShuffle}
             className={`rounded-full p-1.5 transition-colors hover:text-fg ${
               shuffle ? "text-accent" : "text-fg/75"
@@ -308,8 +310,8 @@ export function PlayerBar() {
           </button>
 
           <button
-            aria-label={isDisliked ? "Убрать дизлайк" : "Не нравится"}
-            title={isDisliked ? "Убрать дизлайк" : "Не нравится (пропустить)"}
+            aria-label={isDisliked ? t("player.ubrat_dizlayk") : t("player.ne_nravitsya")}
+            title={isDisliked ? t("player.ubrat_dizlayk") : t("player.ne_nravitsya_propustit")}
             disabled={!hasPlayedTrack}
             onClick={() => hasPlayedTrack && void dislikeTrack(currentTrack.id)}
             className={`rounded-full p-1.5 transition-colors hover:bg-hover disabled:opacity-30 ${
@@ -320,7 +322,7 @@ export function PlayerBar() {
           </button>
 
           <button
-            aria-label="Предыдущий трек"
+            aria-label={t("player.predydushchiy_trek")}
             onClick={() => void playPrev()}
             className="rounded-full p-1 text-fg/80 transition-colors hover:text-fg"
           >
@@ -328,7 +330,7 @@ export function PlayerBar() {
           </button>
 
           <button
-            aria-label={isPlaying ? "Пауза" : "Воспроизвести"}
+            aria-label={isPlaying ? t("player.pauza") : t("player.vosproizvesti")}
             onClick={togglePlay}
             className="flex h-9 w-9 items-center justify-center rounded-full bg-accent text-accent-fg shadow-md transition-transform hover:scale-105 active:scale-95"
           >
@@ -342,7 +344,7 @@ export function PlayerBar() {
           </button>
 
           <button
-            aria-label="Следующий трек"
+            aria-label={t("player.sleduyushchiy_trek")}
             onClick={() => void playNext()}
             className="rounded-full p-1 text-fg/80 transition-colors hover:text-fg"
           >
@@ -350,7 +352,7 @@ export function PlayerBar() {
           </button>
 
           <button
-            aria-label={isLiked ? "Убрать из любимых" : "Мне нравится"}
+            aria-label={isLiked ? t("player.ubrat_iz_lyubimykh") : t("player.mne_nravitsya")}
             disabled={!hasPlayedTrack}
             onClick={() => void handleLikeCurrent()}
             className={`rounded-full p-1.5 transition-colors hover:bg-hover disabled:opacity-30 ${
@@ -410,7 +412,7 @@ export function PlayerBar() {
         </div>
 
         <button
-          aria-label="Тексты"
+          aria-label={t("player.teksty")}
           onClick={() => toggleDrawer("lyrics")}
           className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-hover ${
             drawer === "lyrics" ? "text-accent" : "text-fg/75 hover:text-fg"
@@ -423,7 +425,7 @@ export function PlayerBar() {
         </button>
 
         <button
-          aria-label="Очередь"
+          aria-label={t("player.ochered")}
           onClick={() => toggleDrawer("queue")}
           className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-hover ${
             drawer === "queue" ? "text-accent" : "text-fg/75 hover:text-fg"
@@ -437,7 +439,7 @@ export function PlayerBar() {
         <VolumeControl direction="up" />
 
         <button
-          aria-label="Экран «Сейчас играет»"
+          aria-label={t("player.ekran_seychas_igraet")}
           disabled={!hasPlayedTrack}
           onClick={() => setNowPlayingOpen(true)}
           className="flex h-8 w-8 items-center justify-center rounded-lg text-fg/75 transition-colors hover:bg-hover hover:text-fg disabled:opacity-30"
@@ -447,8 +449,8 @@ export function PlayerBar() {
 
         {hasPlayedTrack && currentTrackRaw && (
           <button
-            aria-label="Действия с треком"
-            title="Прочее"
+            aria-label={t("player.deystviya_s_trekom")}
+            title={t("player.prochee")}
             onClick={(e) =>
               openTrackMenu(currentTrackRaw, e.clientX - 200, e.clientY - 260)
             }
@@ -471,7 +473,7 @@ export function PlayerBar() {
           <Desktop size={13} weight="fill" />
         )}
         <span className="truncate">
-          {remoteTargetDevice?.title ?? "Другое устройство"}
+          {remoteTargetDevice?.title ?? t("player.drugoe_ustroystvo")}
         </span>
       </button>
     )}

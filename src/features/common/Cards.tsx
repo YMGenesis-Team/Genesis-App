@@ -16,6 +16,8 @@ import {
 import { MarqueeText } from "../../components/MarqueeText";
 import { useAppStore } from "../../store/appStore";
 import { formatReleaseDate } from "../../utils/formatReleaseDate";
+import { useTranslation } from "react-i18next";
+import i18n from "../../i18n";
 
 export const ALBUM_GRID = "grid grid-cols-2 gap-6 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5";
 export const ARTIST_GRID = "grid grid-cols-3 gap-6 sm:grid-cols-4 md:grid-cols-6";
@@ -23,10 +25,10 @@ export const ARTIST_GRID = "grid grid-cols-3 gap-6 sm:grid-cols-4 md:grid-cols-6
 function releaseLabel(alb: AlbumSummary): string {
   const kind =
     alb.releaseType === "single"
-      ? "Сингл"
+      ? i18n.t("common.singl")
       : alb.releaseType === "compilation"
-        ? "Сборник"
-        : "Альбом";
+        ? i18n.t("common.sbornik")
+        : i18n.t("common.albom");
   const dateText = formatReleaseDate(alb.releaseDate, alb.year);
   return dateText ? `${kind} · ${dateText}` : kind;
 }
@@ -38,6 +40,7 @@ export function AlbumCard({
   album: AlbumSummary;
   subtitle?: "year" | "artist";
 }) {
+  const { t } = useTranslation();
   const { navigate, playList } = useAppStore(
     useShallow((s) => ({ navigate: s.navigate, playList: s.playList })),
   );
@@ -80,7 +83,7 @@ export function AlbumCard({
           </div>
         )}
         <button
-          aria-label={`Слушать ${album.title}`}
+          aria-label={t("common.slushat_arg0", { arg0: album.title })}
           onClick={(e) => void quickPlay(e)}
           className="absolute bottom-2.5 right-2.5 flex h-10 w-10 translate-y-1.5 items-center justify-center rounded-full bg-accent text-accent-fg opacity-0 shadow-xl transition-[opacity,transform] group-hover:translate-y-0 group-hover:opacity-100"
         >
@@ -138,6 +141,7 @@ export function PlaylistCard({
   onTogglePin?: () => void;
   onContextMenu?: (e: React.MouseEvent) => void;
 }) {
+  const { t } = useTranslation();
   const { navigate, playList, addTracksToQueue } = useAppStore(
     useShallow((s) => ({
       navigate: s.navigate,
@@ -202,8 +206,8 @@ export function PlaylistCard({
         )}
         {onTogglePin && (
           <button
-            aria-label={pinned ? "Открепить" : "Закрепить"}
-            title={pinned ? "Открепить" : "Закрепить в боковой панели"}
+            aria-label={pinned ? t("common.otkrepit") : t("common.zakrepit")}
+            title={pinned ? t("common.otkrepit") : t("common.zakrepit_v_bokovoy_paneli")}
             onClick={(e) => {
               e.stopPropagation();
               onTogglePin();
@@ -219,16 +223,16 @@ export function PlaylistCard({
         )}
         <div className="absolute bottom-2.5 right-2.5 flex translate-y-1.5 items-center gap-1.5 opacity-0 transition-[opacity,transform] group-hover:translate-y-0 group-hover:opacity-100">
           <button
-            aria-label={`Добавить ${playlist.title} в очередь`}
-            title="Добавить в очередь"
+            aria-label={t("common.dobavit_arg0_v_ochered", { arg0: playlist.title })}
+            title={t("common.dobavit_v_ochered")}
             onClick={(e) => void quickQueue(e)}
             className="flex h-9 w-9 items-center justify-center rounded-full bg-surface-2/95 text-fg shadow-xl transition-colors hover:bg-surface hover:text-accent"
           >
             <ListPlus size={15} weight="bold" />
           </button>
           <button
-            aria-label={`Слушать ${playlist.title}`}
-            title="Слушать"
+            aria-label={t("common.slushat_arg0", { arg0: playlist.title })}
+            title={t("common.slushat")}
             onClick={(e) => void quickPlay(e)}
             className="flex h-10 w-10 items-center justify-center rounded-full bg-accent text-accent-fg shadow-xl"
           >
@@ -241,7 +245,7 @@ export function PlaylistCard({
           {playlist.title}
         </MarqueeText>
         <div className="truncate text-xs tabular-nums text-muted">
-          {playlist.trackCount} треков
+          {playlist.trackCount} {t("common.trekov")}
         </div>
       </div>
     </div>

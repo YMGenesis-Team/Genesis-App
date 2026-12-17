@@ -8,12 +8,14 @@ import {
   SettingsSegmented,
   SettingsSwitch,
 } from "./SettingsPrimitives";
+import { useTranslation } from "react-i18next";
 
 export function DesktopSystemSettings({
   highlightedId,
 }: {
   highlightedId?: string | null;
 }) {
+  const { t } = useTranslation();
   const {
     closeToTray,
     highPriorityBackground,
@@ -77,26 +79,26 @@ export function DesktopSystemSettings({
   return (
     <div className="space-y-6">
       <SettingsSectionHeader
-        title="Система и интеграции"
-        description="Поведение окна в трее, автозапуск с Windows и статус прослушивания в Discord"
+        title={t("settings.sistema_i_integratsii")}
+        description={t("settings.povedenie_okna_v_tree_avtozapusk")}
       />
 
-      <SettingsGroup title="Окно и автозапуск">
+      <SettingsGroup title={t("settings.okno_i_avtozapusk")}>
         <SettingsRow
           id="setting-titlebar-mode"
           highlighted={highlightedId === "setting-titlebar-mode"}
           stacked
-          title="Заголовок окна (тайтлбар)"
-          description="Модифицированный встроен в интерфейс Genesis, стандартный использует системную рамку Windows"
+          title={t("settings.zagolovok_okna_taytlbar")}
+          description={t("settings.modifitsirovannyy_vstroen_v_interfeys_gene")}
           control={
             <SettingsSegmented
-              ariaLabel="Заголовок окна"
+              ariaLabel={t("settings.zagolovok_okna")}
               columns={2}
               value={useNativeTitlebar ? "native" : "custom"}
               onChange={(v) => setUseNativeTitlebar(v === "native")}
               options={[
-                { id: "custom", label: "Модифицированный" },
-                { id: "native", label: "Стандартный" },
+                { id: "custom", label: t("settings.modifitsirovannyy") },
+                { id: "native", label: t("settings.standartnyy") },
               ]}
             />
           }
@@ -105,12 +107,12 @@ export function DesktopSystemSettings({
         <SettingsRow
           id="setting-tray"
           highlighted={highlightedId === "setting-tray"}
-          title="Сворачивать в трей при закрытии"
-          description="Нажатие на крестик прячет окно в трей, музыка продолжает играть. Полный выход — через меню трея"
+          title={t("settings.svorachivat_v_trey_pri_zakrytii")}
+          description={t("settings.nazhatie_na_krestik_pryachet_okno")}
           control={
             <SettingsSwitch
               checked={closeToTray}
-              label="Сворачивать в трей при закрытии"
+              label={t("settings.svorachivat_v_trey_pri_zakrytii")}
               onChange={setCloseToTray}
             />
           }
@@ -119,12 +121,12 @@ export function DesktopSystemSettings({
         <SettingsRow
           id="setting-high-priority-bg"
           highlighted={highlightedId === "setting-high-priority-bg"}
-          title="Высокий приоритет в фоне"
-          description="Повышает приоритет процессов Windows, отключает энергосбережение EcoQoS и не усыпляет WebView2, чтобы интерфейс на 2-м мониторе и уведомления (HUD / Windows) не лагали. При сворачивании в трей 3D-фон ставится на паузу"
+          title={t("settings.vysokiy_prioritet_v_fone")}
+          description={t("settings.povyshaet_prioritet_protsessov_windows_otk")}
           control={
             <SettingsSwitch
               checked={highPriorityBackground}
-              label="Высокий приоритет в фоне"
+              label={t("settings.vysokiy_prioritet_v_fone")}
               onChange={setHighPriorityBackground}
             />
           }
@@ -133,14 +135,14 @@ export function DesktopSystemSettings({
         {priorityRestartRequired && (
           <div className="flex flex-col gap-2.5 bg-accent/[0.08] px-5 py-3 text-xs text-fg/85 sm:flex-row sm:items-center sm:justify-between">
             <span>
-              Чтобы применить параметры движка WebView2 против усыпления в фоне, перезапустите приложение
+              {t("settings.chtoby_primenit_parametry_dvizhka_webview2")}
             </span>
             <button
               type="button"
               onClick={() => void tauriApi.relaunchApp().catch(() => {})}
               className="shrink-0 rounded-xl bg-accent px-3.5 py-1.5 text-xs font-semibold text-bg transition-opacity hover:opacity-90"
             >
-              Перезапустить
+              {t("settings.perezapustit")}
             </button>
           </div>
         )}
@@ -148,12 +150,12 @@ export function DesktopSystemSettings({
         <SettingsRow
           id="setting-autostart"
           highlighted={highlightedId === "setting-autostart"}
-          title="Запускать вместе с Windows"
-          description="Автоматический старт Genesis при входе в систему"
+          title={t("settings.zapuskat_vmeste_s_windows")}
+          description={t("settings.avtomaticheskiy_start_genesis_pri_vkhode")}
           control={
             <SettingsSwitch
               checked={autostartEnabled}
-              label="Запускать вместе с Windows"
+              label={t("settings.zapuskat_vmeste_s_windows")}
               onChange={(next) => void updateAutostart(next, autostartMinimized)}
             />
           }
@@ -163,12 +165,12 @@ export function DesktopSystemSettings({
           <SettingsRow
             id="setting-autostart-minimized"
             highlighted={highlightedId === "setting-autostart-minimized"}
-            title="Запускать свёрнутым в трей"
-            description="При автозапуске не открывать главное окно поверх рабочего стола"
+            title={t("settings.zapuskat_svyornutym_v_trey")}
+            description={t("settings.pri_avtozapuske_ne_otkryvat_glavnoe")}
             control={
               <SettingsSwitch
                 checked={autostartMinimized}
-                label="Запускать свёрнутым в трей"
+                label={t("settings.zapuskat_svyornutym_v_trey")}
                 onChange={(next) => void updateAutostart(true, next)}
               />
             }
@@ -189,12 +191,12 @@ export function DesktopSystemSettings({
         <SettingsRow
           id="setting-discord"
           highlighted={highlightedId === "setting-discord"}
-          title="Статус «Слушает» в Discord"
-          description="Отображает текущий трек, обложку и таймлайн в профиле Discord (скрывается на паузе)"
+          title={t("settings.status_slushaet_v_discord")}
+          description={t("settings.otobrazhaet_tekushchiy_trek_oblozhku_i")}
           control={
             <SettingsSwitch
               checked={discordRpcEnabled}
-              label="Включить Discord Rich Presence"
+              label={t("settings.vklyuchit_discord_rich_presence")}
               onChange={setDiscordRpcEnabled}
             />
           }
@@ -205,12 +207,12 @@ export function DesktopSystemSettings({
             <SettingsRow
               id="setting-discord-button"
               highlighted={highlightedId === "setting-discord-button"}
-              title="Кнопка «Слушать в Яндекс Музыке»"
-              description="Добавляет ссылку на текущий трек в карточке профиля Discord"
+              title={t("settings.knopka_slushat_v_yandeks_muzyke")}
+              description={t("settings.dobavlyaet_ssylku_na_tekushchiy_trek")}
               control={
                 <SettingsSwitch
                   checked={discordShowButton}
-                  label="Показывать кнопку ссылки в Discord"
+                  label={t("settings.pokazyvat_knopku_ssylki_v_discord")}
                   onChange={setDiscordShowButton}
                 />
               }
@@ -227,14 +229,13 @@ export function DesktopSystemSettings({
                   htmlFor={discordInputId}
                   className="text-sm font-semibold text-fg"
                 >
-                  Свой Discord Application Client ID (опционально)
+                  {t("settings.svoy_discord_application_client_id")}
                 </label>
                 <p
                   id={discordDescId}
                   className="mt-0.5 text-xs leading-relaxed text-fg/75 [text-wrap:pretty]"
                 >
-                  Оставь пустым для стандартного ID или укажи ID своего приложения
-                  из Discord Developer Portal
+                  {t("settings.ostav_pustym_dlya_standartnogo_id")}
                 </p>
               </div>
               <input
@@ -246,7 +247,7 @@ export function DesktopSystemSettings({
                 spellCheck={false}
                 value={discordClientId}
                 onChange={(e) => setDiscordClientId(e.target.value)}
-                placeholder="По умолчанию (1124055337234858005)"
+                placeholder={t("settings.po_umolchaniyu_1124055337234858005")}
                 className="min-h-[38px] w-full rounded-xl bg-bg/60 px-3.5 py-2 font-mono text-xs text-fg ring-1 ring-border/50 placeholder:text-subtle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
               />
             </div>

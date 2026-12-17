@@ -69,6 +69,7 @@ import {
 import { isEffectiveReducedMotion } from "../utils/animationPerf";
 import { createThresholdHaptic, triggerHaptic } from "../utils/haptics";
 import { openYandexMusicUrl, parseYandexMusicUrl } from "../utils/yandexLinks";
+import { useTranslation } from "react-i18next";
 
 declare global {
   interface Window {
@@ -78,16 +79,16 @@ declare global {
 
 const MOBILE_TABS: {
   route: AppRoute;
-  label: string;
+  labelKey: string;
   Icon: ComponentType<{
     size?: number;
     weight?: "regular" | "fill" | "duotone" | "bold";
     className?: string;
   }>;
 }[] = [
-  { route: { view: "foryou" }, label: "Для вас", Icon: Sparkle },
-  { route: { view: "wave" }, label: "Волна", Icon: WaveIcon },
-  { route: { view: "playlists" }, label: "Коллекция", Icon: Books },
+  { route: { view: "foryou" }, labelKey: "app.dlya_vas", Icon: Sparkle },
+  { route: { view: "wave" }, labelKey: "app.volna", Icon: WaveIcon },
+  { route: { view: "playlists" }, labelKey: "app.kollektsiya", Icon: Books },
 ];
 
 function MiniPlayerProgressBar({
@@ -104,6 +105,7 @@ function MiniPlayerProgressBar({
 }
 
 export function MobileShell() {
+  const { t } = useTranslation();
   const {
     route,
     historyIndex,
@@ -519,10 +521,10 @@ export function MobileShell() {
       if (isWavePull) {
         lbl.textContent =
           py >= 56
-            ? "Отпусти, чтобы обновить волну"
-            : "Потяни вниз, чтобы обновить волну";
+            ? t("app.otpusti_chtoby_obnovit_volnu")
+            : t("app.potyani_vniz_chtoby_obnovit_volnu");
       } else {
-        lbl.textContent = py >= 56 ? "Отпусти для обновления" : "Потяни вниз";
+        lbl.textContent = py >= 56 ? t("app.otpusti_dlya_obnovleniya") : t("app.potyani_vniz");
       }
     }
   }
@@ -775,7 +777,7 @@ export function MobileShell() {
             <div className="flex min-w-0 items-center gap-2">
               <DownloadSimple size={16} weight="duotone" className="shrink-0 text-accent" />
               <span className="truncate font-medium text-fg">
-                Доступна <span className="font-mono font-bold text-accent">v{updateState.latestVersion}</span>
+                {t("app.dostupna")}{" "}<span className="font-mono font-bold text-accent">v{updateState.latestVersion}</span>
               </span>
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
@@ -784,18 +786,18 @@ export function MobileShell() {
                 onClick={() => void openWhatsNew("available")}
                 className="rounded-full bg-fg/[0.08] px-2.5 py-1 text-[11px] font-semibold text-fg hover:bg-fg/[0.14]"
               >
-                Что нового
+                {t("app.chto_novogo")}
               </button>
               <button
                 type="button"
                 onClick={() => void installDownloadedUpdate(true)}
                 className="rounded-full bg-accent px-3 py-1 text-[11px] font-bold text-accent-fg active:scale-95"
               >
-                Установить
+                {t("app.ustanovit")}
               </button>
               <button
                 type="button"
-                aria-label="Скрыть уведомление"
+                aria-label={t("app.skryt_uvedomlenie")}
                 onClick={() => dismissUpdateBanner(updateState.latestVersion!)}
                 className="flex h-6 w-6 items-center justify-center rounded-full text-muted hover:bg-hover hover:text-fg"
               >
@@ -817,7 +819,7 @@ export function MobileShell() {
         <div className="shrink-0">
           {!isTopTab && historyIndex > 0 ? (
             <button
-              aria-label="Назад"
+              aria-label={t("app.nazad")}
               onClick={goBack}
               className="flex h-11 w-11 items-center justify-center rounded-full bg-bg/45 text-fg ring-1 ring-border/50 active:bg-bg/70"
             >
@@ -826,12 +828,12 @@ export function MobileShell() {
           ) : (
             <span className="font-display text-base font-extrabold tracking-tight text-fg">
               {route.view === "foryou"
-                ? "Для вас"
+                ? t("app.dlya_vas")
                 : route.view === "wave"
-                  ? "Волна"
+                  ? t("app.volna")
                   : route.view === "playlists"
-                    ? "Коллекция"
-                    : "Поиск"}
+                    ? t("app.kollektsiya")
+                    : t("app.poisk")}
             </span>
           )}
         </div>
@@ -839,13 +841,13 @@ export function MobileShell() {
         {showHeaderSearchCapsule ? (
           <button
             type="button"
-            aria-label="Поиск"
+            aria-label={t("app.poisk")}
             onClick={() => navigate({ view: "search" })}
             className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-full bg-bg/45 px-4 text-left text-xs text-fg/70 ring-1 ring-border/50 transition-colors active:bg-bg/70"
           >
             <MagnifyingGlass size={15} weight="bold" className="shrink-0" />
             <span className="truncate">
-              {searchQuery.trim() ? searchQuery : "Поиск..."}
+              {searchQuery.trim() ? searchQuery : t("app.poisk_dd4c3")}
             </span>
           </button>
         ) : (
@@ -853,7 +855,7 @@ export function MobileShell() {
         )}
 
         <button
-          aria-label="Настройки"
+          aria-label={t("app.nastroyki")}
           onClick={() => navigate({ view: "settings" })}
           className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors ${
             route.view === "settings"
@@ -912,11 +914,11 @@ export function MobileShell() {
           <span ref={pullLabelRef}>
             {refreshing
               ? isWavePull
-                ? "Обновляем волну..."
-                : "Обновляем..."
+                ? t("app.obnovlyaem_volnu")
+                : t("app.obnovlyaem")
               : isWavePull
-                ? "Потяни вниз, чтобы обновить волну"
-                : "Потяни вниз"}
+                ? t("app.potyani_vniz_chtoby_obnovit_volnu")
+                : t("app.potyani_vniz")}
           </span>
         </div>
 
@@ -928,13 +930,13 @@ export function MobileShell() {
               onClick={dismissWaveNotice}
               className="shrink-0 text-[11px] font-semibold text-accent"
             >
-              Скрыть
+              {t("app.skryt")}
             </button>
           </div>
         )}
         {offlineFallbackActive && (
           <div className="mx-4 mt-2 flex items-center justify-between gap-2 rounded-xl bg-accent/14 px-3.5 py-2 text-xs text-fg ring-1 ring-accent/25">
-            <span>Офлайн-режим · вернёмся к очереди после трека</span>
+            <span>{t("app.oflayn_rezhim_vernyomsya_k_ocheredi")}</span>
           </div>
         )}
 
@@ -1028,7 +1030,7 @@ export function MobileShell() {
               />
               <input
                 ref={searchInputRef}
-                aria-label="Поиск"
+                aria-label={t("app.poisk")}
                 value={searchQuery}
                 onChange={(e) => {
                   const val = e.target.value;
@@ -1037,13 +1039,13 @@ export function MobileShell() {
                     void openYandexMusicUrl(val.trim());
                   }
                 }}
-                placeholder="Треки, артисты, альбомы или ссылка..."
+                placeholder={t("app.treki_artisty_albomy_ili_ssylka")}
                 className="w-full bg-transparent text-base text-fg placeholder:text-subtle"
               />
               {searchQuery.length > 0 && (
                 <button
                   type="button"
-                  aria-label="Очистить поиск"
+                  aria-label={t("app.ochistit_poisk")}
                   onClick={() => setSearchQuery("")}
                   className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-surface-2 text-muted"
                 >
@@ -1054,14 +1056,14 @@ export function MobileShell() {
 
             {searchLoading ? (
               <div className="py-12 text-center text-sm text-muted">
-                Ищем в каталоге...
+                {t("app.ishchem_v_kataloge")}
               </div>
             ) : searchResult ? (
               <div className="space-y-8">
                 {searchResult.artists.length > 0 && (
                   <section className="space-y-3">
                     <h2 className="font-display text-sm font-bold text-fg">
-                      Исполнители
+                      {t("app.ispolniteli")}
                     </h2>
                     <div className="flex gap-4 overflow-x-auto pb-1 [scrollbar-width:none]">
                       {searchResult.artists.slice(0, 8).map((art) => (
@@ -1096,19 +1098,19 @@ export function MobileShell() {
 
                 <section className="space-y-2">
                   <h2 className="font-display text-sm font-bold text-fg">
-                    Треки
+                    {t("app.treki")}
                   </h2>
                   <TrackList
                     tracks={searchResult.tracks}
                     scrollContainerRef={scrollRef}
-                    emptyText="Треки не найдены."
+                    emptyText={t("app.treki_ne_naydeny")}
                   />
                 </section>
 
                 {searchResult.albums.length > 0 && (
                   <section className="space-y-3">
                     <h2 className="font-display text-sm font-bold text-fg">
-                      Альбомы
+                      {t("app.albomy")}
                     </h2>
                     <div className="grid grid-cols-2 gap-4">
                       {searchResult.albums.slice(0, 6).map((alb) => (
@@ -1146,7 +1148,7 @@ export function MobileShell() {
               </div>
             ) : (
               <div className="py-16 text-center text-xs text-muted">
-                Введи запрос и нажми «Найти» на клавиатуре
+                {t("app.vvedi_zapros_i_nazhmi_nayti")}
               </div>
             )}
           </div>
@@ -1159,15 +1161,15 @@ export function MobileShell() {
           <div className="space-y-5 px-4 pb-12 pt-2">
             <div>
               <h1 className="font-display text-2xl font-extrabold text-fg">
-                Альбомы
+                {t("app.albomy")}
               </h1>
               <p className="mt-1 text-xs text-muted">
-                {likedAlbums.length} понравившихся альбомов
+                {likedAlbums.length} {t("app.ponravivshikhsya_albomov")}
               </p>
             </div>
             {likedAlbums.length === 0 ? (
               <div className="rounded-2xl bg-surface/65 p-8 text-center text-xs text-muted">
-                Лайкнутых альбомов пока нет.
+                {t("app.layknutykh_albomov_poka_net")}
               </div>
             ) : (
               <div className="grid grid-cols-2 gap-4">
@@ -1215,8 +1217,8 @@ export function MobileShell() {
                   </h1>
                   <div className="mt-0.5 text-xs text-muted">
                     {playlistLoading
-                      ? "Загружаем..."
-                      : `${playlistTracks.length} треков`}
+                      ? t("app.zagruzhaem")
+                      : t("app.arg0_trekov", { arg0: playlistTracks.length })}
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -1235,7 +1237,7 @@ export function MobileShell() {
                     className="flex min-h-[38px] items-center gap-1.5 rounded-full bg-accent px-4 py-1.5 text-xs font-bold text-accent-fg disabled:opacity-40"
                   >
                     <Play size={13} weight="fill" />
-                    Слушать
+                    {t("app.slushat")}
                   </button>
                   <button
                     type="button"
@@ -1244,7 +1246,7 @@ export function MobileShell() {
                     className="flex min-h-[38px] items-center gap-1.5 rounded-full bg-surface/90 px-4 py-1.5 text-xs font-semibold text-fg active:bg-surface-2 disabled:opacity-40"
                   >
                     <ListPlus size={14} weight="bold" />
-                    В очередь
+                    {t("app.v_ochered")}
                   </button>
                   <BatchDownloadButton
                     batchKey={`playlist:${route.playlist.uid}:${route.playlist.kind}`}
@@ -1265,7 +1267,7 @@ export function MobileShell() {
                 id: `${route.playlist.uid}_${route.playlist.kind}`,
                 title: route.playlist.title,
               }}
-              emptyText={playlistLoading ? "Загружаем..." : "Плейлист пуст."}
+              emptyText={playlistLoading ? t("app.zagruzhaem") : t("app.pleylist_pust")}
             />
 
             <ImageLightbox
@@ -1313,13 +1315,13 @@ export function MobileShell() {
         {route.view === "offline" && (
           <div className="space-y-4 px-4 pb-12 pt-2">
             <h1 className="font-display text-2xl font-extrabold text-fg">
-              Скачанные
+              {t("app.skachannye")}
             </h1>
             <TrackList
               tracks={offlineTracks}
               scrollContainerRef={scrollRef}
-              playbackSource={{ kind: "offline", title: "Скачанные" }}
-              emptyText="Нет скачанных треков. Удерживай трек или нажми ••• → «Скачать оффлайн»."
+              playbackSource={{ kind: "offline", title: t("app.skachannye") }}
+              emptyText={t("app.net_skachannykh_trekov_uderzhivay_trek")}
             />
           </div>
         )}
@@ -1341,7 +1343,7 @@ export function MobileShell() {
             >
               <div className="min-w-0 text-right">
                 <div className="text-xs font-semibold text-accent">
-                  Далее
+                  {t("app.dalee")}
                 </div>
                 <div className="max-w-[160px] truncate text-xs font-bold text-fg">
                   {nextPreviewTrack.title}
@@ -1383,7 +1385,7 @@ export function MobileShell() {
               </div>
               <div className="min-w-0">
                 <div className="text-xs font-semibold text-accent">
-                  Назад
+                  {t("app.nazad")}
                 </div>
                 <div className="max-w-[160px] truncate text-xs font-bold text-fg">
                   {prevPreviewTrack.title}
@@ -1445,19 +1447,19 @@ export function MobileShell() {
               </div>
               <div className="min-w-0 flex-1">
                 <MarqueeText className="text-xs font-bold text-fg">
-                  {hasPlayedTrack ? currentTrackTitle : "Ничего не играет"}
+                  {hasPlayedTrack ? currentTrackTitle : t("app.nichego_ne_igraet")}
                 </MarqueeText>
                 <MarqueeText className="text-xs text-muted">
                   {hasPlayedTrack
                     ? currentTrackArtist
-                    : "Нажми ▶ чтобы включить"}
+                    : t("app.nazhmi_chtoby_vklyuchit")}
                 </MarqueeText>
               </div>
             </button>
 
             <button
               type="button"
-              aria-label="Устройства Ynison"
+              aria-label={t("app.ustroystva_ynison")}
               onClick={() => setDevicesPopoverOpen(true)}
               className={`relative z-10 flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-colors ${
                 isRemoteControlling ? "text-accent" : "text-fg/75"
@@ -1471,7 +1473,7 @@ export function MobileShell() {
 
             <button
               type="button"
-              aria-label={isPlaying ? "Пауза" : "Играть"}
+              aria-label={isPlaying ? t("app.pauza") : t("app.igrat")}
               onClick={togglePlay}
               className="relative z-10 flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-accent text-accent-fg shadow"
             >
@@ -1483,7 +1485,7 @@ export function MobileShell() {
             </button>
             <button
               type="button"
-              aria-label="Следующий трек"
+              aria-label={t("app.sleduyushchiy_trek")}
               disabled={!hasPlayedTrack && !isRemoteControlling}
               onClick={() => void playNext()}
               className="relative z-10 flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-fg/85 disabled:opacity-35"
@@ -1499,7 +1501,7 @@ export function MobileShell() {
             >
               <SpeakerHigh size={12} weight="fill" />
               <span className="truncate">
-                {remoteTargetDevice?.title ?? "Устройство"}
+                {remoteTargetDevice?.title ?? t("app.ustroystvo")}
               </span>
             </button>
           )}
@@ -1523,11 +1525,11 @@ export function MobileShell() {
             <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-fg/25" />
             <div className="mb-3 flex items-center justify-between">
               <h2 className="font-display text-sm font-bold text-fg">
-                Устройства Ynison
+                {t("app.ustroystva_ynison")}
               </h2>
               <button
                 type="button"
-                aria-label="Закрыть"
+                aria-label={t("app.zakryt")}
                 onClick={() => setDevicesPopoverOpen(false)}
                 className="flex h-8 w-8 items-center justify-center rounded-full text-muted hover:bg-hover hover:text-fg"
               >
@@ -1546,7 +1548,8 @@ export function MobileShell() {
         }}
         className="relative z-20 flex shrink-0 items-center justify-around bg-bg/55 px-2 pt-1.5"
       >
-        {MOBILE_TABS.map(({ route: tabRoute, label, Icon }) => {
+        {MOBILE_TABS.map(({ route: tabRoute, labelKey, Icon }) => {
+          const label = t(labelKey);
           const active =
             route.view === tabRoute.view ||
             (tabRoute.view === "playlists" &&

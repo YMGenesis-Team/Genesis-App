@@ -7,25 +7,27 @@ import { useAppStore, type ForYouSectionId } from "../../store/appStore";
 import { ALBUM_GRID, AlbumCard, PlaylistCard } from "../common/Cards";
 import { PageHeader } from "../common/Section";
 import { TrackList } from "../tracks/TrackList";
+import { useTranslation } from "react-i18next";
 
 const STATION_FILTERS = [
-  { id: "all", label: "Все" },
-  { id: "genre", label: "По жанру" },
-  { id: "mood", label: "Под настроение" },
-  { id: "activity", label: "Под занятие" },
-  { id: "epoch", label: "По эпохе" },
-  { id: "language", label: "По языку" },
+  { id: "all", labelKey: "foryou.vse" },
+  { id: "genre", labelKey: "foryou.po_zhanru" },
+  { id: "mood", labelKey: "foryou.pod_nastroenie" },
+  { id: "activity", labelKey: "foryou.pod_zanyatie" },
+  { id: "epoch", labelKey: "foryou.po_epokhe" },
+  { id: "language", labelKey: "foryou.po_yazyku" },
 ] as const;
 
-const TITLES: Record<ForYouSectionId, string> = {
-  personal: "Настроили для вас",
-  newReleases: "Новые релизы",
-  chart: "Тренды · Чарт",
-  stations: "Больше открытий",
-  editorial: "Подборки и жанры",
+const TITLE_KEYS: Record<ForYouSectionId, string> = {
+  personal: "foryou.nastroili_dlya_vas",
+  newReleases: "foryou.novye_relizy",
+  chart: "foryou.trendy_chart",
+  stations: "foryou.bolshe_otkrytiy",
+  editorial: "foryou.podborki_i_zhanry",
 };
 
 export function ForYouSectionView({ section }: { section: ForYouSectionId }) {
+  const { t } = useTranslation();
   const { forYouFeed, forYouLoading, loadForYouFeed, startStationWave } =
     useAppStore(
       useShallow((s) => ({
@@ -61,14 +63,14 @@ export function ForYouSectionView({ section }: { section: ForYouSectionId }) {
   return (
     <div className="mx-auto max-w-6xl space-y-8 px-8 py-10 pb-16 lg:px-12">
       <PageHeader
-        eyebrow="Для вас"
-        title={TITLES[section]}
-        meta={forYouLoading && !forYouFeed ? "Загружаем..." : `${count} позиций`}
+        eyebrow={t("foryou.dlya_vas")}
+        title={t(TITLE_KEYS[section])}
+        meta={forYouLoading && !forYouFeed ? t("foryou.zagruzhaem") : t("foryou.arg0_pozitsiy", { arg0: count })}
       />
 
       {forYouLoading && !forYouFeed && (
         <div className="py-16 text-center text-sm text-muted">
-          Загружаем подборку...
+          {t("foryou.zagruzhaem_podborku")}
         </div>
       )}
 
@@ -91,7 +93,7 @@ export function ForYouSectionView({ section }: { section: ForYouSectionId }) {
       {forYouFeed && section === "chart" && (
         <TrackList
           tracks={forYouFeed.chartTracks}
-          emptyText="Чарт сейчас пуст."
+          emptyText={t("foryou.chart_seychas_pust")}
         />
       )}
 
@@ -116,7 +118,7 @@ export function ForYouSectionView({ section }: { section: ForYouSectionId }) {
                     : "bg-surface text-muted hover:bg-surface-2 hover:text-fg"
                 }`}
               >
-                {f.label}
+                {t(f.labelKey)}
               </button>
             ))}
           </div>
@@ -163,6 +165,7 @@ export function InStyleView({
   artistId: string;
   artistName: string;
 }) {
+  const { t } = useTranslation();
   const [albums, setAlbums] = useState<AlbumSummary[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -192,20 +195,20 @@ export function InStyleView({
   return (
     <div className="mx-auto max-w-6xl space-y-8 px-4 py-6 pb-16 sm:px-8 sm:py-10 lg:px-12">
       <PageHeader
-        eyebrow="Для вас"
-        title={`В стиле ${artistName}`}
-        meta={loading ? "Загружаем..." : `${albums.length} альбомов`}
+        eyebrow={t("foryou.dlya_vas")}
+        title={t("foryou.v_stile_arg0", { arg0: artistName })}
+        meta={loading ? t("foryou.zagruzhaem") : t("foryou.arg0_albomov", { arg0: albums.length })}
       />
 
       {loading && (
         <div className="py-16 text-center text-sm text-muted">
-          Подбираем альбомы похожих исполнителей...
+          {t("foryou.podbiraem_albomy_pokhozhikh_ispolniteley")}
         </div>
       )}
 
       {!loading && albums.length === 0 && (
         <div className="py-16 text-center text-sm text-muted">
-          Не удалось найти альбомы похожих исполнителей.
+          {t("foryou.ne_udalos_nayti_albomy_pokhozhikh")}
         </div>
       )}
 

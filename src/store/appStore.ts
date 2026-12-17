@@ -7,6 +7,7 @@ import {
 import { extractCoverPalette } from "../utils/coverPalette";
 import { isMobilePlatform } from "../utils/isMobile";
 import type { AnimationFpsMode, RenderQuality } from "../utils/animationPerf";
+import i18n, { buildSystemLabels, changeAppLanguage } from "../i18n";
 import {
   DEFAULT_WAVE_HISTORY_WINDOW,
   buildRotorQueueRefs,
@@ -273,21 +274,25 @@ export type QuickAccessItem =
       section: CollectionSectionId;
     };
 
-export const COLLECTION_SECTION_TITLES: Record<CollectionSectionId, string> = {
-  likes: "Мне нравится",
-  playlists: "Мои плейлисты",
-  offline: "Скачанные",
-  local: "Локальные",
-  stats: "Статистика",
-  favorites: "Любимые треки",
-  dislikes: "Не нравится",
+export const COLLECTION_SECTION_KEYS: Record<CollectionSectionId, string> = {
+  likes: "store.mne_nravitsya",
+  playlists: "store.moi_pleylisty",
+  offline: "store.skachannye",
+  local: "store.lokalnye",
+  stats: "store.statistika",
+  favorites: "store.lyubimye_treki",
+  dislikes: "store.ne_nravitsya",
 };
+
+export function getCollectionSectionTitle(section: CollectionSectionId): string {
+  return i18n.t(COLLECTION_SECTION_KEYS[section]);
+}
 
 export function sectionToQuickAccess(section: CollectionSectionId): QuickAccessItem {
   return {
     kind: "section",
     id: `sec:${section}`,
-    title: COLLECTION_SECTION_TITLES[section],
+    title: getCollectionSectionTitle(section),
     section,
   };
 }
@@ -373,13 +378,13 @@ function sanitizeQuickAccessItems(raw: unknown): QuickAccessItem[] {
     } else if (
       kind === "section" &&
       typeof obj.section === "string" &&
-      obj.section in COLLECTION_SECTION_TITLES
+      obj.section in COLLECTION_SECTION_KEYS
     ) {
       seen.add(id);
       out.push({
         kind: "section",
         id: `sec:${obj.section}`,
-        title: COLLECTION_SECTION_TITLES[obj.section as CollectionSectionId],
+        title: getCollectionSectionTitle(obj.section as CollectionSectionId),
         section: obj.section as CollectionSectionId,
       });
     }
@@ -500,7 +505,7 @@ function sanitizeTrackLyricsOverrideEntry(
   }
   return {
     trackId,
-    title: typeof o.title === "string" ? o.title : "Без названия",
+    title: typeof o.title === "string" ? o.title : i18n.t("store.bez_nazvaniya"),
     artist: typeof o.artist === "string" ? o.artist : "",
     coverUrl: typeof o.coverUrl === "string" ? o.coverUrl : null,
     offsetSec,
@@ -511,6 +516,7 @@ function sanitizeTrackLyricsOverrideEntry(
 }
 
 interface PersistedSettings {
+  language: string;
   accentMode: AccentMode;
   customAccentRgb: string;
   customAccentSourceLabel: string | null;
@@ -664,7 +670,7 @@ function sanitizeTrackLyricsOverrides(
     }
     out[id] = {
       trackId: typeof e.trackId === "string" && e.trackId ? e.trackId : id,
-      title: typeof e.title === "string" && e.title ? e.title : "Без названия",
+      title: typeof e.title === "string" && e.title ? e.title : i18n.t("store.bez_nazvaniya"),
       artist: typeof e.artist === "string" ? e.artist : "",
       coverUrl: typeof e.coverUrl === "string" ? e.coverUrl : null,
       offsetSec,
@@ -806,6 +812,7 @@ function scheduleAndroidSettingsBackup(s: PersistedSettings): void {
 function loadSettings(): PersistedSettings {
   const mobile = isMobilePlatform();
   const defaults: PersistedSettings = {
+    language: "auto",
     accentMode: "dynamic",
     customAccentRgb: "124, 92, 255",
     customAccentSourceLabel: null,
@@ -894,6 +901,10 @@ function loadSettings(): PersistedSettings {
     return {
       ...defaults,
       ...parsed,
+      language:
+        typeof parsed.language === "string" && parsed.language.trim()
+          ? parsed.language.trim()
+          : defaults.language,
       qualityMode,
       timelineAccentColor:
         parsed.timelineAccentColor !== undefined
@@ -1071,6 +1082,7 @@ interface AppStore {
   contextMenu: TrackContextMenuState | null;
 
   // Appearance & Preferences
+  language: string;
   accentMode: AccentMode;
   customAccentRgb: string;
   customAccentSourceLabel: string | null;
@@ -1325,6 +1337,7 @@ interface AppStore {
     displayMode?: HotkeyDisplayMode | null,
   ) => void;
   setCloseToTray: (enabled: boolean) => void;
+  setLanguage: (language: string) => void;
   setHighPriorityBackground: (enabled: boolean) => void;
   setSkipDislikedTracks: (enabled: boolean) => void;
   setOfflineFallbackEnabled: (enabled: boolean) => void;
@@ -1502,14 +1515,18 @@ interface AppStore {
   loadForYouFeed: (force?: boolean) => Promise<void>;
 }
 
-const IDLE_TRACK: GenesisTrackSummary = {
-  id: "idle",
-  title: "Ничего не играет",
-  artist: "Включи Мою волну или трек из медиатеки",
-  album: "",
-  durationSec: 0,
-  qualityLabel: "FLAC",
-};
+function getIdleTrack(): GenesisTrackSummary {
+  return {
+    id: "idle",
+    title: i18n.t("store.nichego_ne_igraet"),
+    artist: i18n.t("store.vklyuchi_moyu_volnu_ili_trek"),
+    album: "",
+    durationSec: 0,
+    qualityLabel: "FLAC",
+  };
+}
+
+const IDLE_TRACK: GenesisTrackSummary = getIdleTrack();
 
 const DEFAULT_WAVE_SETTINGS: WaveSettingsInput = {
   language: null,
@@ -1934,6 +1951,7 @@ export const useAppStore = create<AppStore>((set, get) => {
 
   function collectPersistedSettings(s: AppStore): PersistedSettings {
     return {
+      language: s.language,
       accentMode: s.accentMode,
       customAccentRgb: s.customAccentRgb,
       customAccentSourceLabel: s.customAccentSourceLabel,
@@ -2045,8 +2063,22 @@ export const useAppStore = create<AppStore>((set, get) => {
         .setHighPriorityBackground(saved.highPriorityBackground)
         .catch(() => {});
     }
+    if (typeof saved.language === "string" && saved.language.trim()) {
+      const langPref = saved.language.trim();
+      void changeAppLanguage(langPref).then((effective) => {
+        if (isTauriRuntime() && !isMobilePlatform()) {
+          void tauriApi
+            .setAppLanguage(effective, buildSystemLabels())
+            .catch(() => {});
+        }
+      });
+    }
 
     set((cur) => ({
+      language:
+        typeof saved.language === "string" && saved.language.trim()
+          ? saved.language.trim()
+          : cur.language,
       accentMode: saved.accentMode ?? cur.accentMode,
       customAccentRgb:
         typeof saved.customAccentRgb === "string" && saved.customAccentRgb
@@ -2461,7 +2493,7 @@ export const useAppStore = create<AppStore>((set, get) => {
               waveStationId: nextStationId,
               waveStationLabel: switchedToMyWave ? null : s.waveStationLabel,
               waveNotice: res.exhausted
-                ? "Свежие треки по текущим фильтрам закончились — добавлены давно прослушанные"
+                ? i18n.t("store.svezhie_treki_po_tekushchim_filtram")
                 : null,
             };
           });
@@ -2523,8 +2555,8 @@ export const useAppStore = create<AppStore>((set, get) => {
         cur.triggerHotkeyHud(
           {
             kind: "play",
-            title: "Соединение восстановлено",
-            subtitle: "Вернулись к очереди",
+            title: i18n.t("store.soedinenie_vosstanovleno"),
+            subtitle: i18n.t("store.vernulis_k_ocheredi"),
             coverUrl: cur.currentCoverUrl,
           },
           "app",
@@ -2546,7 +2578,7 @@ export const useAppStore = create<AppStore>((set, get) => {
         offlineFallbackActive: false,
         isBuffering: false,
         isPlaying: false,
-        playbackError: "Нет подключения и нет скачанных треков для офлайн-режима",
+        playbackError: i18n.t("store.net_podklyucheniya_i_net_skachannykh"),
       });
       return;
     }
@@ -2565,8 +2597,8 @@ export const useAppStore = create<AppStore>((set, get) => {
       s.triggerHotkeyHud(
         {
           kind: "track_next",
-          title: "Офлайн-режим",
-          subtitle: "Вернёмся к очереди после трека",
+          title: i18n.t("store.oflayn_rezhim"),
+          subtitle: i18n.t("store.vernyomsya_k_ocheredi_posle_treka"),
           coverUrl: chosen.coverUrl,
         },
         "app",
@@ -2687,7 +2719,7 @@ export const useAppStore = create<AppStore>((set, get) => {
           offlineFallbackActive: false,
           isBuffering: false,
           isPlaying: false,
-          playbackError: "Не удалось воспроизвести скачанный трек",
+          playbackError: i18n.t("store.ne_udalos_vosproizvesti_skachannyy_trek"),
         });
       }
     }
@@ -2949,6 +2981,7 @@ export const useAppStore = create<AppStore>((set, get) => {
     appInBackground: false,
     contextMenu: null,
 
+    language: initialSettings.language ?? "auto",
     accentMode: initialSettings.accentMode,
     customAccentRgb: initialSettings.customAccentRgb ?? "124, 92, 255",
     customAccentSourceLabel: initialSettings.customAccentSourceLabel ?? null,
@@ -3594,7 +3627,7 @@ export const useAppStore = create<AppStore>((set, get) => {
         } else {
           const entry: TrackLyricsOverride = {
             trackId: track.id,
-            title: track.title || existing?.title || "Без названия",
+            title: track.title || existing?.title || i18n.t("store.bez_nazvaniya"),
             artist: track.artist || existing?.artist || "",
             coverUrl:
               track.coverUrl !== undefined
@@ -3676,6 +3709,19 @@ export const useAppStore = create<AppStore>((set, get) => {
       if (isTauriRuntime()) {
         void tauriApi.setTrayBehavior(closeToTray).catch(() => {});
       }
+    },
+
+    setLanguage: (rawLang) => {
+      const language = rawLang.trim() || "auto";
+      set({ language });
+      persistCurrentSettings();
+      void changeAppLanguage(language).then((effective) => {
+        if (isTauriRuntime() && !isMobilePlatform()) {
+          void tauriApi
+            .setAppLanguage(effective, buildSystemLabels())
+            .catch(() => {});
+        }
+      });
     },
 
     setHighPriorityBackground: (highPriorityBackground) => {
@@ -3820,7 +3866,7 @@ export const useAppStore = create<AppStore>((set, get) => {
         state.triggerHotkeyHud(
           {
             kind: "volume",
-            title: pct === 0 ? "Звук выключен" : "Громкость",
+            title: pct === 0 ? i18n.t("store.zvuk_vyklyuchen") : i18n.t("store.gromkost"),
             progress: pct,
             badge: `${pct}%`,
           },
@@ -3892,14 +3938,14 @@ export const useAppStore = create<AppStore>((set, get) => {
           const beforeId = state.currentTrack.id;
           const beforeIdx = state.queueIndex;
           const p = state.playNext();
-          emitTrackChangeHud(beforeId, beforeIdx, "track_next", "Следующий", p);
+          emitTrackChangeHud(beforeId, beforeIdx, "track_next", i18n.t("store.sleduyushchiy"), p);
           break;
         }
         case "prev_track": {
           const beforeId = state.currentTrack.id;
           const beforeIdx = state.queueIndex;
           const p = state.playPrev();
-          emitTrackChangeHud(beforeId, beforeIdx, "track_prev", "Предыдущий", p);
+          emitTrackChangeHud(beforeId, beforeIdx, "track_prev", i18n.t("store.predydushchiy"), p);
           break;
         }
         case "play_pause": {
@@ -3912,7 +3958,7 @@ export const useAppStore = create<AppStore>((set, get) => {
                 kind: willPlay ? "play" : "pause",
                 title: cur.currentTrack.title,
                 subtitle: cur.currentTrack.artist,
-                badge: willPlay ? "Играет" : "Пауза",
+                badge: willPlay ? i18n.t("store.igraet") : i18n.t("store.pauza"),
                 coverUrl: cur.currentCoverUrl,
               },
               mode,
@@ -3929,7 +3975,7 @@ export const useAppStore = create<AppStore>((set, get) => {
                 kind: "stop",
                 title: state.currentTrack.title,
                 subtitle: state.currentTrack.artist,
-                badge: "Стоп",
+                badge: i18n.t("store.stop"),
                 coverUrl: state.currentCoverUrl,
               },
               mode,
@@ -3946,8 +3992,8 @@ export const useAppStore = create<AppStore>((set, get) => {
             {
               kind: nextLiked ? "like" : "unlike",
               title: nextLiked
-                ? "Добавлено в «Мне нравится»"
-                : "Убрано из «Мне нравится»",
+                ? i18n.t("store.dobavleno_v_mne_nravitsya")
+                : i18n.t("store.ubrano_iz_mne_nravitsya"),
               subtitle: `${track.title} — ${track.artist}`,
               coverUrl: track.coverUrl,
             },
@@ -3967,7 +4013,7 @@ export const useAppStore = create<AppStore>((set, get) => {
           state.triggerHotkeyHud(
             {
               kind: wasDisliked ? "undislike" : "dislike",
-              title: wasDisliked ? "Дизлайк снят" : "Трек скрыт",
+              title: wasDisliked ? i18n.t("store.dizlayk_snyat") : i18n.t("store.trek_skryt"),
               subtitle: `${track.title} — ${track.artist}`,
               coverUrl: track.coverUrl,
             },
@@ -4187,7 +4233,7 @@ export const useAppStore = create<AppStore>((set, get) => {
           .catch((err) => {
             set({
               isBuffering: false,
-              playbackError: `Не удалось переключить качество: ${String(err)}`,
+              playbackError: i18n.t("store.ne_udalos_pereklyuchit_kachestvo_arg0", { arg0: String(err) }),
             });
           });
       }
@@ -4778,25 +4824,25 @@ export const useAppStore = create<AppStore>((set, get) => {
               if (src?.kind === "album" && (src.id || cur?.albumId)) {
                 const aid = src.id || String(cur?.albumId);
                 stationId = `album:${aid}`;
-                label = `По альбому «${src.title || cur?.album || "Альбом"}»`;
+                label = i18n.t("store.po_albomu_arg0", { arg0: src.title || cur?.album || i18n.t("store.albom") });
               } else if (src?.kind === "playlist" && src.id) {
                 stationId = `playlist:${src.id}`;
-                label = `По плейлисту «${src.title || "Плейлист"}»`;
+                label = i18n.t("store.po_pleylistu_arg0", { arg0: src.title || i18n.t("store.pleylist") });
               } else if (src?.kind === "artist" && src.id) {
                 stationId = `artist:${src.id}`;
-                label = `По исполнителю ${src.title || cur?.artist || ""}`.trim();
+                label = i18n.t("store.po_ispolnitelyu_arg0", { arg0: src.title || cur?.artist || "" }).trim();
               } else if (src?.kind === "likes") {
                 stationId = "user:onyourwave";
-                label = "По коллекции";
+                label = i18n.t("store.po_kollektsii");
               } else if (cur?.albumId) {
                 stationId = `album:${cur.albumId}`;
-                label = `По альбому «${cur.album || cur.title}»`;
+                label = i18n.t("store.po_albomu_arg0", { arg0: cur.album || cur.title });
               } else if (cur && !cur.id.startsWith("local:")) {
                 stationId = `track:${cur.id}`;
-                label = `По треку «${cur.title}»`;
+                label = i18n.t("store.po_treku_arg0", { arg0: cur.title });
               } else {
                 stationId = "user:onyourwave";
-                label = "Персональный поток";
+                label = i18n.t("store.personalnyy_potok");
               }
               const preserveTrackIds = fresh.queue
                 .map((t) => t.id)
@@ -5838,7 +5884,7 @@ export const useAppStore = create<AppStore>((set, get) => {
         });
 
         if (res.tracks.length === 0) {
-          set({ isBuffering: false, playbackError: "Волна не вернула треки." });
+          set({ isBuffering: false, playbackError: i18n.t("store.volna_ne_vernula_treki") });
           return;
         }
         for (const [tid, bid] of Object.entries(res.trackBatchIds)) {
@@ -5862,7 +5908,7 @@ export const useAppStore = create<AppStore>((set, get) => {
           waveStationId: resolvedStation,
           waveStationLabel: resolvedLabel,
           waveNotice: res.exhausted
-            ? "Свежие треки по текущим фильтрам закончились — добавлены давно прослушанные"
+            ? i18n.t("store.svezhie_treki_po_tekushchim_filtram")
             : null,
           repeat: cur.repeat === "all" ? "off" : cur.repeat,
         });
@@ -6018,28 +6064,28 @@ export const useAppStore = create<AppStore>((set, get) => {
       ].filter(Boolean);
       if (parts.length > 0) {
         const labels: Record<string, string> = {
-          "wake-up": "Проснуться",
-          road: "В дороге",
-          work: "Работа",
-          workout: "Тренировка",
-          sleep: "Перед сном",
-          active: "Бодрое",
-          fun: "Весёлое",
-          calm: "Спокойное",
-          sad: "Грустное",
-          favorite: "Любимое",
-          discover: "Новое",
-          popular: "Популярное",
-          russian: "Русский",
-          "not-russian": "Иностранный",
-          "without-words": "Без слов",
+          "wake-up": i18n.t("store.prosnutsya"),
+          road: i18n.t("store.v_doroge"),
+          work: i18n.t("store.rabota"),
+          workout: i18n.t("store.trenirovka"),
+          sleep: i18n.t("store.pered_snom"),
+          active: i18n.t("store.bodroe"),
+          fun: i18n.t("store.vesyoloe"),
+          calm: i18n.t("store.spokoynoe"),
+          sad: i18n.t("store.grustnoe"),
+          favorite: i18n.t("store.lyubimoe"),
+          discover: i18n.t("store.novoe"),
+          popular: i18n.t("store.populyarnoe"),
+          russian: i18n.t("store.russkiy"),
+          "not-russian": i18n.t("store.inostrannyy"),
+          "without-words": i18n.t("store.bez_slov"),
         };
         const title = parts.map((p) => labels[p!] ?? p!).slice(0, 2).join(" · ");
         set({ waveStationLabel: title });
         get().pushRecentItem({
           kind: "wave",
           id: `wave:${parts.join("-")}`,
-          title: `Волна: ${title}`,
+          title: i18n.t("store.volna_arg0", { arg0: title }),
           stationId: settings.activity ? `activity:${settings.activity}` : "user:onyourwave",
           waveSettings: settings,
         });
@@ -6055,7 +6101,7 @@ export const useAppStore = create<AppStore>((set, get) => {
           pinnedTitle: pinnedTitle ?? null,
         });
       } catch (err) {
-        set({ playbackError: `Ошибка настройки волны: ${String(err)}` });
+        set({ playbackError: i18n.t("store.oshibka_nastroyki_volny_arg0", { arg0: String(err) }) });
       }
     },
 
@@ -6306,7 +6352,7 @@ export const useAppStore = create<AppStore>((set, get) => {
           dl.delete(track.id);
           return {
             downloadingIds: dl,
-            playbackError: `Не удалось скачать трек: ${String(err)}`,
+            playbackError: i18n.t("store.ne_udalos_skachat_trek_arg0", { arg0: String(err) }),
           };
         });
       }
@@ -6593,7 +6639,7 @@ export const useAppStore = create<AppStore>((set, get) => {
         set({
           likedArtistIds: state.likedArtistIds,
           dislikedArtistIds: state.dislikedArtistIds,
-          playbackError: `Не удалось обновить реакцию на исполнителя: ${String(err)}`,
+          playbackError: i18n.t("store.ne_udalos_obnovit_reaktsiyu_na", { arg0: String(err) }),
         });
       }
     },
@@ -6616,4 +6662,26 @@ export const useAppStore = create<AppStore>((set, get) => {
       }
     },
   };
+});
+
+i18n.on("languageChanged", () => {
+  const s = useAppStore.getState();
+  const nextCurrentTrack = s.currentTrack?.id === "idle" ? getIdleTrack() : s.currentTrack;
+  let pinsChanged = false;
+  const nextPinned = s.pinnedItems.map((item) => {
+    if (item.kind === "section") {
+      const nextTitle = getCollectionSectionTitle(item.section);
+      if (nextTitle !== item.title) {
+        pinsChanged = true;
+        return { ...item, title: nextTitle };
+      }
+    }
+    return item;
+  });
+  if (nextCurrentTrack !== s.currentTrack || pinsChanged) {
+    useAppStore.setState({
+      ...(nextCurrentTrack !== s.currentTrack ? { currentTrack: nextCurrentTrack } : {}),
+      ...(pinsChanged ? { pinnedItems: nextPinned } : {}),
+    });
+  }
 });

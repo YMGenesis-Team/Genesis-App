@@ -1,5 +1,6 @@
 import { tauriApi } from "../api/tauriApi";
 import { useAppStore } from "../store/appStore";
+import i18n from "../i18n";
 
 export type ParsedYandexMusicLink =
   | { kind: "track"; trackId: string; albumId?: number }
@@ -137,7 +138,7 @@ export async function openYandexMusicUrl(rawUrl: string): Promise<boolean> {
     }
   } catch (err) {
     useAppStore.setState({
-      playbackError: `Не удалось открыть ссылку Яндекс Музыки: ${String(err)}`,
+      playbackError: i18n.t("utils.ne_udalos_otkryt_ssylku_yandeks", { arg0: String(err) }),
     });
     return true;
   }

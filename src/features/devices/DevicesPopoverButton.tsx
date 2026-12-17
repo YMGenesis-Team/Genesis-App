@@ -3,8 +3,10 @@ import { useShallow } from "zustand/react/shallow";
 import { Desktop, Screencast, SpeakerHigh } from "@phosphor-icons/react";
 import { useAppStore } from "../../store/appStore";
 import { DevicesDrawer } from "./DevicesDrawer";
+import { useTranslation } from "react-i18next";
 
 export function DevicesPopoverButton() {
+  const { t } = useTranslation();
   const {
     bootstrap,
     ynisonState,
@@ -56,11 +58,11 @@ export function DevicesPopoverButton() {
     <div ref={containerRef} className="relative">
       <button
         type="button"
-        aria-label="Устройства Ynison"
+        aria-label={t("devices.ustroystva_ynison")}
         title={
           isRemoteControlling
-            ? `Устройство: ${remoteTarget?.title ?? "Ynison"}`
-            : "Устройства Ynison"
+            ? t("devices.ustroystvo_arg0", { arg0: remoteTarget?.title ?? "Ynison" })
+            : t("devices.ustroystva_ynison")
         }
         onClick={() => setDevicesPopoverOpen(!devicesPopoverOpen)}
         className={`relative flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-hover ${

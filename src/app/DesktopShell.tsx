@@ -63,6 +63,8 @@ import {
 } from "../store/appStore";
 import { Sidebar } from "./Sidebar";
 import { TitleBar } from "./TitleBar";
+import { useTranslation } from "react-i18next";
+import i18n from "../i18n";
 
 function formatTotalDuration(tracks: TrackItem[]): string {
   const totalSec = Math.floor(
@@ -70,11 +72,12 @@ function formatTotalDuration(tracks: TrackItem[]): string {
   );
   const hours = Math.floor(totalSec / 3600);
   const mins = Math.floor((totalSec % 3600) / 60);
-  if (hours > 0) return `${hours} ч ${mins} мин`;
-  return `${mins} мин`;
+  if (hours > 0) return i18n.t("app.arg0_ch_arg1_min", { arg0: hours, arg1: mins });
+  return i18n.t("app.arg0_min", { arg0: mins });
 }
 
 export function DesktopShell() {
+  const { t } = useTranslation();
   const {
     route,
     drawer,
@@ -340,14 +343,14 @@ export function DesktopShell() {
                   onClick={dismissWaveNotice}
                   className="shrink-0 text-[11px] font-semibold text-accent hover:underline"
                 >
-                  Скрыть
+                  {t("app.skryt")}
                 </button>
               </div>
             )}
             {offlineFallbackActive && (
               <div className="mx-8 mt-4 flex items-center justify-between gap-3 rounded-xl bg-accent/12 px-4 py-2.5 text-xs text-fg ring-1 ring-accent/25">
                 <span>
-                  Офлайн-режим · вернёмся к очереди после трека
+                  {t("app.oflayn_rezhim_vernyomsya_k_ocheredi")}
                 </span>
               </div>
             )}
@@ -402,15 +405,15 @@ export function DesktopShell() {
               >
                 <div className="space-y-1">
                   <h1 className="font-display text-3xl font-extrabold tracking-tight text-fg sm:text-4xl">
-                    Любимые альбомы
+                    {t("app.lyubimye_albomy")}
                   </h1>
                   <p className="text-xs text-muted">
-                    {likedAlbums.length} альбомов в коллекции
+                    {likedAlbums.length} {t("app.albomov_v_kollektsii")}
                   </p>
                 </div>
                 {likedAlbums.length === 0 ? (
                   <p className="text-sm text-muted">
-                    Лайкнутых альбомов пока нет.
+                    {t("app.layknutykh_albomov_poka_net")}
                   </p>
                 ) : (
                   <div className="grid grid-cols-2 gap-5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
@@ -458,11 +461,10 @@ export function DesktopShell() {
                 <div className="flex flex-wrap items-end justify-between gap-4">
                   <div className="space-y-1">
                     <h1 className="font-display text-3xl font-extrabold tracking-tight text-fg sm:text-4xl">
-                      Скачанные треки
+                      {t("app.skachannye_treki")}
                     </h1>
                     <p className="text-xs text-muted">
-                      {offlineTracks.length} треков · хранятся локально и
-                      доступны без интернета
+                      {offlineTracks.length} {t("app.trekov_khranyatsya_lokalno_i_dostupny")}
                     </p>
                   </div>
                   <div className="flex items-center gap-2.5">
@@ -470,34 +472,34 @@ export function DesktopShell() {
                       disabled={offlineTracks.length === 0}
                       onClick={() =>
                         void playList(offlineTracks, {
-                          source: { kind: "offline", title: "Скачанные" },
+                          source: { kind: "offline", title: t("app.skachannye") },
                         })
                       }
                       className="flex items-center gap-2 rounded-full bg-accent px-5 py-2 text-xs font-bold text-accent-fg transition-transform hover:scale-105 disabled:opacity-40"
                     >
                       <Play size={14} weight="fill" />
-                      Слушать
+                      {t("app.slushat")}
                     </button>
                     <button
                       disabled={offlineTracks.length === 0}
                       onClick={() =>
                         playShuffled(offlineTracks, {
                           kind: "offline",
-                          title: "Скачанные",
+                          title: t("app.skachannye"),
                         })
                       }
                       className="flex items-center gap-2 rounded-full bg-surface/85 px-4 py-2 text-xs font-semibold text-fg transition-colors hover:bg-surface-2 disabled:opacity-40"
                     >
                       <Shuffle size={14} weight="bold" />
-                      Перемешать
+                      {t("app.peremeshat")}
                     </button>
                   </div>
                 </div>
                 <TrackList
                   tracks={offlineTracks}
-                  playbackSource={{ kind: "offline", title: "Скачанные" }}
+                  playbackSource={{ kind: "offline", title: t("app.skachannye") }}
                   scrollContainerRef={mainScrollRef}
-                  emptyText="Нет скачанных треков. Нажми правой кнопкой по любому треку → «Скачать оффлайн»."
+                  emptyText={t("app.net_skachannykh_trekov_nazhmi_pravoy")}
                 />
               </div>
             )}
@@ -601,19 +603,19 @@ export function DesktopShell() {
                             autoFocus
                             value={renameValue}
                             onChange={(e) => setRenameValue(e.target.value)}
-                            aria-label="Новое название плейлиста"
+                            aria-label={t("app.novoe_nazvanie_pleylista")}
                             className="min-w-[220px] rounded-xl bg-surface-2 px-3.5 py-2 font-display text-xl font-bold text-fg focus-visible:ring-2 focus-visible:ring-accent"
                           />
                           <button
                             type="submit"
-                            aria-label="Сохранить название"
+                            aria-label={t("app.sokhranit_nazvanie")}
                             className="flex h-9 w-9 items-center justify-center rounded-xl bg-accent text-accent-fg"
                           >
                             <Check size={16} weight="bold" />
                           </button>
                           <button
                             type="button"
-                            aria-label="Отменить переименование"
+                            aria-label={t("app.otmenit_pereimenovanie")}
                             onClick={() => setRenamingPl(false)}
                             className="flex h-9 w-9 items-center justify-center rounded-xl bg-surface-2 text-muted hover:text-fg"
                           >
@@ -632,8 +634,8 @@ export function DesktopShell() {
                                   setRenameValue(route.playlist.title);
                                   setRenamingPl(true);
                                 }}
-                                title="Переименовать плейлист"
-                                aria-label="Переименовать плейлист"
+                                title={t("app.pereimenovat_pleylist")}
+                                aria-label={t("app.pereimenovat_pleylist")}
                                 className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-surface/80 text-muted transition-colors hover:bg-surface-2 hover:text-fg"
                               >
                                 <PencilSimple size={16} weight="bold" />
@@ -648,8 +650,8 @@ export function DesktopShell() {
                       )}
                       <div className="text-sm text-muted">
                         {playlistLoading
-                          ? `${route.playlist.trackCount} треков`
-                          : `${playlistTracks.length} треков · ${formatTotalDuration(playlistTracks)}`}
+                          ? t("app.arg0_trekov", { arg0: route.playlist.trackCount })
+                          : t("app.arg0_trekov_arg1", { arg0: playlistTracks.length, arg1: formatTotalDuration(playlistTracks) })}
                       </div>
                       <div className="flex flex-wrap items-center gap-3 pt-1">
                         <button
@@ -666,7 +668,7 @@ export function DesktopShell() {
                           className="flex items-center gap-2 rounded-full bg-accent px-6 py-2.5 text-xs font-bold text-accent-fg transition-transform hover:scale-105 disabled:opacity-40"
                         >
                           <Play size={14} weight="fill" />
-                          Слушать
+                          {t("app.slushat")}
                         </button>
                         <button
                           disabled={filteredPlaylistTracks.length === 0}
@@ -680,7 +682,7 @@ export function DesktopShell() {
                           className="flex items-center gap-2 rounded-full bg-surface/85 px-5 py-2.5 text-xs font-semibold text-fg transition-colors hover:bg-surface-2 disabled:opacity-40"
                         >
                           <Shuffle size={15} weight="bold" />
-                          Перемешать
+                          {t("app.peremeshat")}
                         </button>
                         <button
                           disabled={filteredPlaylistTracks.length === 0}
@@ -688,7 +690,7 @@ export function DesktopShell() {
                           className="flex items-center gap-2 rounded-full bg-surface/85 px-5 py-2.5 text-xs font-semibold text-fg transition-colors hover:bg-surface-2 disabled:opacity-40"
                         >
                           <ListPlus size={15} weight="bold" />
-                          Добавить в очередь
+                          {t("app.dobavit_v_ochered")}
                         </button>
                         <BatchDownloadButton
                           batchKey={`playlist:${playlistKey(route.playlist)}`}
@@ -701,8 +703,8 @@ export function DesktopShell() {
                             bumpPlaylistVersion();
                             void refreshPlaylists();
                           }}
-                          aria-label="Обновить плейлист"
-                          title="Обновить плейлист"
+                          aria-label={t("app.obnovit_pleylist")}
+                          title={t("app.obnovit_pleylist")}
                           className="flex h-10 w-10 items-center justify-center rounded-full bg-surface/85 text-muted transition-colors hover:bg-surface-2 hover:text-fg disabled:opacity-45"
                         >
                           <ArrowClockwise
@@ -720,13 +722,13 @@ export function DesktopShell() {
                             <button
                               aria-label={
                                 isPinned
-                                  ? "Открепить плейлист"
-                                  : "Закрепить плейлист"
+                                  ? t("app.otkrepit_pleylist")
+                                  : t("app.zakrepit_pleylist")
                               }
                               title={
                                 isPinned
-                                  ? "Открепить из боковой панели"
-                                  : "Закрепить в боковой панели"
+                                  ? t("app.otkrepit_iz_bokovoy_paneli")
+                                  : t("app.zakrepit_v_bokovoy_paneli")
                               }
                               onClick={() => togglePinPlaylist(route.playlist)}
                               className={`flex items-center gap-2 rounded-full px-4 py-2.5 text-xs font-semibold transition-colors ${
@@ -739,7 +741,7 @@ export function DesktopShell() {
                                 size={15}
                                 weight={isPinned ? "fill" : "regular"}
                               />
-                              {isPinned ? "Закреплён" : "Закрепить"}
+                              {isPinned ? t("app.zakreplyon") : t("app.zakrepit")}
                             </button>
                           );
                         })()}
@@ -761,7 +763,7 @@ export function DesktopShell() {
                                   if (files.length === 0) return;
                                   setUploadingLocal(true);
                                   setUploadStatus(
-                                    `Загрузка (${files.length})...`,
+                                    t("app.zagruzka_arg0", { arg0: files.length }),
                                   );
                                   void uploadLocalFilesToPlaylist(
                                     route.playlist,
@@ -770,11 +772,11 @@ export function DesktopShell() {
                                     .then((res) => {
                                       if (res.failed.length > 0) {
                                         setUploadStatus(
-                                          `Загружено: ${res.uploaded}, ошибки: ${res.failed[0]}`,
+                                          t("app.zagruzheno_arg0_oshibki_arg1", { arg0: res.uploaded, arg1: res.failed[0] }),
                                         );
                                       } else {
                                         setUploadStatus(
-                                          `Загружено треков: ${res.uploaded}`,
+                                          t("app.zagruzheno_trekov_arg0", { arg0: res.uploaded }),
                                         );
                                       }
                                     })
@@ -788,25 +790,25 @@ export function DesktopShell() {
                               >
                                 <UploadSimple size={15} weight="bold" />
                                 {uploadingLocal
-                                  ? "Загрузка..."
-                                  : "Загрузить локальный трек"}
+                                  ? t("app.zagruzka")
+                                  : t("app.zagruzit_lokalnyy_trek")}
                               </button>
                               <button
                                 disabled={dedupingPl || playlistTracks.length < 2}
                                 onClick={() => {
                                   setDedupingPl(true);
-                                  setUploadStatus("Ищем дубликаты...");
+                                  setUploadStatus(t("app.ishchem_dublikaty"));
                                   void removePlaylistDuplicates(route.playlist)
                                     .then((removed) => {
                                       setUploadStatus(
                                         removed > 0
-                                          ? `Удалено дубликатов: ${removed}`
-                                          : "Дубликатов не найдено",
+                                          ? t("app.udaleno_dublikatov_arg0", { arg0: removed })
+                                          : t("app.dublikatov_ne_naydeno"),
                                       );
                                     })
                                     .catch((err) =>
                                       setUploadStatus(
-                                        `Ошибка очистки дубликатов: ${String(err)}`,
+                                        t("app.oshibka_ochistki_dublikatov_arg0", { arg0: String(err) }),
                                       ),
                                     )
                                     .finally(() => setDedupingPl(false));
@@ -814,7 +816,7 @@ export function DesktopShell() {
                                 className="flex items-center gap-2 rounded-full bg-surface/85 px-4 py-2.5 text-xs font-semibold text-muted transition-colors hover:bg-surface-2 hover:text-fg disabled:opacity-40"
                               >
                                 <CopySimple size={15} weight="bold" />
-                                {dedupingPl ? "Очистка..." : "Дубликаты"}
+                                {dedupingPl ? t("app.ochistka") : t("app.dublikaty")}
                               </button>
                               <button
                                 onClick={() => {
@@ -833,8 +835,8 @@ export function DesktopShell() {
                               >
                                 <Trash size={15} weight="bold" />
                                 {confirmDeletePl
-                                  ? "Точно удалить?"
-                                  : "Удалить"}
+                                  ? t("app.tochno_udalit")
+                                  : t("app.udalit")}
                               </button>
                             </>
                           )}
@@ -846,10 +848,10 @@ export function DesktopShell() {
                             className="text-subtle"
                           />
                           <input
-                            aria-label="Фильтр плейлиста"
+                            aria-label={t("app.filtr_pleylista")}
                             value={listFilter}
                             onChange={(e) => setListFilter(e.target.value)}
-                            placeholder="Фильтр в плейлисте..."
+                            placeholder={t("app.filtr_v_pleyliste")}
                             className="w-full bg-transparent text-xs text-fg placeholder:text-subtle focus-visible:outline-none"
                           />
                         </div>
@@ -893,7 +895,7 @@ export function DesktopShell() {
                         : undefined
                     }
                     emptyText={
-                      playlistLoading ? "Загружаем треки..." : "Плейлист пуст."
+                      playlistLoading ? t("app.zagruzhaem_treki") : t("app.pleylist_pust")
                     }
                   />
                 </div>
@@ -904,12 +906,12 @@ export function DesktopShell() {
             {route.view === "search" && (
               <div className={`mx-auto ${containerMax} space-y-10 px-8 py-10 pb-16 lg:px-12`}>
                 <h1 className="font-display text-3xl font-extrabold tracking-tight text-fg">
-                  {searchQuery ? `Поиск: ${searchQuery}` : "Поиск по каталогу"}
+                  {searchQuery ? t("app.poisk_arg0", { arg0: searchQuery }) : t("app.poisk_po_katalogu")}
                 </h1>
 
                 {searchLoading ? (
                   <div className="py-12 text-center text-sm text-muted">
-                    Ищем в каталоге Яндекс Музыки...
+                    {t("app.ishchem_v_kataloge_yandeks_muzyki")}
                   </div>
                 ) : searchResult ? (
                   <div className="space-y-12">
@@ -917,7 +919,7 @@ export function DesktopShell() {
                     {searchResult.artists.length > 0 && (
                       <section className="space-y-4">
                         <h2 className="font-display text-base font-bold text-fg">
-                          Исполнители
+                          {t("app.ispolniteli")}
                         </h2>
                         <div className="grid grid-cols-3 gap-6 sm:grid-cols-4 md:grid-cols-6">
                           {searchResult.artists.slice(0, 6).map((art) => (
@@ -954,12 +956,12 @@ export function DesktopShell() {
                     {/* Tracks */}
                     <section className="space-y-3">
                       <h2 className="font-display text-base font-bold text-fg">
-                        Треки
+                        {t("app.treki")}
                       </h2>
                       <TrackList
                         tracks={searchResult.tracks}
                         scrollContainerRef={mainScrollRef}
-                        emptyText="Треки не найдены."
+                        emptyText={t("app.treki_ne_naydeny")}
                       />
                     </section>
 
@@ -967,7 +969,7 @@ export function DesktopShell() {
                     {searchResult.albums.length > 0 && (
                       <section className="space-y-4">
                         <h2 className="font-display text-base font-bold text-fg">
-                          Альбомы и синглы
+                          {t("app.albomy_i_singly")}
                         </h2>
                         <div className="grid grid-cols-2 gap-6 sm:grid-cols-4 lg:grid-cols-5">
                           {searchResult.albums.slice(0, 10).map((alb) => (
@@ -1009,7 +1011,7 @@ export function DesktopShell() {
                     {searchResult.playlists.length > 0 && (
                       <section className="space-y-4">
                         <h2 className="font-display text-base font-bold text-fg">
-                          Плейлисты
+                          {t("app.pleylisty")}
                         </h2>
                         <div className="grid grid-cols-2 gap-6 sm:grid-cols-4 lg:grid-cols-5">
                           {searchResult.playlists.slice(0, 10).map((pl) => (
@@ -1038,7 +1040,7 @@ export function DesktopShell() {
                                   {pl.title}
                                 </div>
                                 <div className="text-xs tabular-nums text-muted">
-                                  {pl.trackCount} треков
+                                  {pl.trackCount} {t("app.trekov")}
                                 </div>
                               </div>
                             </button>
@@ -1072,7 +1074,7 @@ export function DesktopShell() {
         {drawer !== "closed" && (
           <aside className="relative z-20 flex w-76 shrink-0 flex-col bg-bg/65 p-4 pb-24 backdrop-blur-md">
             <h2 className="mb-3 text-xs font-bold text-muted">
-              {drawer === "queue" ? "Очередь" : "Тексты"}
+              {drawer === "queue" ? t("app.ochered") : t("app.teksty")}
             </h2>
 
             {drawer === "queue" ? (
@@ -1102,7 +1104,7 @@ export function DesktopShell() {
                 </div>
               ) : (
                 <div className="flex flex-1 items-center justify-center p-6 text-center text-xs text-muted">
-                  Очередь пуста.
+                  {t("app.ochered_pusta")}
                 </div>
               )
             ) : (
@@ -1138,25 +1140,25 @@ export function DesktopShell() {
           <div className="fixed bottom-24 right-5 z-40 flex items-center gap-2.5 rounded-2xl border border-accent/35 bg-surface/95 px-3.5 py-2.5 text-xs shadow-2xl backdrop-blur-xl">
             <DownloadSimple size={16} weight="duotone" className="shrink-0 text-accent" />
             <span className="font-medium text-fg">
-              Обновление <span className="font-mono font-bold text-accent">v{updateState.latestVersion}</span> готово
+              {t("app.obnovlenie")}{" "}<span className="font-mono font-bold text-accent">v{updateState.latestVersion}</span> {t("app.gotovo")}
             </span>
             <button
               type="button"
               onClick={() => void openWhatsNew("available")}
               className="rounded-full bg-fg/[0.08] px-2.5 py-1 text-[11px] font-semibold text-fg transition-colors hover:bg-fg/[0.14]"
             >
-              Что нового
+              {t("app.chto_novogo")}
             </button>
             <button
               type="button"
               onClick={() => void installDownloadedUpdate(true)}
               className="rounded-full bg-accent px-3 py-1 text-[11px] font-bold text-accent-fg transition-transform hover:scale-105 active:scale-95"
             >
-              Перезапустить
+              {t("app.perezapustit")}
             </button>
             <button
               type="button"
-              aria-label="Скрыть уведомление об обновлении"
+              aria-label={t("app.skryt_uvedomlenie_ob_obnovlenii")}
               onClick={() => dismissUpdateBanner(updateState.latestVersion!)}
               className="flex h-6 w-6 items-center justify-center rounded-full text-muted transition-colors hover:bg-hover hover:text-fg"
             >

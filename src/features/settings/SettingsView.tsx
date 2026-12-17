@@ -1,4 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import { useShallow } from "zustand/react/shallow";
 import {
   ArrowClockwise,
@@ -27,6 +29,7 @@ import {
   X,
 } from "@phosphor-icons/react";
 import { isTauriRuntime, tauriApi, type MonitorInfo } from "../../api/tauriApi";
+import i18n, { listAvailableLocales, resolveEffectiveLanguage } from "../../i18n";
 import {
   useAppStore,
   type LyricsProviderId,
@@ -47,16 +50,19 @@ import {
   SettingsSwitch,
 } from "./SettingsPrimitives";
 
-const ACCENT_PRESETS = [
-  { label: "Фиолетовый", rgb: "124, 92, 255" },
-  { label: "Малиновый", rgb: "244, 63, 94" },
-  { label: "Янтарный", rgb: "245, 158, 11" },
-  { label: "Изумрудный", rgb: "16, 185, 129" },
-  { label: "Небесный", rgb: "56, 189, 248" },
-  { label: "Коралловый", rgb: "251, 113, 133" },
-  { label: "Лайм", rgb: "163, 230, 53" },
-  { label: "Индиго", rgb: "99, 102, 241" },
-] as const;
+function getAccentPresets(t: TFunction) {
+  void t;
+  return [
+    { label: t("settings.fioletovyy"), rgb: "124, 92, 255" },
+    { label: t("settings.malinovyy"), rgb: "244, 63, 94" },
+    { label: t("settings.yantarnyy"), rgb: "245, 158, 11" },
+    { label: t("settings.izumrudnyy"), rgb: "16, 185, 129" },
+    { label: t("settings.nebesnyy"), rgb: "56, 189, 248" },
+    { label: t("settings.korallovyy"), rgb: "251, 113, 133" },
+    { label: t("settings.laym"), rgb: "163, 230, 53" },
+    { label: t("settings.indigo"), rgb: "99, 102, 241" },
+  ] as const;
+}
 
 function rgbStringToHex(rgb: string): string {
   const parts = rgb
@@ -76,47 +82,58 @@ function hexToRgbString(hex: string): string {
   return `${r}, ${g}, ${b}`;
 }
 
-const PROVIDER_META: Record<
-  LyricsProviderId,
-  { name: string; desc: string }
-> = {
-  better_lyrics: {
-    name: "Better Lyrics",
-    desc: "TTML · пословная синхронизация (как в Apple Music)",
-  },
-  lrcmux: {
-    name: "LrcMux",
-    desc: "Агрегатор KuGou / Musixmatch / NetEase · пословно и LRC",
-  },
-  lrclib: {
-    name: "LRCLIB",
-    desc: "Открытая база синхронных LRC-текстов",
-  },
-  yandex: {
-    name: "Яндекс Музыка",
-    desc: "Официальные тексты Яндекс Музыки",
-  },
-};
+function getProviderMeta(
+  t: TFunction,
+): Record<LyricsProviderId, { name: string; desc: string }> {
+  void t;
+  return {
+    better_lyrics: {
+      name: "Better Lyrics",
+      desc: t("settings.ttml_poslovnaya_sinkhronizatsiya_kak_v"),
+    },
+    lrcmux: {
+      name: "LrcMux",
+      desc: t("settings.agregator_kugou_musixmatch_netease_poslovn"),
+    },
+    lrclib: {
+      name: "LRCLIB",
+      desc: t("settings.otkrytaya_baza_sinkhronnykh_lrc_tekstov"),
+    },
+    yandex: {
+      name: t("settings.yandeks_muzyka"),
+      desc: t("settings.ofitsialnye_teksty_yandeks_muzyki"),
+    },
+  };
+}
 
-const TRACK_SYNC_MODE_LABELS: { id: TrackLyricsSyncMode; label: string }[] = [
-  { id: "default", label: "По умолч." },
-  { id: "word", label: "Пословно" },
-  { id: "line", label: "Построчно" },
-];
+function getTrackSyncModeLabels(
+  t: TFunction,
+): { id: TrackLyricsSyncMode; label: string }[] {
+  void t;
+  return [
+    { id: "default", label: t("settings.po_umolch") },
+    { id: "word", label: t("settings.poslovno") },
+    { id: "line", label: t("settings.postrochno") },
+  ];
+}
 
-const TRACK_PROVIDER_OPTIONS: { id: LyricsProviderId | null; label: string }[] =
-  [
-    { id: null, label: "Авто" },
+function getTrackProviderOptions(
+  t: TFunction,
+): { id: LyricsProviderId | null; label: string }[] {
+  void t;
+  return [
+    { id: null, label: t("settings.avto") },
     { id: "better_lyrics", label: "Better Lyrics" },
     { id: "lrcmux", label: "LrcMux" },
     { id: "lrclib", label: "LRCLIB" },
-    { id: "yandex", label: "Яндекс" },
+    { id: "yandex", label: t("settings.yandeks") },
   ];
+}
 
 function formatLyricsOffset(sec: number): string {
   const rounded = Math.round(sec * 100) / 100;
   const v = Object.is(rounded, -0) ? 0 : rounded;
-  return `${v > 0 ? "+" : ""}${v.toFixed(1)}с`;
+  return i18n.t("settings.arg0_arg1_s", { arg0: v > 0 ? "+" : "", arg1: v.toFixed(1) });
 }
 
 interface SettingsNavItem {
@@ -126,50 +143,53 @@ interface SettingsNavItem {
   Icon: typeof UserCircle;
 }
 
-const NAV_ITEMS: SettingsNavItem[] = [
-  {
-    id: "all",
-    label: "Все",
-    Icon: SquaresFour,
-  },
-  {
-    id: "general",
-    label: "Основные",
-    Icon: UserCircle,
-  },
-  {
-    id: "audio",
-    label: "Звук",
-    Icon: SpeakerHigh,
-  },
-  {
-    id: "appearance",
-    label: "Внешний вид",
-    Icon: Palette,
-  },
-  {
-    id: "optimization",
-    label: "Оптимизация",
-    Icon: Gauge,
-  },
-  {
-    id: "lyrics",
-    label: "Тексты песен",
-    Icon: MusicNotes,
-  },
-  {
-    id: "hotkeys",
-    label: "Горячие клавиши",
-    desktopOnly: true,
-    Icon: Keyboard,
-  },
-  {
-    id: "system",
-    label: "Система",
-    desktopOnly: true,
-    Icon: Desktop,
-  },
-];
+function getNavItems(t: TFunction): SettingsNavItem[] {
+  void t;
+  return [
+    {
+      id: "all",
+      label: t("settings.vse"),
+      Icon: SquaresFour,
+    },
+    {
+      id: "general",
+      label: t("settings.osnovnye"),
+      Icon: UserCircle,
+    },
+    {
+      id: "audio",
+      label: t("settings.zvuk"),
+      Icon: SpeakerHigh,
+    },
+    {
+      id: "appearance",
+      label: t("settings.vneshniy_vid"),
+      Icon: Palette,
+    },
+    {
+      id: "optimization",
+      label: t("settings.optimizatsiya"),
+      Icon: Gauge,
+    },
+    {
+      id: "lyrics",
+      label: t("settings.teksty_pesen"),
+      Icon: MusicNotes,
+    },
+    {
+      id: "hotkeys",
+      label: t("settings.goryachie_klavishi"),
+      desktopOnly: true,
+      Icon: Keyboard,
+    },
+    {
+      id: "system",
+      label: t("settings.sistema"),
+      desktopOnly: true,
+      Icon: Desktop,
+    },
+  ];
+}
 
 interface SearchEntry {
   id: string;
@@ -182,457 +202,477 @@ interface SearchEntry {
   mobileOnly?: boolean;
 }
 
-const SETTINGS_SEARCH_INDEX: SearchEntry[] = [
-  {
-    id: "setting-account",
-    tab: "general",
-    tabLabel: "Основные",
-    title: "Аккаунт Яндекс ID",
-    description: "Вход, профиль, статус Плюс и выход из аккаунта",
-    keywords: "аккаунт вход выход яндекс id плюс профиль",
-  },
+function getSettingsSearchIndex(t: TFunction): SearchEntry[] {
+  void t;
+  return [
+    {
+      id: "setting-account",
+      tab: "general",
+      tabLabel: t("settings.osnovnye"),
+      title: t("settings.akkaunt_yandeks_id"),
+      description: t("settings.vkhod_profil_status_plyus_i"),
+      keywords: t("settings.akkaunt_vkhod_vykhod_yandeks_id"),
+    },
+    {
+      id: "setting-language",
+      tab: "general",
+      tabLabel: t("settings.osnovnye"),
+      title: t("settings.yazyk_interfeysa"),
+      description: t("settings.russkiy_angliyskiy_i_perevody_soobshchestv"),
+      keywords: t("settings.yazyk_lokalizatsiya_perevod_english_russia"),
+    },
   {
     id: "setting-auto-download",
     tab: "general",
-    tabLabel: "Основные",
-    title: "Автосохранение любимых треков",
-    description: "Автоматически скачивать лайкнутые треки в оффлайн-кэш",
-    keywords: "оффлайн кэш лайки скачивать автосохранение медиатека",
+    tabLabel: t("settings.osnovnye"),
+    title: t("settings.avtosokhranenie_lyubimykh_trekov"),
+    description: t("settings.avtomaticheski_skachivat_layknutye_treki_v"),
+    keywords: t("settings.offlayn_kesh_layki_skachivat_avtosokhranen"),
   },
   {
     id: "setting-ynison-startup",
     tab: "general",
-    tabLabel: "Основные",
-    title: "Синхронизация при запуске",
+    tabLabel: t("settings.osnovnye"),
+    title: t("settings.sinkhronizatsiya_pri_zapuske"),
     description:
-      "Автоматическое подключение к активному устройству или перехват музыки по Ynison",
+      t("settings.avtomaticheskoe_podklyuchenie_k_aktivnomu"),
     keywords:
-      "ynison синхронизация запуск устройства пульт переводить автоматически",
+      t("settings.ynison_sinkhronizatsiya_zapusk_ustroystva"),
   },
   {
     id: "setting-sync-categories",
     tab: "general",
-    tabLabel: "Основные",
-    title: "Синхронизация между устройствами",
+    tabLabel: t("settings.osnovnye"),
+    title: t("settings.sinkhronizatsiya_mezhdu_ustroystvami"),
     description:
-      "Выбор категорий для обмена по локальной сети: статистика, индивидуальные субтитры и закрепы",
+      t("settings.vybor_kategoriy_dlya_obmena_po"),
     keywords:
-      "синхронизация статистика субтитры текст трека закрепы устройства wifi lan",
+      t("settings.sinkhronizatsiya_statistika_subtitry_tekst"),
   },
   {
     id: "setting-dislikes",
     tab: "general",
-    tabLabel: "Основные",
-    title: "Не нравится",
-    description: "Список скрытых треков с дизлайком",
-    keywords: "дизлайки не нравится скрытые треки медиатека",
+    tabLabel: t("settings.osnovnye"),
+    title: t("settings.ne_nravitsya"),
+    description: t("settings.spisok_skrytykh_trekov_s_dizlaykom"),
+    keywords: t("settings.dizlayki_ne_nravitsya_skrytye_treki"),
   },
   {
     id: "setting-diagnostics",
     tab: "general",
-    tabLabel: "Основные",
-    title: "О приложении и диагностика",
-    description: "Версия Genesis, порт прокси, Device ID и папка кэша",
-    keywords: "версия диагностика кэш порт device id прокси",
+    tabLabel: t("settings.osnovnye"),
+    title: t("settings.o_prilozhenii_i_diagnostika"),
+    description: t("settings.versiya_genesis_port_proksi_device"),
+    keywords: t("settings.versiya_diagnostika_kesh_port_device"),
   },
   {
     id: "setting-backup",
     tab: "general",
-    tabLabel: "Основные",
-    title: "Резервная копия настроек",
+    tabLabel: t("settings.osnovnye"),
+    title: t("settings.rezervnaya_kopiya_nastroek"),
     description:
-      "Автосохранение в Documents/Genesis и ручное восстановление настроек из JSON",
+      t("settings.avtosokhranenie_v_documents_genesis_i"),
     keywords:
-      "резервная копия бэкап экспорт импорт восстановить настройки удаление android documents",
+      t("settings.rezervnaya_kopiya_bekap_eksport_import"),
   },
   {
     id: "setting-auto-update",
     tab: "general",
-    tabLabel: "Основные",
-    title: "Автоматическое обновление",
-    description: "Фоновая проверка при запуске и каждый час, скачивание и установка новых версий с GitHub",
-    keywords: "обновление автообновление версия github скачать установить",
+    tabLabel: t("settings.osnovnye"),
+    title: t("settings.avtomaticheskoe_obnovlenie"),
+    description: t("settings.fonovaya_proverka_pri_zapuske_i"),
+    keywords: t("settings.obnovlenie_avtoobnovlenie_versiya_github_s"),
   },
   {
     id: "setting-quality",
     tab: "audio",
-    tabLabel: "Звук",
-    title: "Качество аудиопотока",
-    description: "Авто, Lossless (FLAC) или Высокое (AAC / MP3)",
-    keywords: "качество flac lossless mp3 aac поток wifi",
+    tabLabel: t("settings.zvuk"),
+    title: t("settings.kachestvo_audiopotoka"),
+    description: t("settings.avto_lossless_flac_ili_vysokoe"),
+    keywords: t("settings.kachestvo_flac_lossless_mp3_aac"),
   },
   {
     id: "setting-startup",
     tab: "audio",
-    tabLabel: "Звук",
-    title: "При запуске приложения",
-    description: "Восстановить последний трек на паузе, сразу играть или пусто",
-    keywords: "запуск старт автовоспроизведение пауза сессия",
+    tabLabel: t("settings.zvuk"),
+    title: t("settings.pri_zapuske_prilozheniya"),
+    description: t("settings.vosstanovit_posledniy_trek_na_pauze"),
+    keywords: t("settings.zapusk_start_avtovosproizvedenie_pauza_ses"),
   },
   {
     id: "setting-endless",
     tab: "audio",
-    tabLabel: "Звук",
-    title: "Бесконечный поток",
-    description: "Автоматически запускать волну после завершения плейлиста или альбома",
-    keywords: "бесконечный поток волна плейлист автопродолжение",
+    tabLabel: t("settings.zvuk"),
+    title: t("settings.beskonechnyy_potok"),
+    description: t("settings.avtomaticheski_zapuskat_volnu_posle_zavers"),
+    keywords: t("settings.beskonechnyy_potok_volna_pleylist_avtoprod"),
   },
   {
     id: "setting-skip-disliked",
     tab: "audio",
-    tabLabel: "Звук",
-    title: "Пропускать треки из «Не нравится»",
-    description: "Автоматически пропускать дизлайкнутые треки при переключении, в очередях и в «Моей волне»",
-    keywords: "дизлайк не нравится пропуск трек скип очередь волна",
+    tabLabel: t("settings.zvuk"),
+    title: t("settings.propuskat_treki_iz_ne_nravitsya"),
+    description: t("settings.avtomaticheski_propuskat_dizlayknutye_trek"),
+    keywords: t("settings.dizlayk_ne_nravitsya_propusk_trek"),
   },
   {
     id: "setting-offline-fallback",
     tab: "audio",
-    tabLabel: "Звук",
-    title: "Офлайн-замена при обрыве связи",
-    description: "Если трек не загружается 5 секунд — пробовать следующий, иначе включать случайный скачанный трек с возвратом к очереди",
-    keywords: "офлайн интернет сеть задержка таймаут 5 секунд скачанные очередь фолбэк",
+    tabLabel: t("settings.zvuk"),
+    title: t("settings.oflayn_zamena_pri_obryve_svyazi"),
+    description: t("settings.esli_trek_ne_zagruzhaetsya_5_d3315"),
+    keywords: t("settings.oflayn_internet_set_zaderzhka_taymaut"),
   },
   {
     id: "setting-crossfade",
     tab: "audio",
-    tabLabel: "Звук",
-    title: "Кроссфейд между треками",
-    description: "Плавное затухание и нарастание громкости при смене трека",
-    keywords: "кроссфейд плавный переход затухание",
+    tabLabel: t("settings.zvuk"),
+    title: t("settings.krossfeyd_mezhdu_trekami"),
+    description: t("settings.plavnoe_zatukhanie_i_narastanie_gromkosti"),
+    keywords: t("settings.krossfeyd_plavnyy_perekhod_zatukhanie"),
     desktopOnly: true,
   },
   {
     id: "setting-fckcensor",
     tab: "audio",
-    tabLabel: "Звук",
-    title: "FckCensor (обход цензуры)",
-    description: "Подмена зацензуренных и недоступных треков оригиналами",
-    keywords: "цензура fckcensor обход оригиналы база",
+    tabLabel: t("settings.zvuk"),
+    title: t("settings.fckcensor_obkhod_tsenzury"),
+    description: t("settings.podmena_zatsenzurennykh_i_nedostupnykh_tre"),
+    keywords: t("settings.tsenzura_fckcensor_obkhod_originaly_baza"),
   },
   {
     id: "setting-volume-curve",
     tab: "audio",
-    tabLabel: "Звук",
-    title: "Логика громкости",
-    description: "Психоакустическая (логарифмическая) или линейная шкала громкости",
-    keywords: "громкость кривая логарифмическая линейная шкала процент звук",
+    tabLabel: t("settings.zvuk"),
+    title: t("settings.logika_gromkosti"),
+    description: t("settings.psikhoakusticheskaya_logarifmicheskaya_ili"),
+    keywords: t("settings.gromkost_krivaya_logarifmicheskaya_lineyna"),
   },
   {
     id: "setting-equalizer",
     tab: "audio",
-    tabLabel: "Звук",
-    title: "Графический эквалайзер",
-    description: "10-полосный эквалайзер и звуковые пресеты",
-    keywords: "эквалайзер eq бас частоты пресеты звук",
+    tabLabel: t("settings.zvuk"),
+    title: t("settings.graficheskiy_ekvalayzer"),
+    description: t("settings.10_polosnyy_ekvalayzer_i_zvukovye"),
+    keywords: t("settings.ekvalayzer_eq_bas_chastoty_presety"),
     desktopOnly: true,
   },
   {
     id: "setting-accent",
     tab: "appearance",
-    tabLabel: "Внешний вид",
-    title: "Цвет акцентов",
-    description: "Динамически под цвет обложки, строгий белый или свой цвет",
-    keywords: "цвет акцент тема палитра обложка",
+    tabLabel: t("settings.vneshniy_vid"),
+    title: t("settings.tsvet_aktsentov"),
+    description: t("settings.dinamicheski_pod_tsvet_oblozhki_strogiy"),
+    keywords: t("settings.tsvet_aktsent_tema_palitra_oblozhka"),
   },
   {
     id: "setting-backdrop",
     tab: "appearance",
-    tabLabel: "Внешний вид",
-    title: "Живой фон",
-    description: "Шейдер под обложку, градиент, плавающая или статичная обложка",
-    keywords: "фон шейдер градиент обложка анимация",
+    tabLabel: t("settings.vneshniy_vid"),
+    title: t("settings.zhivoy_fon"),
+    description: t("settings.sheyder_pod_oblozhku_gradient_plavayushcha"),
+    keywords: t("settings.fon_sheyder_gradient_oblozhka_animatsiya"),
   },
   {
     id: "setting-wave-style",
     tab: "appearance",
-    tabLabel: "Внешний вид",
-    title: "Стиль «Моей волны»",
-    description: "3D-сфера, волны, аудио-кольца или без визуализации",
-    keywords: "волна сфера 3d кольца визуализация",
+    tabLabel: t("settings.vneshniy_vid"),
+    title: t("settings.stil_moey_volny"),
+    description: t("settings.3d_sfera_volny_audio_koltsa"),
+    keywords: t("settings.volna_sfera_3d_koltsa_vizualizatsiya"),
   },
   {
     id: "setting-wave-title-invert",
     tab: "appearance",
-    tabLabel: "Внешний вид",
-    title: "Инверсия надписи «Моя волна»",
-    description: "Попиксельная инверсия заголовка в зависимости от фона и волны",
-    keywords: "инверсия надпись моя волна заголовок цвет фон difference exclusion",
+    tabLabel: t("settings.vneshniy_vid"),
+    title: t("settings.inversiya_nadpisi_moya_volna"),
+    description: t("settings.popikselnaya_inversiya_zagolovka_v_zavisim"),
+    keywords: t("settings.inversiya_nadpis_moya_volna_zagolovok"),
   },
   {
     id: "setting-np-focus-delay",
     tab: "appearance",
-    tabLabel: "Внешний вид",
-    title: "Сейчас играет: время до фокусировки",
-    description: "Через сколько секунд бездействия скрывать кнопки и включать фокус",
-    keywords: "сейчас играет фокус время задержка бездействие",
+    tabLabel: t("settings.vneshniy_vid"),
+    title: t("settings.seychas_igraet_vremya_do_fokusirovki"),
+    description: t("settings.cherez_skolko_sekund_bezdeystviya_skryvat_b9996"),
+    keywords: t("settings.seychas_igraet_fokus_vremya_zaderzhka"),
   },
   {
     id: "setting-np-focus-gesture",
     tab: "appearance",
-    tabLabel: "Внешний вид",
-    title: "Сейчас играет: выход из фокуса жестом",
-    description: "Выходить ли из фокусировки при встряхивании/движении мыши",
-    keywords: "сейчас играет фокус жест мышь выход",
+    tabLabel: t("settings.vneshniy_vid"),
+    title: t("settings.seychas_igraet_vykhod_iz_fokusa"),
+    description: t("settings.vykhodit_li_iz_fokusirovki_pri"),
+    keywords: t("settings.seychas_igraet_fokus_zhest_mysh"),
   },
   {
     id: "setting-np-focus-mode",
     tab: "appearance",
-    tabLabel: "Внешний вид",
-    title: "Сейчас играет: вид фокусировки",
-    description: "Стандартный, Чистый текст или Модерн",
-    keywords: "сейчас играет фокус стандартный чистый текст модерн прогресс обложка лирики",
+    tabLabel: t("settings.vneshniy_vid"),
+    title: t("settings.seychas_igraet_vid_fokusirovki"),
+    description: t("settings.standartnyy_chistyy_tekst_ili_modern"),
+    keywords: t("settings.seychas_igraet_fokus_standartnyy_chistyy"),
   },
   {
     id: "setting-np-cover-effect",
     tab: "appearance",
-    tabLabel: "Внешний вид",
-    title: "Сейчас играет: эффект обложки",
-    description: "Стандартный, Dissolve по краям или Пульс / Аура в такт басам",
-    keywords: "сейчас играет обложка эффект dissolve пульс аура ритм",
+    tabLabel: t("settings.vneshniy_vid"),
+    title: t("settings.seychas_igraet_effekt_oblozhki"),
+    description: t("settings.standartnyy_dissolve_po_krayam_ili"),
+    keywords: t("settings.seychas_igraet_oblozhka_effekt_dissolve"),
   },
   {
     id: "setting-np-artist-avatars",
     tab: "appearance",
-    tabLabel: "Внешний вид",
-    title: "Сейчас играет: аватарки исполнителей",
-    description: "Показывать круглые фото исполнителей слева от их имён на экране «Сейчас играет»",
-    keywords: "сейчас играет аватарки фото исполнители артисты иконки",
+    tabLabel: t("settings.vneshniy_vid"),
+    title: t("settings.seychas_igraet_avatarki_ispolniteley"),
+    description: t("settings.pokazyvat_kruglye_foto_ispolniteley_sleva_c529a"),
+    keywords: t("settings.seychas_igraet_avatarki_foto_ispolniteli"),
   },
   {
     id: "setting-timeline-wave",
     tab: "appearance",
-    tabLabel: "Внешний вид",
-    title: "Волна на таймлайне",
-    description: "Визуальная волна на полосе прогресса трека",
-    keywords: "таймлайн волна прогресс полоса",
+    tabLabel: t("settings.vneshniy_vid"),
+    title: t("settings.volna_na_taymlayne"),
+    description: t("settings.vizualnaya_volna_na_polose_progressa"),
+    keywords: t("settings.taymlayn_volna_progress_polosa"),
   },
   {
     id: "setting-timeline-accent",
     tab: "appearance",
-    tabLabel: "Внешний вид",
-    title: "Акцентный цвет прогресса трека",
-    description: "Окрашивает заполненную часть полосы прогресса в акцентный цвет",
-    keywords: "прогресс таймлайн акцент цвет полоса трек",
+    tabLabel: t("settings.vneshniy_vid"),
+    title: t("settings.aktsentnyy_tsvet_progressa_treka"),
+    description: t("settings.okrashivaet_zapolnennuyu_chast_polosy_prog"),
+    keywords: t("settings.progress_taymlayn_aktsent_tsvet_polosa"),
   },
   {
     id: "setting-hud-layout",
     tab: "appearance",
-    tabLabel: "Внешний вид",
-    title: "Внешний вид уведомлений",
-    description: "По центру горизонтально или с краю экрана вертикально",
-    keywords: "уведомления hud отклик вертикально горизонтально край экран громкость",
+    tabLabel: t("settings.vneshniy_vid"),
+    title: t("settings.vneshniy_vid_uvedomleniy"),
+    description: t("settings.po_tsentru_gorizontalno_ili_s"),
+    keywords: t("settings.uvedomleniya_hud_otklik_vertikalno_gorizon"),
     desktopOnly: true,
   },
   {
     id: "setting-hud-monitor",
     tab: "appearance",
-    tabLabel: "Внешний вид",
-    title: "Монитор для уведомлений",
-    description: "Выбор экрана, на котором появляются глобальные уведомления",
-    keywords: "монитор экран дисплей уведомления hud мультимонитор",
+    tabLabel: t("settings.vneshniy_vid"),
+    title: t("settings.monitor_dlya_uvedomleniy"),
+    description: t("settings.vybor_ekrana_na_kotorom_poyavlyayutsya"),
+    keywords: t("settings.monitor_ekran_displey_uvedomleniya_hud"),
     desktopOnly: true,
   },
   {
     id: "setting-player-style",
     tab: "appearance",
-    tabLabel: "Внешний вид",
-    title: "Стиль нижнего плеера",
-    description: "Классический с полосой-волной или заполняющий всю панель",
-    keywords: "плеер панель нижний стиль прогресс",
+    tabLabel: t("settings.vneshniy_vid"),
+    title: t("settings.stil_nizhnego_pleera"),
+    description: t("settings.klassicheskiy_s_polosoy_volnoy_ili"),
+    keywords: t("settings.pleer_panel_nizhniy_stil_progress"),
     desktopOnly: true,
   },
   {
     id: "setting-player-fill-edge",
     tab: "appearance",
-    tabLabel: "Внешний вид",
-    title: "Облачная дымка у края прогресса",
-    description: "Процедурный туман у правого края заполняющего плеера",
-    keywords: "эффект край полоса прогресс облачная дымка туман вуаль плеер",
+    tabLabel: t("settings.vneshniy_vid"),
+    title: t("settings.oblachnaya_dymka_u_kraya_progressa"),
+    description: t("settings.protsedurnyy_tuman_u_pravogo_kraya"),
+    keywords: t("settings.effekt_kray_polosa_progress_oblachnaya"),
   },
   {
     id: "setting-player-inset",
     tab: "appearance",
-    tabLabel: "Внешний вид",
-    title: "Плеер справа от боковой панели",
-    description: "Переносит нижнюю панель плеера правее боковой панели",
-    keywords: "плеер сайдбар боковая панель сместить обложка название правее",
+    tabLabel: t("settings.vneshniy_vid"),
+    title: t("settings.pleer_sprava_ot_bokovoy_paneli"),
+    description: t("settings.perenosit_nizhnyuyu_panel_pleera_pravee"),
+    keywords: t("settings.pleer_saydbar_bokovaya_panel_smestit"),
     desktopOnly: true,
   },
   {
     id: "setting-volume-display",
     tab: "appearance",
-    tabLabel: "Внешний вид",
-    title: "Индикатор громкости",
-    description: "Как показывать иконку и процент громкости в плеере",
-    keywords: "громкость процент иконка ползунок индикатор",
+    tabLabel: t("settings.vneshniy_vid"),
+    title: t("settings.indikator_gromkosti"),
+    description: t("settings.kak_pokazyvat_ikonku_i_protsent"),
+    keywords: t("settings.gromkost_protsent_ikonka_polzunok_indikato"),
     desktopOnly: true,
   },
   {
     id: "setting-wide-layout",
     tab: "appearance",
-    tabLabel: "Внешний вид",
-    title: "Широкий режим",
-    description: "Растягивает таблицы треков и карточки на всю ширину окна",
-    keywords: "широкий экран ширина таблицы карточки",
+    tabLabel: t("settings.vneshniy_vid"),
+    title: t("settings.shirokiy_rezhim"),
+    description: t("settings.rastyagivaet_tablitsy_trekov_i_kartochki_c8773"),
+    keywords: t("settings.shirokiy_ekran_shirina_tablitsy_kartochki"),
     desktopOnly: true,
   },
   {
     id: "setting-quick-access-dock",
     tab: "appearance",
-    tabLabel: "Внешний вид",
-    title: "Панель быстрого доступа",
-    description: "Показывать нижнюю ленту «Быстрый доступ» на главном экране «Моя волна»",
-    keywords: "быстрый доступ лента главная панель скрыть док",
+    tabLabel: t("settings.vneshniy_vid"),
+    title: t("settings.panel_bystrogo_dostupa"),
+    description: t("settings.pokazyvat_nizhnyuyu_lentu_bystryy_dostup"),
+    keywords: t("settings.bystryy_dostup_lenta_glavnaya_panel"),
   },
   {
     id: "setting-highlight-new-releases",
     tab: "appearance",
-    tabLabel: "Внешний вид",
-    title: "Выделять новые релизы у исполнителей",
-    description: "Показывать блок «Новый релиз» вверху страницы артиста, если релиз вышел недавно",
-    keywords: "новый релиз артист исполнитель выделение новинка альбом сингл",
+    tabLabel: t("settings.vneshniy_vid"),
+    title: t("settings.vydelyat_novye_relizy_u_ispolniteley"),
+    description: t("settings.pokazyvat_blok_novyy_reliz_vverkhu"),
+    keywords: t("settings.novyy_reliz_artist_ispolnitel_vydelenie"),
   },
   {
     id: "setting-hide-tabs",
     tab: "appearance",
-    tabLabel: "Внешний вид",
-    title: "Скрывать названия вкладок",
-    description: "Компактные иконки без подписей на нижней панели",
-    keywords: "вкладки подписи иконки панель навигация",
+    tabLabel: t("settings.vneshniy_vid"),
+    title: t("settings.skryvat_nazvaniya_vkladok"),
+    description: t("settings.kompaktnye_ikonki_bez_podpisey_na"),
+    keywords: t("settings.vkladki_podpisi_ikonki_panel_navigatsiya"),
     mobileOnly: true,
   },
   {
     id: "setting-ui-scale",
     tab: "appearance",
-    tabLabel: "Внешний вид",
-    title: "Масштаб интерфейса",
-    description: "Общий размер элементов и настройка текста, карточек и плеера",
-    keywords: "масштаб размер шрифт интерфейс зум",
+    tabLabel: t("settings.vneshniy_vid"),
+    title: t("settings.masshtab_interfeysa"),
+    description: t("settings.obshchiy_razmer_elementov_i_nastroyka"),
+    keywords: t("settings.masshtab_razmer_shrift_interfeys_zum"),
   },
   {
     id: "setting-opt-fps",
     tab: "optimization",
-    tabLabel: "Оптимизация",
-    title: "Частота кадров анимаций",
-    description: "Управляет плавностью полосы прогресса, 3D-фонов, «Волны» и визуализаций",
-    keywords: "оптимизация fps частота кадров анимация плавность 60 30 15",
+    tabLabel: t("settings.optimizatsiya"),
+    title: t("settings.chastota_kadrov_animatsiy"),
+    description: t("settings.upravlyaet_plavnostyu_polosy_progressa_3d"),
+    keywords: t("settings.optimizatsiya_fps_chastota_kadrov_animatsi"),
   },
   {
     id: "setting-opt-quality",
     tab: "optimization",
-    tabLabel: "Оптимизация",
-    title: "Качество рендера",
-    description: "Масштабирует разрешение WebGL-фонов, «Волны» и эффекта полосы плеера",
-    keywords: "оптимизация качество рендер dpr разрешение webgl эконом gpu",
+    tabLabel: t("settings.optimizatsiya"),
+    title: t("settings.kachestvo_rendera"),
+    description: t("settings.masshtabiruet_razreshenie_webgl_fonov_voln"),
+    keywords: t("settings.optimizatsiya_kachestvo_render_dpr_razresh"),
   },
   {
     id: "setting-opt-reduced-motion",
     tab: "optimization",
-    tabLabel: "Оптимизация",
-    title: "Уменьшение движения",
-    description: "Упрощает переходы интерфейса, отключает бегущие строки и фоновые анимации",
-    keywords: "оптимизация движение анимация reduced motion бегущая строка производительность",
+    tabLabel: t("settings.optimizatsiya"),
+    title: t("settings.umenshenie_dvizheniya"),
+    description: t("settings.uproshchaet_perekhody_interfeysa_otklyucha"),
+    keywords: t("settings.optimizatsiya_dvizhenie_animatsiya_reduced"),
   },
   {
     id: "setting-word-sync",
     tab: "lyrics",
-    tabLabel: "Тексты песен",
-    title: "Предпочитать пословную синхронизацию",
-    description: "Искать караоке-текст с синхронизацией по словам",
-    keywords: "текст караоке пословная синхронизация",
+    tabLabel: t("settings.teksty_pesen"),
+    title: t("settings.predpochitat_poslovnuyu_sinkhronizatsiyu"),
+    description: t("settings.iskat_karaoke_tekst_s_sinkhronizatsiey"),
+    keywords: t("settings.tekst_karaoke_poslovnaya_sinkhronizatsiya"),
   },
   {
     id: "setting-sim-sync",
     tab: "lyrics",
-    tabLabel: "Тексты песен",
-    title: "Имитация пословного караоке",
-    description: "Приблизительный расчёт времени слов по строчному тексту",
-    keywords: "имитация караоке текст строки слова",
+    tabLabel: t("settings.teksty_pesen"),
+    title: t("settings.imitatsiya_poslovnogo_karaoke"),
+    description: t("settings.priblizitelnyy_raschyot_vremeni_slov_po"),
+    keywords: t("settings.imitatsiya_karaoke_tekst_stroki_slova"),
   },
   {
     id: "setting-lyrics-offset",
     tab: "lyrics",
-    tabLabel: "Тексты песен",
-    title: "Глобальный сдвиг субтитров",
-    description: "Оффсет времени текста для всех треков (например, под Bluetooth)",
-    keywords: "сдвиг оффсет задержка субтитры bluetooth",
+    tabLabel: t("settings.teksty_pesen"),
+    title: t("settings.globalnyy_sdvig_subtitrov"),
+    description: t("settings.offset_vremeni_teksta_dlya_vsekh"),
+    keywords: t("settings.sdvig_offset_zaderzhka_subtitry_bluetooth"),
   },
   {
     id: "setting-lyrics-providers",
     tab: "lyrics",
-    tabLabel: "Тексты песен",
-    title: "Приоритет источников текстов",
-    description: "Порядок проверки Better Lyrics, LrcMux, LRCLIB и Яндекс Музыки",
-    keywords: "источники тексты приоритет better lyrics lrcmux lrclib",
+    tabLabel: t("settings.teksty_pesen"),
+    title: t("settings.prioritet_istochnikov_tekstov"),
+    description: t("settings.poryadok_proverki_better_lyrics_lrcmux"),
+    keywords: t("settings.istochniki_teksty_prioritet_better_lyrics"),
   },
   {
     id: "setting-lyrics-overrides",
     tab: "lyrics",
-    tabLabel: "Тексты песен",
-    title: "Индивидуальные настройки субтитров",
-    description: "Треки со своим сдвигом или источником текста",
-    keywords: "индивидуальные субтитры треки сброс оффсет",
+    tabLabel: t("settings.teksty_pesen"),
+    title: t("settings.individualnye_nastroyki_subtitrov"),
+    description: t("settings.treki_so_svoim_sdvigom_ili"),
+    keywords: t("settings.individualnye_subtitry_treki_sbros_offset"),
   },
   {
     id: "setting-hotkeys",
     tab: "hotkeys",
-    tabLabel: "Горячие клавиши",
-    title: "Глобальные бинды",
-    description: "Сочетания клавиш для громкости, треков и лайков поверх любых окон",
-    keywords: "бинды горячие клавиши хоткеи громкость hud",
+    tabLabel: t("settings.goryachie_klavishi"),
+    title: t("settings.globalnye_bindy"),
+    description: t("settings.sochetaniya_klavish_dlya_gromkosti_trekov"),
+    keywords: t("settings.bindy_goryachie_klavishi_khotkei_gromkost"),
     desktopOnly: true,
   },
   {
     id: "setting-titlebar-mode",
     tab: "system",
-    tabLabel: "Система",
-    title: "Заголовок окна (тайтлбар)",
-    description: "Переключение между модифицированным заголовком Genesis и стандартной рамкой Windows",
-    keywords: "тайтлбар заголовок окно рамка windows стандартный модифицированный",
+    tabLabel: t("settings.sistema"),
+    title: t("settings.zagolovok_okna_taytlbar"),
+    description: t("settings.pereklyuchenie_mezhdu_modifitsirovannym_za"),
+    keywords: t("settings.taytlbar_zagolovok_okno_ramka_windows"),
     desktopOnly: true,
   },
   {
     id: "setting-tray",
     tab: "system",
-    tabLabel: "Система",
-    title: "Сворачивать в трей при закрытии",
-    description: "Закрытие окна прячет его в системный трей",
-    keywords: "трей закрытие окно свернуть",
+    tabLabel: t("settings.sistema"),
+    title: t("settings.svorachivat_v_trey_pri_zakrytii"),
+    description: t("settings.zakrytie_okna_pryachet_ego_v"),
+    keywords: t("settings.trey_zakrytie_okno_svernut"),
     desktopOnly: true,
   },
   {
     id: "setting-high-priority-bg",
     tab: "system",
-    tabLabel: "Система",
-    title: "Высокий приоритет в фоне",
-    description: "Повышенный приоритет Windows и отключение троттлинга WebView2 на втором мониторе и для уведомлений",
-    keywords: "приоритет фон второй монитор лаги фризы уведомления hud smtc webview2 ecoqos",
+    tabLabel: t("settings.sistema"),
+    title: t("settings.vysokiy_prioritet_v_fone"),
+    description: t("settings.povyshennyy_prioritet_windows_i_otklyuchen"),
+    keywords: t("settings.prioritet_fon_vtoroy_monitor_lagi"),
     desktopOnly: true,
   },
   {
     id: "setting-autostart",
     tab: "system",
-    tabLabel: "Система",
-    title: "Запускать вместе с Windows",
-    description: "Автозапуск и старт свёрнутым в трей",
-    keywords: "автозапуск windows старт трей",
+    tabLabel: t("settings.sistema"),
+    title: t("settings.zapuskat_vmeste_s_windows"),
+    description: t("settings.avtozapusk_i_start_svyornutym_v"),
+    keywords: t("settings.avtozapusk_windows_start_trey"),
     desktopOnly: true,
   },
   {
     id: "setting-discord",
     tab: "system",
-    tabLabel: "Система",
+    tabLabel: t("settings.sistema"),
     title: "Discord Rich Presence",
-    description: "Статус «Слушает» в Discord, кнопка ссылки и Client ID",
-    keywords: "discord rich presence статус профиль client id",
+    description: t("settings.status_slushaet_v_discord_knopka"),
+    keywords: t("settings.discord_rich_presence_status_profil"),
     desktopOnly: true,
   },
-];
+  ];
+}
 
 export function SettingsView() {
+  const { t } = useTranslation();
+  const ACCENT_PRESETS = useMemo(() => getAccentPresets(t), [t]);
+  const PROVIDER_META = useMemo(() => getProviderMeta(t), [t]);
+  const TRACK_SYNC_MODE_LABELS = useMemo(() => getTrackSyncModeLabels(t), [t]);
+  const TRACK_PROVIDER_OPTIONS = useMemo(() => getTrackProviderOptions(t), [t]);
+  const NAV_ITEMS = useMemo(() => getNavItems(t), [t]);
+  const SETTINGS_SEARCH_INDEX = useMemo(() => getSettingsSearchIndex(t), [t]);
+
   const {
     route,
+    language,
     startupMode,
     ynisonStartupMode,
     qualityMode,
@@ -699,6 +739,7 @@ export function SettingsView() {
     setStartupMode,
     setYnisonStartupMode,
     setSyncPreferences,
+    setLanguage,
     checkForUpdates,
     installDownloadedUpdate,
     setAutoUpdateEnabled,
@@ -773,6 +814,7 @@ export function SettingsView() {
   } = useAppStore(
     useShallow((s) => ({
       route: s.route,
+      language: s.language,
       startupMode: s.startupMode,
       ynisonStartupMode: s.ynisonStartupMode,
       qualityMode: s.qualityMode,
@@ -839,6 +881,7 @@ export function SettingsView() {
       setStartupMode: s.setStartupMode,
       setYnisonStartupMode: s.setYnisonStartupMode,
       setSyncPreferences: s.setSyncPreferences,
+      setLanguage: s.setLanguage,
       checkForUpdates: s.checkForUpdates,
       installDownloadedUpdate: s.installDownloadedUpdate,
       setAutoUpdateEnabled: s.setAutoUpdateEnabled,
@@ -969,7 +1012,7 @@ export function SettingsView() {
     const onRestored = (e: Event) => {
       const ok = Boolean((e as CustomEvent<{ ok?: boolean }>).detail?.ok);
       showBackupNotice(
-        ok ? "Настройки восстановлены" : "Неверный файл настроек",
+        ok ? t("settings.nastroyki_vosstanovleny") : t("settings.nevernyy_fayl_nastroek"),
       );
     };
     window.addEventListener("genesis-settings-restored", onRestored);
@@ -987,8 +1030,8 @@ export function SettingsView() {
       const ok = window.AndroidSettingsBackup.saveBackup(json);
       showBackupNotice(
         ok
-          ? "Сохранено в Documents/Genesis"
-          : "Не удалось сохранить копию",
+          ? t("settings.sokhraneno_v_documents_genesis")
+          : t("settings.ne_udalos_sokhranit_kopiyu"),
       );
       return;
     }
@@ -1001,7 +1044,7 @@ export function SettingsView() {
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
-    showBackupNotice("Копия настроек скачана");
+    showBackupNotice(t("settings.kopiya_nastroek_skachana"));
   }
 
   function handleOpenRestore() {
@@ -1014,8 +1057,25 @@ export function SettingsView() {
 
   const visibleNavItems = useMemo(
     () => NAV_ITEMS.filter((item) => !isMobile || !item.desktopOnly),
-    [isMobile],
+    [isMobile, NAV_ITEMS],
   );
+
+  const languageOptions = useMemo(() => {
+    const effective = resolveEffectiveLanguage(language);
+    const locales = listAvailableLocales();
+    const effectiveLabel =
+      locales.find((l) => l.code === effective)?.label ?? effective;
+    return [
+      {
+        id: "auto",
+        label: t("settings.avto_arg0", { arg0: effectiveLabel }),
+      },
+      ...locales.map((loc) => ({
+        id: loc.code,
+        label: loc.official ? loc.label : `${loc.label} (Community)`,
+      })),
+    ];
+  }, [language, t]);
 
   useEffect(() => {
     if (route.view === "settings" && route.tab) {
@@ -1051,7 +1111,7 @@ export function SettingsView() {
         item.tabLabel.toLowerCase().includes(q)
       );
     });
-  }, [searchQuery, isMobile]);
+  }, [searchQuery, isMobile, SETTINGS_SEARCH_INDEX]);
 
   function jumpToSetting(entry: SearchEntry) {
     setSearchQuery("");
@@ -1110,16 +1170,16 @@ export function SettingsView() {
       <div className="flex flex-col gap-4 border-b border-border/60 pb-6 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h1 className="font-display text-2xl font-extrabold tracking-tight text-fg [text-wrap:balance] sm:text-3xl">
-            Настройки
+            {t("settings.nastroyki")}
           </h1>
           <p className="mt-1 text-xs text-fg/75 [text-wrap:pretty] sm:text-sm">
-            Звук, внешний вид, тексты песен, бинды и параметры приложения
+            {t("settings.zvuk_vneshniy_vid_teksty_pesen")}
           </p>
         </div>
 
         <search className="w-full sm:w-80">
           <label htmlFor={searchInputId} className="sr-only">
-            Поиск по настройкам
+            {t("settings.poisk_po_nastroykam")}
           </label>
           <div className="flex min-h-[40px] items-center gap-2 rounded-xl bg-surface/85 px-3.5 py-1.5 ring-1 ring-border-strong/80 transition-colors hover:ring-fg/35 focus-within:bg-bg/80 focus-within:ring-2 focus-within:ring-accent">
             <MagnifyingGlass
@@ -1132,7 +1192,7 @@ export function SettingsView() {
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Найти настройку..."
+              placeholder={t("settings.nayti_nastroyku")}
               autoCorrect="off"
               autoCapitalize="none"
               spellCheck={false}
@@ -1142,7 +1202,7 @@ export function SettingsView() {
             {searchQuery && (
               <button
                 type="button"
-                aria-label="Очистить поиск"
+                aria-label={t("settings.ochistit_poisk")}
                 onClick={() => setSearchQuery("")}
                 className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-fg/65 transition-colors hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
               >
@@ -1155,7 +1215,7 @@ export function SettingsView() {
 
       {/* Mobile Horizontal Pill Navigation */}
       <nav
-        aria-label="Разделы настроек"
+        aria-label={t("settings.razdely_nastroek")}
         className="mt-4 flex max-w-full gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:hidden"
       >
         {visibleNavItems.map((item) => {
@@ -1189,7 +1249,7 @@ export function SettingsView() {
       <div className="mt-6 md:grid md:grid-cols-[224px_minmax(0,1fr)] md:items-start md:gap-8">
         {/* Desktop Sticky Left Rail */}
         <nav
-          aria-label="Разделы настроек"
+          aria-label={t("settings.razdely_nastroek")}
           className="hidden md:sticky md:top-6 md:block md:space-y-1"
         >
           {visibleNavItems.map((item) => {
@@ -1233,13 +1293,12 @@ export function SettingsView() {
           {isSearching ? (
             <div className="space-y-4">
               <SettingsSectionHeader
-                title="Результаты поиска"
-                description={`По запросу «${searchQuery.trim()}» найдено: ${searchResults.length}`}
+                title={t("settings.rezultaty_poiska")}
+                description={t("settings.po_zaprosu_arg0_naydeno_arg1", { arg0: searchQuery.trim(), arg1: searchResults.length })}
               />
               {searchResults.length === 0 ? (
                 <div className="rounded-2xl bg-surface/55 px-5 py-8 text-center text-xs text-fg/75 ring-1 ring-border/45">
-                  Ничего не найдено. Попробуй другое ключевое слово (например:
-                  эквалайзер, громкость, фон, бинды).
+                  {t("settings.nichego_ne_naydeno_poprobuy_drugoe")}
                 </div>
               ) : (
                 <SettingsGroup>
@@ -1279,11 +1338,11 @@ export function SettingsView() {
               {(activeTab === "all" || activeTab === "general") && (
                 <div className="space-y-6">
                   <SettingsSectionHeader
-                    title="Основные"
-                    description="Профиль Яндекс ID, управление медиатекой и диагностика приложения"
+                    title={t("settings.osnovnye")}
+                    description={t("settings.profil_yandeks_id_upravlenie_mediatekoy")}
                   />
 
-                  <SettingsGroup title="Аккаунт">
+                  <SettingsGroup title={t("settings.akkaunt")}>
                     <div
                       id="setting-account"
                       className={`scroll-mt-6 px-5 py-4 transition-colors first:rounded-t-2xl last:rounded-b-2xl ${
@@ -1333,14 +1392,13 @@ export function SettingsView() {
                             className="flex min-h-[36px] items-center gap-2 rounded-full bg-surface-2 px-4 py-1.5 text-xs font-semibold text-muted transition-colors hover:bg-danger/20 hover:text-danger focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                           >
                             <SignOut size={15} weight="bold" />
-                            Выйти
+                            {t("settings.vyyti")}
                           </button>
                         </div>
                       ) : (
                         <div className="flex flex-wrap items-center justify-between gap-4">
                           <div className="text-xs leading-relaxed text-fg/75 [text-wrap:pretty]">
-                            Войди в Яндекс ID, чтобы загрузить медиатеку, Мою
-                            волну и Lossless-потоки.
+                            {t("settings.voydi_v_yandeks_id_chtoby")}
                           </div>
                           <button
                             type="button"
@@ -1348,23 +1406,40 @@ export function SettingsView() {
                             className="flex min-h-[36px] items-center gap-2 rounded-full bg-accent px-5 py-1.5 text-xs font-bold text-accent-fg transition-transform hover:scale-105 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                           >
                             <SignIn size={15} weight="bold" />
-                            Войти в Яндекс ID
+                            {t("settings.voyti_v_yandeks_id")}
                           </button>
                         </div>
                       )}
                     </div>
                   </SettingsGroup>
 
-                  <SettingsGroup title="Медиатека">
+                  <SettingsGroup title={t("settings.yazyk_i_lokalizatsiya")}>
+                    <SettingsRow
+                      id="setting-language"
+                      highlighted={highlightedId === "setting-language"}
+                      title={t("settings.yazyk_interfeysa")}
+                      description={t("settings.ofitsialno_podderzhivayutsya_russkiy_i_ang")}
+                      control={
+                        <SettingsSelect
+                          ariaLabel={t("settings.yazyk_interfeysa")}
+                          value={language}
+                          onChange={setLanguage}
+                          options={languageOptions}
+                        />
+                      }
+                    />
+                  </SettingsGroup>
+
+                  <SettingsGroup title={t("settings.mediateka")}>
                     <SettingsRow
                       id="setting-auto-download"
                       highlighted={highlightedId === "setting-auto-download"}
-                      title="Автосохранение любимых треков"
-                      description="Автоматически скачивать в оффлайн-кэш лайкнутые треки сразу при включении"
+                      title={t("settings.avtosokhranenie_lyubimykh_trekov")}
+                      description={t("settings.avtomaticheski_skachivat_v_offlayn_kesh")}
                       control={
                         <SettingsSwitch
                           checked={autoDownloadLiked}
-                          label="Автосохранение любимых треков"
+                          label={t("settings.avtosokhranenie_lyubimykh_trekov")}
                           onChange={setAutoDownloadLiked}
                         />
                       }
@@ -1386,11 +1461,10 @@ export function SettingsView() {
                         </div>
                         <div className="min-w-0">
                           <div className="text-sm font-semibold text-fg group-hover:text-accent">
-                            Не нравится
+                            {t("settings.ne_nravitsya")}
                           </div>
                           <div className="text-xs text-fg/75 [text-wrap:pretty]">
-                            Треки с дизлайком — пропускаются при автопереходе,
-                            можно снять отметку
+                            {t("settings.treki_s_dizlaykom_propuskayutsya_pri")}
                           </div>
                         </div>
                       </div>
@@ -1409,30 +1483,30 @@ export function SettingsView() {
                     </button>
                   </SettingsGroup>
 
-                  <SettingsGroup title="Подключение устройств">
+                  <SettingsGroup title={t("settings.podklyuchenie_ustroystv")}>
                     <SettingsRow
                       id="setting-ynison-startup"
                       highlighted={highlightedId === "setting-ynison-startup"}
-                      title="Синхронизация при запуске"
-                      description="Поведение Ynison при открытии приложения, если музыка играет на другом устройстве"
+                      title={t("settings.sinkhronizatsiya_pri_zapuske")}
+                      description={t("settings.povedenie_ynison_pri_otkrytii_prilozheniya")}
                       control={
                         <SettingsSelect
-                          ariaLabel="Синхронизация при запуске"
+                          ariaLabel={t("settings.sinkhronizatsiya_pri_zapuske")}
                           value={ynisonStartupMode}
                           onChange={setYnisonStartupMode}
                           className="w-full sm:w-auto"
                           options={[
                             {
                               id: "off",
-                              label: "Не подключаться автоматически",
+                              label: t("settings.ne_podklyuchatsya_avtomaticheski"),
                             },
                             {
                               id: "follow_remote",
-                              label: "Подключаться к активному устройству",
+                              label: t("settings.podklyuchatsya_k_aktivnomu_ustroystvu"),
                             },
                             {
                               id: "takeover_local",
-                              label: "Переводить музыку на это устройство",
+                              label: t("settings.perevodit_muzyku_na_eto_ustroystvo"),
                             },
                           ]}
                         />
@@ -1440,16 +1514,16 @@ export function SettingsView() {
                     />
                   </SettingsGroup>
 
-                  <SettingsGroup title="Синхронизация между устройствами">
+                  <SettingsGroup title={t("settings.sinkhronizatsiya_mezhdu_ustroystvami")}>
                     <SettingsRow
                       id="setting-sync-categories"
                       highlighted={highlightedId === "setting-sync-categories"}
-                      title="Статистика прослушиваний"
-                      description="Обмен историей прослушиваний с другими вашими устройствами Genesis"
+                      title={t("settings.statistika_proslushivaniy")}
+                      description={t("settings.obmen_istoriey_proslushivaniy_s_drugimi")}
                       control={
                         <SettingsSwitch
                           checked={syncPreferences.syncStats}
-                          label="Синхронизировать статистику"
+                          label={t("settings.sinkhronizirovat_statistiku")}
                           onChange={(v) =>
                             void setSyncPreferences({ syncStats: v })
                           }
@@ -1457,12 +1531,12 @@ export function SettingsView() {
                       }
                     />
                     <SettingsRow
-                      title="Индивидуальные настройки субтитров"
-                      description="Смещение, режим синхронизации и выбранный источник текста для отдельных треков"
+                      title={t("settings.individualnye_nastroyki_subtitrov")}
+                      description={t("settings.smeshchenie_rezhim_sinkhronizatsii_i_vybra")}
                       control={
                         <SettingsSwitch
                           checked={syncPreferences.syncLyrics}
-                          label="Синхронизировать настройки субтитров"
+                          label={t("settings.sinkhronizirovat_nastroyki_subtitrov")}
                           onChange={(v) =>
                             void setSyncPreferences({ syncLyrics: v })
                           }
@@ -1470,12 +1544,12 @@ export function SettingsView() {
                       }
                     />
                     <SettingsRow
-                      title="Закреплённые элементы"
-                      description="Плейлисты, исполнители, альбомы и настройки волн вместе с их порядком"
+                      title={t("settings.zakreplyonnye_elementy")}
+                      description={t("settings.pleylisty_ispolniteli_albomy_i_nastroyki")}
                       control={
                         <SettingsSwitch
                           checked={syncPreferences.syncPins}
-                          label="Синхронизировать закреплённые элементы"
+                          label={t("settings.sinkhronizirovat_zakreplyonnye_elementy")}
                           onChange={(v) =>
                             void setSyncPreferences({ syncPins: v })
                           }
@@ -1484,49 +1558,48 @@ export function SettingsView() {
                     />
                     <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-xs text-muted">
                       <span>
-                        Категория передаётся только если она включена на обоих
-                        устройствах.
+                        {t("settings.kategoriya_peredayotsya_tolko_esli_ona")}
                       </span>
                       <button
                         type="button"
                         onClick={() => navigate({ view: "stats" })}
                         className="rounded-lg bg-fg/[0.06] px-3 py-1.5 font-semibold text-fg transition-colors hover:bg-fg/[0.12]"
                       >
-                        Устройства и обмен →
+                        {t("settings.ustroystva_i_obmen")}
                       </button>
                     </div>
                   </SettingsGroup>
 
-                  <SettingsGroup title="Приложение">
+                  <SettingsGroup title={t("settings.prilozhenie")}>
                     <SettingsRow
                       id="setting-auto-update"
                       highlighted={highlightedId === "setting-auto-update"}
-                      title="Автоматическое обновление"
-                      description="Тихая проверка при запуске и каждый час с загрузкой новых версий в фоне"
+                      title={t("settings.avtomaticheskoe_obnovlenie")}
+                      description={t("settings.tikhaya_proverka_pri_zapuske_i")}
                       control={
                         <SettingsSwitch
                           checked={updateState?.autoUpdateEnabled ?? true}
-                          label="Автоматическое обновление"
+                          label={t("settings.avtomaticheskoe_obnovlenie")}
                           onChange={(v) => void setAutoUpdateEnabled(v)}
                         />
                       }
                     />
                     <SettingsRow
-                      title="Обновления приложения"
+                      title={t("settings.obnovleniya_prilozheniya")}
                       description={
                         updateState?.status === "checking"
-                          ? "Проверяем наличие новой версии..."
+                          ? t("settings.proveryaem_nalichie_novoy_versii")
                           : updateState?.status === "downloading"
-                            ? `Загрузка обновления v${updateState.latestVersion ?? ""} (${updateState.downloadProgress}%)`
+                            ? t("settings.zagruzka_obnovleniya_v_arg0_arg1", { arg0: updateState.latestVersion ?? "", arg1: updateState.downloadProgress })
                             : updateState?.status === "ready"
-                              ? `Версия v${updateState.latestVersion ?? ""} скачана и готова к установке`
+                              ? t("settings.versiya_v_arg0_skachana_i", { arg0: updateState.latestVersion ?? "" })
                               : updateState?.status === "available"
-                                ? `Доступна новая версия v${updateState.latestVersion ?? ""}`
+                                ? t("settings.dostupna_novaya_versiya_v_arg0", { arg0: updateState.latestVersion ?? "" })
                                 : updateState?.status === "up_to_date"
-                                  ? "Установлена актуальная версия"
+                                  ? t("settings.ustanovlena_aktualnaya_versiya")
                                   : updateState?.status === "error"
-                                    ? updateState.error ?? "Не удалось проверить обновления"
-                                    : "Проверка релизов GitHub вручную или по кнопке"
+                                    ? updateState.error ?? t("settings.ne_udalos_proverit_obnovleniya")
+                                    : t("settings.proverka_relizov_github_vruchnuyu_ili")
                       }
                       control={
                         <div className="flex flex-wrap items-center justify-end gap-2">
@@ -1535,7 +1608,7 @@ export function SettingsView() {
                             onClick={() => void openWhatsNew()}
                             className="rounded-xl bg-bg/60 px-3 py-2 text-xs font-semibold text-fg/85 ring-1 ring-border/45 transition-colors hover:bg-hover hover:text-fg"
                           >
-                            Что нового
+                            {t("settings.chto_novogo")}
                           </button>
                           {updateState?.status === "ready" ? (
                             <button
@@ -1543,7 +1616,7 @@ export function SettingsView() {
                               onClick={() => void installDownloadedUpdate(true)}
                               className="rounded-xl bg-accent px-3.5 py-2 text-xs font-bold text-accent-fg transition-transform hover:scale-[1.02] active:scale-[0.98]"
                             >
-                              {isMobile ? "Установить" : "Перезапустить и обновить"}
+                              {isMobile ? t("settings.ustanovit") : t("settings.perezapustit_i_obnovit")}
                             </button>
                           ) : updateState?.status === "available" ? (
                             <button
@@ -1551,7 +1624,7 @@ export function SettingsView() {
                               onClick={() => void checkForUpdates(true)}
                               className="rounded-xl bg-accent px-3.5 py-2 text-xs font-bold text-accent-fg transition-transform hover:scale-[1.02] active:scale-[0.98]"
                             >
-                              Скачать
+                              {t("settings.skachat")}
                             </button>
                           ) : (
                             <button
@@ -1576,7 +1649,7 @@ export function SettingsView() {
                               <span>
                                 {updateState?.status === "downloading"
                                   ? `${updateState.downloadProgress}%`
-                                  : "Проверить"}
+                                  : t("settings.proverit")}
                               </span>
                             </button>
                           )}
@@ -1586,12 +1659,12 @@ export function SettingsView() {
                     <SettingsRow
                       id="setting-backup"
                       highlighted={highlightedId === "setting-backup"}
-                      title="Резервная копия настроек"
+                      title={t("settings.rezervnaya_kopiya_nastroek")}
                       description={
                         backupNotice ??
                         (isMobile
-                          ? "Автосохранение в Documents/Genesis/genesis-settings.json и системный бэкап Android при удалении"
-                          : "Экспорт и восстановление всех настроек приложения в JSON-файл")
+                          ? t("settings.avtosokhranenie_v_documents_genesis_genesi")
+                          : t("settings.eksport_i_vosstanovlenie_vsekh_nastroek"))
                       }
                       control={
                         <div className="flex flex-wrap items-center gap-2">
@@ -1608,8 +1681,8 @@ export function SettingsView() {
                                 const ok = importSettingsJson(txt);
                                 showBackupNotice(
                                   ok
-                                    ? "Настройки восстановлены"
-                                    : "Неверный файл настроек",
+                                    ? t("settings.nastroyki_vosstanovleny")
+                                    : t("settings.nevernyy_fayl_nastroek"),
                                 );
                               });
                             }}
@@ -1620,7 +1693,7 @@ export function SettingsView() {
                             className="inline-flex items-center gap-1.5 rounded-xl bg-fg/[0.08] px-3 py-2 text-xs font-semibold text-fg transition-colors hover:bg-fg/[0.14]"
                           >
                             <DownloadSimple size={14} weight="bold" />
-                            <span>Сохранить</span>
+                            <span>{t("settings.sokhranit")}</span>
                           </button>
                           <button
                             type="button"
@@ -1628,7 +1701,7 @@ export function SettingsView() {
                             className="inline-flex items-center gap-1.5 rounded-xl bg-accent/18 px-3 py-2 text-xs font-semibold text-accent transition-colors hover:bg-accent/28"
                           >
                             <UploadSimple size={14} weight="bold" />
-                            <span>Восстановить</span>
+                            <span>{t("settings.vosstanovit")}</span>
                           </button>
                         </div>
                       }
@@ -1647,7 +1720,7 @@ export function SettingsView() {
                         onClick={() => setDiagOpen((v) => !v)}
                         className="flex w-full items-center justify-between gap-3 text-left text-sm font-semibold text-fg transition-colors hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                       >
-                        <span>О приложении и диагностика</span>
+                        <span>{t("settings.o_prilozhenii_i_diagnostika")}</span>
                         <span className="flex items-center gap-2 font-mono text-xs font-normal text-muted">
                           <span>v{bootstrap?.version ?? "1.10.1"}</span>
                           {diagOpen ? (
@@ -1661,13 +1734,13 @@ export function SettingsView() {
                       {diagOpen && (
                         <div className="mt-4 grid grid-cols-1 gap-4 border-t border-border/45 pt-4 text-xs sm:grid-cols-2">
                           <div>
-                            <div className="text-subtle">Версия</div>
+                            <div className="text-subtle">{t("settings.versiya")}</div>
                             <div className="mt-1 font-mono text-fg">
                               Genesis v{bootstrap?.version ?? "1.10.1"}
                             </div>
                           </div>
                           <div>
-                            <div className="text-subtle">Стриминг-прокси</div>
+                            <div className="text-subtle">{t("settings.striming_proksi")}</div>
                             <div className="mt-1 font-mono text-fg">
                               127.0.0.1:{bootstrap?.streamProxyPort ?? "—"}
                             </div>
@@ -1686,7 +1759,7 @@ export function SettingsView() {
                             </div>
                           </div>
                           <div className="sm:col-span-2">
-                            <div className="text-subtle">Директория кэша</div>
+                            <div className="text-subtle">{t("settings.direktoriya_kesha")}</div>
                             <div className="mt-1 break-all font-mono text-fg">
                               {bootstrap?.cacheDir ?? "—"}
                             </div>
@@ -1706,27 +1779,27 @@ export function SettingsView() {
                   }`}
                 >
                   <SettingsSectionHeader
-                    title="Звук и воспроизведение"
-                    description="Качество потока, поведение на старте, плавные переходы и эквалайзер"
+                    title={t("settings.zvuk_i_vosproizvedenie")}
+                    description={t("settings.kachestvo_potoka_povedenie_na_starte")}
                   />
 
-                  <SettingsGroup title="Поток и воспроизведение">
+                  <SettingsGroup title={t("settings.potok_i_vosproizvedenie")}>
                     <SettingsRow
                       id="setting-quality"
                       highlighted={highlightedId === "setting-quality"}
                       stacked
-                      title="Качество аудиопотока"
-                      description="В режиме «Авто» по Wi-Fi играет Lossless (FLAC), а по мобильной сети — AAC/MP3 для экономии трафика и батареи."
+                      title={t("settings.kachestvo_audiopotoka")}
+                      description={t("settings.v_rezhime_avto_po_wi")}
                       control={
                         <SettingsSegmented
-                          ariaLabel="Качество аудиопотока"
+                          ariaLabel={t("settings.kachestvo_audiopotoka")}
                           columns={3}
                           value={qualityMode}
                           onChange={setQualityMode}
                           options={[
-                            { id: "auto", label: "Авто · FLAC / AAC" },
+                            { id: "auto", label: t("settings.avto_flac_aac") },
                             { id: "lossless", label: "Lossless · FLAC" },
-                            { id: "high", label: "Высокое · AAC / MP3" },
+                            { id: "high", label: t("settings.vysokoe_aac_mp3") },
                           ]}
                         />
                       }
@@ -1736,17 +1809,17 @@ export function SettingsView() {
                       id="setting-startup"
                       highlighted={highlightedId === "setting-startup"}
                       stacked
-                      title="При запуске приложения"
-                      description="Запоминает последний игравший трек, секунду и плейлист или «Мою волну»."
+                      title={t("settings.pri_zapuske_prilozheniya")}
+                      description={t("settings.zapominaet_posledniy_igravshiy_trek_sekund")}
                       control={
                         <SettingsSegmented
-                          ariaLabel="При запуске приложения"
+                          ariaLabel={t("settings.pri_zapuske_prilozheniya")}
                           value={startupMode}
                           onChange={setStartupMode}
                           options={[
-                            { id: "paused", label: "Восстановить на паузе" },
-                            { id: "autoplay", label: "Сразу играть" },
-                            { id: "none", label: "Ничего не загружать" },
+                            { id: "paused", label: t("settings.vosstanovit_na_pauze") },
+                            { id: "autoplay", label: t("settings.srazu_igrat") },
+                            { id: "none", label: t("settings.nichego_ne_zagruzhat") },
                           ]}
                         />
                       }
@@ -1755,12 +1828,12 @@ export function SettingsView() {
                     <SettingsRow
                       id="setting-endless"
                       highlighted={highlightedId === "setting-endless"}
-                      title="Бесконечный поток"
-                      description="Когда плейлист, альбом или подборка заканчивается без повтора, автоматически запускать волну по нему"
+                      title={t("settings.beskonechnyy_potok")}
+                      description={t("settings.kogda_pleylist_albom_ili_podborka")}
                       control={
                         <SettingsSwitch
                           checked={endlessStream}
-                          label="Бесконечный поток"
+                          label={t("settings.beskonechnyy_potok")}
                           onChange={setEndlessStream}
                         />
                       }
@@ -1769,12 +1842,12 @@ export function SettingsView() {
                     <SettingsRow
                       id="setting-skip-disliked"
                       highlighted={highlightedId === "setting-skip-disliked"}
-                      title="Пропускать треки из «Не нравится»"
-                      description="Автоматически пропускать дизлайкнутые треки при переключении, в очередях и в «Моей волне»"
+                      title={t("settings.propuskat_treki_iz_ne_nravitsya")}
+                      description={t("settings.avtomaticheski_propuskat_dizlayknutye_trek")}
                       control={
                         <SettingsSwitch
                           checked={skipDislikedTracks}
-                          label="Пропускать треки из «Не нравится»"
+                          label={t("settings.propuskat_treki_iz_ne_nravitsya")}
                           onChange={setSkipDislikedTracks}
                         />
                       }
@@ -1783,12 +1856,12 @@ export function SettingsView() {
                     <SettingsRow
                       id="setting-offline-fallback"
                       highlighted={highlightedId === "setting-offline-fallback"}
-                      title="Офлайн-замена при обрыве связи"
-                      description="Если трек не загружается 5 секунд — пробовать следующий, иначе включать случайный скачанный трек и пытаться вернуться к очереди после каждого"
+                      title={t("settings.oflayn_zamena_pri_obryve_svyazi")}
+                      description={t("settings.esli_trek_ne_zagruzhaetsya_5")}
                       control={
                         <SettingsSwitch
                           checked={offlineFallbackEnabled}
-                          label="Офлайн-замена при обрыве связи"
+                          label={t("settings.oflayn_zamena_pri_obryve_svyazi")}
                           onChange={setOfflineFallbackEnabled}
                         />
                       }
@@ -1806,16 +1879,15 @@ export function SettingsView() {
                         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-5">
                           <div className="min-w-0 flex-1">
                             <div className="text-sm font-semibold text-fg">
-                              Кроссфейд между треками
+                              {t("settings.krossfeyd_mezhdu_trekami")}
                             </div>
                             <p className="mt-0.5 text-xs leading-relaxed text-fg/75 [text-wrap:pretty]">
-                              Плавное сведение окончания текущего трека с началом
-                              следующего
+                              {t("settings.plavnoe_svedenie_okonchaniya_tekushchego_t")}
                             </p>
                           </div>
                           <SettingsSwitch
                             checked={crossfadeSec > 0}
-                            label="Кроссфейд между треками"
+                            label={t("settings.krossfeyd_mezhdu_trekami")}
                             onChange={(enabled) =>
                               setCrossfadeSec(
                                 enabled ? lastCrossfadeRef.current || 4 : 0,
@@ -1831,10 +1903,10 @@ export function SettingsView() {
                                 htmlFor={crossfadeSliderId}
                                 className="font-medium text-fg/85"
                               >
-                                Длительность перехода
+                                {t("settings.dlitelnost_perekhoda")}
                               </label>
                               <span className="font-mono font-semibold tabular-nums text-accent">
-                                {crossfadeSec} с
+                                {crossfadeSec} {t("settings.s")}
                               </span>
                             </div>
                             <input
@@ -1850,8 +1922,8 @@ export function SettingsView() {
                               className="genesis-slider w-full"
                             />
                             <div className="flex justify-between font-mono text-[11px] text-fg/55">
-                              <span>1 с</span>
-                              <span>12 с</span>
+                              <span>{t("settings.1_s")}</span>
+                              <span>{t("settings.12_s")}</span>
                             </div>
                           </div>
                         )}
@@ -1862,27 +1934,27 @@ export function SettingsView() {
                       id="setting-volume-curve"
                       highlighted={highlightedId === "setting-volume-curve"}
                       stacked
-                      title="Логика громкости"
-                      description="Психоакустическая кривая (50 дБ) делает 1% тихим, а шаги к 100% — ощутимыми. Линейная сохраняет прежнее поведение"
+                      title={t("settings.logika_gromkosti")}
+                      description={t("settings.psikhoakusticheskaya_krivaya_50_db_delaet")}
                       control={
                         <SettingsSegmented
-                          ariaLabel="Логика громкости"
+                          ariaLabel={t("settings.logika_gromkosti")}
                           columns={2}
                           value={volumeCurve}
                           onChange={setVolumeCurve}
                           options={[
                             {
                               id: "logarithmic",
-                              label: "Психоакустическая (новая)",
+                              label: t("settings.psikhoakusticheskaya_novaya"),
                             },
-                            { id: "linear", label: "Линейная (старая)" },
+                            { id: "linear", label: t("settings.lineynaya_staraya") },
                           ]}
                         />
                       }
                     />
                   </SettingsGroup>
 
-                  <SettingsGroup title="Фильтр каталога">
+                  <SettingsGroup title={t("settings.filtr_kataloga")}>
                     <div
                       id="setting-fckcensor"
                       className={`scroll-mt-6 space-y-3 px-5 py-3.5 transition-colors first:rounded-t-2xl last:rounded-b-2xl ${
@@ -1895,25 +1967,24 @@ export function SettingsView() {
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="text-sm font-semibold text-fg">
-                              Обход цензуры
+                              {t("settings.obkhod_tsenzury")}
                             </span>
                             <code className="rounded-md bg-bg/70 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-accent ring-1 ring-border/50">
                               FckCensor
                             </code>
                             {fckCensorIds.size > 0 && (
                               <span className="rounded-full bg-bg/70 px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums text-fg/75 ring-1 ring-border/45">
-                                {fckCensorIds.size} треков
+                                {fckCensorIds.size} {t("settings.trekov")}
                               </span>
                             )}
                           </div>
                           <p className="mt-1 text-xs leading-relaxed text-fg/75 [text-wrap:pretty]">
-                            Подменяет зацензуренные и недоступные треки
-                            оригиналами из базы Hazzz895/FckCensorData
+                            {t("settings.podmenyaet_zatsenzurennye_i_nedostupnye_tr")}
                           </p>
                         </div>
                         <SettingsSwitch
                           checked={fckCensorEnabled}
-                          label="Обход цензуры FckCensor"
+                          label={t("settings.obkhod_tsenzury_fckcensor")}
                           onChange={setFckCensorEnabled}
                         />
                       </div>
@@ -1934,7 +2005,7 @@ export function SettingsView() {
                             weight="bold"
                             className={fckRefreshing ? "animate-spin" : ""}
                           />
-                          Обновить базу
+                          {t("settings.obnovit_bazu")}
                         </button>
                       )}
                     </div>
@@ -1951,11 +2022,10 @@ export function SettingsView() {
                     >
                       <div>
                         <h3 className="px-1 text-[11px] font-semibold uppercase tracking-wider text-fg/65">
-                          Эквалайзер
+                          {t("settings.ekvalayzer")}
                         </h3>
                         <p className="mt-1 px-1 text-xs text-fg/75">
-                          Потяни точки частот мышью; двойной клик по полосе
-                          сбрасывает её в 0 дБ.
+                          {t("settings.potyani_tochki_chastot_myshyu_dvoynoy")}
                         </p>
                       </div>
                       <GraphicEqualizer />
@@ -1972,27 +2042,27 @@ export function SettingsView() {
                   }`}
                 >
                   <SettingsSectionHeader
-                    title="Внешний вид"
-                    description="Цветовые акценты, живой фон, визуализация волны, стиль плеера и масштаб"
+                    title={t("settings.vneshniy_vid")}
+                    description={t("settings.tsvetovye_aktsenty_zhivoy_fon_vizualizatsi")}
                   />
 
-                  <SettingsGroup title="Цвета и фон">
+                  <SettingsGroup title={t("settings.tsveta_i_fon")}>
                     <SettingsRow
                       id="setting-accent"
                       highlighted={highlightedId === "setting-accent"}
                       stacked
-                      title="Цвет акцентов"
-                      description="Подстраивает кнопки и ползунки под цвет обложки текущего трека и возвращает строгий белый на паузе."
+                      title={t("settings.tsvet_aktsentov")}
+                      description={t("settings.podstraivaet_knopki_i_polzunki_pod")}
                       control={
                         <div className="space-y-3">
                           <SettingsSegmented
-                            ariaLabel="Цвет акцентов"
+                            ariaLabel={t("settings.tsvet_aktsentov")}
                             value={accentMode}
                             onChange={setAccentMode}
                             options={[
-                              { id: "dynamic", label: "Под цвет обложки" },
-                              { id: "tidal", label: "Строгий белый" },
-                              { id: "custom", label: "Свой цвет" },
+                              { id: "dynamic", label: t("settings.pod_tsvet_oblozhki") },
+                              { id: "tidal", label: t("settings.strogiy_belyy") },
+                              { id: "custom", label: t("settings.svoy_tsvet") },
                             ]}
                           />
 
@@ -2002,7 +2072,7 @@ export function SettingsView() {
                                 <label className="flex min-h-[36px] cursor-pointer items-center gap-2.5 rounded-full bg-surface-2 px-3.5 py-1.5 text-xs font-semibold text-fg transition-colors hover:bg-hover">
                                   <input
                                     type="color"
-                                    aria-label="Выбрать свой акцентный цвет"
+                                    aria-label={t("settings.vybrat_svoy_aktsentnyy_tsvet")}
                                     value={rgbStringToHex(customAccentRgb)}
                                     onChange={(e) =>
                                       setCustomAccentColor(
@@ -2012,7 +2082,7 @@ export function SettingsView() {
                                     }
                                     className="h-5 w-5 cursor-pointer rounded-full border-0 bg-transparent p-0"
                                   />
-                                  Палитра (
+                                  {t("settings.palitra")}
                                   {rgbStringToHex(customAccentRgb).toUpperCase()}
                                   )
                                 </label>
@@ -2026,7 +2096,7 @@ export function SettingsView() {
                                     className="flex min-h-[36px] items-center gap-1.5 rounded-full bg-accent/15 px-3.5 py-1.5 text-xs font-semibold text-accent transition-colors hover:bg-accent/25 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                                   >
                                     <Palette size={14} weight="duotone" />
-                                    Взять с текущего трека
+                                    {t("settings.vzyat_s_tekushchego_treka")}
                                   </button>
                                 )}
                               </div>
@@ -2060,7 +2130,7 @@ export function SettingsView() {
 
                               {customAccentSourceLabel && (
                                 <div className="text-xs text-muted">
-                                  Источник цвета:{" "}
+                                  {t("settings.istochnik_tsveta")}{" "}
                                   <span className="font-semibold text-fg">
                                     {customAccentSourceLabel}
                                   </span>
@@ -2075,20 +2145,20 @@ export function SettingsView() {
                     <SettingsRow
                       id="setting-backdrop"
                       highlighted={highlightedId === "setting-backdrop"}
-                      title="Живой фон"
-                      description="Цвета шейдера берутся напрямую из обложки текущего трека, либо используется размытая обложка."
+                      title={t("settings.zhivoy_fon")}
+                      description={t("settings.tsveta_sheydera_berutsya_napryamuyu_iz")}
                       control={
                         <SettingsSelect
-                          ariaLabel="Живой фон"
+                          ariaLabel={t("settings.zhivoy_fon")}
                           value={backdropStyle}
                           onChange={setBackdropStyle}
                           className="w-full sm:w-[255px]"
                           options={[
-                            { id: "gradient", label: "Лёгкий градиент" },
-                            { id: "shader", label: "Шейдер под обложку" },
-                            { id: "cover_float", label: "Плавающая обложка" },
-                            { id: "cover_static", label: "Статичная обложка" },
-                            { id: "off", label: "Выключен" },
+                            { id: "gradient", label: t("settings.lyogkiy_gradient") },
+                            { id: "shader", label: t("settings.sheyder_pod_oblozhku") },
+                            { id: "cover_float", label: t("settings.plavayushchaya_oblozhka") },
+                            { id: "cover_static", label: t("settings.statichnaya_oblozhka") },
+                            { id: "off", label: t("settings.vyklyuchen") },
                           ]}
                         />
                       }
@@ -2098,20 +2168,20 @@ export function SettingsView() {
                       <SettingsRow
                         id="setting-backdrop-scope"
                         highlighted={highlightedId === "setting-backdrop-scope"}
-                        title="Где показывать живой фон"
+                        title={t("settings.gde_pokazyvat_zhivoy_fon")}
                         control={
                           <SettingsSelect
-                            ariaLabel="Где показывать живой фон"
+                            ariaLabel={t("settings.gde_pokazyvat_zhivoy_fon")}
                             value={backdropScope}
                             onChange={setBackdropScope}
                             className="w-full sm:w-[255px]"
                             options={[
-                              { id: "everywhere", label: "Везде" },
+                              { id: "everywhere", label: t("settings.vezde") },
                               {
                                 id: "wave_and_np",
-                                label: "Волна и «Сейчас играет»",
+                                label: t("settings.volna_i_seychas_igraet"),
                               },
-                              { id: "np_only", label: "Только «Сейчас играет»" },
+                              { id: "np_only", label: t("settings.tolko_seychas_igraet") },
                             ]}
                           />
                         }
@@ -2121,19 +2191,19 @@ export function SettingsView() {
                     <SettingsRow
                       id="setting-wave-style"
                       highlighted={highlightedId === "setting-wave-style"}
-                      title="Стиль «Моей волны»"
-                      description="Визуализация в центре экрана «Моя волна» — цвета подстраиваются под обложку трека."
+                      title={t("settings.stil_moey_volny")}
+                      description={t("settings.vizualizatsiya_v_tsentre_ekrana_moya")}
                       control={
                         <SettingsSelect
-                          ariaLabel="Стиль Моей волны"
+                          ariaLabel={t("settings.stil_moey_volny_782aa")}
                           value={waveVisualStyle}
                           onChange={setWaveVisualStyle}
                           className="w-full sm:w-[255px]"
                           options={[
-                            { id: "orb", label: "3D-сфера" },
-                            { id: "original", label: "Волны" },
-                            { id: "rings", label: "Аудио-кольца" },
-                            { id: "none", label: "Без визуализации" },
+                            { id: "orb", label: t("settings.3d_sfera") },
+                            { id: "original", label: t("settings.volny") },
+                            { id: "rings", label: t("settings.audio_koltsa") },
+                            { id: "none", label: t("settings.bez_vizualizatsii") },
                           ]}
                         />
                       }
@@ -2142,12 +2212,12 @@ export function SettingsView() {
                     <SettingsRow
                       id="setting-wave-title-invert"
                       highlighted={highlightedId === "setting-wave-title-invert"}
-                      title="Инверсия надписи «Моя волна»"
-                      description="Попиксельно инвертирует цвет заголовка «Моя волна» относительно фона и 3D-визуализации"
+                      title={t("settings.inversiya_nadpisi_moya_volna")}
+                      description={t("settings.popikselno_invertiruet_tsvet_zagolovka_moy")}
                       control={
                         <SettingsSwitch
                           checked={waveTitleInvert}
-                          label="Инверсия надписи «Моя волна»"
+                          label={t("settings.inversiya_nadpisi_moya_volna")}
                           onChange={setWaveTitleInvert}
                         />
                       }
@@ -2156,25 +2226,25 @@ export function SettingsView() {
                     {waveTitleInvert && (
                       <>
                         <SettingsRow
-                          title="Режим инверсии"
-                          description="«Контрастная» даёт чистое вычитание цветов, «Мягкая» — более деликатный переход"
+                          title={t("settings.rezhim_inversii")}
+                          description={t("settings.kontrastnaya_dayot_chistoe_vychitanie_tsve")}
                           control={
                             <SettingsSegmented
-                              ariaLabel="Режим инверсии"
+                              ariaLabel={t("settings.rezhim_inversii")}
                               columns={2}
                               value={waveTitleInvertMode}
                               onChange={setWaveTitleInvertMode}
                               options={[
-                                { id: "difference", label: "Контрастная" },
-                                { id: "exclusion", label: "Мягкая" },
+                                { id: "difference", label: t("settings.kontrastnaya") },
+                                { id: "exclusion", label: t("settings.myagkaya") },
                               ]}
                             />
                           }
                         />
 
                         <SettingsSliderRow
-                          title="Сила инверсии"
-                          description="Яркость и выраженность попиксельного контраста надписи"
+                          title={t("settings.sila_inversii")}
+                          description={t("settings.yarkost_i_vyrazhennost_popikselnogo_kontra")}
                           min={50}
                           max={100}
                           step={5}
@@ -2186,24 +2256,24 @@ export function SettingsView() {
                     )}
                   </SettingsGroup>
 
-                  <SettingsGroup title="Плеер и компоновка">
+                  <SettingsGroup title={t("settings.pleer_i_komponovka")}>
                     <SettingsRow
                       id="setting-timeline-wave"
                       highlighted={highlightedId === "setting-timeline-wave"}
-                      title="Волна на таймлайне"
+                      title={t("settings.volna_na_taymlayne")}
                       control={
                         <SettingsSelect
-                          ariaLabel="Волна на таймлайне"
+                          ariaLabel={t("settings.volna_na_taymlayne")}
                           value={timelineWaveMode}
                           onChange={setTimelineWaveMode}
                           className="w-full sm:w-[255px]"
                           options={[
-                            { id: "everywhere", label: "Везде" },
+                            { id: "everywhere", label: t("settings.vezde") },
                             {
                               id: "now_playing",
-                              label: "Только в «Сейчас играет»",
+                              label: t("settings.tolko_v_seychas_igraet"),
                             },
-                            { id: "off", label: "Выключена" },
+                            { id: "off", label: t("settings.vyklyuchena") },
                           ]}
                         />
                       }
@@ -2212,12 +2282,12 @@ export function SettingsView() {
                     <SettingsRow
                       id="setting-timeline-accent"
                       highlighted={highlightedId === "setting-timeline-accent"}
-                      title="Акцентный цвет прогресса трека"
-                      description="Если выключено, заполненная часть полосы прогресса остаётся нейтральной"
+                      title={t("settings.aktsentnyy_tsvet_progressa_treka")}
+                      description={t("settings.esli_vyklyucheno_zapolnennaya_chast_polosy")}
                       control={
                         <SettingsSwitch
                           checked={timelineAccentColor}
-                          label="Акцентный цвет прогресса трека"
+                          label={t("settings.aktsentnyy_tsvet_progressa_treka")}
                           onChange={setTimelineAccentColor}
                         />
                       }
@@ -2228,17 +2298,17 @@ export function SettingsView() {
                         id="setting-player-style"
                         highlighted={highlightedId === "setting-player-style"}
                         stacked
-                        title="Стиль нижнего плеера"
-                        description="Классическая полоса прогресса или заполнение всей панели с перемоткой кликом по фону"
+                        title={t("settings.stil_nizhnego_pleera")}
+                        description={t("settings.klassicheskaya_polosa_progressa_ili_zapoln")}
                         control={
                           <SettingsSegmented
-                            ariaLabel="Стиль нижнего плеера"
+                            ariaLabel={t("settings.stil_nizhnego_pleera")}
                             columns={2}
                             value={playerBarStyle}
                             onChange={setPlayerBarStyle}
                             options={[
-                              { id: "classic", label: "Классический" },
-                              { id: "fill", label: "Заполняющий" },
+                              { id: "classic", label: t("settings.klassicheskiy") },
+                              { id: "fill", label: t("settings.zapolnyayushchiy") },
                             ]}
                           />
                         }
@@ -2251,12 +2321,12 @@ export function SettingsView() {
                         highlighted={
                           highlightedId === "setting-player-fill-edge"
                         }
-                        title="Облачная дымка у края прогресса"
-                        description="Процедурный туман у правого края заполняющего плеера"
+                        title={t("settings.oblachnaya_dymka_u_kraya_progressa")}
+                        description={t("settings.protsedurnyy_tuman_u_pravogo_kraya")}
                         control={
                           <SettingsSwitch
                             checked={playerFillEdgeEffect === "cloud"}
-                            label="Облачная дымка у края прогресса"
+                            label={t("settings.oblachnaya_dymka_u_kraya_progressa")}
                             onChange={(checked) =>
                               setPlayerFillEdgeEffect(checked ? "cloud" : "off")
                             }
@@ -2269,12 +2339,12 @@ export function SettingsView() {
                       <SettingsRow
                         id="setting-player-inset"
                         highlighted={highlightedId === "setting-player-inset"}
-                        title="Плеер справа от боковой панели"
-                        description="Переносит нижнюю панель плеера правее боковой панели, чтобы сайдбар тянулся до самого низа окна"
+                        title={t("settings.pleer_sprava_ot_bokovoy_paneli")}
+                        description={t("settings.perenosit_nizhnyuyu_panel_pleera_pravee_78773")}
                         control={
                           <SettingsSwitch
                             checked={playerBarInset}
-                            label="Плеер справа от боковой панели"
+                            label={t("settings.pleer_sprava_ot_bokovoy_paneli")}
                             onChange={setPlayerBarInset}
                           />
                         }
@@ -2285,34 +2355,34 @@ export function SettingsView() {
                       <SettingsRow
                         id="setting-volume-display"
                         highlighted={highlightedId === "setting-volume-display"}
-                        title="Индикатор громкости"
-                        description="Как отображать иконку и процент громкости в плеере и на экране «Сейчас играет»"
+                        title={t("settings.indikator_gromkosti")}
+                        description={t("settings.kak_otobrazhat_ikonku_i_protsent")}
                         control={
                           <SettingsSelect
-                            ariaLabel="Индикатор громкости"
+                            ariaLabel={t("settings.indikator_gromkosti")}
                             value={volumeDisplayMode}
                             onChange={setVolumeDisplayMode}
                             className="w-full sm:w-[255px]"
                             options={[
                               {
                                 id: "hover_beside_slider",
-                                label: "% справа от полоски при наведении",
+                                label: t("settings.sprava_ot_poloski_pri_navedenii"),
                               },
                               {
                                 id: "icon_only",
-                                label: "Только иконка",
+                                label: t("settings.tolko_ikonka"),
                               },
                               {
                                 id: "hover_replace_icon",
-                                label: "% вместо иконки при наведении",
+                                label: t("settings.vmesto_ikonki_pri_navedenii"),
                               },
                               {
                                 id: "always_replace_icon",
-                                label: "Всегда % вместо иконки",
+                                label: t("settings.vsegda_vmesto_ikonki"),
                               },
                               {
                                 id: "always_beside_icon",
-                                label: "Всегда % справа от иконки",
+                                label: t("settings.vsegda_sprava_ot_ikonki"),
                               },
                             ]}
                           />
@@ -2324,12 +2394,12 @@ export function SettingsView() {
                       <SettingsRow
                         id="setting-wide-layout"
                         highlighted={highlightedId === "setting-wide-layout"}
-                        title="Широкий режим"
-                        description="Растягивает таблицы треков и карточки исполнителей на всю ширину окна вместо центрирования"
+                        title={t("settings.shirokiy_rezhim")}
+                        description={t("settings.rastyagivaet_tablitsy_trekov_i_kartochki")}
                         control={
                           <SettingsSwitch
                             checked={wideLayout}
-                            label="Широкий режим"
+                            label={t("settings.shirokiy_rezhim")}
                             onChange={setWideLayout}
                           />
                         }
@@ -2339,12 +2409,12 @@ export function SettingsView() {
                     <SettingsRow
                       id="setting-quick-access-dock"
                       highlighted={highlightedId === "setting-quick-access-dock"}
-                      title="Панель быстрого доступа"
-                      description="Показывать нижнюю ленту «Быстрый доступ» на главном экране «Моя волна»"
+                      title={t("settings.panel_bystrogo_dostupa")}
+                      description={t("settings.pokazyvat_nizhnyuyu_lentu_bystryy_dostup")}
                       control={
                         <SettingsSwitch
                           checked={showQuickAccessDock}
-                          label="Панель быстрого доступа"
+                          label={t("settings.panel_bystrogo_dostupa")}
                           onChange={setShowQuickAccessDock}
                         />
                       }
@@ -2353,12 +2423,12 @@ export function SettingsView() {
                     <SettingsRow
                       id="setting-highlight-new-releases"
                       highlighted={highlightedId === "setting-highlight-new-releases"}
-                      title="Выделять новые релизы у исполнителей"
-                      description="Показывать блок «Новый релиз» вверху страницы артиста, если релиз вышел недавно"
+                      title={t("settings.vydelyat_novye_relizy_u_ispolniteley")}
+                      description={t("settings.pokazyvat_blok_novyy_reliz_vverkhu")}
                       control={
                         <SettingsSwitch
                           checked={highlightNewReleases}
-                          label="Выделять новые релизы у исполнителей"
+                          label={t("settings.vydelyat_novye_relizy_u_ispolniteley")}
                           onChange={setHighlightNewReleases}
                         />
                       }
@@ -2368,12 +2438,12 @@ export function SettingsView() {
                       <SettingsRow
                         id="setting-hide-tabs"
                         highlighted={highlightedId === "setting-hide-tabs"}
-                        title="Скрывать названия вкладок"
-                        description="Оставляет на нижней панели только компактные иконки без подписей"
+                        title={t("settings.skryvat_nazvaniya_vkladok")}
+                        description={t("settings.ostavlyaet_na_nizhney_paneli_tolko")}
                         control={
                           <SettingsSwitch
                             checked={hideTabLabels}
-                            label="Скрывать названия вкладок"
+                            label={t("settings.skryvat_nazvaniya_vkladok")}
                             onChange={setHideTabLabels}
                           />
                         }
@@ -2381,18 +2451,18 @@ export function SettingsView() {
                     )}
                   </SettingsGroup>
 
-                  <SettingsGroup title="Сейчас играет">
+                  <SettingsGroup title={t("settings.seychas_igraet")}>
                     <SettingsSliderRow
                       id="setting-np-focus-delay"
                       highlighted={highlightedId === "setting-np-focus-delay"}
-                      title="Время до фокусировки"
-                      description="Через сколько секунд бездействия скрывать интерфейс и включать режим фокуса (0 — выключено)"
+                      title={t("settings.vremya_do_fokusirovki")}
+                      description={t("settings.cherez_skolko_sekund_bezdeystviya_skryvat")}
                       min={0}
                       max={30}
                       step={1}
                       value={Math.min(30, Math.max(0, npFocusDelaySec))}
                       valueLabel={
-                        npFocusDelaySec <= 0 ? "Выкл" : `${npFocusDelaySec} сек`
+                        npFocusDelaySec <= 0 ? t("settings.vykl") : t("settings.arg0_sek", { arg0: npFocusDelaySec })
                       }
                       onChange={setNpFocusDelaySec}
                     />
@@ -2401,12 +2471,12 @@ export function SettingsView() {
                       <SettingsRow
                         id="setting-np-focus-gesture"
                         highlighted={highlightedId === "setting-np-focus-gesture"}
-                        title="Выходить из фокуса жестом"
-                        description="Выводить кнопки при быстром движении мышью. Если выключено — выход только по клику или клавише"
+                        title={t("settings.vykhodit_iz_fokusa_zhestom")}
+                        description={t("settings.vyvodit_knopki_pri_bystrom_dvizhenii")}
                         control={
                           <SettingsSwitch
                             checked={npFocusExitByGesture}
-                            label="Выходить из фокуса жестом"
+                            label={t("settings.vykhodit_iz_fokusa_zhestom")}
                             onChange={setNpFocusExitByGesture}
                           />
                         }
@@ -2417,18 +2487,18 @@ export function SettingsView() {
                       id="setting-np-focus-mode"
                       highlighted={highlightedId === "setting-np-focus-mode"}
                       stacked
-                      title="Вид фокусировки"
-                      description="Как выглядит экран «Сейчас играет» в режиме фокуса"
+                      title={t("settings.vid_fokusirovki")}
+                      description={t("settings.kak_vyglyadit_ekran_seychas_igraet")}
                       control={
                         <SettingsSegmented
-                          ariaLabel="Вид фокусировки"
+                          ariaLabel={t("settings.vid_fokusirovki")}
                           columns={3}
                           value={npFocusMode}
                           onChange={setNpFocusMode}
                           options={[
-                            { id: "standard", label: "Стандартный" },
-                            { id: "clean_lyrics", label: "Чистый текст" },
-                            { id: "modern", label: "Модерн" },
+                            { id: "standard", label: t("settings.standartnyy") },
+                            { id: "clean_lyrics", label: t("settings.chistyy_tekst") },
+                            { id: "modern", label: t("settings.modern") },
                           ]}
                         />
                       }
@@ -2436,8 +2506,8 @@ export function SettingsView() {
 
                     {npFocusMode === "standard" && (
                       <SettingsSliderRow
-                        title="Увеличение обложки в фокусе"
-                        description="Насколько увеличивается обложка при входе в стандартный фокус"
+                        title={t("settings.uvelichenie_oblozhki_v_fokuse")}
+                        description={t("settings.naskolko_uvelichivaetsya_oblozhka_pri_vkho")}
                         min={100}
                         max={135}
                         step={5}
@@ -2450,35 +2520,35 @@ export function SettingsView() {
                     {npFocusMode === "modern" && (
                       <>
                         <SettingsRow
-                          title="Прогресс в режиме «Модерн»"
-                          description="Как отображается полоса прогресса в фокусе"
+                          title={t("settings.progress_v_rezhime_modern")}
+                          description={t("settings.kak_otobrazhaetsya_polosa_progressa_v")}
                           control={
                             <SettingsSegmented
-                              ariaLabel="Прогресс в режиме Модерн"
+                              ariaLabel={t("settings.progress_v_rezhime_modern_5da5f")}
                               columns={3}
                               value={npModernProgressPos}
                               onChange={setNpModernProgressPos}
                               options={[
-                                { id: "title_fill", label: "На названии" },
-                                { id: "bottom", label: "Снизу" },
-                                { id: "top", label: "Сверху" },
+                                { id: "title_fill", label: t("settings.na_nazvanii") },
+                                { id: "bottom", label: t("settings.snizu") },
+                                { id: "top", label: t("settings.sverkhu") },
                               ]}
                             />
                           }
                         />
                         <SettingsRow
-                          title="Позиция текста в фокусе"
-                          description="Горизонтальное выравнивание текста песни в режиме «Модерн»"
+                          title={t("settings.pozitsiya_teksta_v_fokuse")}
+                          description={t("settings.gorizontalnoe_vyravnivanie_teksta_pesni_v")}
                           control={
                             <SettingsSegmented
-                              ariaLabel="Позиция текста в фокусе"
+                              ariaLabel={t("settings.pozitsiya_teksta_v_fokuse")}
                               columns={3}
                               value={npModernLyricsAlign}
                               onChange={setNpModernLyricsAlign}
                               options={[
-                                { id: "left", label: "Слева" },
-                                { id: "center", label: "По центру" },
-                                { id: "right", label: "Справа" },
+                                { id: "left", label: t("settings.sleva") },
+                                { id: "center", label: t("settings.po_tsentru") },
+                                { id: "right", label: t("settings.sprava") },
                               ]}
                             />
                           }
@@ -2487,8 +2557,8 @@ export function SettingsView() {
                     )}
 
                     <SettingsSliderRow
-                      title="Увеличение текста в фокусе"
-                      description="Масштаб текста песен во время фокусировки"
+                      title={t("settings.uvelichenie_teksta_v_fokuse")}
+                      description={t("settings.masshtab_teksta_pesen_vo_vremya")}
                       min={100}
                       max={160}
                       step={5}
@@ -2501,18 +2571,18 @@ export function SettingsView() {
                       id="setting-np-cover-effect"
                       highlighted={highlightedId === "setting-np-cover-effect"}
                       stacked
-                      title="Эффект обложки"
-                      description="Визуальное оформление обложки на экране «Сейчас играет»"
+                      title={t("settings.effekt_oblozhki")}
+                      description={t("settings.vizualnoe_oformlenie_oblozhki_na_ekrane")}
                       control={
                         <SettingsSegmented
-                          ariaLabel="Эффект обложки"
+                          ariaLabel={t("settings.effekt_oblozhki")}
                           columns={3}
                           value={npCoverEffect}
                           onChange={setNpCoverEffect}
                           options={[
-                            { id: "standard", label: "Стандартный" },
+                            { id: "standard", label: t("settings.standartnyy") },
                             { id: "dissolve", label: "Dissolve" },
-                            { id: "pulse", label: "Пульс / Аура" },
+                            { id: "pulse", label: t("settings.puls_aura") },
                           ]}
                         />
                       }
@@ -2521,8 +2591,8 @@ export function SettingsView() {
                     {npCoverEffect === "dissolve" && (
                       <>
                         <SettingsSliderRow
-                          title="Сила Dissolve"
-                          description="Ширина и глубина растворения краёв обложки"
+                          title={t("settings.sila_dissolve")}
+                          description={t("settings.shirina_i_glubina_rastvoreniya_krayov")}
                           min={20}
                           max={100}
                           step={5}
@@ -2531,8 +2601,8 @@ export function SettingsView() {
                           onChange={(v) => setNpCoverDissolveStrength(v / 100)}
                         />
                         <SettingsSliderRow
-                          title="Скорость анимации Dissolve"
-                          description="Базовая скорость процедурного движения и растворения краёв обложки"
+                          title={t("settings.skorost_animatsii_dissolve")}
+                          description={t("settings.bazovaya_skorost_protsedurnogo_dvizheniya")}
                           min={20}
                           max={300}
                           step={10}
@@ -2541,12 +2611,12 @@ export function SettingsView() {
                           onChange={(v) => setNpCoverDissolveSpeed(v / 100)}
                         />
                         <SettingsRow
-                          title="Подстраивать под ритм"
-                          description="Ускоряет процедурную анимацию краёв и усиливает движение в такт басу"
+                          title={t("settings.podstraivat_pod_ritm")}
+                          description={t("settings.uskoryaet_protsedurnuyu_animatsiyu_krayov")}
                           control={
                             <SettingsSwitch
                               checked={npCoverDissolveAudioReactive}
-                              label="Подстраивать Dissolve под ритм"
+                              label={t("settings.podstraivat_dissolve_pod_ritm")}
                               onChange={setNpCoverDissolveAudioReactive}
                             />
                           }
@@ -2556,8 +2626,8 @@ export function SettingsView() {
 
                     {npCoverEffect === "pulse" && (
                       <SettingsSliderRow
-                        title="Интенсивность пульсации"
-                        description="Яркость свечения-ореола и глубина дыхания обложки в такт музыке"
+                        title={t("settings.intensivnost_pulsatsii")}
+                        description={t("settings.yarkost_svecheniya_oreola_i_glubina")}
                         min={30}
                         max={100}
                         step={5}
@@ -2570,12 +2640,12 @@ export function SettingsView() {
                     <SettingsRow
                       id="setting-np-artist-avatars"
                       highlighted={highlightedId === "setting-np-artist-avatars"}
-                      title="Аватарки исполнителей"
-                      description="Показывать круглые фото исполнителей слева от их имён"
+                      title={t("settings.avatarki_ispolniteley")}
+                      description={t("settings.pokazyvat_kruglye_foto_ispolniteley_sleva")}
                       control={
                         <SettingsSwitch
                           checked={npShowArtistAvatars}
-                          label="Показывать аватарки исполнителей в «Сейчас играет»"
+                          label={t("settings.pokazyvat_avatarki_ispolniteley_v_seychas")}
                           onChange={setNpShowArtistAvatars}
                         />
                       }
@@ -2583,29 +2653,29 @@ export function SettingsView() {
                   </SettingsGroup>
 
                   {!isMobile && (
-                    <SettingsGroup title="Уведомления">
+                    <SettingsGroup title={t("settings.uvedomleniya")}>
                       <SettingsRow
                         id="setting-hud-layout"
                         highlighted={highlightedId === "setting-hud-layout"}
                         stacked
-                        title="Внешний вид уведомлений"
-                        description="Как отображаются всплывающие уведомления горячих клавиш и громкости"
+                        title={t("settings.vneshniy_vid_uvedomleniy")}
+                        description={t("settings.kak_otobrazhayutsya_vsplyvayushchie_uvedom")}
                         control={
                           <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
                             <div className="min-w-0 flex-1">
                               <SettingsSegmented
-                                ariaLabel="Внешний вид уведомлений"
+                                ariaLabel={t("settings.vneshniy_vid_uvedomleniy")}
                                 columns={2}
                                 value={hotkeyHudLayout}
                                 onChange={setHotkeyHudLayout}
                                 options={[
                                   {
                                     id: "center_horizontal",
-                                    label: "По центру (горизонтально)",
+                                    label: t("settings.po_tsentru_gorizontalno"),
                                   },
                                   {
                                     id: "edge_vertical",
-                                    label: "С краю (вертикально)",
+                                    label: t("settings.s_krayu_vertikalno"),
                                   },
                                 ]}
                               />
@@ -2616,7 +2686,7 @@ export function SettingsView() {
                                 triggerHotkeyHud(
                                   {
                                     kind: "volume",
-                                    title: "Громкость",
+                                    title: t("settings.gromkost"),
                                     progress: Math.round(volume * 100),
                                     forceShow: true,
                                   },
@@ -2625,7 +2695,7 @@ export function SettingsView() {
                               }
                               className="inline-flex min-h-[38px] shrink-0 items-center justify-center rounded-xl bg-bg/60 px-3.5 py-1.5 text-xs font-semibold text-fg/85 ring-1 ring-border/45 transition-colors hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                             >
-                              Проверить
+                              {t("settings.proverit")}
                             </button>
                           </div>
                         }
@@ -2634,20 +2704,20 @@ export function SettingsView() {
                       <SettingsRow
                         id="setting-hud-monitor"
                         highlighted={highlightedId === "setting-hud-monitor"}
-                        title="Монитор для уведомлений"
-                        description="На каком экране показывать глобальное уведомление поверх окон и игр"
+                        title={t("settings.monitor_dlya_uvedomleniy")}
+                        description={t("settings.na_kakom_ekrane_pokazyvat_globalnoe")}
                         control={
                           <div className="flex items-center gap-2">
                             <select
-                              aria-label="Монитор для уведомлений"
+                              aria-label={t("settings.monitor_dlya_uvedomleniy")}
                               value={hotkeyHudMonitor}
                               onChange={(e) => setHotkeyHudMonitor(e.target.value)}
                               className="genesis-select max-w-[260px]"
                             >
                               <option value="active">
-                                Активный (где фокус / курсор)
+                                {t("settings.aktivnyy_gde_fokus_kursor")}
                               </option>
-                              <option value="primary">Основной монитор</option>
+                              <option value="primary">{t("settings.osnovnoy_monitor")}</option>
                               {monitors.map((mon) => (
                                 <option key={mon.id} value={mon.id}>
                                   {mon.name}
@@ -2657,15 +2727,15 @@ export function SettingsView() {
                                 hotkeyHudMonitor !== "primary" &&
                                 !monitors.some((m) => m.id === hotkeyHudMonitor) && (
                                   <option value={hotkeyHudMonitor}>
-                                    Отключённый монитор (используется основной)
+                                    {t("settings.otklyuchyonnyy_monitor_ispolzuetsya_osnovn")}
                                   </option>
                                 )}
                             </select>
                             <button
                               type="button"
                               onClick={refreshMonitors}
-                              title="Обновить список мониторов"
-                              aria-label="Обновить список мониторов"
+                              title={t("settings.obnovit_spisok_monitorov")}
+                              aria-label={t("settings.obnovit_spisok_monitorov")}
                               className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-bg/60 text-fg/75 ring-1 ring-border/45 transition-colors hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                             >
                               <ArrowClockwise size={15} weight="bold" />
@@ -2678,17 +2748,17 @@ export function SettingsView() {
                         <SettingsRow
                           id="setting-hud-edge"
                           highlighted={highlightedId === "setting-hud-edge"}
-                          title="Край экрана"
-                          description="С какой стороны экрана показывать вертикальное уведомление"
+                          title={t("settings.kray_ekrana")}
+                          description={t("settings.s_kakoy_storony_ekrana_pokazyvat")}
                           control={
                             <SettingsSegmented
-                              ariaLabel="Край экрана"
+                              ariaLabel={t("settings.kray_ekrana")}
                               columns={2}
                               value={hotkeyHudEdge}
                               onChange={setHotkeyHudEdge}
                               options={[
-                                { id: "left", label: "Левый край" },
-                                { id: "right", label: "Правый край" },
+                                { id: "left", label: t("settings.levyy_kray") },
+                                { id: "right", label: t("settings.pravyy_kray") },
                               ]}
                             />
                           }
@@ -2697,12 +2767,12 @@ export function SettingsView() {
                     </SettingsGroup>
                   )}
 
-                  <SettingsGroup title="Масштаб интерфейса">
+                  <SettingsGroup title={t("settings.masshtab_interfeysa")}>
                     <SettingsSliderRow
                       id="setting-ui-scale"
                       highlighted={highlightedId === "setting-ui-scale"}
-                      title="Общий масштаб"
-                      description="Общий размер элементов и точная подстройка каждой группы"
+                      title={t("settings.obshchiy_masshtab")}
+                      description={t("settings.obshchiy_razmer_elementov_i_tochnaya")}
                       min={80}
                       max={125}
                       step={5}
@@ -2727,7 +2797,7 @@ export function SettingsView() {
                               weight="bold"
                               aria-hidden="true"
                             />
-                            Сбросить
+                            {t("settings.sbrosit")}
                           </button>
                         </div>
                       }
@@ -2736,10 +2806,10 @@ export function SettingsView() {
                     <div className="grid grid-cols-1 gap-4 px-5 py-4 sm:grid-cols-2">
                       {(
                         [
-                          { key: "text", label: "Текст и заголовки" },
-                          { key: "cards", label: "Карточки и обложки" },
-                          { key: "tracks", label: "Списки треков" },
-                          { key: "chrome", label: "Плеер и навигация" },
+                          { key: "text", label: t("settings.tekst_i_zagolovki") },
+                          { key: "cards", label: t("settings.kartochki_i_oblozhki") },
+                          { key: "tracks", label: t("settings.spiski_trekov") },
+                          { key: "chrome", label: t("settings.pleer_i_navigatsiya") },
                         ] as const
                       ).map(({ key, label }) => {
                         const customVal = uiScale[key];
@@ -2765,15 +2835,15 @@ export function SettingsView() {
                                   }`}
                                 >
                                   {customVal === null
-                                    ? `Авто (${effectivePct}%)`
+                                    ? t("settings.avto_arg0_ec53f", { arg0: effectivePct })
                                     : `${effectivePct}%`}
                                 </span>
                                 {customVal !== null && (
                                   <button
                                     type="button"
                                     onClick={() => setUiScale({ [key]: null })}
-                                    title="Сбросить в Авто"
-                                    aria-label={`Сбросить «${label}» в Авто`}
+                                    title={t("settings.sbrosit_v_avto")}
+                                    aria-label={t("settings.sbrosit_arg0_v_avto", { arg0: label })}
                                     className="flex h-6 w-6 items-center justify-center rounded-md bg-surface-2 text-fg/75 ring-1 ring-border/50 transition-colors hover:bg-accent/15 hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                                   >
                                     <ArrowCounterClockwise
@@ -2815,25 +2885,25 @@ export function SettingsView() {
                   }`}
                 >
                   <SettingsSectionHeader
-                    title="Оптимизация"
-                    description="Частота кадров, качество рендера визуальных эффектов и экономия ресурсов устройства"
+                    title={t("settings.optimizatsiya")}
+                    description={t("settings.chastota_kadrov_kachestvo_rendera_vizualny")}
                   />
 
-                  <SettingsGroup title="Производительность и анимации">
+                  <SettingsGroup title={t("settings.proizvoditelnost_i_animatsii")}>
                     <SettingsRow
                       id="setting-opt-fps"
                       highlighted={highlightedId === "setting-opt-fps"}
                       stacked
-                      title="Частота кадров анимаций"
-                      description="Управляет плавностью полосы прогресса, 3D-фонов, «Волны» и визуализаций"
+                      title={t("settings.chastota_kadrov_animatsiy")}
+                      description={t("settings.upravlyaet_plavnostyu_polosy_progressa_3d")}
                       control={
                         <SettingsSegmented
-                          ariaLabel="Частота кадров анимаций"
+                          ariaLabel={t("settings.chastota_kadrov_animatsiy")}
                           columns={2}
                           value={animationFps}
                           onChange={setAnimationFps}
                           options={[
-                            { id: "max", label: "Макс." },
+                            { id: "max", label: t("settings.maks") },
                             { id: "60", label: "60 fps" },
                             { id: "30", label: "30 fps" },
                             { id: "15", label: "15 fps" },
@@ -2846,18 +2916,18 @@ export function SettingsView() {
                       id="setting-opt-quality"
                       highlighted={highlightedId === "setting-opt-quality"}
                       stacked
-                      title="Качество рендера"
-                      description="Масштабирует разрешение WebGL-фонов, «Волны» и эффекта полосы плеера"
+                      title={t("settings.kachestvo_rendera")}
+                      description={t("settings.masshtabiruet_razreshenie_webgl_fonov_voln")}
                       control={
                         <SettingsSegmented
-                          ariaLabel="Качество рендера"
+                          ariaLabel={t("settings.kachestvo_rendera")}
                           columns={3}
                           value={renderQuality}
                           onChange={setRenderQuality}
                           options={[
-                            { id: "high", label: "Высокое" },
-                            { id: "medium", label: "Среднее" },
-                            { id: "low", label: "Эконом" },
+                            { id: "high", label: t("settings.vysokoe") },
+                            { id: "medium", label: t("settings.srednee") },
+                            { id: "low", label: t("settings.ekonom") },
                           ]}
                         />
                       }
@@ -2868,12 +2938,12 @@ export function SettingsView() {
                       highlighted={
                         highlightedId === "setting-opt-reduced-motion"
                       }
-                      title="Уменьшение движения"
-                      description="Упрощает переходы интерфейса, отключает бегущие строки и фоновые анимации"
+                      title={t("settings.umenshenie_dvizheniya")}
+                      description={t("settings.uproshchaet_perekhody_interfeysa_otklyucha")}
                       control={
                         <SettingsSwitch
                           checked={reducedMotion}
-                          label="Уменьшение движения"
+                          label={t("settings.umenshenie_dvizheniya")}
                           onChange={setReducedMotion}
                         />
                       }
@@ -2890,20 +2960,20 @@ export function SettingsView() {
                   }`}
                 >
                   <SettingsSectionHeader
-                    title="Тексты песен"
-                    description="Режим синхронизации, глобальный оффсет, порядок источников и исключения для отдельных треков"
+                    title={t("settings.teksty_pesen")}
+                    description={t("settings.rezhim_sinkhronizatsii_globalnyy_offset_po")}
                   />
 
-                  <SettingsGroup title="Синхронизация и оффсет">
+                  <SettingsGroup title={t("settings.sinkhronizatsiya_i_offset")}>
                     <SettingsRow
                       id="setting-word-sync"
                       highlighted={highlightedId === "setting-word-sync"}
-                      title="Предпочитать пословную синхронизацию"
-                      description="Если первый источник вернул только построчный текст, искать пословный караоке-текст в следующих источниках"
+                      title={t("settings.predpochitat_poslovnuyu_sinkhronizatsiyu")}
+                      description={t("settings.esli_pervyy_istochnik_vernul_tolko")}
                       control={
                         <SettingsSwitch
                           checked={preferWordSync}
-                          label="Предпочитать пословную синхронизацию"
+                          label={t("settings.predpochitat_poslovnuyu_sinkhronizatsiyu")}
                           onChange={setPreferWordSync}
                         />
                       }
@@ -2912,12 +2982,12 @@ export function SettingsView() {
                     <SettingsRow
                       id="setting-sim-sync"
                       highlighted={highlightedId === "setting-sim-sync"}
-                      title="Имитация пословного караоке"
-                      description="Если текст пришёл только по строкам, приблизительно рассчитывает скорость слов по их длине. Это имитация — анимация может не совпадать с вокалом."
+                      title={t("settings.imitatsiya_poslovnogo_karaoke")}
+                      description={t("settings.esli_tekst_prishyol_tolko_po")}
                       control={
                         <SettingsSwitch
                           checked={simulateWordSync}
-                          label="Имитация пословного караоке"
+                          label={t("settings.imitatsiya_poslovnogo_karaoke")}
                           onChange={setSimulateWordSync}
                         />
                       }
@@ -2927,8 +2997,8 @@ export function SettingsView() {
                       id="setting-lyrics-offset"
                       highlighted={highlightedId === "setting-lyrics-offset"}
                       stacked
-                      title="Глобальный сдвиг субтитров (оффсет)"
-                      description="Сдвигает время текста для всех треков (например, при задержке Bluetooth-наушников). Складывается с индивидуальным оффсетом трека."
+                      title={t("settings.globalnyy_sdvig_subtitrov_offset")}
+                      description={t("settings.sdvigaet_vremya_teksta_dlya_vsekh")}
                       control={
                         <div className="flex flex-wrap items-center gap-1.5">
                           <button
@@ -2938,7 +3008,7 @@ export function SettingsView() {
                             }
                             className="min-h-[34px] rounded-xl bg-bg/55 px-2.5 py-1.5 font-mono text-xs font-semibold text-muted ring-1 ring-border/45 transition-colors hover:bg-fg/10 hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                           >
-                            -0.5с
+                            {t("settings.0_5s")}
                           </button>
                           <button
                             type="button"
@@ -2947,7 +3017,7 @@ export function SettingsView() {
                             }
                             className="min-h-[34px] rounded-xl bg-bg/55 px-2.5 py-1.5 font-mono text-xs font-semibold text-muted ring-1 ring-border/45 transition-colors hover:bg-fg/10 hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                           >
-                            -0.1с
+                            {t("settings.0_1s")}
                           </button>
                           <span
                             className={`min-w-[66px] rounded-xl px-3 py-1.5 text-center font-mono text-xs font-bold tabular-nums ${
@@ -2965,7 +3035,7 @@ export function SettingsView() {
                             }
                             className="min-h-[34px] rounded-xl bg-bg/55 px-2.5 py-1.5 font-mono text-xs font-semibold text-muted ring-1 ring-border/45 transition-colors hover:bg-fg/10 hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                           >
-                            +0.1с
+                            {t("settings.0_1s_b149a")}
                           </button>
                           <button
                             type="button"
@@ -2974,7 +3044,7 @@ export function SettingsView() {
                             }
                             className="min-h-[34px] rounded-xl bg-bg/55 px-2.5 py-1.5 font-mono text-xs font-semibold text-muted ring-1 ring-border/45 transition-colors hover:bg-fg/10 hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                           >
-                            +0.5с
+                            {t("settings.0_5s_c0506")}
                           </button>
                           {lyricsOffsetSec !== 0 && (
                             <button
@@ -2982,7 +3052,7 @@ export function SettingsView() {
                               onClick={() => setLyricsOffsetSec(0)}
                               className="min-h-[34px] rounded-xl bg-surface-2 px-3 py-1.5 text-xs font-semibold text-muted transition-colors hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                             >
-                              Сброс
+                              {t("settings.sbros")}
                             </button>
                           )}
                         </div>
@@ -2991,7 +3061,7 @@ export function SettingsView() {
                   </SettingsGroup>
 
                   <div id="setting-lyrics-providers" className="scroll-mt-6">
-                    <SettingsGroup title="Приоритет источников (сверху вниз)">
+                    <SettingsGroup title={t("settings.prioritet_istochnikov_sverkhu_vniz")}>
                       {lyricsProviders.map((prov, idx) => {
                         const meta = PROVIDER_META[prov.id];
                         return (
@@ -3010,7 +3080,7 @@ export function SettingsView() {
                               <div className="flex flex-col gap-1">
                                 <button
                                   type="button"
-                                  aria-label={`Поднять ${meta.name}`}
+                                  aria-label={t("settings.podnyat_arg0", { arg0: meta.name })}
                                   disabled={idx === 0}
                                   onClick={() =>
                                     moveLyricsProvider(prov.id, -1)
@@ -3021,7 +3091,7 @@ export function SettingsView() {
                                 </button>
                                 <button
                                   type="button"
-                                  aria-label={`Опустить ${meta.name}`}
+                                  aria-label={t("settings.opustit_arg0", { arg0: meta.name })}
                                   disabled={idx === lyricsProviders.length - 1}
                                   onClick={() =>
                                     moveLyricsProvider(prov.id, 1)
@@ -3047,7 +3117,7 @@ export function SettingsView() {
 
                             <SettingsSwitch
                               checked={prov.enabled}
-                              label={`Включить ${meta.name}`}
+                              label={t("settings.vklyuchit_arg0", { arg0: meta.name })}
                               onChange={() => toggleLyricsProvider(prov.id)}
                             />
                           </div>
@@ -3056,7 +3126,7 @@ export function SettingsView() {
                     </SettingsGroup>
                   </div>
 
-                  <SettingsGroup title="Исключения по трекам">
+                  <SettingsGroup title={t("settings.isklyucheniya_po_trekam")}>
                     <div
                       id="setting-lyrics-overrides"
                       className={`scroll-mt-6 px-5 py-3.5 transition-colors first:rounded-t-2xl last:rounded-b-2xl ${
@@ -3088,7 +3158,7 @@ export function SettingsView() {
                               className="text-muted"
                             />
                           )}
-                          <span>Индивидуальные настройки субтитров</span>
+                          <span>{t("settings.individualnye_nastroyki_subtitrov")}</span>
                         </div>
                         <span className="rounded-full bg-bg/65 px-2.5 py-0.5 font-mono text-xs font-semibold tabular-nums text-muted ring-1 ring-border/45">
                           {overriddenTracks.length}
@@ -3099,9 +3169,7 @@ export function SettingsView() {
                         <div className="mt-4 space-y-3 border-t border-border/45 pt-4">
                           {overriddenTracks.length === 0 ? (
                             <p className="text-xs text-fg/75 [text-wrap:pretty]">
-                              Пока нет треков с изменёнными параметрами
-                              субтитров. Их можно настроить в панели текста
-                              песни или через меню трека.
+                              {t("settings.poka_net_trekov_s_izmenyonnymi")}
                             </p>
                           ) : (
                             <>
@@ -3112,7 +3180,7 @@ export function SettingsView() {
                                       htmlFor={lyricsSearchId}
                                       className="sr-only"
                                     >
-                                      Поиск по треку или исполнителю
+                                      {t("settings.poisk_po_treku_ili_ispolnitelyu")}
                                     </label>
                                     <MagnifyingGlass
                                       size={14}
@@ -3128,13 +3196,13 @@ export function SettingsView() {
                                       onChange={(e) =>
                                         setTrackLyricsFilter(e.target.value)
                                       }
-                                      placeholder="Поиск по треку или исполнителю..."
+                                      placeholder={t("settings.poisk_po_treku_ili_ispolnitelyu_44ce6")}
                                       className="w-full bg-transparent text-xs text-fg placeholder:text-subtle focus:outline-none"
                                     />
                                   </div>
                                 ) : (
                                   <div className="text-xs text-muted">
-                                    Настроено треков: {overriddenTracks.length}
+                                    {t("settings.nastroeno_trekov")}{" "}{overriddenTracks.length}
                                   </div>
                                 )}
 
@@ -3157,14 +3225,14 @@ export function SettingsView() {
                                 >
                                   <Trash size={14} weight="bold" />
                                   {confirmResetAllLyrics
-                                    ? "Подтвердить сброс всех"
-                                    : "Сбросить все"}
+                                    ? t("settings.podtverdit_sbros_vsekh")
+                                    : t("settings.sbrosit_vse")}
                                 </button>
                               </div>
 
                               {filteredOverriddenTracks.length === 0 ? (
                                 <div className="py-3 text-center text-xs text-muted">
-                                  Ничего не найдено по запросу «
+                                  {t("settings.nichego_ne_naydeno_po_zaprosu")}
                                   {trackLyricsFilter}»
                                 </div>
                               ) : (
@@ -3206,14 +3274,14 @@ export function SettingsView() {
                                               </div>
                                               <div className="truncate text-xs text-muted">
                                                 {item.artist ||
-                                                  "Неизвестный исполнитель"}
+                                                  t("settings.neizvestnyy_ispolnitel")}
                                               </div>
                                             </div>
                                           </div>
 
                                           <button
                                             type="button"
-                                            title="Сбросить настройки для трека"
+                                            title={t("settings.sbrosit_nastroyki_dlya_treka")}
                                             onClick={() =>
                                               resetTrackLyricsOverride(
                                                 item.trackId,
@@ -3225,14 +3293,14 @@ export function SettingsView() {
                                               size={13}
                                               weight="bold"
                                             />
-                                            Сбросить
+                                            {t("settings.sbrosit")}
                                           </button>
                                         </div>
 
                                         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/40 pt-2.5">
                                           <div className="flex flex-wrap items-center gap-1">
                                             <span className="mr-1 text-xs text-muted">
-                                              Сдвиг:
+                                              {t("settings.sdvig")}
                                             </span>
                                             <button
                                               type="button"
@@ -3272,7 +3340,7 @@ export function SettingsView() {
                                                   { offsetSec: 0 },
                                                 )
                                               }
-                                              title="Сбросить сдвиг трека в 0"
+                                              title={t("settings.sbrosit_sdvig_treka_v_0")}
                                               className={`min-w-[54px] rounded-lg px-2 py-1 font-mono text-xs font-bold tabular-nums transition-colors ${
                                                 item.offsetSec !== 0
                                                   ? "bg-accent/20 text-accent"
@@ -3342,7 +3410,7 @@ export function SettingsView() {
 
                                         <div className="flex flex-wrap items-center gap-1.5">
                                           <span className="text-xs text-muted">
-                                            Источник:
+                                            {t("settings.istochnik")}
                                           </span>
                                           {TRACK_PROVIDER_OPTIONS.map((opt) => (
                                             <button

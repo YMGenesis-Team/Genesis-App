@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
 import {
   BellSimple,
@@ -24,6 +25,7 @@ import {
   type ArtistProfile,
 } from "../../api/tauriApi";
 import { useAppStore } from "../../store/appStore";
+import { formatCompactNumber, formatNumber } from "../../utils/formatLocale";
 import {
   formatReleaseDate,
   releaseDateSortValue,
@@ -31,6 +33,7 @@ import {
 import { ALBUM_GRID, AlbumCard, ARTIST_GRID, ArtistCard } from "../common/Cards";
 import { SectionHeader, ShowAllButton } from "../common/Section";
 import { TrackList } from "../tracks/TrackList";
+import i18n from "../../i18n";
 
 interface ArtistViewProps {
   artistId: string;
@@ -42,25 +45,10 @@ const ALBUMS_PREVIEW_LIMIT = 10;
 const SIMILAR_PREVIEW_LIMIT = 6;
 const FRESH_RELEASE_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 
-const COMPACT_COUNT_FORMAT = new Intl.NumberFormat("ru-RU", {
-  notation: "compact",
-  maximumFractionDigits: 1,
-});
-
-function pluralizeListeners(count: number): string {
-  const abs = Math.abs(Math.trunc(count));
-  const mod100 = abs % 100;
-  if (mod100 >= 11 && mod100 <= 19) return "слушателей";
-  const mod10 = abs % 10;
-  if (mod10 === 1) return "слушатель";
-  if (mod10 >= 2 && mod10 <= 4) return "слушателя";
-  return "слушателей";
-}
-
 function releaseTypeLabel(releaseType?: string | null): string {
-  if (releaseType === "single") return "Сингл";
-  if (releaseType === "compilation") return "Сборник";
-  return "Альбом";
+  if (releaseType === "single") return i18n.t("catalog.singl");
+  if (releaseType === "compilation") return i18n.t("catalog.sbornik");
+  return i18n.t("catalog.albom");
 }
 
 function isFreshRelease(
@@ -79,6 +67,7 @@ function isFreshRelease(
 }
 
 export function ArtistView({ artistId, scrollContainerRef }: ArtistViewProps) {
+  const { t } = useTranslation();
   const {
     playList,
     startStationWave,
@@ -185,7 +174,7 @@ export function ArtistView({ artistId, scrollContainerRef }: ArtistViewProps) {
   if (loading && !profile) {
     return (
       <div className="py-20 text-center text-sm text-muted">
-        Загружаем профиль исполнителя...
+        {t("catalog.zagruzhaem_profil_ispolnitelya")}
       </div>
     );
   }
@@ -193,7 +182,7 @@ export function ArtistView({ artistId, scrollContainerRef }: ArtistViewProps) {
   if (!profile) {
     return (
       <div className="py-20 text-center text-sm text-muted">
-        Не удалось загрузить профиль исполнителя.
+        {t("catalog.ne_udalos_zagruzit_profil_ispolnitelya")}
       </div>
     );
   }
@@ -260,13 +249,15 @@ export function ArtistView({ artistId, scrollContainerRef }: ArtistViewProps) {
       await tauriApi.setAlbumPresave(upcomingAlbum.id, next);
     } catch (err) {
       setPresaved(!next);
-      setPresaveError(`Не удалось обновить пресейв: ${String(err)}`);
+      setPresaveError(t("catalog.ne_udalos_obnovit_preseyv_arg0", { arg0: String(err) }));
     } finally {
       setPresaveBusy(false);
     }
   }
 
-  const hasFeaturedRow = Boolean(freshLatestRelease || upcomingAlbum);
+  const activeUpcoming = upcomingAlbum;
+  const activeLatest = activeUpcoming ? undefined : freshLatestRelease;
+  const featuredRelease = activeUpcoming ?? activeLatest;
 
   return (
     <div className="pb-14">
@@ -295,9 +286,9 @@ export function ArtistView({ artistId, scrollContainerRef }: ArtistViewProps) {
             tabIndex={photos.length > 0 ? 0 : undefined}
             aria-label={
               photos.length > 1
-                ? `Открыть галерею фото (${photos.length})`
+                ? t("catalog.otkryt_galereyu_foto_arg0", { arg0: photos.length })
                 : photos.length === 1
-                  ? `Открыть фото ${profile.name}`
+                  ? t("catalog.otkryt_foto_arg0", { arg0: profile.name })
                   : undefined
             }
             onClick={() => {
@@ -340,8 +331,8 @@ export function ArtistView({ artistId, scrollContainerRef }: ArtistViewProps) {
             </h1>
             {profile.lastMonthListeners != null && (
               <div className="text-sm tabular-nums text-muted">
-                {profile.lastMonthListeners.toLocaleString("ru-RU")}{" "}
-                {pluralizeListeners(profile.lastMonthListeners)} за месяц
+                {formatNumber(profile.lastMonthListeners)}{" "}
+                {t("catalog.slushatel", { count: profile.lastMonthListeners })} {t("catalog.za_mesyats")}
               </div>
             )}
             <ExpandableDescription text={profile.description} />
@@ -361,30 +352,30 @@ export function ArtistView({ artistId, scrollContainerRef }: ArtistViewProps) {
                 className="flex items-center gap-2 rounded-full bg-accent px-6 py-2.5 text-xs font-bold text-accent-fg transition-transform hover:scale-105 disabled:opacity-40"
               >
                 <Play size={14} weight="fill" />
-                Слушать популярное
+                {t("catalog.slushat_populyarnoe")}
               </button>
 
               <button
                 onClick={() =>
                   void startStationWave(
                     `artist:${profile.id}`,
-                    `По исполнителю ${profile.name}`,
+                    t("catalog.po_ispolnitelyu_arg0", { arg0: profile.name }),
                   )
                 }
                 className="flex items-center gap-2 rounded-full bg-surface/85 px-5 py-2.5 text-xs font-semibold text-fg transition-colors hover:bg-surface-2"
               >
                 <WaveIcon size={15} weight="duotone" />
-                Волна по артисту
+                {t("catalog.volna_po_artistu")}
               </button>
 
               <button
-                aria-label={isLiked ? "Убрать лайк артиста" : "Нравится артист"}
+                aria-label={isLiked ? t("catalog.ubrat_layk_artista") : t("catalog.nravitsya_artist")}
                 title={
                   displayedLikes != null
-                    ? `${isLiked ? "Убрать из любимых" : "Нравится исполнитель"} · ${displayedLikes.toLocaleString("ru-RU")}`
+                    ? `${isLiked ? t("catalog.ubrat_iz_lyubimykh") : t("catalog.nravitsya_ispolnitel")} · ${formatNumber(displayedLikes)}`
                     : isLiked
-                      ? "Убрать из любимых"
-                      : "Нравится исполнитель"
+                      ? t("catalog.ubrat_iz_lyubimykh")
+                      : t("catalog.nravitsya_ispolnitel")
                 }
                 onClick={() => void toggleArtistReaction(profile.id, "like")}
                 className={`flex h-10 items-center justify-center rounded-full transition-colors ${
@@ -398,19 +389,19 @@ export function ArtistView({ artistId, scrollContainerRef }: ArtistViewProps) {
                 <Heart size={18} weight={isLiked ? "fill" : "regular"} />
                 {displayedLikes != null && (
                   <span className="text-xs font-semibold tabular-nums">
-                    {COMPACT_COUNT_FORMAT.format(displayedLikes)}
+                    {formatCompactNumber(displayedLikes)}
                   </span>
                 )}
               </button>
 
               <button
                 aria-label={
-                  isDisliked ? "Снять дизлайк артиста" : "Не нравится артист"
+                  isDisliked ? t("catalog.snyat_dizlayk_artista") : t("catalog.ne_nravitsya_artist")
                 }
                 title={
                   isDisliked
-                    ? "Убрать из нелюбимых"
-                    : "Не рекомендовать исполнителя"
+                    ? t("catalog.ubrat_iz_nelyubimykh")
+                    : t("catalog.ne_rekomendovat_ispolnitelya")
                 }
                 onClick={() => void toggleArtistReaction(profile.id, "dislike")}
                 className={`flex h-10 w-10 items-center justify-center rounded-full transition-colors ${
@@ -429,13 +420,13 @@ export function ArtistView({ artistId, scrollContainerRef }: ArtistViewProps) {
                   <button
                     aria-label={
                       isPinned
-                        ? "Открепить исполнителя"
-                        : "Закрепить исполнителя"
+                        ? t("catalog.otkrepit_ispolnitelya")
+                        : t("catalog.zakrepit_ispolnitelya")
                     }
                     title={
                       isPinned
-                        ? "Открепить из быстрого доступа"
-                        : "Закрепить в быстром доступе"
+                        ? t("catalog.otkrepit_iz_bystrogo_dostupa")
+                        : t("catalog.zakrepit_v_bystrom_dostupe")
                     }
                     onClick={() =>
                       togglePinItem({
@@ -462,149 +453,165 @@ export function ArtistView({ artistId, scrollContainerRef }: ArtistViewProps) {
       </section>
 
       <div className={`mx-auto ${containerMax} space-y-12 px-8 lg:px-12`}>
-        {/* Featured Releases: Fresh Latest Release & Upcoming Release (Presave) */}
-        {hasFeaturedRow && (
-          <section className="space-y-3">
-            <div
-              className={
-                freshLatestRelease && upcomingAlbum
-                  ? "grid grid-cols-1 gap-4 md:grid-cols-2"
-                  : "max-w-xl"
-              }
-            >
-              {freshLatestRelease && (
-                <div
-                  role="button"
-                  tabIndex={0}
-                  onClick={() =>
-                    navigate({ view: "album", albumId: freshLatestRelease.id })
-                  }
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      navigate({
-                        view: "album",
-                        albumId: freshLatestRelease.id,
-                      });
-                    }
-                  }}
-                  className="group flex cursor-pointer items-center gap-4 rounded-2xl bg-surface/65 p-3.5 ring-1 ring-accent/35 backdrop-blur-md transition-colors hover:bg-surface/90"
-                >
-                  <div className="relative h-20 w-20 shrink-0 overflow-hidden rounded-xl bg-surface-2 shadow-md">
-                    {freshLatestRelease.coverUrl ? (
-                      <img
-                        src={freshLatestRelease.coverUrl}
-                        alt={freshLatestRelease.title}
-                        className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
-                      />
-                    ) : (
-                      <div className="flex h-full w-full items-center justify-center text-subtle">
-                        <Disc size={28} weight="duotone" />
-                      </div>
-                    )}
-                  </div>
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-accent">
-                      <Sparkle size={12} weight="fill" />
-                      <span>Новый релиз</span>
-                    </div>
-                    <MarqueeText className="text-base font-bold text-fg group-hover:text-accent">
-                      {freshLatestRelease.title}
-                    </MarqueeText>
-                    <div className="truncate text-xs tabular-nums text-muted">
-                      {releaseTypeLabel(freshLatestRelease.releaseType)}
-                      {(() => {
-                        const dt = formatReleaseDate(
-                          freshLatestRelease.releaseDate,
-                          freshLatestRelease.year,
-                        );
-                        return dt ? ` · ${dt}` : "";
-                      })()}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    aria-label={`Слушать ${freshLatestRelease.title}`}
-                    onClick={(e) => void quickPlayAlbum(e, freshLatestRelease)}
-                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-accent text-accent-fg shadow-md transition-transform hover:scale-105"
-                  >
-                    <Play size={16} weight="fill" className="ml-0.5" />
-                  </button>
-                </div>
-              )}
+        {/* Featured Release: Upcoming (priority) or Fresh Latest Release */}
+        {featuredRelease && (() => {
+          const isUpcoming = Boolean(activeUpcoming);
+          const formattedDate = activeUpcoming
+            ? formatReleaseDate(activeUpcoming.releaseDate, null)
+            : activeLatest
+              ? formatReleaseDate(activeLatest.releaseDate, activeLatest.year)
+              : "";
+          const typeLabel = releaseTypeLabel(featuredRelease.releaseType);
+          const openRelease = activeLatest
+            ? () => navigate({ view: "album", albumId: activeLatest.id })
+            : undefined;
 
-              {upcomingAlbum && (
-                <div className="flex items-center gap-4 rounded-2xl bg-surface/65 p-3.5 ring-1 ring-border/55 backdrop-blur-md">
-                  <div className="relative h-20 w-20 shrink-0 overflow-hidden rounded-xl bg-surface-2 shadow-md">
-                    {upcomingAlbum.coverUrl ? (
+          return (
+            <section className="space-y-4">
+              <SectionHeader
+                title={
+                  isUpcoming
+                    ? t("catalog.skoro_vyydet")
+                    : t("catalog.novyy_reliz")
+                }
+              />
+              <div
+                role={openRelease ? "button" : undefined}
+                tabIndex={openRelease ? 0 : undefined}
+                onClick={openRelease}
+                onKeyDown={
+                  openRelease
+                    ? (e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          openRelease();
+                        }
+                      }
+                    : undefined
+                }
+                className={`group relative flex items-center gap-3 overflow-hidden rounded-xl bg-fg/[0.03] px-3 py-2.5 transition-colors hover:bg-fg/[0.06] sm:grid sm:grid-cols-[36px_minmax(0,1.5fr)_minmax(0,1fr)_104px_54px] ${
+                  openRelease ? "cursor-pointer" : ""
+                }`}
+              >
+                {featuredRelease.coverUrl && (
+                  <img
+                    src={featuredRelease.coverUrl}
+                    alt=""
+                    aria-hidden="true"
+                    style={{
+                      maskImage:
+                        "linear-gradient(to right, rgba(0,0,0,0.9) 0%, rgba(0,0,0,0.35) 50%, transparent 100%)",
+                      WebkitMaskImage:
+                        "linear-gradient(to right, rgba(0,0,0,0.9) 0%, rgba(0,0,0,0.35) 50%, transparent 100%)",
+                    }}
+                    className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-20 blur-2xl transition-opacity duration-300 group-hover:opacity-30"
+                  />
+                )}
+
+                <div className="relative z-10 hidden items-center justify-center sm:flex">
+                  {isUpcoming ? (
+                    <CalendarBlank size={16} weight="bold" className="text-fg/75" />
+                  ) : (
+                    <Sparkle size={16} weight="fill" className="text-accent" />
+                  )}
+                </div>
+
+                <div className="relative z-10 flex min-w-0 flex-1 items-center gap-3.5 sm:flex-none">
+                  <div className="relative h-[52px] w-[52px] shrink-0 overflow-hidden rounded-lg bg-surface-2 shadow-sm">
+                    {featuredRelease.coverUrl ? (
                       <img
-                        src={upcomingAlbum.coverUrl}
-                        alt={upcomingAlbum.title}
-                        className="h-full w-full object-cover"
+                        src={featuredRelease.coverUrl}
+                        alt={featuredRelease.title}
+                        className={`h-full w-full object-cover ${
+                          openRelease
+                            ? "transition-transform duration-300 group-hover:scale-105"
+                            : ""
+                        }`}
                       />
                     ) : (
                       <div className="flex h-full w-full items-center justify-center text-subtle">
-                        <CalendarBlank size={28} weight="duotone" />
+                        {isUpcoming ? (
+                          <CalendarBlank size={22} weight="duotone" />
+                        ) : (
+                          <Disc size={22} weight="duotone" />
+                        )}
                       </div>
                     )}
                   </div>
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-fg/75">
-                      <CalendarBlank size={12} weight="bold" />
-                      <span>Скоро выйдет</span>
-                    </div>
-                    <MarqueeText className="text-base font-bold text-fg">
-                      {upcomingAlbum.title}
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <MarqueeText
+                      className={`text-sm font-semibold text-fg ${
+                        openRelease ? "group-hover:text-accent" : ""
+                      }`}
+                    >
+                      {featuredRelease.title}
                     </MarqueeText>
                     <div className="truncate text-xs tabular-nums text-muted">
-                      {releaseTypeLabel(upcomingAlbum.releaseType)}
-                      {(() => {
-                        const dt = formatReleaseDate(
-                          upcomingAlbum.releaseDate,
-                          null,
-                        );
-                        return dt ? ` · ${dt}` : "";
-                      })()}
+                      <span>{typeLabel}</span>
+                      {formattedDate && (
+                        <span className="sm:hidden"> · {formattedDate}</span>
+                      )}
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    disabled={presaveBusy}
-                    onClick={() => void handleTogglePresave()}
-                    className={`flex shrink-0 items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold transition-colors disabled:opacity-50 ${
-                      presaved
-                        ? "bg-accent/20 text-accent ring-1 ring-accent/35 hover:bg-accent/25"
-                        : "bg-surface-2 text-fg hover:bg-fg/15"
-                    }`}
-                  >
-                    {presaved ? (
-                      <>
-                        <Check size={14} weight="bold" />
-                        <span>В пресейве</span>
-                      </>
-                    ) : (
-                      <>
-                        <BellSimple size={14} weight="bold" />
-                        <span>Пресейв</span>
-                      </>
-                    )}
-                  </button>
+                </div>
+
+                <div className="relative z-10 hidden truncate text-xs tabular-nums text-muted sm:block">
+                  {formattedDate}
+                </div>
+
+                <div className="relative z-10 flex shrink-0 items-center justify-end sm:col-span-2">
+                  {isUpcoming ? (
+                    <button
+                      type="button"
+                      disabled={presaveBusy}
+                      onClick={() => void handleTogglePresave()}
+                      className={`flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold transition-colors disabled:opacity-50 ${
+                        presaved
+                          ? "bg-accent/20 text-accent hover:bg-accent/25"
+                          : "bg-fg/10 text-fg hover:bg-fg/15"
+                      }`}
+                    >
+                      {presaved ? (
+                        <>
+                          <Check size={14} weight="bold" />
+                          <span>{t("catalog.v_preseyve")}</span>
+                        </>
+                      ) : (
+                        <>
+                          <BellSimple size={14} weight="bold" />
+                          <span>{t("catalog.preseyv")}</span>
+                        </>
+                      )}
+                    </button>
+                  ) : activeLatest ? (
+                    <button
+                      type="button"
+                      aria-label={t("catalog.slushat_arg0", {
+                        arg0: activeLatest.title,
+                      })}
+                      onClick={(e) => void quickPlayAlbum(e, activeLatest)}
+                      className="flex h-9 w-9 items-center justify-center rounded-full bg-accent text-accent-fg shadow-md transition-transform hover:scale-105"
+                    >
+                      <Play size={15} weight="fill" className="ml-0.5" />
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+
+              {isUpcoming && presaveError && (
+                <div className="rounded-xl bg-danger/12 px-4 py-2 text-xs text-danger">
+                  {presaveError}
                 </div>
               )}
-            </div>
-            {presaveError && (
-              <div className="rounded-xl bg-danger/12 px-4 py-2 text-xs text-danger">
-                {presaveError}
-              </div>
-            )}
-          </section>
-        )}
+            </section>
+          );
+        })()}
 
         {/* Popular Tracks */}
         {profile.popularTracks.length > 0 && (
           <section className="space-y-4">
             <SectionHeader
-              title="Популярные треки"
+              title={t("catalog.populyarnye_treki")}
               onShowAll={openAllTracks}
             />
             <TrackList
@@ -615,7 +622,7 @@ export function ArtistView({ artistId, scrollContainerRef }: ArtistViewProps) {
               <ShowAllButton
                 onClick={openAllTracks}
                 count={totalTracks}
-                label="Показать все треки"
+                label={t("catalog.pokazat_vse_treki")}
               />
             )}
           </section>
@@ -624,7 +631,7 @@ export function ArtistView({ artistId, scrollContainerRef }: ArtistViewProps) {
         {/* Albums */}
         {profile.albums.length > 0 && (
           <AlbumShelf
-            title="Альбомы"
+            title={t("catalog.albomy")}
             items={profile.albums}
             totalCount={
               profile.albumsTotal && profile.albumsTotal > profile.albums.length
@@ -638,7 +645,7 @@ export function ArtistView({ artistId, scrollContainerRef }: ArtistViewProps) {
         {/* Singles */}
         {profile.singles.length > 0 && (
           <AlbumShelf
-            title="Синглы и EP"
+            title={t("catalog.singly_i_ep")}
             items={profile.singles}
             totalCount={profile.singles.length}
             onShowAll={() => openAllAlbums("singles")}
@@ -649,7 +656,7 @@ export function ArtistView({ artistId, scrollContainerRef }: ArtistViewProps) {
         {profile.similarArtists.length > 0 && (
           <section className="space-y-4">
             <SectionHeader
-              title="Похожие исполнители"
+              title={t("catalog.pokhozhie_ispolniteli")}
               onShowAll={openAllSimilar}
             />
             <div className={ARTIST_GRID}>

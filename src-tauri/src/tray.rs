@@ -1,8 +1,27 @@
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
+
+#[cfg(desktop)]
+pub struct TrayMenuItems {
+    pub play_pause: tauri::menu::MenuItem<tauri::Wry>,
+    pub next: tauri::menu::MenuItem<tauri::Wry>,
+    pub prev: tauri::menu::MenuItem<tauri::Wry>,
+    pub like: tauri::menu::MenuItem<tauri::Wry>,
+    pub show: tauri::menu::MenuItem<tauri::Wry>,
+    pub quit: tauri::menu::MenuItem<tauri::Wry>,
+}
+
+pub struct TrayLabels<'a> {
+    pub play_pause: &'a str,
+    pub next: &'a str,
+    pub prev: &'a str,
+    pub like: &'a str,
+    pub show: &'a str,
+    pub quit: &'a str,
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -14,6 +33,8 @@ pub struct AutostartStatusDto {
 pub struct TrayState {
     pub close_to_tray: Arc<AtomicBool>,
     pub allow_exit: Arc<AtomicBool>,
+    #[cfg(desktop)]
+    pub menu_items: Mutex<Option<TrayMenuItems>>,
 }
 
 impl Default for TrayState {
@@ -21,6 +42,8 @@ impl Default for TrayState {
         Self {
             close_to_tray: Arc::new(AtomicBool::new(true)),
             allow_exit: Arc::new(AtomicBool::new(false)),
+            #[cfg(desktop)]
+            menu_items: Mutex::new(None),
         }
     }
 }
@@ -46,6 +69,19 @@ pub fn init(app: &AppHandle) -> Result<(), String> {
 
     let menu = Menu::with_items(app, &[&play_pause, &next, &prev, &like, &sep, &show, &quit])
         .map_err(|e| e.to_string())?;
+
+    if let Some(tray_state) = app.try_state::<TrayState>() {
+        if let Ok(mut guard) = tray_state.menu_items.lock() {
+            *guard = Some(TrayMenuItems {
+                play_pause: play_pause.clone(),
+                next: next.clone(),
+                prev: prev.clone(),
+                like: like.clone(),
+                show: show.clone(),
+                quit: quit.clone(),
+            });
+        }
+    }
 
     let mut builder = TrayIconBuilder::with_id("genesis-tray")
         .menu(&menu)
@@ -122,6 +158,25 @@ pub fn reveal_main_window(app: &AppHandle) {
         crate::priority::emit_window_visibility(app, false);
     }
 }
+
+#[cfg(desktop)]
+pub fn update_labels(app: &AppHandle, labels: &TrayLabels<'_>) {
+    if let Some(tray_state) = app.try_state::<TrayState>() {
+        if let Ok(guard) = tray_state.menu_items.lock() {
+            if let Some(items) = guard.as_ref() {
+                let _ = items.play_pause.set_text(labels.play_pause);
+                let _ = items.next.set_text(labels.next);
+                let _ = items.prev.set_text(labels.prev);
+                let _ = items.like.set_text(labels.like);
+                let _ = items.show.set_text(labels.show);
+                let _ = items.quit.set_text(labels.quit);
+            }
+        }
+    }
+}
+
+#[cfg(not(desktop))]
+pub fn update_labels(_app: &AppHandle, _labels: &TrayLabels<'_>) {}
 
 #[cfg(not(desktop))]
 pub fn init(_app: &AppHandle) -> Result<(), String> {

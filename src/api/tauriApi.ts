@@ -560,6 +560,8 @@ export const tauriApi = {
   getAutostartStatus: () => invoke<AutostartStatus>("get_autostart_status"),
   setAutostartStatus: (enabled: boolean, minimized: boolean) =>
     invoke<AutostartStatus>("set_autostart_status", { enabled, minimized }),
+  setAppLanguage: (language: string, labels: LocalizedSystemLabels) =>
+    invoke<void>("set_app_language", { language, labels }),
   getPriorityStatus: () => invoke<PriorityStatus>("get_priority_status"),
   setHighPriorityBackground: (enabled: boolean) =>
     invoke<PriorityStatus>("set_high_priority_background", { enabled }),
@@ -673,6 +675,23 @@ export interface WindowsMediaActionEvent {
 export interface AutostartStatus {
   enabled: boolean;
   minimized: boolean;
+}
+
+export interface LocalizedSystemLabels {
+  trayPlayPause: string;
+  trayNext: string;
+  trayPrev: string;
+  trayLike: string;
+  trayShow: string;
+  trayQuit: string;
+  thumbDislike: string;
+  thumbUndislike: string;
+  thumbPrev: string;
+  thumbPlay: string;
+  thumbPause: string;
+  thumbNext: string;
+  thumbLike: string;
+  thumbUnlike: string;
 }
 
 export interface PriorityStatus {

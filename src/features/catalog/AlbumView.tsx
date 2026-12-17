@@ -10,6 +10,7 @@ import { formatReleaseDate } from "../../utils/formatReleaseDate";
 import { useIsMobile } from "../../utils/isMobile";
 import { BatchDownloadButton } from "../common/BatchDownloadButton";
 import { TrackList } from "../tracks/TrackList";
+import { useTranslation } from "react-i18next";
 
 interface AlbumViewProps {
   albumId: number;
@@ -17,6 +18,7 @@ interface AlbumViewProps {
 }
 
 export function AlbumView({ albumId, scrollContainerRef }: AlbumViewProps) {
+  const { t } = useTranslation();
   const { playList, navigate, pushRecentItem, pinnedItems, togglePinItem, wideLayout } = useAppStore(
     useShallow((s) => ({
       playList: s.playList,
@@ -63,7 +65,7 @@ export function AlbumView({ albumId, scrollContainerRef }: AlbumViewProps) {
   if (loading && !album) {
     return (
       <div className="py-20 text-center text-sm text-muted">
-        Загружаем альбом...
+        {t("catalog.zagruzhaem_albom")}
       </div>
     );
   }
@@ -71,7 +73,7 @@ export function AlbumView({ albumId, scrollContainerRef }: AlbumViewProps) {
   if (!album) {
     return (
       <div className="py-20 text-center text-sm text-muted">
-        Не удалось загрузить альбом.
+        {t("catalog.ne_udalos_zagruzit_albom")}
       </div>
     );
   }
@@ -153,7 +155,7 @@ export function AlbumView({ albumId, scrollContainerRef }: AlbumViewProps) {
               )}
               {releaseDateText && <span>· {releaseDateText}</span>}
               {album.genre && <span>· {album.genre}</span>}
-              <span>· {album.tracks.length} треков</span>
+              <span>· {album.tracks.length} {t("catalog.trekov")}</span>
             </div>
             <ExpandableDescription text={album.description} />
 
@@ -168,7 +170,7 @@ export function AlbumView({ albumId, scrollContainerRef }: AlbumViewProps) {
                 className="flex items-center gap-2 rounded-full bg-accent px-6 py-2.5 text-xs font-bold text-accent-fg transition-transform hover:scale-105 disabled:opacity-40"
               >
                 <Play size={14} weight="fill" />
-                Слушать
+                {t("catalog.slushat")}
               </button>
               <button
                 disabled={album.tracks.length === 0}
@@ -176,7 +178,7 @@ export function AlbumView({ albumId, scrollContainerRef }: AlbumViewProps) {
                 className="flex items-center gap-2 rounded-full bg-surface/85 px-5 py-2.5 text-xs font-semibold text-fg transition-colors hover:bg-surface-2 disabled:opacity-40"
               >
                 <Shuffle size={15} weight="bold" />
-                Перемешать
+                {t("catalog.peremeshat")}
               </button>
               <BatchDownloadButton
                 batchKey={`album:${album.id}`}
@@ -188,12 +190,12 @@ export function AlbumView({ albumId, scrollContainerRef }: AlbumViewProps) {
                 return (
                   <button
                     aria-label={
-                      isPinned ? "Открепить альбом" : "Закрепить альбом"
+                      isPinned ? t("catalog.otkrepit_albom") : t("catalog.zakrepit_albom")
                     }
                     title={
                       isPinned
-                        ? "Открепить из быстрого доступа"
-                        : "Закрепить в быстром доступе"
+                        ? t("catalog.otkrepit_iz_bystrogo_dostupa")
+                        : t("catalog.zakrepit_v_bystrom_dostupe")
                     }
                     onClick={() =>
                       togglePinItem({
@@ -215,7 +217,7 @@ export function AlbumView({ albumId, scrollContainerRef }: AlbumViewProps) {
                       size={15}
                       weight={isPinned ? "fill" : "regular"}
                     />
-                    {isPinned ? "Закреплён" : "Закрепить"}
+                    {isPinned ? t("catalog.zakreplyon") : t("catalog.zakrepit")}
                   </button>
                 );
               })()}
@@ -229,7 +231,7 @@ export function AlbumView({ albumId, scrollContainerRef }: AlbumViewProps) {
           tracks={album.tracks}
           scrollContainerRef={scrollContainerRef}
           playbackSource={{ kind: "album", id: String(album.id), title: album.title }}
-          emptyText="В этом альбоме нет доступных треков."
+          emptyText={t("catalog.v_etom_albome_net_dostupnykh")}
         />
       </div>
 

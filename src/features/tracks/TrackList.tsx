@@ -22,6 +22,7 @@ import {
 } from "../../utils/gestureLock";
 import { createThresholdHaptic, triggerHaptic } from "../../utils/haptics";
 import { useIsMobile } from "../../utils/isMobile";
+import { useTranslation } from "react-i18next";
 
 const ROW_HEIGHT = 56;
 const MOBILE_ROW_HEIGHT = 64;
@@ -49,6 +50,7 @@ export function TrackList({
   onReorderTrack,
   playbackSource,
 }: TrackListProps) {
+  const { t } = useTranslation();
   const {
     currentTrackId,
     isPlaying,
@@ -151,7 +153,7 @@ export function TrackList({
   if (tracks.length === 0) {
     return (
       <div className="py-16 text-center text-sm text-muted">
-        {emptyText ?? "Список треков пуст."}
+        {emptyText ?? t("tracks.spisok_trekov_pust")}
       </div>
     );
   }
@@ -222,8 +224,8 @@ export function TrackList({
     <div className="w-full">
       <div className="grid grid-cols-[36px_minmax(0,1.5fr)_minmax(0,1fr)_104px_54px] items-center gap-3 border-b border-border px-3 py-2.5 text-xs font-medium text-subtle">
         <span className="text-center">#</span>
-        <span>Трек</span>
-        <span className="hidden sm:block">Альбом</span>
+        <span>{t("tracks.trek")}</span>
+        <span className="hidden sm:block">{t("tracks.albom")}</span>
         <span />
         <span className="flex justify-end">
           <Clock size={15} weight="regular" />
@@ -350,7 +352,7 @@ export function TrackList({
                       </MarqueeText>
                       {track.explicit && (
                         <span
-                          title="Ненормативная лексика (Explicit)"
+                          title={t("tracks.nenormativnaya_leksika_explicit")}
                           className="inline-flex h-[15px] min-w-[15px] shrink-0 items-center justify-center rounded-[3px] bg-fg/15 px-1 text-[9px] font-extrabold leading-none text-muted"
                         >
                           E
@@ -358,7 +360,7 @@ export function TrackList({
                       )}
                       {chartTrackIds.has(track.id) && (
                         <span
-                          title="В чарте Яндекс Музыки"
+                          title={t("tracks.v_charte_yandeks_muzyki")}
                           className="inline-flex shrink-0 items-center text-amber-400"
                         >
                           <Star size={12} weight="fill" />
@@ -394,7 +396,7 @@ export function TrackList({
 
                 <div className="flex items-center justify-end gap-0.5">
                   <button
-                    aria-label={liked ? "Убрать из любимых" : "Мне нравится"}
+                    aria-label={liked ? t("tracks.ubrat_iz_lyubimykh") : t("tracks.mne_nravitsya")}
                     onClick={(e) => {
                       e.stopPropagation();
                       void toggleLikeTrack(track);
@@ -408,8 +410,8 @@ export function TrackList({
                     <Heart size={16} weight={liked ? "fill" : "regular"} />
                   </button>
                   <button
-                    aria-label={disliked ? "Убрать дизлайк" : "Не нравится"}
-                    title={disliked ? "Убрать дизлайк" : "Не нравится"}
+                    aria-label={disliked ? t("tracks.ubrat_dizlayk") : t("tracks.ne_nravitsya")}
+                    title={disliked ? t("tracks.ubrat_dizlayk") : t("tracks.ne_nravitsya")}
                     onClick={(e) => {
                       e.stopPropagation();
                       void dislikeTrack(track.id);
@@ -426,8 +428,8 @@ export function TrackList({
                     />
                   </button>
                   <button
-                    aria-label="Прочее"
-                    title="Прочее"
+                    aria-label={t("tracks.prochee")}
+                    title={t("tracks.prochee")}
                     onClick={(e) => {
                       e.stopPropagation();
                       openTrackMenu(track, e.clientX, e.clientY, tracks, playbackSource);
@@ -480,6 +482,7 @@ function MobileSwipeTrackRow({
   onQueue: () => void;
   onOpenMenu: (x: number, y: number) => void;
 }) {
+  const { t } = useTranslation();
   const rowRef = useRef<HTMLDivElement>(null);
   const leftHintRef = useRef<HTMLDivElement>(null);
   const rightHintRef = useRef<HTMLDivElement>(null);
@@ -611,14 +614,14 @@ function MobileSwipeTrackRow({
           className="flex items-center gap-1.5 text-xs font-bold text-accent transition-opacity duration-100"
         >
           <Heart size={18} weight="fill" />
-          {liked ? "Убрать" : "Нравится"}
+          {liked ? t("tracks.ubrat") : t("tracks.nravitsya")}
         </div>
         <div
           ref={rightHintRef}
           style={{ opacity: 0 }}
           className="flex items-center gap-1.5 text-xs font-bold text-fg transition-opacity duration-100"
         >
-          В очередь
+          {t("tracks.v_ochered")}
           <ListPlus size={18} weight="bold" />
         </div>
       </div>
@@ -675,7 +678,7 @@ function MobileSwipeTrackRow({
             </MarqueeText>
             {track.explicit && (
               <span
-                title="Ненормативная лексика (Explicit)"
+                title={t("tracks.nenormativnaya_leksika_explicit")}
                 className="inline-flex h-[15px] min-w-[15px] shrink-0 items-center justify-center rounded-[3px] bg-fg/15 px-1 text-[9px] font-extrabold leading-none text-muted"
               >
                 E
@@ -683,7 +686,7 @@ function MobileSwipeTrackRow({
             )}
             {inChart && (
               <span
-                title="В чарте Яндекс Музыки"
+                title={t("tracks.v_charte_yandeks_muzyki")}
                 className="inline-flex shrink-0 items-center text-amber-400"
               >
                 <Star size={12} weight="fill" />
@@ -723,7 +726,7 @@ function MobileSwipeTrackRow({
         </div>
 
         <button
-          aria-label="Действия с треком"
+          aria-label={t("tracks.deystviya_s_trekom")}
           onClick={(e) => {
             e.stopPropagation();
             onOpenMenu(e.clientX, e.clientY);

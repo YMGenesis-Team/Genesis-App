@@ -10,12 +10,14 @@ import {
 import { isTauriRuntime, tauriApi, type TrackItem } from "../../api/tauriApi";
 import { useAppStore } from "../../store/appStore";
 import { TrackList } from "../tracks/TrackList";
+import { useTranslation } from "react-i18next";
 
 export function LocalFilesView({
   scrollContainerRef,
 }: {
   scrollContainerRef: React.RefObject<HTMLElement | null>;
 }) {
+  const { t } = useTranslation();
   const { wideLayout, playList } = useAppStore();
   const [folders, setFolders] = useState<string[]>([]);
   const [tracks, setTracks] = useState<TrackItem[]>([]);
@@ -74,7 +76,7 @@ export function LocalFilesView({
     if (filtered.length === 0) return;
     void playList(filtered, {
       shuffle: true,
-      source: { kind: "local", title: "Локальные" },
+      source: { kind: "local", title: t("local.lokalnye") },
     });
   }
 
@@ -85,11 +87,10 @@ export function LocalFilesView({
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="space-y-1">
           <h1 className="font-display text-3xl font-extrabold tracking-tight text-fg sm:text-4xl">
-            Локальные файлы
+            {t("local.lokalnye_fayly")}
           </h1>
           <p className="text-xs text-muted">
-            {tracks.length} треков · FLAC, MP3, M4A, OGG, WAV через локальный
-            прокси и эквалайзер
+            {tracks.length} {t("local.trekov_flac_mp3_m4a_ogg")}
           </p>
         </div>
 
@@ -98,13 +99,13 @@ export function LocalFilesView({
             disabled={filtered.length === 0}
             onClick={() =>
               void playList(filtered, {
-                source: { kind: "local", title: "Локальные" },
+                source: { kind: "local", title: t("local.lokalnye") },
               })
             }
             className="flex items-center gap-2 rounded-full bg-accent px-5 py-2 text-xs font-bold text-accent-fg transition-transform hover:scale-105 disabled:opacity-40"
           >
             <Play size={14} weight="fill" />
-            Слушать
+            {t("local.slushat")}
           </button>
           <button
             disabled={filtered.length === 0}
@@ -112,7 +113,7 @@ export function LocalFilesView({
             className="flex items-center gap-2 rounded-full bg-surface/85 px-4 py-2 text-xs font-semibold text-fg transition-colors hover:bg-surface-2 disabled:opacity-40"
           >
             <Shuffle size={14} weight="bold" />
-            Перемешать
+            {t("local.peremeshat")}
           </button>
         </div>
       </div>
@@ -125,10 +126,10 @@ export function LocalFilesView({
         <div className="flex min-w-64 flex-1 items-center gap-2.5 rounded-full bg-surface/80 px-4 py-2.5 focus-within:ring-1 focus-within:ring-accent/40">
           <FolderPlus size={16} className="shrink-0 text-subtle" />
           <input
-            aria-label="Путь к папке с музыкой"
+            aria-label={t("local.put_k_papke_s_muzykoy")}
             value={folderInput}
             onChange={(e) => setFolderInput(e.target.value)}
-            placeholder="Вставь путь к папке (например D:\Music)..."
+            placeholder={t("local.vstav_put_k_papke_naprimer")}
             className="w-full bg-transparent text-xs text-fg placeholder:text-subtle"
           />
         </div>
@@ -137,16 +138,16 @@ export function LocalFilesView({
           disabled={scanning || !folderInput.trim()}
           className="rounded-full bg-surface-2 px-5 py-2.5 text-xs font-semibold text-fg transition-colors hover:bg-hover disabled:opacity-40"
         >
-          {scanning ? "Сканируем..." : "Добавить папку"}
+          {scanning ? t("local.skaniruem") : t("local.dobavit_papku")}
         </button>
 
         <div className="flex w-full items-center gap-2 rounded-full bg-surface/80 px-3.5 py-2.5 sm:w-56">
           <MagnifyingGlass size={14} className="text-subtle" />
           <input
-            aria-label="Фильтр локальных треков"
+            aria-label={t("local.filtr_lokalnykh_trekov")}
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
-            placeholder="Фильтр..."
+            placeholder={t("local.filtr")}
             className="w-full bg-transparent text-xs text-fg placeholder:text-subtle"
           />
         </div>
@@ -168,7 +169,7 @@ export function LocalFilesView({
               <FolderSimple size={14} className="text-accent" />
               <span className="max-w-xs truncate font-mono">{f}</span>
               <button
-                aria-label={`Удалить папку ${f}`}
+                aria-label={t("local.udalit_papku_arg0", { arg0: f })}
                 onClick={() => void handleRemoveFolder(f)}
                 className="rounded-full p-1 text-subtle transition-colors hover:text-danger"
               >
@@ -182,7 +183,7 @@ export function LocalFilesView({
       <TrackList
         tracks={filtered}
         scrollContainerRef={scrollContainerRef}
-        emptyText="Добавь папку с аудиофайлами выше, чтобы проиндексировать локальную медиатеку."
+        emptyText={t("local.dobav_papku_s_audiofaylami_vyshe")}
       />
     </div>
   );

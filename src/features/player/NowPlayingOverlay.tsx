@@ -43,6 +43,7 @@ import { AudioBackdrop3D } from "../three/AudioBackdrop3D";
 import { NowPlayingCoverArt } from "./NowPlayingCoverArt";
 import { VolumeControl } from "./VolumeControl";
 import { WaveTimeline } from "./WaveTimeline";
+import { useTranslation } from "react-i18next";
 
 type SideMode = "none" | "queue" | "lyrics";
 
@@ -177,6 +178,7 @@ function NowPlayingTimeline() {
 }
 
 export function NowPlayingOverlay() {
+  const { t } = useTranslation();
   const {
     nowPlayingOpen,
     nowPlayingSideMode,
@@ -347,17 +349,17 @@ export function NowPlayingOverlay() {
 
       const pinnedNameRaw = wavePinnedTitle || matchingPin?.title || null;
       const pinnedClean = pinnedNameRaw
-        ? cleanPrefix(pinnedNameRaw, ["Волна:", "Волна"])
+        ? cleanPrefix(pinnedNameRaw, [t("player.volna_bfb7f"), t("player.volna")])
         : "";
 
-      let label = "Моя волна";
+      let label = t("player.moya_volna");
       let onClick = () => closeAndNavigate(() => navigate({ view: "wave" }));
 
       if (pinnedClean) {
-        label = `Волна: «${pinnedClean}»`;
+        label = t("player.volna_arg0", { arg0: pinnedClean });
       } else if (waveStationId.startsWith("playlist:")) {
-        const name = cleanPrefix(waveStationLabel, ["По плейлисту"]);
-        label = name ? `Волна по плейлисту «${name}»` : "Волна по плейлисту";
+        const name = cleanPrefix(waveStationLabel, [t("player.po_pleylistu")]);
+        label = name ? t("player.volna_po_pleylistu_arg0", { arg0: name }) : t("player.volna_po_pleylistu");
         const plKey = waveStationId.slice("playlist:".length);
         const foundPl = [...playlists, ...likedPlaylists].find(
           (p) => playlistKey(p) === plKey,
@@ -369,26 +371,26 @@ export function NowPlayingOverlay() {
             );
         }
       } else if (waveStationId.startsWith("artist:")) {
-        const name = cleanPrefix(waveStationLabel, ["По исполнителю", "По артисту"]);
-        label = name ? `Волна по артисту ${name}` : "Волна по артисту";
+        const name = cleanPrefix(waveStationLabel, [t("player.po_ispolnitelyu"), t("player.po_artistu")]);
+        label = name ? t("player.volna_po_artistu_arg0", { arg0: name }) : t("player.volna_po_artistu");
         const artId = waveStationId.slice("artist:".length);
         if (artId) {
           onClick = () =>
             closeAndNavigate(() => navigate({ view: "artist", artistId: artId }));
         }
       } else if (waveStationId.startsWith("album:")) {
-        const name = cleanPrefix(waveStationLabel, ["По альбому"]);
-        label = name ? `Волна по альбому «${name}»` : "Волна по альбому";
+        const name = cleanPrefix(waveStationLabel, [t("player.po_albomu")]);
+        label = name ? t("player.volna_po_albomu_arg0", { arg0: name }) : t("player.volna_po_albomu");
         const albId = Number(waveStationId.slice("album:".length));
         if (Number.isFinite(albId) && albId > 0) {
           onClick = () =>
             closeAndNavigate(() => navigate({ view: "album", albumId: albId }));
         }
       } else if (waveStationId.startsWith("track:")) {
-        const name = cleanPrefix(waveStationLabel, ["По треку"]);
-        label = name ? `Волна по треку «${name}»` : "Волна по треку";
+        const name = cleanPrefix(waveStationLabel, [t("player.po_treku")]);
+        label = name ? t("player.volna_po_treku_arg0", { arg0: name }) : t("player.volna_po_treku");
       } else if (waveStationLabel?.trim()) {
-        label = `Моя волна · ${waveStationLabel.trim()}`;
+        label = t("player.moya_volna_arg0", { arg0: waveStationLabel.trim() });
       }
 
       return { label, Icon: WaveIcon, isWave: true, onClick };
@@ -405,8 +407,8 @@ export function NowPlayingOverlay() {
           : undefined;
         return {
           label: playbackSource.title
-            ? `Плейлист «${playbackSource.title}»`
-            : "Плейлист",
+            ? t("player.pleylist_arg0", { arg0: playbackSource.title })
+            : t("player.pleylist"),
           Icon: Playlist,
           isWave: false,
           onClick: () =>
@@ -421,8 +423,8 @@ export function NowPlayingOverlay() {
         const albId = playbackSource.id ? Number(playbackSource.id) : currentAlbumId;
         return {
           label: playbackSource.title
-            ? `Альбом «${playbackSource.title}»`
-            : "Альбом",
+            ? t("player.albom_arg0", { arg0: playbackSource.title })
+            : t("player.albom"),
           Icon: Disc,
           isWave: false,
           onClick: () => {
@@ -435,8 +437,8 @@ export function NowPlayingOverlay() {
       case "artist":
         return {
           label: playbackSource.title
-            ? `Артист: ${playbackSource.title}`
-            : "Артист",
+            ? t("player.artist_arg0", { arg0: playbackSource.title })
+            : t("player.artist"),
           Icon: User,
           isWave: false,
           onClick: () => {
@@ -449,14 +451,14 @@ export function NowPlayingOverlay() {
         };
       case "likes":
         return {
-          label: playbackSource.title || "Мне нравится",
+          label: playbackSource.title || t("player.mne_nravitsya"),
           Icon: Heart,
           isWave: false,
           onClick: () =>
             closeAndNavigate(() =>
               navigate({
                 view:
-                  playbackSource.title === "Любимые треки"
+                  playbackSource.title === t("player.lyubimye_treki")
                     ? "favorites"
                     : "likes",
               }),
@@ -464,21 +466,21 @@ export function NowPlayingOverlay() {
         };
       case "offline":
         return {
-          label: "Скачанные",
+          label: t("player.skachannye"),
           Icon: DownloadSimple,
           isWave: false,
           onClick: () => closeAndNavigate(() => navigate({ view: "offline" })),
         };
       case "local":
         return {
-          label: "Локальные",
+          label: t("player.lokalnye"),
           Icon: FolderSimple,
           isWave: false,
           onClick: () => closeAndNavigate(() => navigate({ view: "local" })),
         };
       case "track":
         return {
-          label: playbackSource.title || "Трек",
+          label: playbackSource.title || t("player.trek"),
           Icon: MusicNote,
           isWave: false,
           onClick: () => {
@@ -495,12 +497,12 @@ export function NowPlayingOverlay() {
   })();
   const repeatLabel =
     effectiveRepeat === "one"
-      ? "Повтор текущего трека"
+      ? t("player.povtor_tekushchego_treka")
       : effectiveRepeat === "all"
-        ? "Повтор списка"
+        ? t("player.povtor_spiska")
         : waveActive
-          ? "Повтор: выкл (в потоке только повтор трека)"
-          : "Повтор: выкл";
+          ? t("player.povtor_vykl_v_potoke_tolko")
+          : t("player.povtor_vykl");
 
   const sheetRef = useRef<HTMLDivElement>(null);
   const scrimRef = useRef<HTMLDivElement>(null);
@@ -1213,7 +1215,7 @@ export function NowPlayingOverlay() {
             <div className="mx-auto mb-2 h-1 w-10 rounded-full bg-fg/25" />
             <div className="flex items-center justify-between">
               <button
-                aria-label="Свернуть"
+                aria-label={t("player.svernut")}
                 onClick={() => setNowPlayingOpen(false)}
                 className="flex h-11 w-11 items-center justify-center rounded-full text-fg/85 active:bg-hover"
               >
@@ -1241,7 +1243,7 @@ export function NowPlayingOverlay() {
               <div className="flex items-center gap-1">
                 <button
                   type="button"
-                  aria-label="Устройства Ynison"
+                  aria-label={t("player.ustroystva_ynison")}
                   onClick={() => setDevicesPopoverOpen(true)}
                   className={`flex h-11 w-11 items-center justify-center rounded-full active:bg-hover ${
                     isRemoteControlling ? "text-accent" : "text-fg/85"
@@ -1254,7 +1256,7 @@ export function NowPlayingOverlay() {
                 </button>
                 {currentTrackRaw && (
                   <button
-                    aria-label="Действия с треком"
+                    aria-label={t("player.deystviya_s_trekom")}
                     onClick={(e) =>
                       openTrackMenu(currentTrackRaw, e.clientX, e.clientY)
                     }
@@ -1277,12 +1279,12 @@ export function NowPlayingOverlay() {
             }`}
           >
             <button
-              aria-label="Свернуть экран «Сейчас играет»"
+              aria-label={t("player.svernut_ekran_seychas_igraet")}
               onClick={() => setNowPlayingOpen(false)}
               className="flex items-center gap-1.5 rounded-full bg-surface/55 px-3.5 py-1.5 text-xs font-medium text-muted backdrop-blur-md transition-colors hover:bg-surface-2 hover:text-fg"
             >
               <CaretDown size={15} weight="bold" />
-              Свернуть
+              {t("player.svernut")}
             </button>
 
             <div
@@ -1308,8 +1310,8 @@ export function NowPlayingOverlay() {
 
             {currentTrackRaw ? (
               <button
-                aria-label="Действия с треком"
-                title="Действия с треком"
+                aria-label={t("player.deystviya_s_trekom")}
+                title={t("player.deystviya_s_trekom")}
                 onClick={(e) =>
                   openTrackMenu(currentTrackRaw, e.clientX, e.clientY)
                 }
@@ -1448,7 +1450,7 @@ export function NowPlayingOverlay() {
                         : "text-muted"
                     }`}
                   >
-                    Далее ({upcomingTracks.length})
+                    {t("player.dalee")}{upcomingTracks.length})
                   </button>
                   <button
                     onClick={() => setQueueTab("history")}
@@ -1458,7 +1460,7 @@ export function NowPlayingOverlay() {
                         : "text-muted"
                     }`}
                   >
-                    История ({playHistory.length})
+                    {t("player.istoriya")}{playHistory.length})
                   </button>
                 </div>
                 <div className="flex-1 space-y-1 overflow-y-auto">
@@ -1638,7 +1640,7 @@ export function NowPlayingOverlay() {
                   <div className="space-y-3 overflow-hidden px-1 py-1.5">
                 <div className="flex items-center justify-between px-1">
                   <button
-                    aria-label={disliked ? "Убрать дизлайк" : "Не нравится"}
+                    aria-label={disliked ? t("player.ubrat_dizlayk") : t("player.ne_nravitsya")}
                     onClick={() => void dislikeTrack(currentTrack.id)}
                     className={`flex h-12 w-12 items-center justify-center rounded-full active:bg-hover ${
                       disliked ? "text-danger" : "text-muted"
@@ -1648,7 +1650,7 @@ export function NowPlayingOverlay() {
                   </button>
 
                   <button
-                    aria-label="Предыдущий трек"
+                    aria-label={t("player.predydushchiy_trek")}
                     onClick={() => void playPrev()}
                     className="flex h-12 w-12 items-center justify-center rounded-full text-fg active:bg-hover"
                   >
@@ -1656,7 +1658,7 @@ export function NowPlayingOverlay() {
                   </button>
 
                   <button
-                    aria-label={isPlaying ? "Пауза" : "Воспроизвести"}
+                    aria-label={isPlaying ? t("player.pauza") : t("player.vosproizvesti")}
                     onClick={togglePlay}
                     className="flex h-16 w-16 items-center justify-center rounded-full bg-accent text-accent-fg shadow-xl active:scale-95"
                   >
@@ -1668,7 +1670,7 @@ export function NowPlayingOverlay() {
                   </button>
 
                   <button
-                    aria-label="Следующий трек"
+                    aria-label={t("player.sleduyushchiy_trek")}
                     onClick={() => void playNext()}
                     className="flex h-12 w-12 items-center justify-center rounded-full text-fg active:bg-hover"
                   >
@@ -1676,7 +1678,7 @@ export function NowPlayingOverlay() {
                   </button>
 
                   <button
-                    aria-label={liked ? "Убрать из любимых" : "Мне нравится"}
+                    aria-label={liked ? t("player.ubrat_iz_lyubimykh") : t("player.mne_nravitsya")}
                     onClick={() => void handleLike(false)}
                     className={`flex h-12 w-12 items-center justify-center rounded-full active:bg-hover ${
                       liked ? "text-accent" : "text-muted"
@@ -1689,7 +1691,7 @@ export function NowPlayingOverlay() {
                 {/* Bottom Icon Capsule: [Shuffle] [Текст] [Очередь] [Repeat] */}
                 <div className="mx-auto flex w-fit items-center gap-1 rounded-full bg-surface/55 px-2.5 py-1 backdrop-blur-md ring-1 ring-border/40">
                   <button
-                    aria-label="Перемешать"
+                    aria-label={t("player.peremeshat")}
                     onClick={toggleShuffle}
                     className={`flex h-11 w-11 items-center justify-center rounded-full transition-colors active:bg-hover ${
                       shuffle ? "bg-accent/15 text-accent" : "text-muted"
@@ -1699,7 +1701,7 @@ export function NowPlayingOverlay() {
                   </button>
 
                   <button
-                    aria-label="Текст песни"
+                    aria-label={t("player.tekst_pesni")}
                     onClick={() => toggleSide("lyrics")}
                     className={`flex h-11 w-11 items-center justify-center rounded-full transition-colors active:bg-hover ${
                       sideMode === "lyrics"
@@ -1714,7 +1716,7 @@ export function NowPlayingOverlay() {
                   </button>
 
                   <button
-                    aria-label="Очередь"
+                    aria-label={t("player.ochered")}
                     onClick={() => toggleSide("queue")}
                     className={`flex h-11 w-11 items-center justify-center rounded-full transition-colors active:bg-hover ${
                       sideMode === "queue"
@@ -1866,8 +1868,8 @@ export function NowPlayingOverlay() {
                   {/* Row 1: Primary Transport */}
                   <div className="flex items-center justify-center gap-5">
                 <button
-                  aria-label={disliked ? "Убрать дизлайк" : "Не нравится"}
-                  title={disliked ? "Убрать дизлайк" : "Не нравится (пропустить)"}
+                  aria-label={disliked ? t("player.ubrat_dizlayk") : t("player.ne_nravitsya")}
+                  title={disliked ? t("player.ubrat_dizlayk") : t("player.ne_nravitsya_propustit")}
                   onClick={() => void dislikeTrack(currentTrack.id)}
                   className={`flex h-10 w-10 items-center justify-center rounded-full transition-colors hover:bg-hover ${
                     disliked ? "text-danger" : "text-muted hover:text-danger"
@@ -1877,7 +1879,7 @@ export function NowPlayingOverlay() {
                 </button>
 
                 <button
-                  aria-label="Предыдущий трек"
+                  aria-label={t("player.predydushchiy_trek")}
                   onClick={() => void playPrev()}
                   className="flex h-10 w-10 items-center justify-center rounded-full text-fg/85 transition-colors hover:bg-hover hover:text-fg"
                 >
@@ -1885,7 +1887,7 @@ export function NowPlayingOverlay() {
                 </button>
 
                 <button
-                  aria-label={isPlaying ? "Пауза" : "Воспроизвести"}
+                  aria-label={isPlaying ? t("player.pauza") : t("player.vosproizvesti")}
                   onClick={togglePlay}
                   className="flex h-14 w-14 items-center justify-center rounded-full bg-accent text-accent-fg shadow-xl transition-transform hover:scale-105 active:scale-95"
                 >
@@ -1897,7 +1899,7 @@ export function NowPlayingOverlay() {
                 </button>
 
                 <button
-                  aria-label="Следующий трек"
+                  aria-label={t("player.sleduyushchiy_trek")}
                   onClick={() => void playNext()}
                   className="flex h-10 w-10 items-center justify-center rounded-full text-fg/85 transition-colors hover:bg-hover hover:text-fg"
                 >
@@ -1905,7 +1907,7 @@ export function NowPlayingOverlay() {
                 </button>
 
                 <button
-                  aria-label={liked ? "Убрать из любимых" : "Мне нравится"}
+                  aria-label={liked ? t("player.ubrat_iz_lyubimykh") : t("player.mne_nravitsya")}
                   onClick={() => void handleLike(false)}
                   className={`flex h-10 w-10 items-center justify-center rounded-full transition-colors hover:bg-hover ${
                     liked ? "text-accent" : "text-muted hover:text-fg"
@@ -1918,8 +1920,8 @@ export function NowPlayingOverlay() {
               {/* Row 2: Secondary Controls Capsule */}
               <div className="mt-3 flex items-center justify-center gap-1 rounded-full bg-surface/55 px-2.5 py-1 backdrop-blur-md ring-1 ring-border/40">
                 <button
-                  aria-label="Перемешать"
-                  title="Перемешать"
+                  aria-label={t("player.peremeshat")}
+                  title={t("player.peremeshat")}
                   onClick={toggleShuffle}
                   className={`flex h-9 w-9 items-center justify-center rounded-full transition-colors hover:bg-hover ${
                     shuffle ? "bg-accent/15 text-accent" : "text-muted hover:text-fg"
@@ -1929,8 +1931,8 @@ export function NowPlayingOverlay() {
                 </button>
 
                 <button
-                  aria-label="Текст песни"
-                  title="Текст песни"
+                  aria-label={t("player.tekst_pesni")}
+                  title={t("player.tekst_pesni")}
                   onClick={() => toggleSide("lyrics")}
                   className={`flex h-9 w-9 items-center justify-center rounded-full transition-colors hover:bg-hover ${
                     sideMode === "lyrics"
@@ -1945,8 +1947,8 @@ export function NowPlayingOverlay() {
                 </button>
 
                 <button
-                  aria-label="Очередь"
-                  title="Очередь"
+                  aria-label={t("player.ochered")}
+                  title={t("player.ochered")}
                   onClick={() => toggleSide("queue")}
                   className={`flex h-9 w-9 items-center justify-center rounded-full transition-colors hover:bg-hover ${
                     sideMode === "queue"
@@ -1997,7 +1999,7 @@ export function NowPlayingOverlay() {
                         : "text-muted hover:text-fg"
                     }`}
                   >
-                    Далее ({upcomingTracks.length})
+                    {t("player.dalee")}{upcomingTracks.length})
                   </button>
                   <button
                     onClick={() => setQueueTab("history")}
@@ -2007,7 +2009,7 @@ export function NowPlayingOverlay() {
                         : "text-muted hover:text-fg"
                     }`}
                   >
-                    История ({playHistory.length})
+                    {t("player.istoriya")}{playHistory.length})
                   </button>
                 </div>
 
@@ -2183,7 +2185,7 @@ export function NowPlayingOverlay() {
           >
             <SpeakerHigh size={14} weight="fill" />
             <span className="truncate">
-              {remoteTargetDevice?.title ?? "Другое устройство"}
+              {remoteTargetDevice?.title ?? t("player.drugoe_ustroystvo")}
             </span>
           </button>
         )}
