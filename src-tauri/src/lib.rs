@@ -3,6 +3,7 @@ mod discord_rpc;
 mod glagol;
 mod hotkey_hud;
 mod hotkeys;
+mod priority;
 mod stats_sync;
 mod tray;
 mod updater;
@@ -1852,9 +1853,10 @@ async fn send_wave_feedback(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let boot_priority_flags = priority::init_webview2_env_before_builder();
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .setup(|app| {
+        .setup(move |app| {
             let app_data_dir = app
                 .path()
                 .app_data_dir()
@@ -2042,6 +2044,7 @@ pub fn run() {
             app.manage(hotkeys::HotkeyState::init(app.handle().clone()));
             app.manage(tray::TrayState::default());
             app.manage(discord_rpc::DiscordRpcState::default());
+            app.manage(priority::PriorityState::new(boot_priority_flags));
             let _ = tray::init(app.handle());
             win_media::init(app.handle());
             if let Some(saved_settings) = app
@@ -2060,39 +2063,75 @@ pub fn run() {
                         let _ = apply_window_decorations(&main_win, true);
                     }
                 }
+                let high_priority_bg = saved_settings
+                    .get("highPriorityBackground")
+                    .and_then(|v| v.as_bool())
+                    == Some(true);
+                let app_data_dir = app.state::<AppState>().storage.app_data_dir.clone();
+                priority::sync_flag_file(&app_data_dir, high_priority_bg);
+                app.state::<priority::PriorityState>()
+                    .enabled
+                    .store(high_priority_bg, std::sync::atomic::Ordering::Release);
+                if high_priority_bg {
+                    priority::apply_process_priority(true);
+                    priority::schedule_reapply_for_children(app.handle());
+                    #[cfg(desktop)]
+                    {
+                        let app_prewarm = app.handle().clone();
+                        tauri::async_runtime::spawn(async move {
+                            tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+                            hotkey_hud::prewarm(&app_prewarm);
+                        });
+                    }
+                }
+            } else {
+                let app_data_dir = app.state::<AppState>().storage.app_data_dir.clone();
+                priority::sync_flag_file(&app_data_dir, false);
             }
             Ok(())
         })
         .on_window_event(|window, event| {
             if window.label() == "main" {
-                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                    let tray_state = window.app_handle().state::<tray::TrayState>();
-                    let close_to_tray = tray_state
-                        .close_to_tray
-                        .load(std::sync::atomic::Ordering::SeqCst);
-                    let allow_exit = tray_state
-                        .allow_exit
-                        .load(std::sync::atomic::Ordering::SeqCst);
-                    if close_to_tray && !allow_exit {
-                        api.prevent_close();
-                        let _ = window.hide();
-                        return;
+                match event {
+                    tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Focused(_) => {
+                        let is_min = window.is_minimized().unwrap_or(false);
+                        let is_vis = window.is_visible().unwrap_or(true);
+                        priority::emit_window_visibility(
+                            window.app_handle(),
+                            is_min || !is_vis,
+                        );
                     }
-                    window
-                        .app_handle()
-                        .state::<AppState>()
-                        .updater
-                        .try_apply_on_exit(window.app_handle());
-                    win_media::shutdown();
-                    window
-                        .app_handle()
-                        .state::<discord_rpc::DiscordRpcState>()
-                        .shutdown();
-                    if let Some(hud_win) =
-                        window.app_handle().get_webview_window(hotkey_hud::HOTKEY_HUD_WINDOW_LABEL)
-                    {
-                        let _ = hud_win.destroy();
+                    tauri::WindowEvent::CloseRequested { api, .. } => {
+                        let tray_state = window.app_handle().state::<tray::TrayState>();
+                        let close_to_tray = tray_state
+                            .close_to_tray
+                            .load(std::sync::atomic::Ordering::SeqCst);
+                        let allow_exit = tray_state
+                            .allow_exit
+                            .load(std::sync::atomic::Ordering::SeqCst);
+                        if close_to_tray && !allow_exit {
+                            api.prevent_close();
+                            let _ = window.hide();
+                            priority::emit_window_visibility(window.app_handle(), true);
+                            return;
+                        }
+                        window
+                            .app_handle()
+                            .state::<AppState>()
+                            .updater
+                            .try_apply_on_exit(window.app_handle());
+                        win_media::shutdown();
+                        window
+                            .app_handle()
+                            .state::<discord_rpc::DiscordRpcState>()
+                            .shutdown();
+                        if let Some(hud_win) =
+                            window.app_handle().get_webview_window(hotkey_hud::HOTKEY_HUD_WINDOW_LABEL)
+                        {
+                            let _ = hud_win.destroy();
+                        }
                     }
+                    _ => {}
                 }
             }
         })
@@ -2194,6 +2233,9 @@ pub fn run() {
             tray::get_autostart_status,
             tray::set_autostart_status,
             discord_rpc::update_discord_rpc,
+            priority::get_priority_status,
+            priority::set_high_priority_background,
+            priority::relaunch_app,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Genesis");

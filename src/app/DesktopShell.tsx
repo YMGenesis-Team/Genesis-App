@@ -90,6 +90,7 @@ export function DesktopShell() {
     currentCoverUrl,
     playbackError,
     waveNotice,
+    offlineFallbackActive,
     dismissWaveNotice,
     waveActive,
     queue,
@@ -146,6 +147,7 @@ export function DesktopShell() {
       currentCoverUrl: s.currentCoverUrl,
       playbackError: s.playbackError,
       waveNotice: s.waveNotice,
+      offlineFallbackActive: s.offlineFallbackActive,
       dismissWaveNotice: s.dismissWaveNotice,
       waveActive: s.waveActive,
       queue: s.queue,
@@ -340,6 +342,13 @@ export function DesktopShell() {
                 >
                   Скрыть
                 </button>
+              </div>
+            )}
+            {offlineFallbackActive && (
+              <div className="mx-8 mt-4 flex items-center justify-between gap-3 rounded-xl bg-accent/12 px-4 py-2.5 text-xs text-fg ring-1 ring-accent/25">
+                <span>
+                  Офлайн-режим · вернёмся к очереди после трека
+                </span>
               </div>
             )}
 

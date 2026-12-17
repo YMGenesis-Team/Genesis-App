@@ -106,6 +106,8 @@ mod imp {
         position_sec: f64,
         duration_sec: f64,
         smtc_meta_dirty: bool,
+        status_dirty: bool,
+        thumb_dirty: bool,
         cover_updated: bool,
         taskbar_reset_needed: bool,
     }
@@ -124,6 +126,8 @@ mod imp {
         position_sec: f64,
         duration_sec: f64,
         smtc_meta_dirty: bool,
+        status_dirty: bool,
+        thumb_dirty: bool,
         cover_updated: bool,
         taskbar_reset_needed: bool,
     }
@@ -204,6 +208,8 @@ mod imp {
                 position_sec: 0.0,
                 duration_sec: 0.0,
                 smtc_meta_dirty: false,
+                status_dirty: true,
+                thumb_dirty: true,
                 cover_updated: false,
                 taskbar_reset_needed: false,
             }));
@@ -231,6 +237,10 @@ mod imp {
                 || st.artist != upd.artist
                 || st.last_cover_url != upd.cover_url;
             let cover_changed = st.last_cover_url != upd.cover_url;
+            let status_changed = st.has_track != has_track || st.is_playing != upd.is_playing;
+            let thumb_changed = st.is_playing != upd.is_playing
+                || st.is_liked != upd.is_liked
+                || st.is_disliked != upd.is_disliked;
 
             st.active_track_id = upd.track_id.clone();
             st.title = upd.title;
@@ -244,6 +254,12 @@ mod imp {
             st.duration_sec = upd.duration_sec;
             if meta_changed {
                 st.smtc_meta_dirty = true;
+            }
+            if status_changed {
+                st.status_dirty = true;
+            }
+            if thumb_changed {
+                st.thumb_dirty = true;
             }
             if cover_changed {
                 st.last_cover_url = upd.cover_url.clone();
@@ -521,6 +537,10 @@ mod imp {
         let mut st = lock.lock().ok()?;
         let smtc_meta_dirty = st.smtc_meta_dirty;
         st.smtc_meta_dirty = false;
+        let status_dirty = st.status_dirty;
+        st.status_dirty = false;
+        let thumb_dirty = st.thumb_dirty;
+        st.thumb_dirty = false;
         let cover_updated = st.cover_updated;
         st.cover_updated = false;
         let taskbar_reset_needed = st.taskbar_reset_needed;
@@ -539,6 +559,8 @@ mod imp {
             position_sec: st.position_sec,
             duration_sec: st.duration_sec,
             smtc_meta_dirty,
+            status_dirty,
+            thumb_dirty,
             cover_updated,
             taskbar_reset_needed,
         })
@@ -577,78 +599,31 @@ mod imp {
                 });
 
             // Lazily create COM/WinRT/GDI handles outside any Mutex or RefCell borrow
+            let mut smtc_created = false;
             if smtc_opt.is_none() {
                 smtc_opt = create_smtc_for_window(hwnd, &snap.app);
                 if let Some(ref s) = smtc_opt {
+                    smtc_created = true;
                     UI_STATE.with(|cell| {
                         cell.borrow_mut().smtc = Some(s.clone());
                     });
                 }
             }
-            if tb_opt.is_none() {
-                tb_opt = create_taskbar_list();
-                if let Some(ref tb) = tb_opt {
-                    UI_STATE.with(|cell| {
-                        cell.borrow_mut().taskbar = Some(tb.clone());
-                    });
-                }
-            }
-            if icons_opt.is_none() {
-                let created = create_all_icons();
-                icons_opt = Some(created);
-                UI_STATE.with(|cell| {
-                    cell.borrow_mut().icons = Some(created);
-                });
-            }
 
-            // 1. Update Taskbar ThumbBar buttons (no locks or borrows held)
-            if let (Some(tb), Some(icons)) = (tb_opt, icons_opt) {
-                let buttons = build_thumb_buttons(&snap, icons);
-                if !taskbar_added {
-                    if tb.ThumbBarAddButtons(hwnd, &buttons).is_ok() {
-                        taskbar_added = true;
-                    }
-                } else {
-                    let _ = tb.ThumbBarUpdateButtons(hwnd, &buttons);
-                }
-            }
-
-            // 2. Toggle iconic cover thumbnail on taskbar hover
-            let want_iconic = snap.has_track && snap.has_cover_bytes;
-            if want_iconic != iconic_enabled {
-                let val = BOOL::from(want_iconic);
-                let _ = DwmSetWindowAttribute(
-                    hwnd,
-                    DWMWA_FORCE_ICONIC_REPRESENTATION,
-                    &val as *const BOOL as *const c_void,
-                    std::mem::size_of::<BOOL>() as u32,
-                );
-                let _ = DwmSetWindowAttribute(
-                    hwnd,
-                    DWMWA_HAS_ICONIC_BITMAP,
-                    &val as *const BOOL as *const c_void,
-                    std::mem::size_of::<BOOL>() as u32,
-                );
-                iconic_enabled = want_iconic;
-                if want_iconic {
-                    let _ = DwmInvalidateIconicBitmaps(hwnd);
-                }
-            } else if want_iconic && snap.cover_updated {
-                let _ = DwmInvalidateIconicBitmaps(hwnd);
-            }
-
-            // 3. Update native Windows SMTC
+            // 1. Update native Windows SMTC first so playback status/metadata never waits on Explorer COM calls
             if let Some(smtc) = smtc_opt {
-                let status = if !snap.has_track {
-                    MediaPlaybackStatus::Stopped
-                } else if snap.is_playing {
-                    MediaPlaybackStatus::Playing
-                } else {
-                    MediaPlaybackStatus::Paused
-                };
-                let _ = smtc.SetPlaybackStatus(status);
+                if smtc_created || snap.status_dirty {
+                    let status = if !snap.has_track {
+                        MediaPlaybackStatus::Stopped
+                    } else if snap.is_playing {
+                        MediaPlaybackStatus::Playing
+                    } else {
+                        MediaPlaybackStatus::Paused
+                    };
+                    let _ = smtc.SetPlaybackStatus(status);
+                }
 
-                if snap.smtc_meta_dirty && snap.has_track {
+                if (smtc_created || snap.smtc_meta_dirty) && snap.has_track {
                     if let Ok(updater) = smtc.DisplayUpdater() {
                         let _ = updater.SetType(MediaPlaybackType::Music);
                         if let Ok(props) = updater.MusicProperties() {
@@ -685,6 +660,59 @@ mod imp {
                         let _ = smtc.UpdateTimelineProperties(&timeline);
                     }
                 }
+            }
+
+            if tb_opt.is_none() {
+                tb_opt = create_taskbar_list();
+                if let Some(ref tb) = tb_opt {
+                    UI_STATE.with(|cell| {
+                        cell.borrow_mut().taskbar = Some(tb.clone());
+                    });
+                }
+            }
+            if icons_opt.is_none() {
+                let created = create_all_icons();
+                icons_opt = Some(created);
+                UI_STATE.with(|cell| {
+                    cell.borrow_mut().icons = Some(created);
+                });
+            }
+
+            // 2. Update Taskbar ThumbBar buttons only when added or reaction/play state changed
+            if let (Some(tb), Some(icons)) = (tb_opt, icons_opt) {
+                if !taskbar_added {
+                    let buttons = build_thumb_buttons(&snap, icons);
+                    if tb.ThumbBarAddButtons(hwnd, &buttons).is_ok() {
+                        taskbar_added = true;
+                    }
+                } else if snap.thumb_dirty {
+                    let buttons = build_thumb_buttons(&snap, icons);
+                    let _ = tb.ThumbBarUpdateButtons(hwnd, &buttons);
+                }
+            }
+
+            // 3. Toggle iconic cover thumbnail on taskbar hover
+            let want_iconic = snap.has_track && snap.has_cover_bytes;
+            if want_iconic != iconic_enabled {
+                let val = BOOL::from(want_iconic);
+                let _ = DwmSetWindowAttribute(
+                    hwnd,
+                    DWMWA_FORCE_ICONIC_REPRESENTATION,
+                    &val as *const BOOL as *const c_void,
+                    std::mem::size_of::<BOOL>() as u32,
+                );
+                let _ = DwmSetWindowAttribute(
+                    hwnd,
+                    DWMWA_HAS_ICONIC_BITMAP,
+                    &val as *const BOOL as *const c_void,
+                    std::mem::size_of::<BOOL>() as u32,
+                );
+                iconic_enabled = want_iconic;
+                if want_iconic {
+                    let _ = DwmInvalidateIconicBitmaps(hwnd);
+                }
+            } else if want_iconic && snap.cover_updated {
+                let _ = DwmInvalidateIconicBitmaps(hwnd);
             }
 
             UI_STATE.with(|cell| {

@@ -323,6 +323,16 @@ export function App() {
       }
     });
 
+    const unlistenWindowVisPromise = listen<boolean>(
+      "window:visibility",
+      (event) => {
+        const s = useAppStore.getState();
+        if (s.highPriorityBackground && s.bootstrap?.platform !== "android") {
+          s.setAppInBackground(Boolean(event.payload));
+        }
+      },
+    );
+
     return () => {
       window.removeEventListener("contextmenu", onContextMenu);
       window.removeEventListener("keydown", onKeyDown);
@@ -337,6 +347,7 @@ export function App() {
       unlistenHotkeyPromise.then((unlisten) => unlisten());
       unlistenWinMediaPromise.then((unlisten) => unlisten());
       unlistenTrayPromise.then((unlisten) => unlisten());
+      unlistenWindowVisPromise.then((unlisten) => unlisten());
     };
   }, [
     setBootstrap,

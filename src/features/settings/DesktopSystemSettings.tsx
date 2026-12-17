@@ -16,11 +16,13 @@ export function DesktopSystemSettings({
 }) {
   const {
     closeToTray,
+    highPriorityBackground,
     useNativeTitlebar,
     discordRpcEnabled,
     discordClientId,
     discordShowButton,
     setCloseToTray,
+    setHighPriorityBackground,
     setUseNativeTitlebar,
     setDiscordRpcEnabled,
     setDiscordClientId,
@@ -30,6 +32,8 @@ export function DesktopSystemSettings({
   const [autostartEnabled, setAutostartEnabled] = useState(false);
   const [autostartMinimized, setAutostartMinimized] = useState(true);
   const [autostartError, setAutostartError] = useState<string | null>(null);
+  const [prioritySupported, setPrioritySupported] = useState(false);
+  const [bootFlagsEnabled, setBootFlagsEnabled] = useState(false);
   const discordInputId = useId();
   const discordDescId = useId();
 
@@ -42,7 +46,17 @@ export function DesktopSystemSettings({
         setAutostartMinimized(st.enabled ? st.minimized : true);
       })
       .catch(() => {});
+    void tauriApi
+      .getPriorityStatus()
+      .then((st) => {
+        setPrioritySupported(st.supported);
+        setBootFlagsEnabled(st.bootFlagsEnabled);
+      })
+      .catch(() => {});
   }, []);
+
+  const priorityRestartRequired =
+    prioritySupported && highPriorityBackground !== bootFlagsEnabled;
 
   async function updateAutostart(enabled: boolean, minimized: boolean) {
     setAutostartError(null);
@@ -101,6 +115,35 @@ export function DesktopSystemSettings({
             />
           }
         />
+
+        <SettingsRow
+          id="setting-high-priority-bg"
+          highlighted={highlightedId === "setting-high-priority-bg"}
+          title="Высокий приоритет в фоне"
+          description="Повышает приоритет процессов Windows, отключает энергосбережение EcoQoS и не усыпляет WebView2, чтобы интерфейс на 2-м мониторе и уведомления (HUD / Windows) не лагали. При сворачивании в трей 3D-фон ставится на паузу"
+          control={
+            <SettingsSwitch
+              checked={highPriorityBackground}
+              label="Высокий приоритет в фоне"
+              onChange={setHighPriorityBackground}
+            />
+          }
+        />
+
+        {priorityRestartRequired && (
+          <div className="flex flex-col gap-2.5 bg-accent/[0.08] px-5 py-3 text-xs text-fg/85 sm:flex-row sm:items-center sm:justify-between">
+            <span>
+              Чтобы применить параметры движка WebView2 против усыпления в фоне, перезапустите приложение
+            </span>
+            <button
+              type="button"
+              onClick={() => void tauriApi.relaunchApp().catch(() => {})}
+              className="shrink-0 rounded-xl bg-accent px-3.5 py-1.5 text-xs font-semibold text-bg transition-opacity hover:opacity-90"
+            >
+              Перезапустить
+            </button>
+          </div>
+        )}
 
         <SettingsRow
           id="setting-autostart"

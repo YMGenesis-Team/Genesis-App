@@ -7,6 +7,7 @@ export function HotkeyOverlayWindow() {
   const [event, setEvent] = useState<HotkeyHudShowEvent | null>(null);
   const [visible, setVisible] = useState(false);
   const seqRef = useRef<number>(0);
+  const visibleRef = useRef<boolean>(false);
 
   useEffect(() => {
     document.documentElement.style.background = "transparent";
@@ -35,9 +36,14 @@ export function HotkeyOverlayWindow() {
         );
       }
       setEvent(data);
-      requestAnimationFrame(() => {
+      if (visibleRef.current) {
         setVisible(true);
-      });
+      } else {
+        requestAnimationFrame(() => {
+          visibleRef.current = true;
+          setVisible(true);
+        });
+      }
     };
 
     const unlistenShow = listen<HotkeyHudShowEvent>("hotkey-hud:show", (e) => {
@@ -46,6 +52,7 @@ export function HotkeyOverlayWindow() {
 
     const unlistenHide = listen<number>("hotkey-hud:hide", (e) => {
       if (e.payload === seqRef.current) {
+        visibleRef.current = false;
         setVisible(false);
       }
     });

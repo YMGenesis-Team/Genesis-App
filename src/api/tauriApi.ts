@@ -540,6 +540,10 @@ export const tauriApi = {
   getAutostartStatus: () => invoke<AutostartStatus>("get_autostart_status"),
   setAutostartStatus: (enabled: boolean, minimized: boolean) =>
     invoke<AutostartStatus>("set_autostart_status", { enabled, minimized }),
+  getPriorityStatus: () => invoke<PriorityStatus>("get_priority_status"),
+  setHighPriorityBackground: (enabled: boolean) =>
+    invoke<PriorityStatus>("set_high_priority_background", { enabled }),
+  relaunchApp: () => invoke<void>("relaunch_app"),
   updateDiscordRpc: (update: DiscordRpcUpdate) =>
     invoke<void>("update_discord_rpc", { update }),
 };
@@ -649,6 +653,13 @@ export interface WindowsMediaActionEvent {
 export interface AutostartStatus {
   enabled: boolean;
   minimized: boolean;
+}
+
+export interface PriorityStatus {
+  enabled: boolean;
+  bootFlagsEnabled: boolean;
+  restartRequired: boolean;
+  supported: boolean;
 }
 
 export interface DiscordRpcUpdate {

@@ -38,6 +38,7 @@ export interface MediaMetadataInput {
 export interface AudioEngineCallbacks {
   onTimeUpdate: (currentSec: number, durationSec: number) => void;
   onPlayStateChange: (playing: boolean) => void;
+  onPlaying?: () => void;
   onEnded: () => void;
   onError: (message: string) => void;
   onNextTrack: () => void;
@@ -185,6 +186,9 @@ class GenesisAudioEngine {
       if (this.stallRecoveryTimer !== null) {
         window.clearTimeout(this.stallRecoveryTimer);
         this.stallRecoveryTimer = null;
+      }
+      if (!this.useNativeAndroid()) {
+        this.callbacks?.onPlaying?.();
       }
     });
     this.audio.addEventListener("error", () => {
@@ -387,6 +391,10 @@ class GenesisAudioEngine {
       return;
     }
 
+    if (this.stallRecoveryTimer !== null) {
+      window.clearTimeout(this.stallRecoveryTimer);
+      this.stallRecoveryTimer = null;
+    }
     if (autoplay) {
       this.ensureGraph();
     }
@@ -627,6 +635,9 @@ class GenesisAudioEngine {
         this.nativePlaying = playing;
         this.nativePositionStampMs = this.nowMs();
         this.callbacks?.onPlayStateChange(playing);
+        if (playing) {
+          this.callbacks?.onPlaying?.();
+        }
       } else if (eventType === "timeUpdate") {
         const cur = Number(payload?.currentSec ?? 0);
         const dur = Number(payload?.durationSec ?? 0);

@@ -286,6 +286,14 @@ const SETTINGS_SEARCH_INDEX: SearchEntry[] = [
     keywords: "дизлайк не нравится пропуск трек скип очередь волна",
   },
   {
+    id: "setting-offline-fallback",
+    tab: "audio",
+    tabLabel: "Звук",
+    title: "Офлайн-замена при обрыве связи",
+    description: "Если трек не загружается 5 секунд — пробовать следующий, иначе включать случайный скачанный трек с возвратом к очереди",
+    keywords: "офлайн интернет сеть задержка таймаут 5 секунд скачанные очередь фолбэк",
+  },
+  {
     id: "setting-crossfade",
     tab: "audio",
     tabLabel: "Звук",
@@ -586,6 +594,15 @@ const SETTINGS_SEARCH_INDEX: SearchEntry[] = [
     desktopOnly: true,
   },
   {
+    id: "setting-high-priority-bg",
+    tab: "system",
+    tabLabel: "Система",
+    title: "Высокий приоритет в фоне",
+    description: "Повышенный приоритет Windows и отключение троттлинга WebView2 на втором мониторе и для уведомлений",
+    keywords: "приоритет фон второй монитор лаги фризы уведомления hud smtc webview2 ecoqos",
+    desktopOnly: true,
+  },
+  {
     id: "setting-autostart",
     tab: "system",
     tabLabel: "Система",
@@ -655,6 +672,7 @@ export function SettingsView() {
     hideTabLabels,
     endlessStream,
     skipDislikedTracks,
+    offlineFallbackEnabled,
     showQuickAccessDock,
     crossfadeSec,
     uiScale,
@@ -719,6 +737,7 @@ export function SettingsView() {
     setHideTabLabels,
     setEndlessStream,
     setSkipDislikedTracks,
+    setOfflineFallbackEnabled,
     setShowQuickAccessDock,
     setCrossfadeSec,
     setUiScale,
@@ -791,6 +810,7 @@ export function SettingsView() {
       hideTabLabels: s.hideTabLabels,
       endlessStream: s.endlessStream,
       skipDislikedTracks: s.skipDislikedTracks,
+      offlineFallbackEnabled: s.offlineFallbackEnabled,
       showQuickAccessDock: s.showQuickAccessDock,
       crossfadeSec: s.crossfadeSec,
       uiScale: s.uiScale,
@@ -855,6 +875,7 @@ export function SettingsView() {
       setHideTabLabels: s.setHideTabLabels,
       setEndlessStream: s.setEndlessStream,
       setSkipDislikedTracks: s.setSkipDislikedTracks,
+      setOfflineFallbackEnabled: s.setOfflineFallbackEnabled,
       setShowQuickAccessDock: s.setShowQuickAccessDock,
       setCrossfadeSec: s.setCrossfadeSec,
       setUiScale: s.setUiScale,
@@ -1743,6 +1764,20 @@ export function SettingsView() {
                           checked={skipDislikedTracks}
                           label="Пропускать треки из «Не нравится»"
                           onChange={setSkipDislikedTracks}
+                        />
+                      }
+                    />
+
+                    <SettingsRow
+                      id="setting-offline-fallback"
+                      highlighted={highlightedId === "setting-offline-fallback"}
+                      title="Офлайн-замена при обрыве связи"
+                      description="Если трек не загружается 5 секунд — пробовать следующий, иначе включать случайный скачанный трек и пытаться вернуться к очереди после каждого"
+                      control={
+                        <SettingsSwitch
+                          checked={offlineFallbackEnabled}
+                          label="Офлайн-замена при обрыве связи"
+                          onChange={setOfflineFallbackEnabled}
                         />
                       }
                     />

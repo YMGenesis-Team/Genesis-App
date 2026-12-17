@@ -106,6 +106,7 @@ pub fn init(app: &AppHandle) -> Result<(), String> {
     if std::env::args().any(|a| a == "--minimized") {
         if let Some(win) = app.get_webview_window("main") {
             let _ = win.hide();
+            crate::priority::emit_window_visibility(app, true);
         }
     }
 
@@ -118,6 +119,7 @@ pub fn reveal_main_window(app: &AppHandle) {
         let _ = win.show();
         let _ = win.unminimize();
         let _ = win.set_focus();
+        crate::priority::emit_window_visibility(app, false);
     }
 }
 

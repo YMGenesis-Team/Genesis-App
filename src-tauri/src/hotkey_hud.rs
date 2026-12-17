@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -51,6 +51,8 @@ pub struct MonitorInfoDto {
 pub struct HotkeyHudState {
     pub seq: Arc<AtomicU64>,
     pub latest_event: Arc<Mutex<Option<HotkeyHudShowEvent>>>,
+    pub last_rect: Arc<Mutex<Option<(i32, i32, i32, i32)>>>,
+    pub is_visible: Arc<AtomicBool>,
 }
 
 impl Default for HotkeyHudState {
@@ -58,6 +60,8 @@ impl Default for HotkeyHudState {
         Self {
             seq: Arc::new(AtomicU64::new(0)),
             latest_event: Arc::new(Mutex::new(None)),
+            last_rect: Arc::new(Mutex::new(None)),
+            is_visible: Arc::new(AtomicBool::new(false)),
         }
     }
 }
@@ -112,9 +116,9 @@ mod win32 {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         GetCursorPos, GetDesktopWindow, GetForegroundWindow, GetShellWindow, GetWindowLongW,
         GetWindowRect, IsWindowVisible, SetWindowLongW, SetWindowPos, ShowWindowAsync,
-        GWL_EXSTYLE, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOZORDER,
-        SWP_SHOWWINDOW, SW_HIDE, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-        WS_EX_TRANSPARENT,
+        GWL_EXSTYLE, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
+        SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+        WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
     };
 
     const MONITORINFOF_PRIMARY: u32 = 1;
@@ -322,40 +326,66 @@ mod win32 {
         });
     }
 
-    pub fn show_no_activate(window: &WebviewWindow, x: i32, y: i32, width: i32, height: i32) {
+    pub fn show_no_activate(
+        window: &WebviewWindow,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        same_rect: bool,
+        already_visible: bool,
+    ) {
         let win_clone = window.clone();
         let _ = window.run_on_main_thread(move || {
-            let _ = win_clone.set_ignore_cursor_events(true);
             if let Ok(hwnd_raw) = win_clone.hwnd() {
                 let hwnd = hwnd_raw.0 as HWND;
                 unsafe {
-                    let mut ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
-                    ex |= WS_EX_NOACTIVATE
-                        | WS_EX_TOOLWINDOW
-                        | WS_EX_TRANSPARENT
-                        | WS_EX_LAYERED;
-                    SetWindowLongW(hwnd, GWL_EXSTYLE, ex as i32);
-
-                    // First move/resize on the target monitor so Windows updates DPI if crossing displays,
-                    // then show topmost without stealing focus.
-                    SetWindowPos(
-                        hwnd,
-                        std::ptr::null_mut(),
-                        x,
-                        y,
-                        width,
-                        height,
-                        SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOZORDER,
-                    );
-                    SetWindowPos(
-                        hwnd,
-                        HWND_TOPMOST,
-                        x,
-                        y,
-                        width,
-                        height,
-                        SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER,
-                    );
+                    if !same_rect {
+                        // First move/resize on the target monitor so Windows updates DPI if crossing displays,
+                        // then show topmost without stealing focus.
+                        SetWindowPos(
+                            hwnd,
+                            std::ptr::null_mut(),
+                            x,
+                            y,
+                            width,
+                            height,
+                            SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOZORDER,
+                        );
+                        SetWindowPos(
+                            hwnd,
+                            HWND_TOPMOST,
+                            x,
+                            y,
+                            width,
+                            height,
+                            SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER,
+                        );
+                    } else if already_visible {
+                        SetWindowPos(
+                            hwnd,
+                            HWND_TOPMOST,
+                            0,
+                            0,
+                            0,
+                            0,
+                            SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOOWNERZORDER,
+                        );
+                    } else {
+                        SetWindowPos(
+                            hwnd,
+                            HWND_TOPMOST,
+                            0,
+                            0,
+                            0,
+                            0,
+                            SWP_NOACTIVATE
+                                | SWP_NOMOVE
+                                | SWP_NOSIZE
+                                | SWP_SHOWWINDOW
+                                | SWP_NOOWNERZORDER,
+                        );
+                    }
                 }
             }
         });
@@ -478,16 +508,9 @@ fn compute_hud_rect(
 }
 
 #[cfg(desktop)]
-fn get_or_create_overlay_window(app: &AppHandle) -> Result<tauri::WebviewWindow, String> {
+fn get_or_create_overlay_window(app: &AppHandle) -> Result<(tauri::WebviewWindow, bool), String> {
     if let Some(win) = app.get_webview_window(HOTKEY_HUD_WINDOW_LABEL) {
-        #[cfg(target_os = "windows")]
-        win32::apply_overlay_styles(&win);
-        #[cfg(not(target_os = "windows"))]
-        {
-            let _ = win.set_ignore_cursor_events(true);
-            let _ = win.set_always_on_top(true);
-        }
-        return Ok(win);
+        return Ok((win, false));
     }
 
     let win = tauri::WebviewWindowBuilder::new(
@@ -512,9 +535,25 @@ fn get_or_create_overlay_window(app: &AppHandle) -> Result<tauri::WebviewWindow,
     win32::apply_overlay_styles(&win);
 
     #[cfg(not(target_os = "windows"))]
-    let _ = win.set_ignore_cursor_events(true);
+    {
+        let _ = win.set_ignore_cursor_events(true);
+        let _ = win.set_always_on_top(true);
+    }
 
-    Ok(win)
+    Ok((win, true))
+}
+
+#[cfg(desktop)]
+pub fn prewarm(app: &AppHandle) {
+    if app.get_webview_window(HOTKEY_HUD_WINDOW_LABEL).is_some() {
+        return;
+    }
+    if let Ok((_, created)) = get_or_create_overlay_window(app) {
+        if created {
+            crate::priority::reapply_if_enabled(app);
+            crate::priority::schedule_reapply_for_children(app);
+        }
+    }
 }
 
 #[tauri::command]
@@ -581,7 +620,11 @@ pub async fn show_global_hotkey_hud(
             return Ok(false);
         };
 
-        let win = get_or_create_overlay_window(&app)?;
+        let (win, created) = get_or_create_overlay_window(&app)?;
+        if created {
+            crate::priority::reapply_if_enabled(&app);
+            crate::priority::schedule_reapply_for_children(&app);
+        }
         let (x, y, w, h) = compute_hud_rect(&mon, payload.layout.as_deref(), payload.edge.as_deref());
 
         let seq = state.seq.fetch_add(1, Ordering::SeqCst) + 1;
@@ -593,21 +636,37 @@ pub async fn show_global_hotkey_hud(
 
         let _ = win.emit("hotkey-hud:show", &show_event);
 
+        let same_rect = if let Ok(mut rect_guard) = state.last_rect.lock() {
+            let matches = *rect_guard == Some((x, y, w, h));
+            if !matches {
+                *rect_guard = Some((x, y, w, h));
+            }
+            matches
+        } else {
+            false
+        };
+        let already_visible = state.is_visible.swap(true, Ordering::AcqRel);
+
         #[cfg(target_os = "windows")]
         {
-            win32::show_no_activate(&win, x, y, w, h);
+            win32::show_no_activate(&win, x, y, w, h, same_rect, already_visible);
         }
 
         #[cfg(not(target_os = "windows"))]
         {
-            let _ = win.set_size(tauri::PhysicalSize::new(w as u32, h as u32));
-            let _ = win.set_position(tauri::PhysicalPosition::new(x, y));
-            let _ = win.set_always_on_top(true);
-            let _ = win.show();
+            if !same_rect {
+                let _ = win.set_size(tauri::PhysicalSize::new(w as u32, h as u32));
+                let _ = win.set_position(tauri::PhysicalPosition::new(x, y));
+            }
+            if !already_visible {
+                let _ = win.set_always_on_top(true);
+                let _ = win.show();
+            }
         }
 
         let seq_arc = state.seq.clone();
         let latest_arc = state.latest_event.clone();
+        let visible_arc = state.is_visible.clone();
         let app_handle = app.clone();
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(Duration::from_millis(1500)).await;
@@ -626,6 +685,7 @@ pub async fn show_global_hotkey_hud(
                     *latest = None;
                 }
             }
+            visible_arc.store(false, Ordering::Release);
             if let Some(hud_win) = app_handle.get_webview_window(HOTKEY_HUD_WINDOW_LABEL) {
                 #[cfg(target_os = "windows")]
                 win32::hide_window(&hud_win);
@@ -646,6 +706,7 @@ pub async fn hide_global_hotkey_hud(
     #[cfg(desktop)]
     {
         state.seq.fetch_add(1, Ordering::SeqCst);
+        state.is_visible.store(false, Ordering::Release);
         if let Ok(mut latest) = state.latest_event.lock() {
             *latest = None;
         }

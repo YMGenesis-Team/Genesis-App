@@ -163,6 +163,7 @@ export function MobileShell() {
     refreshPlaylists,
     bumpPlaylistVersion,
     waveNotice,
+    offlineFallbackActive,
     dismissWaveNotice,
   } = useAppStore(
     useShallow((s) => ({
@@ -192,6 +193,7 @@ export function MobileShell() {
       account: s.account,
       likedAlbums: s.likedAlbums,
       waveNotice: s.waveNotice,
+      offlineFallbackActive: s.offlineFallbackActive,
       dismissWaveNotice: s.dismissWaveNotice,
       offlineTracks: s.offlineTracks,
       playlistVersion: s.playlistVersion,
@@ -928,6 +930,11 @@ export function MobileShell() {
             >
               Скрыть
             </button>
+          </div>
+        )}
+        {offlineFallbackActive && (
+          <div className="mx-4 mt-2 flex items-center justify-between gap-2 rounded-xl bg-accent/14 px-3.5 py-2 text-xs text-fg ring-1 ring-accent/25">
+            <span>Офлайн-режим · вернёмся к очереди после трека</span>
           </div>
         )}
 

@@ -553,6 +553,7 @@ interface PersistedSettings {
   hideTabLabels: boolean;
   endlessStream: boolean;
   skipDislikedTracks: boolean;
+  offlineFallbackEnabled: boolean;
   showQuickAccessDock: boolean;
   useNativeTitlebar: boolean;
   waveHistoryWindow: number;
@@ -567,6 +568,7 @@ interface PersistedSettings {
   nowPlayingLyricsOpen: boolean;
   globalHotkeys: GlobalHotkeyBinding[];
   closeToTray: boolean;
+  highPriorityBackground: boolean;
   discordRpcEnabled: boolean;
   discordClientId: string;
   discordShowButton: boolean;
@@ -845,6 +847,7 @@ function loadSettings(): PersistedSettings {
     hideTabLabels: false,
     endlessStream: true,
     skipDislikedTracks: true,
+    offlineFallbackEnabled: false,
     showQuickAccessDock: true,
     useNativeTitlebar: false,
     waveHistoryWindow: DEFAULT_WAVE_HISTORY_WINDOW,
@@ -859,6 +862,7 @@ function loadSettings(): PersistedSettings {
     nowPlayingLyricsOpen: false,
     globalHotkeys: [],
     closeToTray: true,
+    highPriorityBackground: false,
     discordRpcEnabled: true,
     discordClientId: "",
     discordShowButton: true,
@@ -904,6 +908,7 @@ function loadSettings(): PersistedSettings {
         parsed.skipDislikedTracks !== undefined
           ? Boolean(parsed.skipDislikedTracks)
           : defaults.skipDislikedTracks,
+      offlineFallbackEnabled: Boolean(parsed.offlineFallbackEnabled),
       showQuickAccessDock:
         parsed.showQuickAccessDock !== undefined
           ? Boolean(parsed.showQuickAccessDock)
@@ -1103,6 +1108,8 @@ interface AppStore {
   hideTabLabels: boolean;
   endlessStream: boolean;
   skipDislikedTracks: boolean;
+  offlineFallbackEnabled: boolean;
+  offlineFallbackActive: boolean;
   showQuickAccessDock: boolean;
   useNativeTitlebar: boolean;
   waveHistoryWindow: number;
@@ -1117,6 +1124,7 @@ interface AppStore {
   globalHotkeys: GlobalHotkeyBinding[];
   hotkeyErrors: Record<string, string>;
   closeToTray: boolean;
+  highPriorityBackground: boolean;
   discordRpcEnabled: boolean;
   discordClientId: string;
   discordShowButton: boolean;
@@ -1310,7 +1318,9 @@ interface AppStore {
     displayMode?: HotkeyDisplayMode | null,
   ) => void;
   setCloseToTray: (enabled: boolean) => void;
+  setHighPriorityBackground: (enabled: boolean) => void;
   setSkipDislikedTracks: (enabled: boolean) => void;
+  setOfflineFallbackEnabled: (enabled: boolean) => void;
   setShowQuickAccessDock: (enabled: boolean) => void;
   setUseNativeTitlebar: (enabled: boolean) => void;
   setDiscordRpcEnabled: (enabled: boolean) => void;
@@ -1347,6 +1357,7 @@ interface AppStore {
       autoplay?: boolean;
       startSec?: number;
       source?: PlaybackSource;
+      _fallbackRole?: "probe_next" | "offline_track" | "retry_original";
     },
   ) => Promise<void>;
   playList: (
@@ -1637,6 +1648,40 @@ let lastErrorTrackId: string | null = null;
 let isAutoSkippingOnError = false;
 let playTrackSeq = 0;
 
+type OfflineFallbackPhase =
+  | "idle"
+  | "probing_next"
+  | "playing_offline"
+  | "retrying_original";
+
+interface OfflineFallbackState {
+  phase: OfflineFallbackPhase;
+  targetIdx: number;
+  initialNextIdx: number;
+  afterPairIdx: number;
+  failedRetryCount: number;
+  lastOfflineTrackId: string | null;
+  hudShown: boolean;
+}
+
+const DEFAULT_OFFLINE_FALLBACK_STATE: OfflineFallbackState = {
+  phase: "idle",
+  targetIdx: -1,
+  initialNextIdx: -1,
+  afterPairIdx: -1,
+  failedRetryCount: 0,
+  lastOfflineTrackId: null,
+  hudShown: false,
+};
+
+let offlineFallbackState: OfflineFallbackState = {
+  ...DEFAULT_OFFLINE_FALLBACK_STATE,
+};
+let offlineStartTimer: number | null = null;
+let offlineHandledSeq = 0;
+let playbackStartedSeq = 0;
+let lastRequestedStartSec = 0;
+
 function resolvePreferLossless(
   mode: QualityMode,
   fallbackPreferLossless: boolean,
@@ -1923,6 +1968,7 @@ export const useAppStore = create<AppStore>((set, get) => {
       hideTabLabels: s.hideTabLabels,
       endlessStream: s.endlessStream,
       skipDislikedTracks: s.skipDislikedTracks,
+      offlineFallbackEnabled: s.offlineFallbackEnabled,
       showQuickAccessDock: s.showQuickAccessDock,
       useNativeTitlebar: s.useNativeTitlebar,
       waveHistoryWindow: s.waveHistoryWindow,
@@ -1937,6 +1983,7 @@ export const useAppStore = create<AppStore>((set, get) => {
       nowPlayingLyricsOpen: s.nowPlayingSideMode === "lyrics",
       globalHotkeys: s.globalHotkeys,
       closeToTray: s.closeToTray,
+      highPriorityBackground: s.highPriorityBackground,
       discordRpcEnabled: s.discordRpcEnabled,
       discordClientId: s.discordClientId,
       discordShowButton: s.discordShowButton,
@@ -1983,6 +2030,11 @@ export const useAppStore = create<AppStore>((set, get) => {
     }
     if (typeof saved.closeToTray === "boolean") {
       void tauriApi.setTrayBehavior(saved.closeToTray).catch(() => {});
+    }
+    if (typeof saved.highPriorityBackground === "boolean" && !isMobilePlatform()) {
+      void tauriApi
+        .setHighPriorityBackground(saved.highPriorityBackground)
+        .catch(() => {});
     }
 
     set((cur) => ({
@@ -2130,6 +2182,10 @@ export const useAppStore = create<AppStore>((set, get) => {
         typeof saved.skipDislikedTracks === "boolean"
           ? saved.skipDislikedTracks
           : cur.skipDislikedTracks,
+      offlineFallbackEnabled:
+        typeof saved.offlineFallbackEnabled === "boolean"
+          ? saved.offlineFallbackEnabled
+          : cur.offlineFallbackEnabled,
       showQuickAccessDock:
         typeof saved.showQuickAccessDock === "boolean"
           ? saved.showQuickAccessDock
@@ -2189,6 +2245,10 @@ export const useAppStore = create<AppStore>((set, get) => {
         typeof saved.closeToTray === "boolean"
           ? saved.closeToTray
           : cur.closeToTray,
+      highPriorityBackground:
+        typeof saved.highPriorityBackground === "boolean"
+          ? saved.highPriorityBackground
+          : cur.highPriorityBackground,
       discordRpcEnabled:
         typeof saved.discordRpcEnabled === "boolean"
           ? saved.discordRpcEnabled
@@ -2417,9 +2477,247 @@ export const useAppStore = create<AppStore>((set, get) => {
     }
   }
 
+  function clearOfflineStartTimer() {
+    if (offlineStartTimer !== null) {
+      window.clearTimeout(offlineStartTimer);
+      offlineStartTimer = null;
+    }
+  }
+
+  function resetOfflineFallback() {
+    clearOfflineStartTimer();
+    offlineFallbackState = { ...DEFAULT_OFFLINE_FALLBACK_STATE };
+    if (get().offlineFallbackActive) {
+      set({ offlineFallbackActive: false });
+    }
+  }
+
+  function markPlaybackStarted() {
+    playbackStartedSeq = playTrackSeq;
+    clearOfflineStartTimer();
+    if (
+      offlineFallbackState.phase === "probing_next" ||
+      offlineFallbackState.phase === "retrying_original"
+    ) {
+      const wasRetrying = offlineFallbackState.phase === "retrying_original";
+      const hadHud = offlineFallbackState.hudShown;
+      offlineFallbackState = { ...DEFAULT_OFFLINE_FALLBACK_STATE };
+      const cur = get();
+      if (cur.offlineFallbackActive) {
+        set({ offlineFallbackActive: false });
+      }
+      if (wasRetrying && hadHud) {
+        cur.triggerHotkeyHud(
+          {
+            kind: "play",
+            title: "Соединение восстановлено",
+            subtitle: "Вернулись к очереди",
+            coverUrl: cur.currentCoverUrl,
+          },
+          "app",
+        );
+      }
+    }
+  }
+
+  async function enterOfflineFallback() {
+    const s = get();
+    const nonDisliked = s.skipDislikedTracks
+      ? s.offlineTracks.filter((t) => !isDislikedId(s.dislikedIds, t.id))
+      : s.offlineTracks;
+    const pool = nonDisliked.length > 0 ? nonDisliked : s.offlineTracks;
+    if (pool.length === 0) {
+      clearOfflineStartTimer();
+      offlineFallbackState = { ...DEFAULT_OFFLINE_FALLBACK_STATE };
+      set({
+        offlineFallbackActive: false,
+        isBuffering: false,
+        isPlaying: false,
+        playbackError: "Нет подключения и нет скачанных треков для офлайн-режима",
+      });
+      return;
+    }
+    const filtered =
+      pool.length > 1 && offlineFallbackState.lastOfflineTrackId
+        ? pool.filter((t) => t.id !== offlineFallbackState.lastOfflineTrackId)
+        : pool;
+    const pickFrom = filtered.length > 0 ? filtered : pool;
+    const chosen = pickFrom[Math.floor(Math.random() * pickFrom.length)];
+    const firstTime = !offlineFallbackState.hudShown;
+    offlineFallbackState.phase = "playing_offline";
+    offlineFallbackState.lastOfflineTrackId = chosen.id;
+    offlineFallbackState.hudShown = true;
+    set({ offlineFallbackActive: true, playbackError: null });
+    if (firstTime) {
+      s.triggerHotkeyHud(
+        {
+          kind: "track_next",
+          title: "Офлайн-режим",
+          subtitle: "Вернёмся к очереди после трека",
+          coverUrl: chosen.coverUrl,
+        },
+        "app",
+      );
+    }
+    await s.playTrack(chosen, undefined, {
+      fromWave: s.waveActive,
+      _fallbackRole: "offline_track",
+    });
+  }
+
+  async function handleTrackStartFailure(seq: number) {
+    if (seq !== playTrackSeq || seq === offlineHandledSeq) return;
+    const s = get();
+    if (
+      !s.offlineFallbackEnabled ||
+      !isTauriRuntime() ||
+      isRemoteControlActive(s)
+    ) {
+      return;
+    }
+    offlineHandledSeq = seq;
+    clearOfflineStartTimer();
+
+    const skipSet = resolveSkipDislikedSet(s.skipDislikedTracks, s.dislikedIds);
+    const findNextIdx = (afterIdx: number, excludeIdx = -1): number => {
+      let found = findNextPlayableQueueIndex(s.queue, afterIdx, skipSet);
+      if (
+        found === -1 &&
+        !s.waveActive &&
+        s.repeat === "all" &&
+        s.queue.length > 1
+      ) {
+        const wrapped = findNextPlayableQueueIndex(s.queue, -1, skipSet);
+        if (wrapped >= 0 && wrapped !== excludeIdx) {
+          found = wrapped;
+        }
+      }
+      return found;
+    };
+
+    if (offlineFallbackState.phase === "idle") {
+      const aIdx =
+        s.queue[s.queueIndex]?.id === s.currentTrack.id
+          ? s.queueIndex
+          : s.queue.findIndex((t) => t.id === s.currentTrack.id);
+      const safeAIdx = aIdx >= 0 ? aIdx : s.queueIndex;
+      const bIdx = safeAIdx >= 0 ? findNextIdx(safeAIdx, safeAIdx) : -1;
+      const cIdx = bIdx >= 0 ? findNextIdx(bIdx, bIdx) : -1;
+
+      if (bIdx >= 0 && s.queue[bIdx]) {
+        offlineFallbackState = {
+          phase: "probing_next",
+          targetIdx: safeAIdx,
+          initialNextIdx: bIdx,
+          afterPairIdx: cIdx >= 0 && cIdx !== safeAIdx ? cIdx : -1,
+          failedRetryCount: 0,
+          lastOfflineTrackId: null,
+          hudShown: false,
+        };
+        await s.playTrack(s.queue[bIdx], s.queue, {
+          fromWave: s.waveActive,
+          _fallbackRole: "probe_next",
+        });
+        return;
+      }
+
+      offlineFallbackState = {
+        phase: "idle",
+        targetIdx: safeAIdx,
+        initialNextIdx: -1,
+        afterPairIdx: -1,
+        failedRetryCount: 0,
+        lastOfflineTrackId: null,
+        hudShown: false,
+      };
+      await enterOfflineFallback();
+      return;
+    }
+
+    if (offlineFallbackState.phase === "probing_next") {
+      await enterOfflineFallback();
+      return;
+    }
+
+    if (offlineFallbackState.phase === "retrying_original") {
+      offlineFallbackState.failedRetryCount += 1;
+      if (offlineFallbackState.failedRetryCount >= 3) {
+        let nextTarget = -1;
+        if (
+          offlineFallbackState.afterPairIdx >= 0 &&
+          offlineFallbackState.targetIdx !== offlineFallbackState.afterPairIdx
+        ) {
+          nextTarget = offlineFallbackState.afterPairIdx;
+          offlineFallbackState.afterPairIdx = -1;
+        } else if (offlineFallbackState.targetIdx >= 0) {
+          nextTarget = findNextIdx(
+            offlineFallbackState.targetIdx,
+            offlineFallbackState.targetIdx,
+          );
+        }
+        if (nextTarget >= 0) {
+          offlineFallbackState.targetIdx = nextTarget;
+        }
+        offlineFallbackState.failedRetryCount = 0;
+      }
+      await enterOfflineFallback();
+      return;
+    }
+
+    if (offlineFallbackState.phase === "playing_offline") {
+      if (s.offlineTracks.length > 1) {
+        await enterOfflineFallback();
+      } else {
+        clearOfflineStartTimer();
+        offlineFallbackState = { ...DEFAULT_OFFLINE_FALLBACK_STATE };
+        set({
+          offlineFallbackActive: false,
+          isBuffering: false,
+          isPlaying: false,
+          playbackError: "Не удалось воспроизвести скачанный трек",
+        });
+      }
+    }
+  }
+
+  async function tryReturnToOriginalQueue(): Promise<boolean> {
+    const s = get();
+    if (!s.offlineFallbackEnabled || s.queue.length === 0) {
+      resetOfflineFallback();
+      return false;
+    }
+    const skipSet = resolveSkipDislikedSet(s.skipDislikedTracks, s.dislikedIds);
+    let idx = offlineFallbackState.targetIdx;
+    if (idx < 0 || idx >= s.queue.length) {
+      idx = Math.max(0, Math.min(s.queue.length - 1, s.queueIndex));
+    }
+    if (s.queue[idx] && isDislikedId(skipSet, s.queue[idx].id)) {
+      const nextValid = findNextPlayableQueueIndex(s.queue, idx - 1, skipSet);
+      if (nextValid >= 0) idx = nextValid;
+    }
+    const targetTrack = s.queue[idx];
+    if (!targetTrack) {
+      resetOfflineFallback();
+      return false;
+    }
+    offlineFallbackState.phase = "retrying_original";
+    offlineFallbackState.targetIdx = idx;
+    await s.playTrack(targetTrack, s.queue, {
+      fromWave: s.waveActive,
+      _fallbackRole: "retry_original",
+    });
+    return true;
+  }
+
   audioEngine.bindCallbacks({
     onTimeUpdate: (currentSec, durationSec) => {
       if (isRemoteControlActive(get())) return;
+      if (
+        playbackStartedSeq !== playTrackSeq &&
+        currentSec > lastRequestedStartSec + 0.1
+      ) {
+        markPlaybackStarted();
+      }
       set((state) => ({
         positionSec: currentSec,
         currentTrack:
@@ -2427,6 +2725,10 @@ export const useAppStore = create<AppStore>((set, get) => {
             ? { ...state.currentTrack, durationSec: Math.round(durationSec) }
             : state.currentTrack,
       }));
+    },
+    onPlaying: () => {
+      if (isRemoteControlActive(get())) return;
+      markPlaybackStarted();
     },
     onPlayStateChange: (playing) => {
       const state = get();
@@ -2500,7 +2802,7 @@ export const useAppStore = create<AppStore>((set, get) => {
           state.currentCoverUrl,
           state.currentTrack.durationSec,
         );
-        if (state.waveActive) {
+        if (state.waveActive && offlineFallbackState.phase !== "playing_offline") {
           const trackBatchId =
             waveTrackBatchIds.get(state.currentTrack.id) ?? state.waveBatchId;
           void tauriApi.sendWaveFeedback({
@@ -2530,6 +2832,15 @@ export const useAppStore = create<AppStore>((set, get) => {
     },
     onError: (message) => {
       const cur = get();
+      if (
+        cur.offlineFallbackEnabled &&
+        isTauriRuntime() &&
+        !isRemoteControlActive(cur) &&
+        playbackStartedSeq !== playTrackSeq
+      ) {
+        void handleTrackStartFailure(playTrackSeq);
+        return;
+      }
       if (
         cur.waveActive &&
         cur.currentTrack.id !== "idle" &&
@@ -2591,6 +2902,14 @@ export const useAppStore = create<AppStore>((set, get) => {
     window.addEventListener("beforeunload", persistSnapshot);
     document.addEventListener("visibilitychange", () => {
       const hidden = document.hidden;
+      const cur = get();
+      if (
+        cur.highPriorityBackground &&
+        isTauriRuntime() &&
+        !isMobilePlatform()
+      ) {
+        return;
+      }
       set({ appInBackground: hidden });
       if (hidden) persistSnapshot();
     });
@@ -2662,6 +2981,8 @@ export const useAppStore = create<AppStore>((set, get) => {
     hideTabLabels: initialSettings.hideTabLabels,
     endlessStream: initialSettings.endlessStream,
     skipDislikedTracks: initialSettings.skipDislikedTracks ?? true,
+    offlineFallbackEnabled: initialSettings.offlineFallbackEnabled ?? false,
+    offlineFallbackActive: false,
     showQuickAccessDock: initialSettings.showQuickAccessDock ?? true,
     useNativeTitlebar: initialSettings.useNativeTitlebar ?? false,
     waveHistoryWindow: initialSettings.waveHistoryWindow,
@@ -2682,6 +3003,7 @@ export const useAppStore = create<AppStore>((set, get) => {
       : [],
     hotkeyErrors: {},
     closeToTray: initialSettings.closeToTray ?? true,
+    highPriorityBackground: initialSettings.highPriorityBackground ?? false,
     discordRpcEnabled: initialSettings.discordRpcEnabled ?? true,
     discordClientId: initialSettings.discordClientId ?? "",
     discordShowButton: initialSettings.discordShowButton ?? true,
@@ -3342,8 +3664,33 @@ export const useAppStore = create<AppStore>((set, get) => {
       }
     },
 
+    setHighPriorityBackground: (highPriorityBackground) => {
+      set({
+        highPriorityBackground,
+        appInBackground: highPriorityBackground
+          ? false
+          : typeof document !== "undefined"
+            ? document.hidden
+            : false,
+      });
+      persistCurrentSettings();
+      if (isTauriRuntime() && !isMobilePlatform()) {
+        void tauriApi
+          .setHighPriorityBackground(highPriorityBackground)
+          .catch(() => {});
+      }
+    },
+
     setSkipDislikedTracks: (skipDislikedTracks) => {
       set({ skipDislikedTracks });
+      persistCurrentSettings();
+    },
+
+    setOfflineFallbackEnabled: (offlineFallbackEnabled) => {
+      if (!offlineFallbackEnabled) {
+        resetOfflineFallback();
+      }
+      set({ offlineFallbackEnabled });
       persistCurrentSettings();
     },
 
@@ -3886,6 +4233,7 @@ export const useAppStore = create<AppStore>((set, get) => {
         return;
       }
       if (state.isPlaying) {
+        clearOfflineStartTimer();
         audioEngine.pause();
       } else {
         void audioEngine.play().catch((err) => {
@@ -3900,6 +4248,15 @@ export const useAppStore = create<AppStore>((set, get) => {
       const fromWave = opts?.fromWave ?? false;
       const autoplay = opts?.autoplay ?? true;
       const startSec = opts?.startSec ?? 0;
+      const fallbackRole = opts?._fallbackRole;
+      const isOfflineFallbackTrack = fallbackRole === "offline_track";
+      lastRequestedStartSec = startSec;
+
+      if (!fallbackRole) {
+        resetOfflineFallback();
+      } else {
+        clearOfflineStartTimer();
+      }
 
       if (!isAutoSkippingOnError) {
         consecutiveStreamErrors = 0;
@@ -3907,19 +4264,21 @@ export const useAppStore = create<AppStore>((set, get) => {
       }
       isAutoSkippingOnError = false;
 
-      if (fromWave) {
-        wavePlayedIds.add(track.id);
-        wavePlayedKeys.add(normalizeTrackKey(track));
-        persistedWaveHistory = recordWaveHistoryTrack(
-          persistedWaveHistory,
-          track,
-        );
-        savePersistedWaveHistory(persistedWaveHistory);
-      } else {
-        wavePlayedIds.clear();
-        wavePlayedKeys.clear();
-        waveSourceTrackIds.clear();
-        waveTrackBatchIds.clear();
+      if (!isOfflineFallbackTrack) {
+        if (fromWave) {
+          wavePlayedIds.add(track.id);
+          wavePlayedKeys.add(normalizeTrackKey(track));
+          persistedWaveHistory = recordWaveHistoryTrack(
+            persistedWaveHistory,
+            track,
+          );
+          savePersistedWaveHistory(persistedWaveHistory);
+        } else {
+          wavePlayedIds.clear();
+          wavePlayedKeys.clear();
+          waveSourceTrackIds.clear();
+          waveTrackBatchIds.clear();
+        }
       }
 
       if (
@@ -4008,6 +4367,20 @@ export const useAppStore = create<AppStore>((set, get) => {
       }
 
       set((state) => {
+        if (isOfflineFallbackTrack) {
+          return {
+            currentTrack: summary,
+            currentTrackRaw: track,
+            currentCoverUrl: track.coverUrl,
+            currentAlbumId: track.albumId,
+            activeCoverRgb: coverRgb,
+            hasPlayedTrack: true,
+            positionSec: startSec,
+            isBuffering: autoplay,
+            playbackError: null,
+          };
+        }
+
         const prevItem =
           autoplay &&
           state.queueIndex >= 0 &&
@@ -4058,15 +4431,17 @@ export const useAppStore = create<AppStore>((set, get) => {
         };
       });
 
-      saveSession(
-        track,
-        nextQueue,
-        idx >= 0 ? idx : 0,
-        startSec,
-        fromWave,
-        get().waveStationId,
-        get().route,
-      );
+      if (!isOfflineFallbackTrack) {
+        saveSession(
+          track,
+          nextQueue,
+          idx >= 0 ? idx : 0,
+          startSec,
+          fromWave,
+          get().waveStationId,
+          get().route,
+        );
+      }
 
       if (!isTauriRuntime()) {
         set({ isBuffering: false });
@@ -4100,6 +4475,21 @@ export const useAppStore = create<AppStore>((set, get) => {
           })
           .catch(() => {});
         return;
+      }
+
+      const shouldStartWatchdog =
+        autoplay &&
+        prevState.offlineFallbackEnabled &&
+        !isOfflineFallbackTrack &&
+        !track.id.startsWith("local:") &&
+        !prevState.offlineIds.has(track.id);
+      if (shouldStartWatchdog) {
+        offlineStartTimer = window.setTimeout(() => {
+          offlineStartTimer = null;
+          if (reqSeq === playTrackSeq && playbackStartedSeq !== reqSeq) {
+            void handleTrackStartFailure(reqSeq);
+          }
+        }, 5000);
       }
 
       try {
@@ -4148,7 +4538,7 @@ export const useAppStore = create<AppStore>((set, get) => {
           }
         }
 
-        if (fromWave) {
+        if (fromWave && !isOfflineFallbackTrack) {
           if (autoplay) {
             const curWaveState = get();
             const trackBatchId =
@@ -4171,32 +4561,34 @@ export const useAppStore = create<AppStore>((set, get) => {
           paused: !autoplay,
           progressMs: Math.round(startSec * 1000),
         });
-        const q = curAfter.queue;
-        const curIdx = curAfter.queueIndex;
-        pruneQueueStreamCache(q, curIdx, track.id);
-        syncLyricsCacheWindow(
-          q,
-          curIdx,
-          track,
-          curAfter.lyricsProviders,
-          curAfter.preferWordSync,
-          curAfter.trackLyricsOverrides,
-        );
-        const nextPlayableIdx = findNextPlayableQueueIndex(
-          q,
-          curIdx,
-          resolveSkipDislikedSet(
-            curAfter.skipDislikedTracks,
-            curAfter.dislikedIds,
-          ),
-        );
-        const nextTrack = nextPlayableIdx >= 0 ? q[nextPlayableIdx] : null;
-        if (nextTrack && !curAfter.offlineIds.has(nextTrack.id)) {
-          const nextLossless = resolvePreferLossless(
-            curAfter.qualityMode,
-            curAfter.preferLossless,
+        if (!isOfflineFallbackTrack) {
+          const q = curAfter.queue;
+          const curIdx = curAfter.queueIndex;
+          pruneQueueStreamCache(q, curIdx, track.id);
+          syncLyricsCacheWindow(
+            q,
+            curIdx,
+            track,
+            curAfter.lyricsProviders,
+            curAfter.preferWordSync,
+            curAfter.trackLyricsOverrides,
           );
-          void tauriApi.prepareTrackStream(nextTrack.id, nextLossless);
+          const nextPlayableIdx = findNextPlayableQueueIndex(
+            q,
+            curIdx,
+            resolveSkipDislikedSet(
+              curAfter.skipDislikedTracks,
+              curAfter.dislikedIds,
+            ),
+          );
+          const nextTrack = nextPlayableIdx >= 0 ? q[nextPlayableIdx] : null;
+          if (nextTrack && !curAfter.offlineIds.has(nextTrack.id)) {
+            const nextLossless = resolvePreferLossless(
+              curAfter.qualityMode,
+              curAfter.preferLossless,
+            );
+            void tauriApi.prepareTrackStream(nextTrack.id, nextLossless);
+          }
         }
       } catch (err) {
         const msg = String(err);
@@ -4204,6 +4596,14 @@ export const useAppStore = create<AppStore>((set, get) => {
           return;
         }
         const curBeforeSkip = get();
+        if (
+          curBeforeSkip.offlineFallbackEnabled &&
+          autoplay &&
+          !isRemoteControlActive(curBeforeSkip)
+        ) {
+          void handleTrackStartFailure(reqSeq);
+          return;
+        }
         if (
           curBeforeSkip.currentTrack.id === track.id &&
           curBeforeSkip.waveActive &&
@@ -4277,6 +4677,11 @@ export const useAppStore = create<AppStore>((set, get) => {
           state.ynisonControlTargetId?.startsWith("chromecast:")
         ) {
           void tauriApi.ynisonRemoteControl({ type: "next" }).catch(() => {});
+          return;
+        }
+      }
+      if (offlineFallbackState.phase === "playing_offline") {
+        if (await tryReturnToOriginalQueue()) {
           return;
         }
       }
@@ -5271,6 +5676,7 @@ export const useAppStore = create<AppStore>((set, get) => {
       }
       const appendToQueue = opts?.appendToQueue ?? false;
       const freshSeed = opts?.freshSeed ?? false;
+      resetOfflineFallback();
       consecutiveStreamErrors = 0;
       lastErrorTrackId = null;
       wavePlayedIds = new Set();
