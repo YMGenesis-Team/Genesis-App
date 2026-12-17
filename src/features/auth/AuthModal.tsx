@@ -14,6 +14,7 @@ declare global {
   interface Window {
     AndroidAuth?: {
       openOAuth: () => void;
+      clearCookies?: () => void;
     };
     __genesisAndroidOAuthToken?: (token: string) => void;
   }

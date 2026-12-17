@@ -26,6 +26,7 @@ import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.ViewGroup
 import kotlin.math.roundToInt
+import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -392,6 +393,19 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun openOAuth() {
       runOnUiThread { showOAuthDialog() }
+    }
+
+    @JavascriptInterface
+    fun clearCookies() {
+      runOnUiThread {
+        try {
+          val cm = CookieManager.getInstance()
+          cm.removeAllCookies(null)
+          cm.flush()
+        } catch (_: Exception) {
+          // ignore
+        }
+      }
     }
   }
 

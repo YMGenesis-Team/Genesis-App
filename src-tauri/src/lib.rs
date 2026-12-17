@@ -1866,6 +1866,7 @@ pub fn run() {
 
             let storage = StoragePaths::new(app_data_dir.clone(), app_cache_dir);
             let _ = storage.ensure_dirs();
+            TokenStore::init_storage_dir(&storage.app_data_dir);
 
             // Migrate legacy offline tracks from <app_data_dir>/cache/offline into <app_data_dir>/offline
             let legacy_cache_dir = app_data_dir.join("cache");

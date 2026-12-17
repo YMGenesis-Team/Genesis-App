@@ -1057,6 +1057,7 @@ export function SettingsView() {
   async function handleLogout() {
     if (!isTauriRuntime()) return;
     await tauriApi.authLogout();
+    window.AndroidAuth?.clearCookies?.();
     setAccount(null);
     setLikedTracks([]);
     setPlaylists([]);

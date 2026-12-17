@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -10,6 +10,11 @@ use uuid::Uuid;
 
 const KEYRING_SERVICE: &str = "app.genesis.yandexmusic";
 const KEYRING_ACCOUNT: &str = "oauth_token";
+const ANDROID_TOKEN_FILE: &str = "auth_token";
+const ANDROID_TOKEN_TMP_FILE: &str = "auth_token.tmp";
+
+#[cfg(target_os = "android")]
+static ANDROID_TOKEN_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
 #[derive(Debug, Error)]
 pub enum StorageError {
@@ -779,10 +784,88 @@ pub struct ListeningStatsDto {
     pub hourly_activity: Vec<StatHourBucket>,
 }
 
-/// Secure OAuth token store backed by OS Credential Manager / Keychain on Desktop.
+#[cfg_attr(not(any(target_os = "android", test)), allow(dead_code))]
+fn save_token_in_dir(dir: &Path, token: &str) -> Result<(), StorageError> {
+    use std::io::Write;
+
+    std::fs::create_dir_all(dir)?;
+    let tmp_path = dir.join(ANDROID_TOKEN_TMP_FILE);
+    let final_path = dir.join(ANDROID_TOKEN_FILE);
+
+    let mut opts = std::fs::OpenOptions::new();
+    opts.create(true).write(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+
+    {
+        let mut file = opts.open(&tmp_path)?;
+        file.write_all(token.as_bytes())?;
+        file.sync_all()?;
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&tmp_path, std::fs::Permissions::from_mode(0o600))?;
+    }
+
+    #[cfg(windows)]
+    if final_path.exists() {
+        let _ = std::fs::remove_file(&final_path);
+    }
+
+    std::fs::rename(&tmp_path, &final_path)?;
+    Ok(())
+}
+
+#[cfg_attr(not(any(target_os = "android", test)), allow(dead_code))]
+fn load_token_from_dir(dir: &Path) -> Result<Option<String>, StorageError> {
+    let final_path = dir.join(ANDROID_TOKEN_FILE);
+    match std::fs::read_to_string(&final_path) {
+        Ok(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                Ok(None)
+            } else {
+                Ok(Some(trimmed.to_string()))
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(StorageError::Io(e)),
+    }
+}
+
+#[cfg_attr(not(any(target_os = "android", test)), allow(dead_code))]
+fn clear_token_in_dir(dir: &Path) -> Result<(), StorageError> {
+    for name in [ANDROID_TOKEN_FILE, ANDROID_TOKEN_TMP_FILE] {
+        match std::fs::remove_file(dir.join(name)) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(StorageError::Io(e)),
+        }
+    }
+    Ok(())
+}
+
+/// Secure OAuth token store backed by OS Credential Manager / Keychain on Desktop
+/// and private app storage (`0600`) on Android.
 pub struct TokenStore;
 
 impl TokenStore {
+    pub fn init_storage_dir(app_data_dir: &Path) {
+        #[cfg(target_os = "android")]
+        {
+            let _ = ANDROID_TOKEN_DIR.set(app_data_dir.to_path_buf());
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let _ = app_data_dir;
+        }
+    }
+
     #[cfg(not(target_os = "android"))]
     pub fn save_token(token: &str) -> Result<(), StorageError> {
         let entry = keyring::Entry::new(KEYRING_SERVICE, KEYRING_ACCOUNT)
@@ -815,18 +898,54 @@ impl TokenStore {
     }
 
     #[cfg(target_os = "android")]
-    pub fn save_token(_token: &str) -> Result<(), StorageError> {
-        // Wired to Android Keystore plugin in Phase 4
-        Ok(())
+    pub fn save_token(token: &str) -> Result<(), StorageError> {
+        let dir = ANDROID_TOKEN_DIR.get().ok_or_else(|| {
+            StorageError::Keyring("Token storage directory not initialized".to_string())
+        })?;
+        save_token_in_dir(dir, token)
     }
 
     #[cfg(target_os = "android")]
     pub fn load_token() -> Result<Option<String>, StorageError> {
-        Ok(None)
+        let Some(dir) = ANDROID_TOKEN_DIR.get() else {
+            return Ok(None);
+        };
+        load_token_from_dir(dir)
     }
 
     #[cfg(target_os = "android")]
     pub fn clear_token() -> Result<(), StorageError> {
-        Ok(())
+        let Some(dir) = ANDROID_TOKEN_DIR.get() else {
+            return Ok(());
+        };
+        clear_token_in_dir(dir)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_token_store_roundtrip() {
+        let dir = std::env::temp_dir().join(format!("ym-storage-test-{}", Uuid::new_v4()));
+        assert_eq!(load_token_from_dir(&dir).unwrap(), None);
+
+        save_token_in_dir(&dir, "oauth-token-123").unwrap();
+        assert_eq!(
+            load_token_from_dir(&dir).unwrap().as_deref(),
+            Some("oauth-token-123")
+        );
+
+        save_token_in_dir(&dir, "oauth-token-456").unwrap();
+        assert_eq!(
+            load_token_from_dir(&dir).unwrap().as_deref(),
+            Some("oauth-token-456")
+        );
+
+        clear_token_in_dir(&dir).unwrap();
+        assert_eq!(load_token_from_dir(&dir).unwrap(), None);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

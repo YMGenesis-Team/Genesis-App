@@ -6,4 +6,6 @@
     <exclude domain="file" path="cache" />
     <exclude domain="file" path="offline" />
     <exclude domain="file" path="stream_cache" />
+    <exclude domain="file" path="auth_token" />
+    <exclude domain="file" path="auth_token.tmp" />
 </full-backup-content>
