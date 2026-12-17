@@ -131,14 +131,14 @@ function ModernTitleFill({
   const ratio = useLiveProgressRatio(true);
   const pct = (ratio * 100).toFixed(2);
   return (
-    <span className={`relative inline-block max-w-full align-bottom ${className}`}>
-      <span className="block truncate text-fg/28">{title}</span>
+    <span className={`relative inline-block whitespace-nowrap align-bottom ${className}`}>
+      <span className="inline-block whitespace-nowrap text-fg/28">{title}</span>
       <span
         aria-hidden="true"
         style={{
           clipPath: `inset(0 ${(100 - Number(pct)).toFixed(2)}% 0 0)`,
         }}
-        className="pointer-events-none absolute inset-0 block truncate text-accent"
+        className="pointer-events-none absolute inset-0 inline-block whitespace-nowrap text-accent"
       >
         {title}
       </span>
@@ -1198,18 +1198,19 @@ export function NowPlayingOverlay() {
 
         {/* TOP BAR */}
         {isMobile ? (
+          <div
+            className={`grid shrink-0 transition-[grid-template-rows,opacity,transform] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+              mobileFullscreenLyrics || cinemaIdle
+                ? "pointer-events-none grid-rows-[0fr] -translate-y-2 opacity-0"
+                : "grid-rows-[1fr] translate-y-0 opacity-100"
+            }`}
+          >
           <header
             onTouchStart={(e) => {
               e.stopPropagation();
               onSheetTouchStart(e, true);
             }}
-            className={`relative z-20 shrink-0 px-4 pb-2 pt-2 transition-opacity duration-500 ${
-              mobileFullscreenLyrics
-                ? "hidden"
-                : cinemaIdle
-                  ? "pointer-events-none opacity-0"
-                  : "opacity-100"
-            }`}
+            className="relative z-20 overflow-hidden px-4 pb-2 pt-2"
           >
             {/* Always-draggable pill handle so user can swipe down even with Lyrics/Queue open */}
             <div className="mx-auto mb-2 h-1 w-10 rounded-full bg-fg/25" />
@@ -1268,11 +1269,14 @@ export function NowPlayingOverlay() {
               </div>
             </div>
           </header>
+          </div>
         ) : (
           <header
             data-tauri-drag-region
-            className={`relative z-20 flex h-16 shrink-0 items-center justify-between px-8 transition-opacity duration-500 ${
-              cinemaIdle ? "pointer-events-none opacity-0" : "opacity-100"
+            className={`relative z-20 flex h-16 shrink-0 items-center justify-between px-8 transition-[opacity,transform] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+              cinemaIdle
+                ? "pointer-events-none -translate-y-2 opacity-0"
+                : "translate-y-0 opacity-100"
             }`}
           >
             <button
@@ -1336,8 +1340,14 @@ export function NowPlayingOverlay() {
                   showLyricsPanel ? "flex min-h-0 flex-1 flex-col" : "hidden"
                 }
               >
-                {!mobileFullscreenLyrics && (
-                  <div className="mb-2 flex items-center gap-3">
+                <div
+                  className={`grid transition-[grid-template-rows,opacity,margin] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                    mobileFullscreenLyrics
+                      ? "pointer-events-none mb-0 grid-rows-[0fr] opacity-0"
+                      : "mb-2 grid-rows-[1fr] opacity-100"
+                  }`}
+                >
+                  <div className="flex items-center gap-3 overflow-hidden">
                     <div className="h-10 w-10 shrink-0 overflow-hidden rounded-lg bg-surface">
                       {currentCoverUrl && (
                         <img
@@ -1347,16 +1357,16 @@ export function NowPlayingOverlay() {
                         />
                       )}
                     </div>
-                    <div className="min-w-0">
-                      <div className="truncate text-sm font-bold text-fg">
+                    <div className="min-w-0 flex-1">
+                      <MarqueeText className="text-sm font-bold text-fg">
                         {currentTrack.title}
-                      </div>
-                      <div className="truncate text-xs text-muted">
+                      </MarqueeText>
+                      <MarqueeText className="text-xs text-muted">
                         {currentTrack.artist}
-                      </div>
+                      </MarqueeText>
                     </div>
                   </div>
-                )}
+                </div>
                 <LyricsView
                   clean
                   focused={cinemaIdle}
@@ -1389,17 +1399,17 @@ export function NowPlayingOverlay() {
                         />
                       </div>
                       <div className="min-w-0 flex-1">
-                        <div className="font-display truncate text-base font-bold text-fg">
+                        <MarqueeText className="font-display text-base font-bold text-fg">
                           {npModernProgressPos === "title_fill" ? (
                             <ModernTitleFill title={currentTrack.title} />
                           ) : (
                             currentTrack.title
                           )}
-                        </div>
-                        <div className="truncate text-xs text-muted">
+                        </MarqueeText>
+                        <MarqueeText className="text-xs text-muted">
                           {(currentTrackRaw?.artists ?? []).length > 0
                             ? (currentTrackRaw?.artists ?? []).map((art, i, arr) => (
-                                <span key={art.id} className="inline-flex items-center">
+                                <span key={art.id} className="inline-flex items-center align-middle">
                                   <button
                                     onClick={() => openArtist(art.id)}
                                     className="inline-flex items-center gap-1 active:text-fg"
@@ -1423,7 +1433,7 @@ export function NowPlayingOverlay() {
                                 </span>
                               ))
                             : currentTrack.artist}
-                        </div>
+                        </MarqueeText>
                       </div>
                     </div>
                   )}
@@ -1609,23 +1619,27 @@ export function NowPlayingOverlay() {
               </div>
             ) : null}
 
-            {/* Thumb-Zone Controls (hidden in mobile fullscreen lyrics idle or modern cover focus) */}
-            {!mobileFullscreenLyrics && (
-              <div
-                className={`mt-3 shrink-0 space-y-3 transition-opacity duration-500 ${
-                  effectiveFocusMode === "modern"
-                    ? "pointer-events-none h-0 overflow-hidden opacity-0"
-                    : "opacity-100"
-                }`}
-              >
+            {/* Thumb-Zone Controls (smoothly collapse in mobile fullscreen lyrics idle or modern cover focus) */}
+            <div
+              className={`grid shrink-0 transition-[grid-template-rows,opacity,transform,margin] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                mobileFullscreenLyrics || effectiveFocusMode === "modern"
+                  ? "pointer-events-none mt-0 grid-rows-[0fr] translate-y-2 opacity-0"
+                  : "mt-3 grid-rows-[1fr] translate-y-0 opacity-100"
+              }`}
+            >
+              <div className="space-y-3 overflow-hidden">
                 <NowPlayingTimeline />
 
-                {/* Large Thumb-Friendly Primary Transport */}
+                {/* Large Thumb-Friendly Primary Transport + Capsule */}
                 <div
-                  className={`flex items-center justify-between px-1 transition-opacity duration-500 ${
-                    cinemaIdle ? "pointer-events-none opacity-0" : "opacity-100"
+                  className={`grid transition-[grid-template-rows,opacity,transform] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                    cinemaIdle
+                      ? "pointer-events-none grid-rows-[0fr] translate-y-2 opacity-0"
+                      : "grid-rows-[1fr] translate-y-0 opacity-100"
                   }`}
                 >
+                  <div className="space-y-3 overflow-hidden">
+                <div className="flex items-center justify-between px-1">
                   <button
                     aria-label={disliked ? "Убрать дизлайк" : "Не нравится"}
                     onClick={() => void dislikeTrack(currentTrack.id)}
@@ -1676,11 +1690,7 @@ export function NowPlayingOverlay() {
                 </div>
 
                 {/* Bottom Icon Capsule: [Shuffle] [Текст] [Очередь] [Repeat] */}
-                <div
-                  className={`mx-auto flex w-fit items-center gap-1 rounded-full bg-surface/55 px-2.5 py-1 backdrop-blur-md ring-1 ring-border/40 transition-opacity duration-500 ${
-                    cinemaIdle ? "pointer-events-none opacity-0" : "opacity-100"
-                  }`}
-                >
+                <div className="mx-auto flex w-fit items-center gap-1 rounded-full bg-surface/55 px-2.5 py-1 backdrop-blur-md ring-1 ring-border/40">
                   <button
                     aria-label="Перемешать"
                     onClick={toggleShuffle}
@@ -1741,20 +1751,20 @@ export function NowPlayingOverlay() {
                     )}
                   </button>
                 </div>
+                  </div>
+                </div>
               </div>
-            )}
+            </div>
           </div>
         ) : (
           /* DESKTOP LAYOUT */
           <div
-            className={`relative z-10 mx-auto flex min-h-0 w-full max-w-6xl flex-1 items-center px-8 pb-8 pt-2 ${
-              effectiveFocusMode === "clean_lyrics"
-                ? "justify-center"
-                : effectiveFocusMode === "modern" && hasFoundLyrics
-                  ? "justify-center"
-                  : effectiveSideMode === "none"
-                    ? "justify-center"
-                    : "flex-row items-center gap-12"
+            className={`relative z-10 mx-auto flex min-h-0 w-full max-w-6xl flex-1 items-center justify-center px-8 pb-8 pt-2 transition-[gap] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+              effectiveFocusMode === "clean_lyrics" ||
+              (effectiveFocusMode === "modern" && hasFoundLyrics) ||
+              effectiveSideMode === "none"
+                ? "gap-0"
+                : "gap-12"
             }`}
           >
             {/* Artwork + Meta + WaveTimeline + Transport */}
@@ -1762,29 +1772,20 @@ export function NowPlayingOverlay() {
               style={
                 effectiveFocusMode === "standard"
                   ? {
-                      transform: `translateY(${cinemaIdle ? 14 : 0}px) scale(${npFocusCoverScale})`,
+                      transform: `scale(${npFocusCoverScale})`,
                     }
                   : undefined
               }
-              className={
-                effectiveFocusMode === "clean_lyrics"
-                  ? "hidden"
-                  : effectiveFocusMode === "modern" && hasFoundLyrics
-                    ? "fixed bottom-8 left-8 z-20 flex max-w-[44vw] flex-row items-center gap-4 text-left transition-all duration-700 ease-out"
-                    : `flex flex-col items-center transition-[max-width,transform] duration-700 ease-out ${
-                        effectiveSideMode === "none"
-                          ? "w-full max-w-[min(410px,46vh)]"
-                          : "w-full max-w-[min(380px,44vh)] shrink-0"
-                      }`
-              }
+              className={`flex flex-col items-center transition-[max-width,opacity,transform] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                effectiveFocusMode === "clean_lyrics" ||
+                (effectiveFocusMode === "modern" && hasFoundLyrics)
+                  ? "pointer-events-none max-w-0 shrink-0 scale-95 overflow-hidden opacity-0"
+                  : effectiveSideMode === "none"
+                    ? "w-full max-w-[min(410px,46vh)] opacity-100"
+                    : "w-full max-w-[min(380px,44vh)] shrink-0 opacity-100"
+              }`}
             >
-              <div
-                className={
-                  effectiveFocusMode === "modern" && hasFoundLyrics
-                    ? "h-20 w-20 shrink-0"
-                    : "w-full"
-                }
-              >
+              <div className="w-full">
                 <NowPlayingCoverArt
                   coverUrl={currentCoverUrl}
                   title={currentTrack.title}
@@ -1794,60 +1795,28 @@ export function NowPlayingOverlay() {
                   dissolveAudioReactive={npCoverDissolveAudioReactive}
                   pulseStrength={npCoverPulseStrength}
                   isPlaying={isPlaying}
-                  roundedClassName={
-                    effectiveFocusMode === "modern" && hasFoundLyrics
-                      ? "rounded-xl"
-                      : "rounded-2xl"
-                  }
-                  iconSize={
-                    effectiveFocusMode === "modern" && hasFoundLyrics ? 32 : 84
-                  }
+                  roundedClassName="rounded-2xl"
+                  iconSize={84}
                 />
               </div>
 
-              <div
-                className={
-                  effectiveFocusMode === "modern" && hasFoundLyrics
-                    ? "min-w-0 flex-1 text-left"
-                    : "mt-6 w-full text-center"
-                }
-              >
+              <div className="mt-6 w-full text-center">
                 {currentAlbumId ? (
                   <button
                     onClick={openAlbum}
-                    className={`font-display block max-w-full truncate font-bold tracking-tight text-fg transition-colors hover:text-accent hover:underline ${
-                      effectiveFocusMode === "modern" && hasFoundLyrics
-                        ? "text-lg"
-                        : "mx-auto text-xl"
-                    }`}
+                    className="font-display mx-auto block max-w-full text-xl font-bold tracking-tight text-fg transition-colors hover:text-accent hover:underline"
                   >
-                    {effectiveFocusMode === "modern" &&
-                    npModernProgressPos === "title_fill" ? (
-                      <ModernTitleFill title={currentTrack.title} />
-                    ) : (
-                      currentTrack.title
-                    )}
+                    <MarqueeText center>{currentTrack.title}</MarqueeText>
                   </button>
                 ) : (
-                  <h1
-                    className={`font-display truncate font-bold tracking-tight text-fg ${
-                      effectiveFocusMode === "modern" && hasFoundLyrics
-                        ? "text-lg"
-                        : "text-xl"
-                    }`}
-                  >
-                    {effectiveFocusMode === "modern" &&
-                    npModernProgressPos === "title_fill" ? (
-                      <ModernTitleFill title={currentTrack.title} />
-                    ) : (
-                      currentTrack.title
-                    )}
+                  <h1 className="font-display text-xl font-bold tracking-tight text-fg">
+                    <MarqueeText center>{currentTrack.title}</MarqueeText>
                   </h1>
                 )}
-                <p className="mt-1 flex min-w-0 flex-wrap items-center gap-y-0.5 text-sm text-muted">
+                <MarqueeText center className="mt-1 text-sm text-muted">
                   {(currentTrackRaw?.artists ?? []).length > 0 ? (
                     (currentTrackRaw?.artists ?? []).map((art, i, arr) => (
-                      <span key={art.id} className="inline-flex shrink-0 items-center">
+                      <span key={art.id} className="inline-flex shrink-0 items-center align-middle">
                         <button
                           onClick={() => openArtist(art.id)}
                           className="inline-flex items-center gap-1.5 transition-colors hover:text-fg hover:underline"
@@ -1873,23 +1842,32 @@ export function NowPlayingOverlay() {
                   ) : (
                     <span>{currentTrack.artist}</span>
                   )}
-                </p>
+                </MarqueeText>
               </div>
 
-              {effectiveFocusMode !== "modern" && (
-                <div className="mt-5 w-full">
-                  <NowPlayingTimeline />
-                </div>
-              )}
-
-              {/* Row 1: Primary Transport */}
               <div
-                className={`mt-4 flex items-center justify-center gap-5 transition-[opacity,transform] duration-500 ${
-                  cinemaIdle
-                    ? "pointer-events-none h-0 translate-y-3 overflow-hidden opacity-0"
-                    : "translate-y-0 opacity-100"
+                className={`grid w-full transition-[grid-template-rows,opacity,margin] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                  effectiveFocusMode === "modern"
+                    ? "pointer-events-none mt-0 grid-rows-[0fr] opacity-0"
+                    : "mt-5 grid-rows-[1fr] opacity-100"
                 }`}
               >
+                <div className="overflow-hidden">
+                  <NowPlayingTimeline />
+                </div>
+              </div>
+
+              {/* Row 1 + Row 2: Smooth CSS Grid collapse on idle focus */}
+              <div
+                className={`grid w-full transition-[grid-template-rows,opacity,transform,margin] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                  cinemaIdle
+                    ? "pointer-events-none mt-0 grid-rows-[0fr] translate-y-2 opacity-0"
+                    : "mt-4 grid-rows-[1fr] translate-y-0 opacity-100"
+                }`}
+              >
+                <div className="flex flex-col items-center overflow-hidden">
+                  {/* Row 1: Primary Transport */}
+                  <div className="flex items-center justify-center gap-5">
                 <button
                   aria-label={disliked ? "Убрать дизлайк" : "Не нравится"}
                   title={disliked ? "Убрать дизлайк" : "Не нравится (пропустить)"}
@@ -1941,13 +1919,7 @@ export function NowPlayingOverlay() {
               </div>
 
               {/* Row 2: Secondary Controls Capsule */}
-              <div
-                className={`mt-3 flex items-center justify-center gap-1 rounded-full bg-surface/55 px-2.5 py-1 backdrop-blur-md ring-1 ring-border/40 transition-[opacity,transform] duration-500 ${
-                  cinemaIdle
-                    ? "pointer-events-none h-0 translate-y-3 overflow-hidden opacity-0"
-                    : "translate-y-0 opacity-100"
-                }`}
-              >
+              <div className="mt-3 flex items-center justify-center gap-1 rounded-full bg-surface/55 px-2.5 py-1 backdrop-blur-md ring-1 ring-border/40">
                 <button
                   aria-label="Перемешать"
                   title="Перемешать"
@@ -2012,6 +1984,8 @@ export function NowPlayingOverlay() {
                 </button>
 
                 <VolumeControl variant="inline" />
+              </div>
+                </div>
               </div>
             </div>
 
@@ -2110,11 +2084,99 @@ export function NowPlayingOverlay() {
           </div>
         )}
 
-        {effectiveFocusMode === "modern" &&
-          (npModernProgressPos === "top" ||
-            npModernProgressPos === "bottom") && (
+        {!isMobile && (
+          <div
+            className={`fixed bottom-8 left-8 z-20 flex w-[min(760px,calc(100vw-4rem))] items-center gap-4 text-left transition-[opacity,transform] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+              effectiveFocusMode === "modern" && hasFoundLyrics
+                ? "translate-y-0 opacity-100"
+                : "pointer-events-none translate-y-4 opacity-0"
+            }`}
+          >
+            <div className="h-20 w-20 shrink-0">
+              <NowPlayingCoverArt
+                coverUrl={currentCoverUrl}
+                title={currentTrack.title}
+                effect={npCoverEffect}
+                dissolveStrength={npCoverDissolveStrength}
+                dissolveSpeed={npCoverDissolveSpeed}
+                dissolveAudioReactive={npCoverDissolveAudioReactive}
+                pulseStrength={npCoverPulseStrength}
+                isPlaying={isPlaying}
+                roundedClassName="rounded-xl"
+                iconSize={32}
+              />
+            </div>
+            <div className="min-w-0 flex-1">
+              {currentAlbumId ? (
+                <button
+                  onClick={openAlbum}
+                  className="font-display block w-full text-left text-lg font-bold tracking-tight text-fg transition-colors hover:text-accent hover:underline"
+                >
+                  <MarqueeText>
+                    {npModernProgressPos === "title_fill" ? (
+                      <ModernTitleFill title={currentTrack.title} />
+                    ) : (
+                      currentTrack.title
+                    )}
+                  </MarqueeText>
+                </button>
+              ) : (
+                <h1 className="font-display text-lg font-bold tracking-tight text-fg">
+                  <MarqueeText>
+                    {npModernProgressPos === "title_fill" ? (
+                      <ModernTitleFill title={currentTrack.title} />
+                    ) : (
+                      currentTrack.title
+                    )}
+                  </MarqueeText>
+                </h1>
+              )}
+              <MarqueeText className="mt-1 text-sm text-muted">
+                {(currentTrackRaw?.artists ?? []).length > 0 ? (
+                  (currentTrackRaw?.artists ?? []).map((art, i, arr) => (
+                    <span key={art.id} className="inline-flex shrink-0 items-center align-middle">
+                      <button
+                        onClick={() => openArtist(art.id)}
+                        className="inline-flex items-center gap-1.5 transition-colors hover:text-fg hover:underline"
+                      >
+                        {npShowArtistAvatars && (
+                          art.coverUrl ? (
+                            <img
+                              src={art.coverUrl}
+                              alt=""
+                              className="h-4 w-4 shrink-0 rounded-full object-cover"
+                            />
+                          ) : (
+                            <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-fg/12 text-subtle">
+                              <User size={10} weight="bold" />
+                            </span>
+                          )
+                        )}
+                        <span>{art.name}</span>
+                      </button>
+                      {i < arr.length - 1 ? <span className="mr-1">,</span> : null}
+                    </span>
+                  ))
+                ) : (
+                  <span>{currentTrack.artist}</span>
+                )}
+              </MarqueeText>
+            </div>
+          </div>
+        )}
+
+        <div
+          className={`transition-opacity duration-500 ${
+            effectiveFocusMode === "modern" &&
+            (npModernProgressPos === "top" || npModernProgressPos === "bottom")
+              ? "opacity-100"
+              : "pointer-events-none opacity-0"
+          }`}
+        >
+          {(npModernProgressPos === "top" || npModernProgressPos === "bottom") && (
             <ModernFocusProgressStrip position={npModernProgressPos} />
           )}
+        </div>
 
         {isRemoteControlling && (
           <button

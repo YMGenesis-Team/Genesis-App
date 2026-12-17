@@ -66,6 +66,7 @@ import {
   useAppStore,
   type AppRoute,
 } from "../store/appStore";
+import { isEffectiveReducedMotion } from "../utils/animationPerf";
 import { createThresholdHaptic, triggerHaptic } from "../utils/haptics";
 import { openYandexMusicUrl, parseYandexMusicUrl } from "../utils/yandexLinks";
 
@@ -222,11 +223,14 @@ export function MobileShell() {
   );
 
   const scrollRef = useRef<HTMLElement>(null);
+  const tabTrackRef = useRef<HTMLDivElement>(null);
+  const forYouScrollRef = useRef<HTMLDivElement>(null);
+  const collectionScrollRef = useRef<HTMLDivElement>(null);
+  const wasTopTabRef = useRef(true);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const lastLiveQueryRef = useRef("");
   const pullBarRef = useRef<HTMLDivElement>(null);
   const pullLabelRef = useRef<HTMLSpanElement>(null);
-  const tabClearTimerRef = useRef<number | null>(null);
   const miniCardRef = useRef<HTMLDivElement>(null);
   const miniNextPeekRef = useRef<HTMLDivElement>(null);
   const miniPrevPeekRef = useRef<HTMLDivElement>(null);
@@ -301,7 +305,9 @@ export function MobileShell() {
   }, []);
 
   useEffect(() => {
-    scrollRef.current?.scrollTo({ top: 0 });
+    if (route.view !== "foryou" && route.view !== "wave" && route.view !== "playlists") {
+      scrollRef.current?.scrollTo({ top: 0 });
+    }
     if (route.view === "search") {
       window.setTimeout(() => searchInputRef.current?.focus(), 60);
     }
@@ -384,6 +390,22 @@ export function MobileShell() {
     route.view === "likes" ||
     (isWavePull && Boolean(account));
 
+  useEffect(() => {
+    if (!isTopTab) {
+      wasTopTabRef.current = false;
+      return;
+    }
+    const animate = wasTopTabRef.current;
+    wasTopTabRef.current = true;
+    applyTabTransform(0, animate, topTabIndex);
+  }, [isTopTab, topTabIndex]);
+
+  function getActiveScrollTop(): number {
+    if (route.view === "foryou") return forYouScrollRef.current?.scrollTop ?? 0;
+    if (route.view === "playlists") return collectionScrollRef.current?.scrollTop ?? 0;
+    return scrollRef.current?.scrollTop ?? 0;
+  }
+
   const nextPreviewTrack =
     queueIndex >= 0 && queueIndex + 1 < queue.length
       ? queue[queueIndex + 1]
@@ -425,27 +447,30 @@ export function MobileShell() {
     return false;
   }
 
-  function applyTabTransform(dx: number, animating: boolean) {
-    const el = scrollRef.current;
-    if (!el) return;
-    if (tabClearTimerRef.current !== null) {
-      window.clearTimeout(tabClearTimerRef.current);
-      tabClearTimerRef.current = null;
-    }
-    if (!animating) {
-      el.style.transition = "none";
-      el.style.transform = dx !== 0 ? `translate3d(${dx}px, 0, 0)` : "";
+  function applyTabTransform(
+    dx: number,
+    animating: boolean,
+    targetIndex = topTabIndex,
+  ) {
+    const track = tabTrackRef.current;
+    if (!track || targetIndex < 0) return;
+    const basePct = -targetIndex * 100;
+    const reduced = isEffectiveReducedMotion(
+      useAppStore.getState().reducedMotion,
+    );
+    if (!animating || reduced) {
+      track.style.transition = "none";
+      track.style.transform =
+        dx !== 0
+          ? `translate3d(calc(${basePct}% + ${dx}px), 0, 0)`
+          : `translate3d(${basePct}%, 0, 0)`;
       return;
     }
-    el.style.transition = "transform 200ms cubic-bezier(0.22, 1, 0.36, 1)";
-    el.style.transform = "translate3d(0, 0, 0)";
-    tabClearTimerRef.current = window.setTimeout(() => {
-      tabClearTimerRef.current = null;
-      if (scrollRef.current) {
-        scrollRef.current.style.transition = "";
-        scrollRef.current.style.transform = "";
-      }
-    }, 210);
+    track.style.transition = "transform 280ms cubic-bezier(0.22, 1, 0.36, 1)";
+    track.style.transform =
+      dx !== 0
+        ? `translate3d(calc(${basePct}% + ${dx}px), 0, 0)`
+        : `translate3d(${basePct}%, 0, 0)`;
   }
 
   function applyPullDom(py: number) {
@@ -505,7 +530,7 @@ export function MobileShell() {
     if (s.mode === "none") {
       const canStartPull =
         canPullRefresh &&
-        (scrollRef.current?.scrollTop ?? 0) <= 0 &&
+        getActiveScrollTop() <= 0 &&
         dy > 16 &&
         dy > Math.abs(dx) * 1.5;
 
@@ -545,11 +570,14 @@ export function MobileShell() {
       const canLeft = topTabIndex < MOBILE_TABS.length - 1;
       const canRight = topTabIndex > 0;
       const resist =
-        (dx < 0 && !canLeft) || (dx > 0 && !canRight) ? 0.18 : 0.45;
-      const visualDx = Math.max(-96, Math.min(96, dx * resist));
-      const willSwitch = (dx < -60 && canLeft) || (dx > 60 && canRight);
+        (dx < 0 && !canLeft) || (dx > 0 && !canRight) ? 0.22 : 1;
+      const maxDrag = typeof window !== "undefined" ? window.innerWidth : 420;
+      const visualDx = Math.max(-maxDrag, Math.min(maxDrag, dx * resist));
+      const threshold = Math.min(90, maxDrag * 0.22);
+      const willSwitch =
+        (dx < -threshold && canLeft) || (dx > threshold && canRight);
       tabHapticRef.current.update(willSwitch);
-      applyTabTransform(visualDx, false);
+      applyTabTransform(visualDx, false, topTabIndex);
     }
   }
 
@@ -567,16 +595,23 @@ export function MobileShell() {
       s.pullY = 0;
       applyPullDom(0);
     } else if (!blocked && s.mode === "tabSwipe") {
-      if (dx < -60 && topTabIndex >= 0 && topTabIndex < MOBILE_TABS.length - 1) {
-        navigate(MOBILE_TABS[topTabIndex + 1].route);
-      } else if (dx > 60 && topTabIndex > 0) {
-        navigate(MOBILE_TABS[topTabIndex - 1].route);
+      const maxDrag = typeof window !== "undefined" ? window.innerWidth : 420;
+      const threshold = Math.min(90, maxDrag * 0.22);
+      if (dx < -threshold && topTabIndex >= 0 && topTabIndex < MOBILE_TABS.length - 1) {
+        const nextIdx = topTabIndex + 1;
+        applyTabTransform(0, true, nextIdx);
+        navigate(MOBILE_TABS[nextIdx].route);
+      } else if (dx > threshold && topTabIndex > 0) {
+        const prevIdx = topTabIndex - 1;
+        applyTabTransform(0, true, prevIdx);
+        navigate(MOBILE_TABS[prevIdx].route);
+      } else {
+        applyTabTransform(0, true, topTabIndex);
       }
-      applyTabTransform(0, true);
     } else {
       s.pullY = 0;
       applyPullDom(0);
-      applyTabTransform(0, true);
+      applyTabTransform(0, true, topTabIndex);
     }
     if (s.mode === "pull" || s.mode === "tabSwipe") {
       releaseGestureDeferred("main-nav");
@@ -824,10 +859,12 @@ export function MobileShell() {
           navTouchRef.current.mode = "none";
           navTouchRef.current.pullY = 0;
           applyPullDom(0);
-          applyTabTransform(0, true);
+          applyTabTransform(0, true, topTabIndex);
         }}
-        className={`relative z-10 flex-1 ${
-          route.view === "wave" ? "overflow-hidden" : "overflow-y-auto"
+        className={`relative z-10 flex flex-1 flex-col ${
+          isTopTab
+            ? "overflow-hidden"
+            : "overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         }`}
       >
         <div
@@ -869,10 +906,34 @@ export function MobileShell() {
           </div>
         )}
 
-        {route.view === "wave" && <HomeView />}
-        {route.view === "foryou" && (
-          <ForYouView scrollContainerRef={scrollRef} />
-        )}
+        {isTopTab ? (
+          <div className="relative min-h-0 flex-1 overflow-hidden">
+            <div
+              ref={tabTrackRef}
+              style={{
+                transform: `translate3d(${-Math.max(0, topTabIndex) * 100}%, 0, 0)`,
+              }}
+              className="flex h-full w-full will-change-transform"
+            >
+              <div
+                ref={forYouScrollRef}
+                className="h-full w-full shrink-0 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+              >
+                <ForYouView scrollContainerRef={forYouScrollRef} />
+              </div>
+              <div className="h-full w-full shrink-0 overflow-hidden">
+                <HomeView />
+              </div>
+              <div
+                ref={collectionScrollRef}
+                className="h-full w-full shrink-0 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+              >
+                <MobileCollectionView />
+              </div>
+            </div>
+          </div>
+        ) : (
+          <>
         {route.view === "foryouSection" && (
           <ForYouSectionView section={route.section} />
         )}
@@ -1031,8 +1092,6 @@ export function MobileShell() {
         )}
 
         {/* MOBILE COLLECTION (Official YM layout) */}
-        {route.view === "playlists" && <MobileCollectionView />}
-
         {route.view === "collectionPlaylists" && <PlaylistsView />}
 
         {route.view === "likedAlbums" && (
@@ -1208,6 +1267,8 @@ export function MobileShell() {
         {route.view === "stats" && <StatsView />}
         {route.view === "local" && <LocalFilesView scrollContainerRef={scrollRef} />}
         {route.view === "settings" && <SettingsView />}
+          </>
+        )}
       </main>
 
       {/* Gesture-Enabled Floating Mini-Player (always visible on mobile) */}
