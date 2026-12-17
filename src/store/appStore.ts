@@ -1622,6 +1622,7 @@ let persistedWaveHistory: WaveHistoryEntry[] = loadPersistedWaveHistory();
 let consecutiveStreamErrors = 0;
 let lastErrorTrackId: string | null = null;
 let isAutoSkippingOnError = false;
+let playTrackSeq = 0;
 
 function resolvePreferLossless(
   mode: QualityMode,
@@ -3878,6 +3879,7 @@ export const useAppStore = create<AppStore>((set, get) => {
     },
 
     playTrack: async (track, list, opts) => {
+      const reqSeq = ++playTrackSeq;
       const prevState = get();
       const fromWave = opts?.fromWave ?? false;
       const autoplay = opts?.autoplay ?? true;
@@ -4094,6 +4096,7 @@ export const useAppStore = create<AppStore>((set, get) => {
           track.id,
           wantLossless,
         );
+        if (reqSeq !== playTrackSeq) return;
         set((state) => ({
           currentTrack: {
             ...state.currentTrack,
@@ -4114,6 +4117,7 @@ export const useAppStore = create<AppStore>((set, get) => {
             durationSec: summary.durationSec,
           },
         );
+        if (reqSeq !== playTrackSeq) return;
 
         if (autoplay) {
           const cur = get();
@@ -4180,6 +4184,9 @@ export const useAppStore = create<AppStore>((set, get) => {
         }
       } catch (err) {
         const msg = String(err);
+        if (reqSeq !== playTrackSeq || msg.includes("AbortError")) {
+          return;
+        }
         const curBeforeSkip = get();
         if (
           curBeforeSkip.currentTrack.id === track.id &&
@@ -4195,10 +4202,11 @@ export const useAppStore = create<AppStore>((set, get) => {
           void curBeforeSkip.playNext();
           return;
         }
+        console.warn("Не удалось подготовить трек:", err);
         set({
           isBuffering: false,
           isPlaying: false,
-          playbackError: `Не удалось подготовить трек: ${msg}`,
+          playbackError: null,
         });
       }
     },
