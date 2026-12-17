@@ -1990,7 +1990,7 @@ export function NowPlayingOverlay() {
             </div>
 
             {sideMode === "queue" && (
-              <div className="flex h-full max-h-[600px] min-h-0 flex-1 flex-col rounded-2xl bg-surface/65 p-5 backdrop-blur-md">
+              <div className="flex h-full max-h-[37.5rem] min-h-0 flex-1 flex-col rounded-2xl bg-surface/65 p-5 backdrop-blur-md">
                 <div className="mb-4 flex items-center gap-2">
                   <button
                     onClick={() => setQueueTab("next")}
@@ -2061,7 +2061,7 @@ export function NowPlayingOverlay() {
                                 : "mx-auto"
                           }`
                         : `flex h-full min-h-0 flex-1 flex-col px-4 transition-[max-height] duration-700 ${
-                            cinemaIdle ? "max-h-[84vh]" : "max-h-[600px]"
+                            cinemaIdle ? "max-h-[84vh]" : "max-h-[37.5rem]"
                           }`
                     : "hidden"
                 }
@@ -2086,7 +2086,7 @@ export function NowPlayingOverlay() {
 
         {!isMobile && (
           <div
-            className={`fixed bottom-8 left-8 z-20 flex w-[min(760px,calc(100vw-4rem))] items-center gap-4 text-left transition-[opacity,transform] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+            className={`fixed bottom-8 left-8 z-20 flex w-[min(47.5rem,calc(100vw-4rem))] items-center gap-4 text-left transition-[opacity,transform] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
               effectiveFocusMode === "modern" && hasFoundLyrics
                 ? "translate-y-0 opacity-100"
                 : "pointer-events-none translate-y-4 opacity-0"

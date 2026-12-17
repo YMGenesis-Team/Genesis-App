@@ -86,8 +86,26 @@ export function TrackList({
   );
 
   const isMobile = useIsMobile();
+  const [rootFontScale, setRootFontScale] = useState(() => {
+    if (typeof window === "undefined") return 1;
+    const px = parseFloat(getComputedStyle(document.documentElement).fontSize);
+    return Number.isFinite(px) && px > 0 ? px / 16 : 1;
+  });
+
+  useEffect(() => {
+    const syncRootScale = () => {
+      const px = parseFloat(getComputedStyle(document.documentElement).fontSize);
+      const next = Number.isFinite(px) && px > 0 ? px / 16 : 1;
+      setRootFontScale((prev) => (Math.abs(prev - next) > 0.005 ? next : prev));
+    };
+    window.addEventListener("resize", syncRootScale, { passive: true });
+    return () => window.removeEventListener("resize", syncRootScale);
+  }, []);
+
   const trackScale = uiScale.tracks ?? uiScale.global;
-  const rowH = Math.round((isMobile ? MOBILE_ROW_HEIGHT : ROW_HEIGHT) * trackScale);
+  const rowH = Math.round(
+    (isMobile ? MOBILE_ROW_HEIGHT : ROW_HEIGHT) * trackScale * rootFontScale,
+  );
 
   const listRef = useRef<HTMLDivElement>(null);
   const [range, setRange] = useState({ start: 0, end: 40 });

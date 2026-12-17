@@ -250,7 +250,7 @@ const SETTINGS_SEARCH_INDEX: SearchEntry[] = [
     tab: "general",
     tabLabel: "Основные",
     title: "Автоматическое обновление",
-    description: "Фоновая проверка, скачивание и установка новых версий с GitHub",
+    description: "Фоновая проверка при запуске и каждый час, скачивание и установка новых версий с GitHub",
     keywords: "обновление автообновление версия github скачать установить",
   },
   {
@@ -1467,7 +1467,7 @@ export function SettingsView() {
                       id="setting-auto-update"
                       highlighted={highlightedId === "setting-auto-update"}
                       title="Автоматическое обновление"
-                      description="Тихая проверка и загрузка новых версий с GitHub в фоне"
+                      description="Тихая проверка при запуске и каждый час с загрузкой новых версий в фоне"
                       control={
                         <SettingsSwitch
                           checked={updateState?.autoUpdateEnabled ?? true}

@@ -1996,12 +1996,20 @@ pub fn run() {
                 updater: Arc::clone(&updater),
             });
 
-            if updater.is_auto_update_enabled() {
+            {
                 let updater_bg = Arc::clone(&updater);
                 let app_upd = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
                     tokio::time::sleep(std::time::Duration::from_secs(4)).await;
-                    updater_bg.check_for_updates(&app_upd, true).await;
+                    let mut interval =
+                        tokio::time::interval(std::time::Duration::from_secs(3600));
+                    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                    loop {
+                        interval.tick().await;
+                        if updater_bg.is_auto_update_enabled() {
+                            updater_bg.check_for_updates(&app_upd, true).await;
+                        }
+                    }
                 });
             }
 

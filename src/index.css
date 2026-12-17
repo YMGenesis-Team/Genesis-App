@@ -146,6 +146,13 @@ body,
   overscroll-behavior-y: none;
 }
 
+/* Proportional scaling on 2K+ (QHD / UWQHD / 4K) monitors to match FHD proportions */
+@media (min-width: 2100px) and (min-height: 1180px) {
+  html {
+    font-size: clamp(16px, min(0.833333vw, 1.481481vh), 32px);
+  }
+}
+
 button,
 a,
 [role="button"] {
