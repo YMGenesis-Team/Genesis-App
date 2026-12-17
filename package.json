@@ -1,7 +1,7 @@
 {
   "name": "yandex-music-genesis",
   "private": true,
-  "version": "1.9.1-2k-side-clipping-fix",
+  "version": "1.9.2-mobile-ui-and-library-sync",
   "type": "module",
   "scripts": {
     "dev": "vite",

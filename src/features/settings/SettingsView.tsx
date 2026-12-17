@@ -1615,7 +1615,7 @@ export function SettingsView() {
                       >
                         <span>О приложении и диагностика</span>
                         <span className="flex items-center gap-2 font-mono text-xs font-normal text-muted">
-                          <span>v{bootstrap?.version ?? "1.9.1-2k-side-clipping-fix"}</span>
+                          <span>v{bootstrap?.version ?? "1.9.2-mobile-ui-and-library-sync"}</span>
                           {diagOpen ? (
                             <CaretDown size={14} weight="bold" />
                           ) : (
@@ -1629,7 +1629,7 @@ export function SettingsView() {
                           <div>
                             <div className="text-subtle">Версия</div>
                             <div className="mt-1 font-mono text-fg">
-                              Genesis v{bootstrap?.version ?? "1.9.1-2k-side-clipping-fix"}
+                              Genesis v{bootstrap?.version ?? "1.9.2-mobile-ui-and-library-sync"}
                             </div>
                           </div>
                           <div>
