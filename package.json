@@ -1,7 +1,7 @@
 {
   "name": "yandex-music-genesis",
   "private": true,
-  "version": "1.9.0-hourly-updater-2k-scaling",
+  "version": "1.9.1-2k-side-clipping-fix",
   "type": "module",
   "scripts": {
     "dev": "vite",
