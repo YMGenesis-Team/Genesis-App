@@ -1,7 +1,7 @@
 {
   "name": "yandex-music-genesis",
   "private": true,
-  "version": "1.9.2-mobile-ui-and-library-sync",
+  "version": "1.9.3-hud-redesign-and-pins-sync",
   "type": "module",
   "scripts": {
     "dev": "vite",
