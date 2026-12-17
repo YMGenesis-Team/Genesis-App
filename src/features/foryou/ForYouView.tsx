@@ -440,7 +440,7 @@ export function ForYouView({ scrollContainerRef: _ }: ForYouViewProps) {
                 {chartColumns.map((col, colIdx) => (
                   <div
                     key={`chart-col-${colIdx}`}
-                    className="w-[84vw] max-w-[336px] shrink-0 snap-start space-y-1.5"
+                    className="w-[84vw] max-w-[21rem] shrink-0 snap-start space-y-1.5"
                   >
                     {col.map((tr, rowIdx) => {
                       const rank = colIdx * 4 + rowIdx + 1;

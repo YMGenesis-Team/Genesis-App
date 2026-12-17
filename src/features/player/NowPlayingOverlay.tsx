@@ -1297,7 +1297,7 @@ export function NowPlayingOverlay() {
                   type="button"
                   onClick={sourceBadge.onClick}
                   title={sourceBadge.label}
-                  className="flex max-w-[380px] items-center gap-2 rounded-full px-3 py-1 text-xs font-semibold text-muted transition-colors hover:bg-surface/55 hover:text-fg"
+                  className="flex max-w-[23.75rem] items-center gap-2 rounded-full px-3 py-1 text-xs font-semibold text-muted transition-colors hover:bg-surface/55 hover:text-fg"
                 >
                   <sourceBadge.Icon
                     size={16}
@@ -1781,8 +1781,8 @@ export function NowPlayingOverlay() {
                 (effectiveFocusMode === "modern" && hasFoundLyrics)
                   ? "pointer-events-none max-w-0 shrink-0 scale-95 overflow-hidden opacity-0"
                   : effectiveSideMode === "none"
-                    ? "w-full max-w-[min(410px,46vh)] opacity-100"
-                    : "w-full max-w-[min(380px,44vh)] shrink-0 opacity-100"
+                    ? "w-full max-w-[min(25.625rem,46vh)] opacity-100"
+                    : "w-full max-w-[min(23.75rem,44vh)] shrink-0 opacity-100"
               }`}
             >
               <div className="w-full">

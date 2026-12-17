@@ -109,7 +109,7 @@ export function VolumeControl({
       }}
       onPointerCancel={() => setDragging(false)}
       className={`group flex h-7 cursor-pointer items-center select-none touch-none ${
-        variant === "inline" ? "min-w-0 flex-1" : "w-[104px]"
+        variant === "inline" ? "min-w-0 flex-1" : "w-[6.5rem]"
       }`}
     >
       <div className="relative h-1 w-full rounded-full bg-fg/20">
@@ -135,12 +135,12 @@ export function VolumeControl({
       onClick={toggleMute}
       onWheel={handleWheel}
       className={`flex h-9 shrink-0 items-center justify-center ${buttonRadius} text-muted transition-colors hover:bg-hover hover:text-fg ${
-        showPercentBesideIcon ? "w-[66px] justify-between gap-1 px-2" : "w-9"
+        showPercentBesideIcon ? "w-[4.125rem] justify-between gap-1 px-2" : "w-9"
       }`}
     >
       {showPercentInButton ? (
         <span
-          className={`font-mono text-[11px] font-bold tabular-nums leading-none ${
+          className={`font-mono text-[0.6875rem] font-bold tabular-nums leading-none ${
             pct === 0 ? "text-muted" : "text-fg"
           }`}
         >
@@ -152,7 +152,7 @@ export function VolumeControl({
 
       {showPercentBesideIcon && (
         <span
-          className={`w-[30px] text-right font-mono text-[11px] font-semibold tabular-nums leading-none ${
+          className={`w-[1.875rem] text-right font-mono text-[0.6875rem] font-semibold tabular-nums leading-none ${
             pct === 0 ? "text-muted" : "text-fg/85"
           }`}
         >
@@ -184,14 +184,14 @@ export function VolumeControl({
           className={`flex items-center overflow-hidden transition-[width,opacity,padding] duration-200 ease-out ${
             expanded
               ? showPercentBesideSlider
-                ? "w-[132px] gap-2 pl-2 pr-2.5 opacity-100"
-                : "w-[96px] pl-2 pr-2.5 opacity-100"
+                ? "w-[8.25rem] gap-2 pl-2 pr-2.5 opacity-100"
+                : "w-[6rem] pl-2 pr-2.5 opacity-100"
               : "pointer-events-none w-0 opacity-0"
           }`}
         >
           {sliderElement}
           {showPercentBesideSlider && (
-            <span className="w-[30px] shrink-0 text-right font-mono text-[11px] font-semibold tabular-nums text-fg/85 select-none">
+            <span className="w-[1.875rem] shrink-0 text-right font-mono text-[0.6875rem] font-semibold tabular-nums text-fg/85 select-none">
               {pct}%
             </span>
           )}

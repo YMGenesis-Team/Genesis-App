@@ -98,7 +98,7 @@ function DesktopTrackColumns({
       {columns.map((col, colIdx) => (
         <div
           key={`dcol-${colIdx}`}
-          className="w-[330px] shrink-0 snap-start space-y-1.5 lg:w-[348px]"
+          className="w-[20.625rem] shrink-0 snap-start space-y-1.5 lg:w-[21.75rem]"
         >
           {col.map((tr) => {
             const active = tr.id === currentTrackId;
