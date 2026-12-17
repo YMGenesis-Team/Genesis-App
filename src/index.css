@@ -339,6 +339,20 @@ input[type="checkbox"].genesis-check:checked::after {
   will-change: transform;
 }
 
+@keyframes hudLiquidShift {
+  0%,
+  100% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+}
+.animate-hud-liquid {
+  background-size: 200% 200%;
+  animation: hudLiquidShift 5s ease-in-out infinite;
+}
+
 /* Branded customizable <select> unified with SettingsSegmented well & borderless active item */
 .genesis-select {
   color-scheme: dark;
@@ -480,6 +494,7 @@ input[type="checkbox"].genesis-check:checked::after {
 
 @media (prefers-reduced-motion: reduce) {
   .animate-marquee,
+  .animate-hud-liquid,
   .animate-cover-float,
   .animate-page-enter,
   .animate-slide-right,

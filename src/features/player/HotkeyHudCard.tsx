@@ -11,7 +11,7 @@ import {
 import type { HotkeyHudKind, HotkeyHudPayload } from "../../api/tauriApi";
 import { DynamicSpeakerIcon } from "../../components/SpeakerIcon";
 
-function renderKindIcon(kind: HotkeyHudKind, volumePct: number) {
+function renderKindIcon(kind: HotkeyHudKind, volumePct: number, size = 17) {
   switch (kind) {
     case "volume":
       return (
@@ -21,24 +21,24 @@ function renderKindIcon(kind: HotkeyHudKind, volumePct: number) {
         />
       );
     case "track_next":
-      return <SkipForward size={17} weight="fill" />;
+      return <SkipForward size={size} weight="fill" />;
     case "track_prev":
-      return <SkipBack size={17} weight="fill" />;
+      return <SkipBack size={size} weight="fill" />;
     case "play":
-      return <Play size={17} weight="fill" />;
+      return <Play size={size} weight="fill" />;
     case "pause":
-      return <Pause size={17} weight="fill" />;
+      return <Pause size={size} weight="fill" />;
     case "stop":
-      return <Stop size={17} weight="fill" />;
+      return <Stop size={size} weight="fill" />;
     case "like":
-      return <Heart size={17} weight="fill" />;
+      return <Heart size={size} weight="fill" />;
     case "unlike":
-      return <Heart size={17} weight="regular" />;
+      return <Heart size={size} weight="regular" />;
     case "dislike":
     case "undislike":
-      return <HeartBreak size={17} weight="fill" />;
+      return <HeartBreak size={size} weight="fill" />;
     default:
-      return <MusicNote size={17} weight="fill" />;
+      return <MusicNote size={size} weight="fill" />;
   }
 }
 
@@ -68,11 +68,14 @@ export function HotkeyHudCard({
         ? "text-muted"
         : "text-accent";
 
-  const capsuleStyle = {
-    backgroundImage: isVertical
-      ? `radial-gradient(circle at 50% 82%, rgba(${accentRgb}, 0.22), transparent 68%)`
-      : `radial-gradient(circle at 18% 50%, rgba(${accentRgb}, 0.22), transparent 68%)`,
-  };
+  const tintRgb = isReactionLike
+    ? "251, 113, 133"
+    : isReactionDislike
+      ? "239, 68, 68"
+      : accentRgb;
+
+  const surfaceCls =
+    "relative overflow-hidden bg-bg/88 border border-fg/[0.09] shadow-[0_10px_28px_rgba(0,0,0,0.42)] backdrop-blur-xl transition-[opacity,transform] duration-200 ease-out";
 
   if (isVertical) {
     const motionCls = visible
@@ -83,61 +86,65 @@ export function HotkeyHudCard({
 
     return (
       <div
-        style={capsuleStyle}
-        className={`rounded-full bg-bg/92 ring-1 ring-border-strong/75 shadow-[0_14px_38px_rgba(0,0,0,0.58)] backdrop-blur-xl transition-[opacity,transform] duration-200 ease-out ${
+        className={`${surfaceCls} rounded-full ${
           isVolume
-            ? "flex w-[52px] flex-col items-center gap-2.5 px-2 py-3.5"
-            : "flex w-[56px] max-h-[248px] flex-col items-center gap-2.5 px-2 py-3"
+            ? "flex h-[188px] w-[50px] flex-col items-center justify-between px-1.5 py-3.5"
+            : "flex w-[56px] flex-col items-center justify-center gap-2 p-2"
         } ${motionCls}`}
       >
         {isVolume ? (
           <>
-            <span className="font-mono text-[11px] font-bold tabular-nums text-fg">
+            <div
+              aria-hidden="true"
+              style={{
+                height: `${volumePct}%`,
+                opacity: volumePct === 0 ? 0 : 1,
+                backgroundImage: `linear-gradient(160deg, rgba(${accentRgb}, 0.16) 0%, rgba(${accentRgb}, 0.34) 50%, rgba(${accentRgb}, 0.18) 100%)`,
+                borderTop:
+                  volumePct > 0 && volumePct < 100
+                    ? `1px solid rgba(${accentRgb}, 0.45)`
+                    : "none",
+              }}
+              className="pointer-events-none absolute inset-x-0 bottom-0 animate-hud-liquid transition-[height,opacity] duration-150 ease-out"
+            />
+
+            <span className="relative z-10 font-mono text-[11px] font-semibold tabular-nums text-fg">
               {volumePct}%
             </span>
 
-            <div className="relative h-[132px] w-2.5 overflow-hidden rounded-full bg-fg/15">
-              <div
-                style={{ height: `${volumePct}%` }}
-                className="absolute inset-x-0 bottom-0 rounded-full bg-accent transition-[height] duration-100 ease-out"
-              />
-            </div>
-
-            <span className={`shrink-0 ${actionIconColor}`}>
+            <span className={`relative z-10 shrink-0 ${actionIconColor}`}>
               {renderKindIcon("volume", volumePct)}
             </span>
           </>
         ) : (
           <>
+            <div
+              aria-hidden="true"
+              style={{
+                backgroundImage: `linear-gradient(165deg, rgba(${tintRgb}, 0.18) 0%, rgba(${tintRgb}, 0.05) 55%, rgba(${tintRgb}, 0.14) 100%)`,
+              }}
+              className="pointer-events-none absolute inset-0 animate-hud-liquid"
+            />
+
             {payload.coverUrl ? (
-              <img
-                src={payload.coverUrl}
-                alt=""
-                className="h-10 w-10 shrink-0 rounded-full object-cover ring-1 ring-border/50"
-                draggable={false}
-              />
+              <>
+                <img
+                  src={payload.coverUrl}
+                  alt=""
+                  className="relative z-10 h-10 w-10 shrink-0 rounded-full object-cover ring-1 ring-fg/10"
+                  draggable={false}
+                />
+                <span
+                  className={`relative z-10 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-fg/[0.08] ${actionIconColor}`}
+                >
+                  {renderKindIcon(payload.kind, 100, 22)}
+                </span>
+              </>
             ) : (
               <span
-                className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-fg/[0.07] ${actionIconColor}`}
+                className={`relative z-10 flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-fg/[0.08] ${actionIconColor}`}
               >
-                {renderKindIcon(payload.kind, 100)}
-              </span>
-            )}
-
-            <div className="flex max-h-[124px] min-h-0 items-center gap-0.5 overflow-hidden [writing-mode:vertical-rl] rotate-180">
-              <div className="truncate text-[11px] font-semibold leading-tight text-fg">
-                {payload.title}
-              </div>
-              {payload.subtitle && (
-                <div className="truncate text-[10px] leading-tight text-muted">
-                  {payload.subtitle}
-                </div>
-              )}
-            </div>
-
-            {payload.coverUrl && (
-              <span className={`shrink-0 ${actionIconColor}`}>
-                {renderKindIcon(payload.kind, 100)}
+                {renderKindIcon(payload.kind, 100, 22)}
               </span>
             )}
           </>
@@ -148,48 +155,62 @@ export function HotkeyHudCard({
 
   return (
     <div
-      style={capsuleStyle}
-      className={`rounded-full bg-bg/92 ring-1 ring-border-strong/75 shadow-[0_14px_38px_rgba(0,0,0,0.58)] backdrop-blur-xl transition-[opacity,transform] duration-200 ease-out ${
+      className={`${surfaceCls} rounded-full ${
         isVolume
-          ? "flex h-11 items-center gap-3 px-4"
+          ? "flex h-11 w-[176px] items-center justify-between px-4"
           : "flex h-[52px] max-w-[300px] items-center gap-3 pl-2 pr-4"
       } ${visible ? "scale-100 opacity-100" : "scale-95 opacity-0"}`}
     >
       {isVolume ? (
         <>
-          <span className={`shrink-0 ${actionIconColor}`}>
+          <div
+            aria-hidden="true"
+            style={{
+              width: `${volumePct}%`,
+              opacity: volumePct === 0 ? 0 : 1,
+              backgroundImage: `linear-gradient(110deg, rgba(${accentRgb}, 0.16) 0%, rgba(${accentRgb}, 0.34) 50%, rgba(${accentRgb}, 0.18) 100%)`,
+              borderRight:
+                volumePct > 0 && volumePct < 100
+                  ? `1px solid rgba(${accentRgb}, 0.45)`
+                  : "none",
+            }}
+            className="pointer-events-none absolute inset-y-0 left-0 animate-hud-liquid transition-[width,opacity] duration-150 ease-out"
+          />
+
+          <span className={`relative z-10 shrink-0 ${actionIconColor}`}>
             {renderKindIcon("volume", volumePct)}
           </span>
 
-          <div className="h-1.5 w-28 overflow-hidden rounded-full bg-fg/15">
-            <div
-              style={{ width: `${volumePct}%` }}
-              className="h-full rounded-full bg-accent transition-[width] duration-100 ease-out"
-            />
-          </div>
-
-          <span className="w-[38px] shrink-0 text-right font-mono text-xs font-bold tabular-nums text-fg">
+          <span className="relative z-10 font-mono text-xs font-semibold tabular-nums text-fg">
             {volumePct}%
           </span>
         </>
       ) : (
         <>
+          <div
+            aria-hidden="true"
+            style={{
+              backgroundImage: `linear-gradient(110deg, rgba(${tintRgb}, 0.18) 0%, rgba(${tintRgb}, 0.05) 55%, rgba(${tintRgb}, 0.14) 100%)`,
+            }}
+            className="pointer-events-none absolute inset-0 animate-hud-liquid"
+          />
+
           {payload.coverUrl ? (
             <img
               src={payload.coverUrl}
               alt=""
-              className="h-9 w-9 shrink-0 rounded-full object-cover ring-1 ring-border/50"
+              className="relative z-10 h-9 w-9 shrink-0 rounded-full object-cover ring-1 ring-fg/10"
               draggable={false}
             />
           ) : (
             <span
-              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-fg/[0.07] ${actionIconColor}`}
+              className={`relative z-10 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-fg/[0.08] ${actionIconColor}`}
             >
               {renderKindIcon(payload.kind, 100)}
             </span>
           )}
 
-          <div className="min-w-0 flex-1">
+          <div className="relative z-10 min-w-0 flex-1">
             <div className="truncate text-xs font-semibold text-fg">
               {payload.title}
             </div>
@@ -201,7 +222,7 @@ export function HotkeyHudCard({
           </div>
 
           {payload.coverUrl && (
-            <span className={`shrink-0 ${actionIconColor}`}>
+            <span className={`relative z-10 shrink-0 ${actionIconColor}`}>
               {renderKindIcon(payload.kind, 100)}
             </span>
           )}

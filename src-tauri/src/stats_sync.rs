@@ -167,12 +167,58 @@ pub fn merge_lyrics_sync_docs(
     (LyricsOverridesSyncDoc { entries: merged }, changed)
 }
 
-pub fn merge_pins_sync_docs(local: &PinsSyncDoc, remote: &PinsSyncDoc) -> (PinsSyncDoc, bool) {
+fn is_mobile_platform(platform: &str) -> bool {
+    matches!(
+        platform.trim().to_ascii_lowercase().as_str(),
+        "android" | "ios"
+    )
+}
+
+pub fn merge_pins_sync_docs_for_peer(
+    local: &PinsSyncDoc,
+    remote: &PinsSyncDoc,
+    preserve_local_sections: bool,
+) -> (PinsSyncDoc, bool) {
     if remote.updated_at_ms > local.updated_at_ms {
-        (remote.clone(), true)
+        let mut items = remote.items.clone();
+        let mut updated_at_ms = remote.updated_at_ms;
+        if preserve_local_sections {
+            let mut existing_ids: HashSet<String> = items
+                .iter()
+                .filter_map(|item| item.get("id").and_then(|v| v.as_str()).map(str::to_string))
+                .collect();
+            let mut missing_sections = Vec::new();
+            for item in &local.items {
+                let is_section = item.get("kind").and_then(|v| v.as_str()) == Some("section");
+                if !is_section {
+                    continue;
+                }
+                if let Some(id) = item.get("id").and_then(|v| v.as_str()) {
+                    if !id.is_empty() && existing_ids.insert(id.to_string()) {
+                        missing_sections.push(item.clone());
+                    }
+                }
+            }
+            if !missing_sections.is_empty() {
+                missing_sections.extend(items);
+                items = missing_sections;
+                updated_at_ms = remote.updated_at_ms.saturating_add(1);
+            }
+        }
+        (
+            PinsSyncDoc {
+                items,
+                updated_at_ms,
+            },
+            true,
+        )
     } else {
         (local.clone(), false)
     }
+}
+
+pub fn merge_pins_sync_docs(local: &PinsSyncDoc, remote: &PinsSyncDoc) -> (PinsSyncDoc, bool) {
+    merge_pins_sync_docs_for_peer(local, remote, false)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -681,7 +727,11 @@ impl StatsSyncService {
                 if local_prefs.sync_pins && resp.sync_prefs.sync_pins {
                     if let Some(ref remote_pins) = resp.pins_sync {
                         let local_pins = self.load_pins_sync_doc();
-                        let (merged, changed) = merge_pins_sync_docs(&local_pins, remote_pins);
+                        let (merged, changed) = merge_pins_sync_docs_for_peer(
+                            &local_pins,
+                            remote_pins,
+                            is_mobile_platform(&resp.peer_platform),
+                        );
                         if changed {
                             let _ = self.storage.set_json(KV_PINS_SYNC, &merged);
                             pins_updated = true;
@@ -843,7 +893,11 @@ async fn handle_exchange(
     let pins_resp = if sync_pins {
         let local_pins = state.service.load_pins_sync_doc();
         let merged = if let Some(ref remote_pins) = req.pins_sync {
-            let (m, changed) = merge_pins_sync_docs(&local_pins, remote_pins);
+            let (m, changed) = merge_pins_sync_docs_for_peer(
+                &local_pins,
+                remote_pins,
+                is_mobile_platform(&req.from_platform),
+            );
             if changed {
                 let _ = state.service.storage.set_json(KV_PINS_SYNC, &m);
                 pins_updated = true;
@@ -1003,5 +1057,51 @@ mod tests {
         assert!(changed_newer);
         assert_eq!(merged_newer.items, newer_remote.items);
         assert_eq!(merged_newer.updated_at_ms, 2000);
+    }
+
+    #[test]
+    fn pins_sync_preserves_local_sections_from_mobile_peer() {
+        let local = PinsSyncDoc {
+            items: vec![
+                json!({ "kind": "section", "id": "sec:likes", "section": "likes" }),
+                json!({ "kind": "playlist", "id": "pl:1:1" }),
+            ],
+            updated_at_ms: 1000,
+        };
+        let remote_missing_section = PinsSyncDoc {
+            items: vec![json!({ "kind": "playlist", "id": "pl:1:2" })],
+            updated_at_ms: 2000,
+        };
+
+        let (merged_mobile, changed_mobile) =
+            merge_pins_sync_docs_for_peer(&local, &remote_missing_section, true);
+        assert!(changed_mobile);
+        assert_eq!(
+            merged_mobile.items,
+            vec![
+                json!({ "kind": "section", "id": "sec:likes", "section": "likes" }),
+                json!({ "kind": "playlist", "id": "pl:1:2" }),
+            ]
+        );
+        assert_eq!(merged_mobile.updated_at_ms, 2001);
+
+        let remote_with_section = PinsSyncDoc {
+            items: vec![
+                json!({ "kind": "playlist", "id": "pl:1:2" }),
+                json!({ "kind": "section", "id": "sec:likes", "section": "likes" }),
+            ],
+            updated_at_ms: 2500,
+        };
+        let (merged_same, changed_same) =
+            merge_pins_sync_docs_for_peer(&local, &remote_with_section, true);
+        assert!(changed_same);
+        assert_eq!(merged_same.items, remote_with_section.items);
+        assert_eq!(merged_same.updated_at_ms, 2500);
+
+        let (merged_desktop, changed_desktop) =
+            merge_pins_sync_docs_for_peer(&local, &remote_missing_section, false);
+        assert!(changed_desktop);
+        assert_eq!(merged_desktop.items, remote_missing_section.items);
+        assert_eq!(merged_desktop.updated_at_ms, 2000);
     }
 }

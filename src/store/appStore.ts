@@ -398,7 +398,11 @@ function ensureDefaultLikedPin(
       localStorage.setItem(DEFAULT_LIKES_PIN_MIGRATED_KEY, "1");
       if (!items.some((p) => p.id === DEFAULT_LIKED_PIN.id)) {
         const nextItems = [DEFAULT_LIKED_PIN, ...items];
-        const nextTs = updatedAtMs > 0 ? updatedAtMs : isFirstRun ? 1 : Date.now();
+        const nextTs = isFirstRun
+          ? updatedAtMs > 0
+            ? updatedAtMs
+            : 1
+          : Math.max(updatedAtMs + 1, Date.now());
         localStorage.setItem(
           PINS_V2_KEY,
           JSON.stringify({ items: nextItems, updatedAtMs: nextTs }),
@@ -3676,7 +3680,10 @@ export const useAppStore = create<AppStore>((set, get) => {
           if (dbPins.updatedAtMs > pinnedItemsUpdatedAtMs) {
             savePinnedItemsLocal(sanitizedDbPins, dbPins.updatedAtMs);
             set({ pinnedItems: sanitizedDbPins });
-          } else if (curPins.length > 0 && dbPins.updatedAtMs === 0) {
+          } else if (
+            curPins.length > 0 &&
+            (dbPins.updatedAtMs === 0 || pinnedItemsUpdatedAtMs > dbPins.updatedAtMs)
+          ) {
             const ts = pinnedItemsUpdatedAtMs > 0 ? pinnedItemsUpdatedAtMs : Date.now();
             savePinnedItemsLocal(curPins, ts);
             await tauriApi.savePinnedItemsSync({ items: curPins, updatedAtMs: ts });
