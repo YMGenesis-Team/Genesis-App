@@ -9,7 +9,7 @@ members = [
 resolver = "2"
 
 [workspace.package]
-version = "1.8.3-lyrics-badges-dates-avatars"
+version = "1.8.4-marquee-focus-mobile-animations"
 edition = "2021"
 license = "MIT"
 authors = ["YandexMusicGenesis Contributors"]

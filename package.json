@@ -1,7 +1,7 @@
 {
   "name": "yandex-music-genesis",
   "private": true,
-  "version": "1.8.3-lyrics-badges-dates-avatars",
+  "version": "1.8.4-marquee-focus-mobile-animations",
   "type": "module",
   "scripts": {
     "dev": "vite",
