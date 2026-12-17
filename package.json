@@ -1,7 +1,7 @@
 {
   "name": "yandex-music-genesis",
   "private": true,
-  "version": "1.9.4-android-persistent-auth",
+  "version": "1.10.0-offline-fallback-and-priority",
   "type": "module",
   "scripts": {
     "dev": "vite",
