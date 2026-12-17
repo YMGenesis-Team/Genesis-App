@@ -486,6 +486,14 @@ const SETTINGS_SEARCH_INDEX: SearchEntry[] = [
     keywords: "быстрый доступ лента главная панель скрыть док",
   },
   {
+    id: "setting-highlight-new-releases",
+    tab: "appearance",
+    tabLabel: "Внешний вид",
+    title: "Выделять новые релизы у исполнителей",
+    description: "Показывать блок «Новый релиз» вверху страницы артиста, если релиз вышел недавно",
+    keywords: "новый релиз артист исполнитель выделение новинка альбом сингл",
+  },
+  {
     id: "setting-hide-tabs",
     tab: "appearance",
     tabLabel: "Внешний вид",
@@ -674,6 +682,7 @@ export function SettingsView() {
     skipDislikedTracks,
     offlineFallbackEnabled,
     showQuickAccessDock,
+    highlightNewReleases,
     crossfadeSec,
     uiScale,
     autoDownloadLiked,
@@ -739,6 +748,7 @@ export function SettingsView() {
     setSkipDislikedTracks,
     setOfflineFallbackEnabled,
     setShowQuickAccessDock,
+    setHighlightNewReleases,
     setCrossfadeSec,
     setUiScale,
     resetUiScale,
@@ -812,6 +822,7 @@ export function SettingsView() {
       skipDislikedTracks: s.skipDislikedTracks,
       offlineFallbackEnabled: s.offlineFallbackEnabled,
       showQuickAccessDock: s.showQuickAccessDock,
+      highlightNewReleases: s.highlightNewReleases,
       crossfadeSec: s.crossfadeSec,
       uiScale: s.uiScale,
       autoDownloadLiked: s.autoDownloadLiked,
@@ -877,6 +888,7 @@ export function SettingsView() {
       setSkipDislikedTracks: s.setSkipDislikedTracks,
       setOfflineFallbackEnabled: s.setOfflineFallbackEnabled,
       setShowQuickAccessDock: s.setShowQuickAccessDock,
+      setHighlightNewReleases: s.setHighlightNewReleases,
       setCrossfadeSec: s.setCrossfadeSec,
       setUiScale: s.setUiScale,
       resetUiScale: s.resetUiScale,
@@ -2334,6 +2346,20 @@ export function SettingsView() {
                           checked={showQuickAccessDock}
                           label="Панель быстрого доступа"
                           onChange={setShowQuickAccessDock}
+                        />
+                      }
+                    />
+
+                    <SettingsRow
+                      id="setting-highlight-new-releases"
+                      highlighted={highlightedId === "setting-highlight-new-releases"}
+                      title="Выделять новые релизы у исполнителей"
+                      description="Показывать блок «Новый релиз» вверху страницы артиста, если релиз вышел недавно"
+                      control={
+                        <SettingsSwitch
+                          checked={highlightNewReleases}
+                          label="Выделять новые релизы у исполнителей"
+                          onChange={setHighlightNewReleases}
                         />
                       }
                     />

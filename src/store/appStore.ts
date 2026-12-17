@@ -555,6 +555,7 @@ interface PersistedSettings {
   skipDislikedTracks: boolean;
   offlineFallbackEnabled: boolean;
   showQuickAccessDock: boolean;
+  highlightNewReleases: boolean;
   useNativeTitlebar: boolean;
   waveHistoryWindow: number;
   waveNoRepeat: boolean;
@@ -849,6 +850,7 @@ function loadSettings(): PersistedSettings {
     skipDislikedTracks: true,
     offlineFallbackEnabled: false,
     showQuickAccessDock: true,
+    highlightNewReleases: true,
     useNativeTitlebar: false,
     waveHistoryWindow: DEFAULT_WAVE_HISTORY_WINDOW,
     waveNoRepeat: false,
@@ -913,6 +915,10 @@ function loadSettings(): PersistedSettings {
         parsed.showQuickAccessDock !== undefined
           ? Boolean(parsed.showQuickAccessDock)
           : defaults.showQuickAccessDock,
+      highlightNewReleases:
+        parsed.highlightNewReleases !== undefined
+          ? Boolean(parsed.highlightNewReleases)
+          : defaults.highlightNewReleases,
       useNativeTitlebar:
         parsed.useNativeTitlebar !== undefined
           ? Boolean(parsed.useNativeTitlebar)
@@ -1111,6 +1117,7 @@ interface AppStore {
   offlineFallbackEnabled: boolean;
   offlineFallbackActive: boolean;
   showQuickAccessDock: boolean;
+  highlightNewReleases: boolean;
   useNativeTitlebar: boolean;
   waveHistoryWindow: number;
   waveNoRepeat: boolean;
@@ -1322,6 +1329,7 @@ interface AppStore {
   setSkipDislikedTracks: (enabled: boolean) => void;
   setOfflineFallbackEnabled: (enabled: boolean) => void;
   setShowQuickAccessDock: (enabled: boolean) => void;
+  setHighlightNewReleases: (enabled: boolean) => void;
   setUseNativeTitlebar: (enabled: boolean) => void;
   setDiscordRpcEnabled: (enabled: boolean) => void;
   setDiscordClientId: (clientId: string) => void;
@@ -1970,6 +1978,7 @@ export const useAppStore = create<AppStore>((set, get) => {
       skipDislikedTracks: s.skipDislikedTracks,
       offlineFallbackEnabled: s.offlineFallbackEnabled,
       showQuickAccessDock: s.showQuickAccessDock,
+      highlightNewReleases: s.highlightNewReleases,
       useNativeTitlebar: s.useNativeTitlebar,
       waveHistoryWindow: s.waveHistoryWindow,
       waveNoRepeat: s.waveNoRepeat,
@@ -2190,6 +2199,10 @@ export const useAppStore = create<AppStore>((set, get) => {
         typeof saved.showQuickAccessDock === "boolean"
           ? saved.showQuickAccessDock
           : cur.showQuickAccessDock,
+      highlightNewReleases:
+        typeof saved.highlightNewReleases === "boolean"
+          ? saved.highlightNewReleases
+          : cur.highlightNewReleases,
       useNativeTitlebar:
         typeof saved.useNativeTitlebar === "boolean"
           ? saved.useNativeTitlebar
@@ -2984,6 +2997,7 @@ export const useAppStore = create<AppStore>((set, get) => {
     offlineFallbackEnabled: initialSettings.offlineFallbackEnabled ?? false,
     offlineFallbackActive: false,
     showQuickAccessDock: initialSettings.showQuickAccessDock ?? true,
+    highlightNewReleases: initialSettings.highlightNewReleases ?? true,
     useNativeTitlebar: initialSettings.useNativeTitlebar ?? false,
     waveHistoryWindow: initialSettings.waveHistoryWindow,
     waveNoRepeat: initialSettings.waveNoRepeat,
@@ -3696,6 +3710,11 @@ export const useAppStore = create<AppStore>((set, get) => {
 
     setShowQuickAccessDock: (showQuickAccessDock) => {
       set({ showQuickAccessDock });
+      persistCurrentSettings();
+    },
+
+    setHighlightNewReleases: (highlightNewReleases) => {
+      set({ highlightNewReleases });
       persistCurrentSettings();
     },
 

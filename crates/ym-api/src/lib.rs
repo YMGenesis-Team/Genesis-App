@@ -20,7 +20,7 @@ use crate::models::{
     LegacyDownloadInfoItem, LikesTracksEnvelope, PlaylistDetails, PlaylistDto,
     PlaylistSummary, ResolvedAudioStream, RotorFeedbackPayload, RotorSessionResponse,
     RotorTracksResponse, SearchDto, SearchResponse, ShortTrackRef, Track, TrackLyricsDto,
-    TrackSummary, WaveBatchDto, WaveSettingsInput, WaveStationDto,
+    TrackSummary, UpcomingAlbumDto, WaveBatchDto, WaveSettingsInput, WaveStationDto,
 };
 
 const FILE_INFO_HMAC_SECRET: &str = "p93jhgh689SBReK6ghtw62";
@@ -395,6 +395,33 @@ impl YmClient {
 
     pub async fn disliked_artist_ids(&self, uid: u64) -> Result<Vec<String>, YmApiError> {
         self.artist_reaction_ids(uid, "dislikes").await
+    }
+
+    pub async fn users_presaves_add(
+        &self,
+        uid: u64,
+        album_id: u64,
+        like_after_release: bool,
+    ) -> Result<(), YmApiError> {
+        let album_str = album_id.to_string();
+        let like_str = if like_after_release { "true" } else { "false" };
+        self.post_form_ok(
+            &format!("/users/{uid}/presaves/add"),
+            &[
+                ("albumId", album_str.as_str()),
+                ("likeAfterRelease", like_str),
+            ],
+        )
+        .await
+    }
+
+    pub async fn users_presaves_remove(&self, uid: u64, album_id: u64) -> Result<(), YmApiError> {
+        let album_str = album_id.to_string();
+        self.post_form_ok(
+            &format!("/users/{uid}/presaves/remove"),
+            &[("albumId", album_str.as_str())],
+        )
+        .await
     }
 
     pub async fn set_artist_reaction(
@@ -1159,6 +1186,99 @@ impl YmClient {
                     .get("ogImage")
                     .and_then(|u| u.as_str())
             });
+        let primary_cover = resolve_cover_url(raw_cover, 600);
+
+        let stats_obj = val.get("stats");
+        let last_month_listeners = stats_obj
+            .and_then(|s| s.get("lastMonthListeners"))
+            .and_then(|v| v.as_u64());
+        let last_month_listeners_delta = stats_obj
+            .and_then(|s| s.get("lastMonthListenersDelta"))
+            .and_then(|v| v.as_i64());
+
+        let mut covers: Vec<String> = Vec::new();
+        let mut push_cover_uri = |uri: Option<&str>| {
+            if let Some(resolved) = resolve_cover_url(uri, 600) {
+                if !covers.iter().any(|existing| existing == &resolved) {
+                    covers.push(resolved);
+                }
+            }
+        };
+        push_cover_uri(raw_cover);
+        if let Some(all_covers) = val.get("allCovers").and_then(|v| v.as_array()) {
+            for item in all_covers {
+                push_cover_uri(item.get("uri").and_then(|u| u.as_str()));
+                if let Some(items_uri) = item.get("itemsUri").and_then(|v| v.as_array()) {
+                    for sub in items_uri {
+                        push_cover_uri(sub.as_str());
+                    }
+                }
+            }
+        }
+
+        let last_release_ids: Vec<u64> = val
+            .get("lastReleaseIds")
+            .and_then(|v| v.as_array())
+            .map(|arr| arr.iter().filter_map(|v| v.as_u64()).collect())
+            .unwrap_or_default();
+
+        let last_releases: Vec<AlbumSummaryDto> = val
+            .get("lastReleases")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|item| serde_json::from_value::<Album>(item.clone()).ok())
+                    .map(|alb| alb.to_summary())
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        let upcoming_album = val.get("upcomingAlbum").and_then(|ua| {
+            let id = ua.get("id").and_then(|v| v.as_u64())?;
+            let title = ua
+                .get("title")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())?
+                .to_string();
+            let release_type = ua
+                .get("type")
+                .and_then(|v| v.as_str())
+                .map(str::to_string);
+            let release_date = ua
+                .get("releaseDate")
+                .and_then(|v| v.as_str())
+                .map(str::to_string);
+            let milliseconds_until_release = ua
+                .get("millisecondsUntilRelease")
+                .and_then(|v| v.as_u64());
+            let cover_url = resolve_cover_url(
+                ua.get("coverUri").and_then(|v| v.as_str()),
+                600,
+            );
+            let presaved = ua.get("presaved").and_then(|v| v.as_bool());
+            let artists = ua
+                .get("artists")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|item| serde_json::from_value::<Artist>(item.clone()).ok())
+                        .map(|a| a.to_ref())
+                        .filter(|a| !a.id.is_empty() && a.id != "null")
+                        .collect()
+                })
+                .unwrap_or_default();
+            Some(UpcomingAlbumDto {
+                id,
+                title,
+                release_type,
+                release_date,
+                milliseconds_until_release,
+                cover_url,
+                presaved,
+                artists,
+            })
+        });
 
         let popular_tracks = val
             .get("popularTracks")
@@ -1212,8 +1332,14 @@ impl YmClient {
             id: artist_id.to_string(),
             name,
             description,
-            cover_url: resolve_cover_url(raw_cover, 600),
+            cover_url: primary_cover,
             likes_count,
+            last_month_listeners,
+            last_month_listeners_delta,
+            covers,
+            last_release_ids,
+            last_releases,
+            upcoming_album,
             tracks_total,
             albums_total,
             popular_tracks,

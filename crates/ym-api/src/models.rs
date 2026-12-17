@@ -90,6 +90,8 @@ pub struct Album {
     pub cover_uri: Option<String>,
     pub track_count: Option<u32>,
     #[serde(default)]
+    pub recent: Option<bool>,
+    #[serde(default)]
     pub artists: Vec<Artist>,
 }
 
@@ -167,6 +169,8 @@ pub struct AlbumSummaryDto {
     pub release_type: Option<String>,
     pub cover_url: Option<String>,
     pub track_count: Option<u32>,
+    #[serde(default)]
+    pub recent: Option<bool>,
 }
 
 impl Album {
@@ -196,6 +200,7 @@ impl Album {
             release_type: self.album_type.clone(),
             cover_url: resolve_cover_url(self.cover_uri.as_deref(), 400),
             track_count: self.track_count,
+            recent: self.recent,
         }
     }
 }
@@ -417,12 +422,41 @@ pub struct AlbumDetailsDto {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct UpcomingAlbumDto {
+    pub id: u64,
+    pub title: String,
+    pub release_type: Option<String>,
+    #[serde(default)]
+    pub release_date: Option<String>,
+    #[serde(default)]
+    pub milliseconds_until_release: Option<u64>,
+    pub cover_url: Option<String>,
+    #[serde(default)]
+    pub presaved: Option<bool>,
+    #[serde(default)]
+    pub artists: Vec<ArtistRef>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ArtistProfileDto {
     pub id: String,
     pub name: String,
     pub description: Option<String>,
     pub cover_url: Option<String>,
     pub likes_count: Option<u64>,
+    #[serde(default)]
+    pub last_month_listeners: Option<u64>,
+    #[serde(default)]
+    pub last_month_listeners_delta: Option<i64>,
+    #[serde(default)]
+    pub covers: Vec<String>,
+    #[serde(default)]
+    pub last_release_ids: Vec<u64>,
+    #[serde(default)]
+    pub last_releases: Vec<AlbumSummaryDto>,
+    #[serde(default)]
+    pub upcoming_album: Option<UpcomingAlbumDto>,
     pub tracks_total: Option<u64>,
     pub albums_total: Option<u64>,
     pub popular_tracks: Vec<TrackSummary>,

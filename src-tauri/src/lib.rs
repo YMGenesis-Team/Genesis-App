@@ -971,6 +971,27 @@ async fn get_artist_profile(
 }
 
 #[tauri::command]
+async fn set_album_presave(
+    state: tauri::State<'_, AppState>,
+    album_id: u64,
+    presaved: bool,
+) -> Result<(), String> {
+    let uid = state.resolve_uid().await?;
+    let client = state.client.read().await.clone();
+    if presaved {
+        client
+            .users_presaves_add(uid, album_id, true)
+            .await
+            .map_err(|e| e.to_string())
+    } else {
+        client
+            .users_presaves_remove(uid, album_id)
+            .await
+            .map_err(|e| e.to_string())
+    }
+}
+
+#[tauri::command]
 async fn get_for_you_feed(state: tauri::State<'_, AppState>) -> Result<ForYouFeedDto, String> {
     let client = state.client.read().await.clone();
     match client.for_you_feed().await {
@@ -2164,6 +2185,7 @@ pub fn run() {
             search_catalog,
             get_album_details,
             get_artist_profile,
+            set_album_presave,
             get_for_you_feed,
             get_in_style_albums,
             toggle_track_like,

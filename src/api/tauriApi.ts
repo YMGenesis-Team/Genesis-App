@@ -63,6 +63,7 @@ export interface AlbumSummary {
   releaseType: string | null;
   coverUrl: string | null;
   trackCount: number | null;
+  recent?: boolean | null;
 }
 
 export interface AlbumDetails {
@@ -78,12 +79,29 @@ export interface AlbumDetails {
   tracks: TrackItem[];
 }
 
+export interface UpcomingAlbum {
+  id: number;
+  title: string;
+  releaseType: string | null;
+  releaseDate?: string | null;
+  millisecondsUntilRelease?: number | null;
+  coverUrl: string | null;
+  presaved?: boolean | null;
+  artists: ArtistRef[];
+}
+
 export interface ArtistProfile {
   id: string;
   name: string;
   description?: string | null;
   coverUrl: string | null;
   likesCount: number | null;
+  lastMonthListeners?: number | null;
+  lastMonthListenersDelta?: number | null;
+  covers?: string[];
+  lastReleaseIds?: number[];
+  lastReleases?: AlbumSummary[];
+  upcomingAlbum?: UpcomingAlbum | null;
   tracksTotal: number | null;
   albumsTotal: number | null;
   popularTracks: TrackItem[];
@@ -396,6 +414,8 @@ export const tauriApi = {
     invoke<AlbumDetails>("get_album_details", { albumId }),
   getArtistProfile: (artistId: string) =>
     invoke<ArtistProfile>("get_artist_profile", { artistId }),
+  setAlbumPresave: (albumId: number, presaved: boolean) =>
+    invoke<void>("set_album_presave", { albumId, presaved }),
   getForYouFeed: () => invoke<ForYouFeed>("get_for_you_feed"),
   getInStyleAlbums: (artistId: string) =>
     invoke<AlbumSummary[]>("get_in_style_albums", { artistId }),
