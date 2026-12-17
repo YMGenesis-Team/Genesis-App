@@ -1,7 +1,7 @@
 {
   "name": "yandex-music-genesis",
   "private": true,
-  "version": "1.8.4-marquee-focus-mobile-animations",
+  "version": "1.9.0-hourly-updater-2k-scaling",
   "type": "module",
   "scripts": {
     "dev": "vite",
