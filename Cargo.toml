@@ -9,7 +9,7 @@ members = [
 resolver = "2"
 
 [workspace.package]
-version = "1.9.3-hud-redesign-and-pins-sync"
+version = "1.9.4-android-persistent-auth"
 edition = "2021"
 license = "MIT"
 authors = ["YandexMusicGenesis Contributors"]
