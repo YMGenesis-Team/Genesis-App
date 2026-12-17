@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import {
+  ArrowClockwise,
   Check,
   CopySimple,
   Disc,
@@ -126,6 +127,9 @@ export function DesktopShell() {
     playList,
     addTracksToQueue,
     navigate,
+    refreshLikedTracks,
+    refreshPlaylists,
+    bumpPlaylistVersion,
   } = useAppStore(
     useShallow((s) => ({
       route: s.route,
@@ -179,6 +183,9 @@ export function DesktopShell() {
       playList: s.playList,
       addTracksToQueue: s.addTracksToQueue,
       navigate: s.navigate,
+      refreshLikedTracks: s.refreshLikedTracks,
+      refreshPlaylists: s.refreshPlaylists,
+      bumpPlaylistVersion: s.bumpPlaylistVersion,
     })),
   );
 
@@ -242,6 +249,12 @@ export function DesktopShell() {
     }, 10 * 60 * 1000);
     return () => window.clearInterval(timer);
   }, [account, loadForYouFeed]);
+
+  const accountUid = account?.account.uid ?? null;
+  useEffect(() => {
+    if (route.view !== "collection" || !accountUid || !isTauriRuntime()) return;
+    void Promise.allSettled([refreshLikedTracks(), refreshPlaylists()]);
+  }, [route.view, accountUid, refreshLikedTracks, refreshPlaylists]);
 
   useEffect(() => {
     if (route.view !== "playlist" || !isTauriRuntime()) return;
@@ -672,6 +685,23 @@ export function DesktopShell() {
                           batchKey={`playlist:${playlistKey(route.playlist)}`}
                           tracks={filteredPlaylistTracks}
                         />
+                        <button
+                          type="button"
+                          disabled={playlistLoading}
+                          onClick={() => {
+                            bumpPlaylistVersion();
+                            void refreshPlaylists();
+                          }}
+                          aria-label="Обновить плейлист"
+                          title="Обновить плейлист"
+                          className="flex h-10 w-10 items-center justify-center rounded-full bg-surface/85 text-muted transition-colors hover:bg-surface-2 hover:text-fg disabled:opacity-45"
+                        >
+                          <ArrowClockwise
+                            size={15}
+                            weight="bold"
+                            className={playlistLoading ? "animate-spin text-accent" : ""}
+                          />
+                        </button>
                         {(() => {
                           const pinId = `pl:${playlistKey(route.playlist)}`;
                           const isPinned = pinnedItems.some(

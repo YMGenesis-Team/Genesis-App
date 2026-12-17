@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import {
+  ArrowClockwise,
   Globe,
   ListPlus,
   LockSimple,
@@ -12,7 +13,7 @@ import {
   Trash,
   X,
 } from "@phosphor-icons/react";
-import { tauriApi, type PlaylistItem } from "../../api/tauriApi";
+import { isTauriRuntime, tauriApi, type PlaylistItem } from "../../api/tauriApi";
 import { playlistKey, useAppStore } from "../../store/appStore";
 import { useClampedMenuPosition } from "../../utils/useClampedMenuPosition";
 import { ALBUM_GRID, PlaylistCard } from "../common/Cards";
@@ -38,6 +39,7 @@ export function PlaylistsView() {
     addTracksToQueue,
     navigate,
     setAuthModalOpen,
+    refreshPlaylists,
   } = useAppStore(
     useShallow((s) => ({
       account: s.account,
@@ -51,6 +53,7 @@ export function PlaylistsView() {
       addTracksToQueue: s.addTracksToQueue,
       navigate: s.navigate,
       setAuthModalOpen: s.setAuthModalOpen,
+      refreshPlaylists: s.refreshPlaylists,
     })),
   );
 
@@ -62,7 +65,24 @@ export function PlaylistsView() {
   const [newTitle, setNewTitle] = useState("");
   const [newVisibility, setNewVisibility] = useState<"private" | "public">("private");
   const [creating, setCreating] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+
+  const accountUid = account?.account.uid ?? null;
+  useEffect(() => {
+    if (!accountUid || !isTauriRuntime()) return;
+    void refreshPlaylists();
+  }, [accountUid, refreshPlaylists]);
+
+  async function handleRefreshPlaylists() {
+    if (refreshing || !accountUid || !isTauriRuntime()) return;
+    setRefreshing(true);
+    try {
+      await refreshPlaylists();
+    } finally {
+      setRefreshing(false);
+    }
+  }
   const menuRef = useRef<HTMLDivElement>(null);
   const menuPos = useClampedMenuPosition(
     menuRef,
@@ -256,6 +276,20 @@ export function PlaylistsView() {
               className="w-full bg-transparent text-xs text-fg placeholder:text-subtle focus-visible:outline-none"
             />
           </div>
+          <button
+            type="button"
+            disabled={refreshing}
+            onClick={() => void handleRefreshPlaylists()}
+            aria-label="Обновить плейлисты"
+            title="Обновить плейлисты"
+            className="flex h-9 w-9 items-center justify-center rounded-full bg-surface/85 text-muted transition-colors hover:bg-surface-2 hover:text-fg disabled:opacity-45"
+          >
+            <ArrowClockwise
+              size={15}
+              weight="bold"
+              className={refreshing ? "animate-spin text-accent" : ""}
+            />
+          </button>
           <button
             onClick={() => {
               setCreateOpen((v) => !v);

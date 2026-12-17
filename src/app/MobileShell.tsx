@@ -159,6 +159,9 @@ export function MobileShell() {
     setLibraryIds,
     loadForYouFeed,
     refreshWaveFresh,
+    refreshLikedTracks,
+    refreshPlaylists,
+    bumpPlaylistVersion,
     waveNotice,
     dismissWaveNotice,
   } = useAppStore(
@@ -219,14 +222,16 @@ export function MobileShell() {
       setLibraryIds: s.setLibraryIds,
       loadForYouFeed: s.loadForYouFeed,
       refreshWaveFresh: s.refreshWaveFresh,
+      refreshLikedTracks: s.refreshLikedTracks,
+      refreshPlaylists: s.refreshPlaylists,
+      bumpPlaylistVersion: s.bumpPlaylistVersion,
     })),
   );
 
   const scrollRef = useRef<HTMLElement>(null);
-  const tabTrackRef = useRef<HTMLDivElement>(null);
+  const tabPanelRefs = useRef<(HTMLDivElement | null)[]>([]);
   const forYouScrollRef = useRef<HTMLDivElement>(null);
   const collectionScrollRef = useRef<HTMLDivElement>(null);
-  const wasTopTabRef = useRef(true);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const lastLiveQueryRef = useRef("");
   const pullBarRef = useRef<HTMLDivElement>(null);
@@ -239,6 +244,8 @@ export function MobileShell() {
   const [playlistLoading, setPlaylistLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [playlistCoverZoomOpen, setPlaylistCoverZoomOpen] = useState(false);
+  const [npClosing, setNpClosing] = useState(false);
+  const wasNpOpenRef = useRef(nowPlayingOpen);
 
   const miniHapticRef = useRef(createThresholdHaptic());
   const tabHapticRef = useRef(createThresholdHaptic());
@@ -386,19 +393,33 @@ export function MobileShell() {
   const isTopTab = topTabIndex >= 0;
   const isWavePull = route.view === "wave";
   const canPullRefresh =
-    route.view === "foryou" ||
-    route.view === "likes" ||
-    (isWavePull && Boolean(account));
+    Boolean(account) &&
+    (route.view === "foryou" ||
+      route.view === "likes" ||
+      route.view === "playlist" ||
+      route.view === "playlists" ||
+      isWavePull);
 
+  // Keep underlying AudioBackdrop3D paused until NowPlayingOverlay finishes collapsing
   useEffect(() => {
-    if (!isTopTab) {
-      wasTopTabRef.current = false;
+    if (nowPlayingOpen) {
+      wasNpOpenRef.current = true;
+      setNpClosing(false);
       return;
     }
-    const animate = wasTopTabRef.current;
-    wasTopTabRef.current = true;
-    applyTabTransform(0, animate, topTabIndex);
-  }, [isTopTab, topTabIndex]);
+    if (!wasNpOpenRef.current) return;
+    wasNpOpenRef.current = false;
+    setNpClosing(true);
+    const timer = window.setTimeout(() => setNpClosing(false), 320);
+    return () => window.clearTimeout(timer);
+  }, [nowPlayingOpen]);
+
+  // Silently refresh library when entering Collection tab
+  const accountUid = account?.account.uid ?? null;
+  useEffect(() => {
+    if (route.view !== "playlists" || !accountUid || !isTauriRuntime()) return;
+    void Promise.allSettled([refreshLikedTracks(), refreshPlaylists()]);
+  }, [route.view, accountUid, refreshLikedTracks, refreshPlaylists]);
 
   function getActiveScrollTop(): number {
     if (route.view === "foryou") return forYouScrollRef.current?.scrollTop ?? 0;
@@ -420,8 +441,12 @@ export function MobileShell() {
       if (route.view === "foryou") {
         await loadForYouFeed(true);
       } else if (route.view === "likes") {
-        const tracks = await tauriApi.getLikedTracks(null);
-        setLikedTracks(tracks);
+        await refreshLikedTracks();
+      } else if (route.view === "playlist") {
+        bumpPlaylistVersion();
+        await refreshPlaylists();
+      } else if (route.view === "playlists") {
+        await Promise.allSettled([refreshLikedTracks(), refreshPlaylists()]);
       } else if (route.view === "wave") {
         await refreshWaveFresh();
       }
@@ -447,30 +472,36 @@ export function MobileShell() {
     return false;
   }
 
-  function applyTabTransform(
-    dx: number,
-    animating: boolean,
-    targetIndex = topTabIndex,
-  ) {
-    const track = tabTrackRef.current;
-    if (!track || targetIndex < 0) return;
-    const basePct = -targetIndex * 100;
+  function applyTabSwipeFade(dx: number, activeIndex = topTabIndex) {
+    if (dx === 0) {
+      for (const panel of tabPanelRefs.current) {
+        if (!panel) continue;
+        panel.style.transition = "";
+        panel.style.opacity = "";
+      }
+      return;
+    }
     const reduced = isEffectiveReducedMotion(
       useAppStore.getState().reducedMotion,
     );
-    if (!animating || reduced) {
-      track.style.transition = "none";
-      track.style.transform =
-        dx !== 0
-          ? `translate3d(calc(${basePct}% + ${dx}px), 0, 0)`
-          : `translate3d(${basePct}%, 0, 0)`;
+    if (reduced) {
+      for (const panel of tabPanelRefs.current) {
+        if (!panel) continue;
+        panel.style.transition = "";
+        panel.style.opacity = "";
+      }
       return;
     }
-    track.style.transition = "transform 280ms cubic-bezier(0.22, 1, 0.36, 1)";
-    track.style.transform =
-      dx !== 0
-        ? `translate3d(calc(${basePct}% + ${dx}px), 0, 0)`
-        : `translate3d(${basePct}%, 0, 0)`;
+    const panel = activeIndex >= 0 ? tabPanelRefs.current[activeIndex] : null;
+    if (!panel) return;
+    const canLeft = activeIndex < MOBILE_TABS.length - 1;
+    const canRight = activeIndex > 0;
+    const hasNeighbor = (dx < 0 && canLeft) || (dx > 0 && canRight);
+    const maxDrag = typeof window !== "undefined" ? window.innerWidth : 420;
+    const threshold = Math.min(90, maxDrag * 0.22);
+    const progress = hasNeighbor ? Math.min(1, Math.abs(dx) / threshold) : 0;
+    panel.style.transition = "none";
+    panel.style.opacity = hasNeighbor ? String(1 - progress * 0.42) : "";
   }
 
   function applyPullDom(py: number) {
@@ -515,7 +546,7 @@ export function MobileShell() {
 
     if (s.mode === "blocked" || isGestureBlockedFor("main-nav")) {
       if (s.mode === "tabSwipe") {
-        applyTabTransform(0, true);
+        applyTabSwipeFade(0, topTabIndex);
       } else if (s.mode === "pull") {
         s.pullY = 0;
         applyPullDom(0);
@@ -569,15 +600,12 @@ export function MobileShell() {
     } else if (s.mode === "tabSwipe") {
       const canLeft = topTabIndex < MOBILE_TABS.length - 1;
       const canRight = topTabIndex > 0;
-      const resist =
-        (dx < 0 && !canLeft) || (dx > 0 && !canRight) ? 0.22 : 1;
       const maxDrag = typeof window !== "undefined" ? window.innerWidth : 420;
-      const visualDx = Math.max(-maxDrag, Math.min(maxDrag, dx * resist));
       const threshold = Math.min(90, maxDrag * 0.22);
       const willSwitch =
         (dx < -threshold && canLeft) || (dx > threshold && canRight);
       tabHapticRef.current.update(willSwitch);
-      applyTabTransform(visualDx, false, topTabIndex);
+      applyTabSwipeFade(dx, topTabIndex);
     }
   }
 
@@ -595,23 +623,20 @@ export function MobileShell() {
       s.pullY = 0;
       applyPullDom(0);
     } else if (!blocked && s.mode === "tabSwipe") {
+      applyTabSwipeFade(0, topTabIndex);
       const maxDrag = typeof window !== "undefined" ? window.innerWidth : 420;
       const threshold = Math.min(90, maxDrag * 0.22);
       if (dx < -threshold && topTabIndex >= 0 && topTabIndex < MOBILE_TABS.length - 1) {
         const nextIdx = topTabIndex + 1;
-        applyTabTransform(0, true, nextIdx);
         navigate(MOBILE_TABS[nextIdx].route);
       } else if (dx > threshold && topTabIndex > 0) {
         const prevIdx = topTabIndex - 1;
-        applyTabTransform(0, true, prevIdx);
         navigate(MOBILE_TABS[prevIdx].route);
-      } else {
-        applyTabTransform(0, true, topTabIndex);
       }
     } else {
       s.pullY = 0;
       applyPullDom(0);
-      applyTabTransform(0, true, topTabIndex);
+      applyTabSwipeFade(0, topTabIndex);
     }
     if (s.mode === "pull" || s.mode === "tabSwipe") {
       releaseGestureDeferred("main-nav");
@@ -736,7 +761,7 @@ export function MobileShell() {
         coverUrl={currentCoverUrl}
         style={showBackdrop ? backdropStyle : "off"}
         intensity={route.view === "wave" ? 0.48 : 0.3}
-        paused={nowPlayingOpen}
+        paused={nowPlayingOpen || npClosing}
       />
 
       <AuthModal />
@@ -859,12 +884,12 @@ export function MobileShell() {
           navTouchRef.current.mode = "none";
           navTouchRef.current.pullY = 0;
           applyPullDom(0);
-          applyTabTransform(0, true, topTabIndex);
+          applyTabSwipeFade(0, topTabIndex);
         }}
         className={`relative z-10 flex flex-1 flex-col ${
           isTopTab
             ? "overflow-hidden"
-            : "overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            : "overflow-y-auto overflow-x-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         }`}
       >
         <div
@@ -909,31 +934,60 @@ export function MobileShell() {
         {isTopTab ? (
           <div className="relative min-h-0 flex-1 overflow-hidden">
             <div
-              ref={tabTrackRef}
-              style={{
-                transform: `translate3d(${-Math.max(0, topTabIndex) * 100}%, 0, 0)`,
+              ref={(el) => {
+                tabPanelRefs.current[0] = el;
+                forYouScrollRef.current = el;
               }}
-              className="flex h-full w-full will-change-transform"
+              aria-hidden={topTabIndex !== 0}
+              className={`absolute inset-0 h-full w-full overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden transition-[opacity,transform,visibility] duration-220 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                topTabIndex === 0
+                  ? "visible pointer-events-auto z-10 translate-y-0 opacity-100"
+                  : "invisible pointer-events-none z-0 translate-y-[6px] opacity-0"
+              }`}
             >
-              <div
-                ref={forYouScrollRef}
-                className="h-full w-full shrink-0 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-              >
-                <ForYouView scrollContainerRef={forYouScrollRef} />
-              </div>
-              <div className="h-full w-full shrink-0 overflow-hidden">
-                <HomeView />
-              </div>
-              <div
-                ref={collectionScrollRef}
-                className="h-full w-full shrink-0 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-              >
-                <MobileCollectionView />
-              </div>
+              <ForYouView scrollContainerRef={forYouScrollRef} />
+            </div>
+            <div
+              ref={(el) => {
+                tabPanelRefs.current[1] = el;
+              }}
+              aria-hidden={topTabIndex !== 1}
+              className={`absolute inset-0 h-full w-full overflow-hidden transition-[opacity,transform,visibility] duration-220 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                topTabIndex === 1
+                  ? "visible pointer-events-auto z-10 translate-y-0 opacity-100"
+                  : "invisible pointer-events-none z-0 translate-y-[6px] opacity-0"
+              }`}
+            >
+              <HomeView />
+            </div>
+            <div
+              ref={(el) => {
+                tabPanelRefs.current[2] = el;
+                collectionScrollRef.current = el;
+              }}
+              aria-hidden={topTabIndex !== 2}
+              className={`absolute inset-0 h-full w-full overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden transition-[opacity,transform,visibility] duration-220 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                topTabIndex === 2
+                  ? "visible pointer-events-auto z-10 translate-y-0 opacity-100"
+                  : "invisible pointer-events-none z-0 translate-y-[6px] opacity-0"
+              }`}
+            >
+              <MobileCollectionView />
             </div>
           </div>
         ) : (
-          <>
+          <div
+            key={
+              route.view === "playlist"
+                ? `pl-${route.playlist.uid}:${route.playlist.kind}`
+                : route.view === "album"
+                  ? `alb-${route.albumId}`
+                  : route.view === "artist"
+                    ? `art-${route.artistId}`
+                    : route.view
+            }
+            className="animate-page-enter w-full min-w-0"
+          >
         {route.view === "foryouSection" && (
           <ForYouSectionView section={route.section} />
         )}
@@ -1265,7 +1319,7 @@ export function MobileShell() {
         {route.view === "stats" && <StatsView />}
         {route.view === "local" && <LocalFilesView scrollContainerRef={scrollRef} />}
         {route.view === "settings" && <SettingsView />}
-          </>
+          </div>
         )}
       </main>
 

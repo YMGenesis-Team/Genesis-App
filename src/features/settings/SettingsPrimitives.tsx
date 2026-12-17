@@ -41,13 +41,13 @@ export function SettingsGroup({
   children: ReactNode;
 }) {
   return (
-    <div>
+    <div className="min-w-0">
       {title && (
         <h3 className="mb-2 px-1 text-[11px] font-semibold uppercase tracking-wider text-fg/65">
           {title}
         </h3>
       )}
-      <div className="divide-y divide-border/40 rounded-2xl bg-surface/55 ring-1 ring-border/45">
+      <div className="min-w-0 divide-y divide-border/40 overflow-hidden rounded-2xl bg-surface/55 ring-1 ring-border/45">
         {children}
       </div>
     </div>
@@ -86,7 +86,7 @@ export function SettingsRow({
               </div>
             )}
           </div>
-          <div>{control}</div>
+          <div className="min-w-0 max-w-full">{control}</div>
         </div>
       ) : (
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-5">
@@ -98,7 +98,7 @@ export function SettingsRow({
               </div>
             )}
           </div>
-          <div className="shrink-0">{control}</div>
+          <div className="min-w-0 max-w-full sm:shrink-0">{control}</div>
         </div>
       )}
     </div>
@@ -206,7 +206,7 @@ export function SettingsSelect<T extends string>({
       title={title ?? selectedOption?.hint ?? selectedOption?.label}
       value={value}
       onChange={(e) => onChange(e.target.value as T)}
-      className={`genesis-select ${className}`}
+      className={`genesis-select min-w-0 max-w-full ${className}`}
     >
       {options.map((opt) => (
         <option key={opt.id} value={opt.id} title={opt.hint}>

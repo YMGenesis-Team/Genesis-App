@@ -576,8 +576,6 @@ export function NowPlayingOverlay() {
         if (sheetRef.current) {
           sheetRef.current.style.transition = "";
           sheetRef.current.style.transform = "";
-          sheetRef.current.style.borderTopLeftRadius = "";
-          sheetRef.current.style.borderTopRightRadius = "";
         }
         if (scrimRef.current) {
           scrimRef.current.style.transition = "";
@@ -598,11 +596,11 @@ export function NowPlayingOverlay() {
       if (!dismissedBySwipeRef.current) {
         if (sheetRef.current) {
           sheetRef.current.style.transition =
-            "transform 280ms cubic-bezier(0.22, 1, 0.36, 1), border-radius 280ms ease";
+            "transform 260ms cubic-bezier(0.22, 1, 0.36, 1)";
           sheetRef.current.style.transform = "translate3d(0, 100%, 0)";
         }
         if (scrimRef.current) {
-          scrimRef.current.style.transition = "opacity 260ms ease";
+          scrimRef.current.style.transition = "opacity 240ms ease";
           scrimRef.current.style.opacity = "0";
         }
       }
@@ -751,7 +749,7 @@ export function NowPlayingOverlay() {
       window.setTimeout(() => setHeartBurst(false), 650);
       return;
     }
-    markTrackLiked(currentTrack.id, next);
+    markTrackLiked(currentTrack.id, next, currentTrackRaw);
     if (next) {
       setHeartBurst(true);
       window.setTimeout(() => setHeartBurst(false), 650);
@@ -759,7 +757,7 @@ export function NowPlayingOverlay() {
     try {
       await tauriApi.toggleTrackLike(currentTrack.id, next);
     } catch {
-      markTrackLiked(currentTrack.id, !next);
+      markTrackLiked(currentTrack.id, !next, currentTrackRaw);
     }
   }
 
@@ -768,31 +766,24 @@ export function NowPlayingOverlay() {
     const scrim = scrimRef.current;
     if (!sheet) return;
     if (animating) {
-      sheet.style.transition =
-        "transform 280ms cubic-bezier(0.22, 1, 0.36, 1), border-radius 280ms ease";
+      sheet.style.transition = "transform 260ms cubic-bezier(0.22, 1, 0.36, 1)";
     } else {
       sheet.style.transition = "none";
     }
 
     if (dy <= 0) {
       sheet.style.transform = "";
-      sheet.style.borderTopLeftRadius = "";
-      sheet.style.borderTopRightRadius = "";
       if (scrim) {
-        scrim.style.transition = animating ? "opacity 260ms ease" : "none";
+        scrim.style.transition = animating ? "opacity 240ms ease" : "none";
         scrim.style.opacity = "";
       }
       return;
     }
 
     const progress = Math.min(1, dy / 380);
-    const scale = 1 - progress * 0.04;
-    const radius = Math.round(progress * 28);
-    sheet.style.transform = `translate3d(0, ${dy}px, 0) scale(${scale})`;
-    sheet.style.borderTopLeftRadius = `${radius}px`;
-    sheet.style.borderTopRightRadius = `${radius}px`;
+    sheet.style.transform = `translate3d(0, ${dy}px, 0)`;
     if (scrim) {
-      scrim.style.transition = animating ? "opacity 260ms ease" : "none";
+      scrim.style.transition = animating ? "opacity 240ms ease" : "none";
       scrim.style.opacity = String(Math.max(0, 0.55 * (1 - progress * 1.15)));
     }
   }
@@ -873,7 +864,7 @@ export function NowPlayingOverlay() {
         dismissedBySwipeRef.current = true;
         if (sheetRef.current) {
           sheetRef.current.style.transition =
-            "transform 260ms cubic-bezier(0.22, 1, 0.36, 1), border-radius 260ms ease";
+            "transform 260ms cubic-bezier(0.22, 1, 0.36, 1)";
           sheetRef.current.style.transform = "translate3d(0, 100%, 0)";
         }
         if (scrimRef.current) {
@@ -1178,12 +1169,18 @@ export function NowPlayingOverlay() {
               : "translate3d(0, 100%, 0)"
             : undefined,
           transition: isMobile
-            ? "transform 280ms cubic-bezier(0.22, 1, 0.36, 1), border-radius 280ms ease"
+            ? "transform 260ms cubic-bezier(0.22, 1, 0.36, 1)"
             : undefined,
+          willChange: isMobile ? "transform" : undefined,
+          backfaceVisibility: isMobile ? "hidden" : undefined,
+          WebkitBackfaceVisibility: isMobile ? "hidden" : undefined,
+          contain: isMobile ? "layout paint style" : undefined,
           paddingTop: "env(safe-area-inset-top)",
           paddingBottom: "env(safe-area-inset-bottom)",
         }}
-        className={`${isMobile ? "" : "animate-overlay-enter"} fixed inset-0 z-50 isolate flex flex-col overflow-hidden bg-bg text-fg shadow-2xl`}
+        className={`${isMobile ? "" : "animate-overlay-enter"} ${
+          isMobile && !nowPlayingOpen ? "pointer-events-none" : ""
+        } fixed inset-0 z-50 isolate flex flex-col overflow-hidden bg-bg text-fg shadow-2xl`}
       >
         {/* Live audio-reactive backdrop or lightweight gradient */}
         <AudioBackdrop3D
@@ -1193,7 +1190,7 @@ export function NowPlayingOverlay() {
           coverUrl={currentCoverUrl}
           style={backdropStyle}
           intensity={0.55}
-          paused={!nowPlayingOpen}
+          paused={!isMobile && !nowPlayingOpen}
         />
 
         {/* TOP BAR */}

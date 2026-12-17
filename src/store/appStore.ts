@@ -1430,7 +1430,14 @@ interface AppStore {
   setLikedTracks: (tracks: TrackItem[]) => void;
   setLikedLoading: (loading: boolean) => void;
   setPlaylists: (playlists: PlaylistItem[]) => void;
-  markTrackLiked: (trackId: string, liked: boolean) => void;
+  refreshLikedTracks: () => Promise<void>;
+  refreshPlaylists: () => Promise<void>;
+  bumpPlaylistVersion: () => void;
+  markTrackLiked: (
+    trackId: string,
+    liked: boolean,
+    track?: TrackItem | null,
+  ) => void;
   dislikeTrack: (trackId: string) => Promise<void>;
   setLibraryIds: (ids: LibraryIds) => void;
   setLikedPlaylists: (playlists: PlaylistItem[]) => void;
@@ -1614,6 +1621,8 @@ function reportLocalStateToYnison(
 let hotkeyHudTimer: number | null = null;
 let waveNoticeTimer: number | null = null;
 let waveFetchPromise: Promise<void> | null = null;
+let likedRefreshPromise: Promise<void> | null = null;
+let playlistsRefreshPromise: Promise<void> | null = null;
 let wavePlayedIds = new Set<string>();
 let wavePlayedKeys = new Set<string>();
 let waveSourceTrackIds = new Set<string>();
@@ -3562,7 +3571,7 @@ export const useAppStore = create<AppStore>((set, get) => {
           const track = state.currentTrackRaw;
           if (!track || track.id === "idle") return;
           const nextLiked = !state.likedIds.has(track.id);
-          state.markTrackLiked(track.id, nextLiked);
+          state.markTrackLiked(track.id, nextLiked, track);
           state.triggerHotkeyHud(
             {
               kind: nextLiked ? "like" : "unlike",
@@ -3577,7 +3586,7 @@ export const useAppStore = create<AppStore>((set, get) => {
           if (isTauriRuntime() && state.account) {
             void tauriApi
               .toggleTrackLike(track.id, nextLiked)
-              .catch(() => state.markTrackLiked(track.id, !nextLiked));
+              .catch(() => state.markTrackLiked(track.id, !nextLiked, track));
           }
           break;
         }
@@ -5652,22 +5661,105 @@ export const useAppStore = create<AppStore>((set, get) => {
       }),
     setLikedLoading: (likedLoading) => set({ likedLoading }),
     setPlaylists: (playlists) => set({ playlists }),
-    markTrackLiked: (trackId, liked) => {
+    refreshLikedTracks: async () => {
+      const uid = get().account?.account.uid;
+      if (!isTauriRuntime() || !uid) return;
+      if (likedRefreshPromise) return likedRefreshPromise;
+      let run: Promise<void> | null = null;
+      run = (async () => {
+        try {
+          const tracks = await tauriApi.getLikedTracks(null);
+          if (get().account?.account.uid === uid) {
+            get().setLikedTracks(tracks);
+          }
+        } catch {
+          // Keep existing cached likedTracks on transient failure
+        } finally {
+          if (likedRefreshPromise === run) {
+            likedRefreshPromise = null;
+          }
+        }
+      })();
+      likedRefreshPromise = run;
+      return run;
+    },
+    refreshPlaylists: async () => {
+      const uid = get().account?.account.uid;
+      if (!isTauriRuntime() || !uid) return;
+      if (playlistsRefreshPromise) return playlistsRefreshPromise;
+      let run: Promise<void> | null = null;
+      run = (async () => {
+        try {
+          await Promise.allSettled([
+            tauriApi.getUserPlaylists().then((pls) => {
+              if (get().account?.account.uid === uid) {
+                set({ playlists: pls });
+              }
+            }),
+            tauriApi.getLikedPlaylists().then((pls) => {
+              if (get().account?.account.uid === uid) {
+                set({ likedPlaylists: pls });
+              }
+            }),
+          ]);
+        } finally {
+          if (playlistsRefreshPromise === run) {
+            playlistsRefreshPromise = null;
+          }
+        }
+      })();
+      playlistsRefreshPromise = run;
+      return run;
+    },
+    bumpPlaylistVersion: () =>
+      set((s) => ({ playlistVersion: s.playlistVersion + 1 })),
+    markTrackLiked: (trackId, liked, track) => {
       const before = get();
+      let missingTrackPayload = false;
       set((state) => {
         const next = new Set(state.likedIds);
         if (liked) next.add(trackId);
         else next.delete(trackId);
+
+        let nextLikedTracks = state.likedTracks;
+        if (!liked) {
+          if (state.likedTracks.some((t) => t.id === trackId)) {
+            nextLikedTracks = state.likedTracks.filter((t) => t.id !== trackId);
+          }
+        } else if (!state.likedTracks.some((t) => t.id === trackId)) {
+          const resolved =
+            (track && track.id === trackId ? track : null) ??
+            (state.currentTrackRaw?.id === trackId
+              ? state.currentTrackRaw
+              : null) ??
+            state.queue.find((t) => t.id === trackId) ??
+            state.playHistory.find((t) => t.id === trackId) ??
+            state.searchResult?.tracks.find((t) => t.id === trackId) ??
+            null;
+          if (resolved) {
+            nextLikedTracks = [resolved, ...state.likedTracks];
+          } else {
+            missingTrackPayload = true;
+          }
+        }
+
         if (liked && state.dislikedIds.has(trackId)) {
           const nextDisliked = new Set(state.dislikedIds);
           nextDisliked.delete(trackId);
           if (isTauriRuntime() && state.account) {
             void tauriApi.setTrackDislike(trackId, false).catch(() => {});
           }
-          return { likedIds: next, dislikedIds: nextDisliked };
+          return {
+            likedIds: next,
+            likedTracks: nextLikedTracks,
+            dislikedIds: nextDisliked,
+          };
         }
-        return { likedIds: next };
+        return { likedIds: next, likedTracks: nextLikedTracks };
       });
+      if (missingTrackPayload && isTauriRuntime() && before.account) {
+        void get().refreshLikedTracks();
+      }
       if (liked && before.autoDownloadLiked) {
         const curTrack = before.currentTrackRaw;
         if (

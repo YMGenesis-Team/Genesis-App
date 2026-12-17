@@ -40,16 +40,23 @@ interface LikedTracksViewProps {
 
 /** Shared "Мне нравится" view for mobile and desktop with mood picks and local->global search. */
 export function LikedTracksView({ scrollContainerRef }: LikedTracksViewProps) {
-  const { account, likedTracks, likedLoading, wideLayout, playList } =
-    useAppStore(
-      useShallow((s) => ({
-        account: s.account,
-        likedTracks: s.likedTracks,
-        likedLoading: s.likedLoading,
-        wideLayout: s.wideLayout,
-        playList: s.playList,
-      })),
-    );
+  const {
+    account,
+    likedTracks,
+    likedLoading,
+    wideLayout,
+    playList,
+    refreshLikedTracks,
+  } = useAppStore(
+    useShallow((s) => ({
+      account: s.account,
+      likedTracks: s.likedTracks,
+      likedLoading: s.likedLoading,
+      wideLayout: s.wideLayout,
+      playList: s.playList,
+      refreshLikedTracks: s.refreshLikedTracks,
+    })),
+  );
 
   const isMobile = useIsMobile();
 
@@ -68,6 +75,7 @@ export function LikedTracksView({ scrollContainerRef }: LikedTracksViewProps) {
   const [globalTracks, setGlobalTracks] = useState<TrackItem[]>([]);
   const [globalLoading, setGlobalLoading] = useState(false);
   const [globalQueried, setGlobalQueried] = useState("");
+  const [refreshing, setRefreshing] = useState(false);
   const searchReqRef = useRef(0);
 
   const accountUid = account?.account.uid ?? null;
@@ -83,6 +91,21 @@ export function LikedTracksView({ scrollContainerRef }: LikedTracksViewProps) {
     setMoodHasMore(true);
     setMoodError(null);
   }, [accountUid]);
+
+  useEffect(() => {
+    if (!accountUid || !isTauriRuntime()) return;
+    void refreshLikedTracks();
+  }, [accountUid, refreshLikedTracks]);
+
+  async function handleRefreshList() {
+    if (refreshing || !accountUid || !isTauriRuntime()) return;
+    setRefreshing(true);
+    try {
+      await refreshLikedTracks();
+    } finally {
+      setRefreshing(false);
+    }
+  }
 
   async function selectMood(mood: LikedMoodId, forceRefresh = false) {
     if (!forceRefresh && selectedMood === mood) {
@@ -600,6 +623,22 @@ export function LikedTracksView({ scrollContainerRef }: LikedTracksViewProps) {
                   batchKey={selectedMood ? `likes:${selectedMood}` : "likes"}
                   tracks={displayTracks}
                 />
+                {account && (
+                  <button
+                    type="button"
+                    disabled={refreshing || likedLoading}
+                    onClick={() => void handleRefreshList()}
+                    aria-label="Обновить «Мне нравится»"
+                    title="Обновить список"
+                    className="flex h-9 w-9 items-center justify-center rounded-full bg-surface/85 text-muted transition-colors hover:bg-surface-2 hover:text-fg disabled:opacity-45"
+                  >
+                    <ArrowClockwise
+                      size={16}
+                      weight="bold"
+                      className={refreshing ? "animate-spin text-accent" : ""}
+                    />
+                  </button>
+                )}
                 <div className="ml-auto w-full sm:w-auto">{searchInput}</div>
               </div>
             </div>

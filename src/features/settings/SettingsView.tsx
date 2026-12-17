@@ -1071,7 +1071,7 @@ export function SettingsView() {
   const isSearching = searchQuery.trim().length > 0;
 
   return (
-    <div className="mx-auto max-w-6xl px-4 py-6 pb-20 sm:px-8 sm:py-8 lg:px-10">
+    <div className="mx-auto w-full min-w-0 max-w-6xl px-4 py-6 pb-20 sm:px-8 sm:py-8 lg:px-10">
       {/* Top Header + Quick Search */}
       <div className="flex flex-col gap-4 border-b border-border/60 pb-6 sm:flex-row sm:items-end sm:justify-between">
         <div>
@@ -1122,7 +1122,7 @@ export function SettingsView() {
       {/* Mobile Horizontal Pill Navigation */}
       <nav
         aria-label="Разделы настроек"
-        className="mt-4 flex gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] md:hidden"
+        className="mt-4 flex max-w-full gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:hidden"
       >
         {visibleNavItems.map((item) => {
           const active = !isSearching && activeTab === item.id;
@@ -1260,7 +1260,7 @@ export function SettingsView() {
                     >
                       {account ? (
                         <div className="flex flex-wrap items-center justify-between gap-4">
-                          <div className="flex items-center gap-3.5">
+                          <div className="flex min-w-0 items-center gap-3.5">
                             {account.account.avatarUrl && !avatarLoadError ? (
                               <img
                                 src={account.account.avatarUrl}
@@ -1346,11 +1346,11 @@ export function SettingsView() {
                           : ""
                       }`}
                     >
-                      <div className="flex items-center gap-3.5">
+                      <div className="flex min-w-0 items-center gap-3.5">
                         <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-danger/15 text-danger">
                           <HeartBreak size={18} weight="fill" />
                         </div>
-                        <div>
+                        <div className="min-w-0">
                           <div className="text-sm font-semibold text-fg group-hover:text-accent">
                             Не нравится
                           </div>
@@ -1386,6 +1386,7 @@ export function SettingsView() {
                           ariaLabel="Синхронизация при запуске"
                           value={ynisonStartupMode}
                           onChange={setYnisonStartupMode}
+                          className="w-full sm:w-auto"
                           options={[
                             {
                               id: "off",

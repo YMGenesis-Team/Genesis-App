@@ -251,12 +251,12 @@ export function TrackContextMenu() {
 
   async function handleToggleLike() {
     const next = !liked;
-    markTrackLiked(track.id, next);
+    markTrackLiked(track.id, next, track);
     closeTrackMenu();
     try {
       await tauriApi.toggleTrackLike(track.id, next);
     } catch {
-      markTrackLiked(track.id, !next);
+      markTrackLiked(track.id, !next, track);
     }
   }
 

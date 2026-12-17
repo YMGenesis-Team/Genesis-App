@@ -120,11 +120,11 @@ export function PlayerBar() {
   async function handleLikeCurrent() {
     if (!hasPlayedTrack) return;
     const next = !isLiked;
-    markTrackLiked(currentTrack.id, next);
+    markTrackLiked(currentTrack.id, next, currentTrackRaw);
     try {
       await tauriApi.toggleTrackLike(currentTrack.id, next);
     } catch {
-      markTrackLiked(currentTrack.id, !next);
+      markTrackLiked(currentTrack.id, !next, currentTrackRaw);
     }
   }
 

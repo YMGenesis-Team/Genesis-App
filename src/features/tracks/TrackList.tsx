@@ -158,11 +158,11 @@ export function TrackList({
 
   async function toggleLikeTrack(track: TrackItem) {
     const next = !likedIds.has(track.id);
-    markTrackLiked(track.id, next);
+    markTrackLiked(track.id, next, track);
     try {
       await tauriApi.toggleTrackLike(track.id, next);
     } catch {
-      markTrackLiked(track.id, !next);
+      markTrackLiked(track.id, !next, track);
     }
   }
 
