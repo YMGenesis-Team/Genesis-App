@@ -4,10 +4,10 @@ import {
   CircleNotch,
   Disc,
   DotsThreeVertical,
-  Fire,
   MagnifyingGlass,
   Play,
   Shuffle,
+  Star,
   X,
 } from "@phosphor-icons/react";
 import {
@@ -166,7 +166,7 @@ export function FavoriteTracksView() {
               "linear-gradient(135deg, rgba(var(--cover-rgb), 0.92), rgba(var(--cover-rgb-2), 0.55))",
           }}
         >
-          <Fire size={isMobile ? 42 : 58} weight="fill" className="text-fg" />
+          <Star size={isMobile ? 42 : 58} weight="duotone" className="text-fg" />
         </div>
 
         <div className="min-w-0 flex-1 space-y-2.5">

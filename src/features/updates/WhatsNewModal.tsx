@@ -45,7 +45,7 @@ function renderInlineMarkdown(text: string): ReactNode[] {
 function ReleaseNotesMarkdown({ markdown }: { markdown: string }) {
   const lines = markdown.replace(/\r\n/g, "\n").split("\n");
   const blocks: ReactNode[] = [];
-  let listItems: string[] = [];
+  let listItems: Array<{ text: string; nested: boolean }> = [];
   let keyCounter = 0;
 
   const flushList = () => {
@@ -58,8 +58,15 @@ function ReleaseNotesMarkdown({ markdown }: { markdown: string }) {
         className="space-y-1.5 pl-4 text-xs leading-relaxed text-fg/85"
       >
         {items.map((item, idx) => (
-          <li key={idx} className="relative pl-1.5 before:absolute before:-left-3 before:top-[0.55em] before:h-1.5 before:w-1.5 before:rounded-full before:bg-accent/80">
-            {renderInlineMarkdown(item)}
+          <li
+            key={idx}
+            className={
+              item.nested
+                ? "relative ml-4 pl-1.5 before:absolute before:-left-3 before:top-[0.6em] before:h-1 before:w-1 before:rounded-full before:bg-fg/45"
+                : "relative pl-1.5 before:absolute before:-left-3 before:top-[0.55em] before:h-1.5 before:w-1.5 before:rounded-full before:bg-accent/80"
+            }
+          >
+            {renderInlineMarkdown(item.text)}
           </li>
         ))}
       </ul>,
@@ -67,6 +74,7 @@ function ReleaseNotesMarkdown({ markdown }: { markdown: string }) {
   };
 
   for (const rawLine of lines) {
+    const isIndented = rawLine.startsWith("  ") || rawLine.startsWith("\t");
     const trimmed = rawLine.trim();
     if (!trimmed) {
       flushList();
@@ -100,7 +108,7 @@ function ReleaseNotesMarkdown({ markdown }: { markdown: string }) {
     }
 
     if (trimmed.startsWith("- ") || trimmed.startsWith("* ")) {
-      listItems.push(trimmed.slice(2).trim());
+      listItems.push({ text: trimmed.slice(2).trim(), nested: isIndented });
       continue;
     }
 
@@ -152,6 +160,10 @@ export function WhatsNewModal() {
     updateState.latestVersion === whatsNewModal.version;
   const isMobile =
     typeof window !== "undefined" && window.innerWidth < 768;
+  const hasRange = Boolean(
+    whatsNewModal.fromVersion &&
+      whatsNewModal.fromVersion !== whatsNewModal.version,
+  );
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
@@ -181,14 +193,16 @@ export function WhatsNewModal() {
                 {isAvailableMode ? t("updates.dostupno_obnovlenie") : t("updates.chto_novogo_v_genesis")}
               </h2>
               <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-muted">
-                <span className="rounded-md bg-accent/15 px-2 py-0.5 font-mono text-[11px] font-bold text-accent">
-                  v{whatsNewModal.version}
+                <span className="break-words rounded-md bg-accent/15 px-2 py-0.5 font-mono text-[11px] font-bold text-accent">
+                  {hasRange
+                    ? `v${whatsNewModal.fromVersion} \u2192 v${whatsNewModal.version}`
+                    : `v${whatsNewModal.version}`}
                 </span>
-                <span>
-                  {isAvailableMode
-                    ? t("updates.spisok_izmeneniy_novoy_versii")
-                    : t("updates.ustanovlennaya_versiya")}
-                </span>
+                {isAvailableMode ? (
+                  <span>{t("updates.spisok_izmeneniy_novoy_versii")}</span>
+                ) : !hasRange ? (
+                  <span>{t("updates.ustanovlennaya_versiya")}</span>
+                ) : null}
               </div>
             </div>
           </div>

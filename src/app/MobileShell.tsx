@@ -2,18 +2,18 @@ import { useEffect, useRef, useState, type ComponentType } from "react";
 import { useShallow } from "zustand/react/shallow";
 import {
   ArrowLeft,
-  Books,
   CircleNotch,
+  Compass,
   Disc,
   DownloadSimple,
   GearSix,
   ListPlus,
   MagnifyingGlass,
+  MusicNotes,
   Pause,
   Play,
   Playlist,
   SkipForward,
-  Sparkle,
   SpeakerHigh,
   User,
   X,
@@ -86,9 +86,9 @@ const MOBILE_TABS: {
     className?: string;
   }>;
 }[] = [
-  { route: { view: "foryou" }, labelKey: "app.dlya_vas", Icon: Sparkle },
+  { route: { view: "foryou" }, labelKey: "app.dlya_vas", Icon: Compass },
   { route: { view: "wave" }, labelKey: "app.volna", Icon: WaveIcon },
-  { route: { view: "playlists" }, labelKey: "app.kollektsiya", Icon: Books },
+  { route: { view: "playlists" }, labelKey: "app.kollektsiya", Icon: MusicNotes },
 ];
 
 function MiniPlayerProgressBar({

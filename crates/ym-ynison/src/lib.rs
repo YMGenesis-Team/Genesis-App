@@ -49,6 +49,52 @@ pub struct YnisonDeviceDto {
     pub volume_from_device_id: Option<String>,
 }
 
+pub fn default_repeat_mode() -> String {
+    "NONE".to_string()
+}
+
+pub fn normalize_repeat_mode(raw: &str) -> &'static str {
+    match raw.trim().to_ascii_uppercase().as_str() {
+        "ONE" => "ONE",
+        "ALL" => "ALL",
+        _ => "NONE",
+    }
+}
+
+/// Filters out empty and local-only track IDs while keeping `current_index`
+/// aligned with the surviving tracks.
+pub fn filter_remote_tracks_and_index(track_ids: &[String], current_index: i64) -> (Vec<String>, i64) {
+    let mut filtered = Vec::with_capacity(track_ids.len());
+    let mut removed_before = 0i64;
+    for (idx, id) in track_ids.iter().enumerate() {
+        if id.is_empty() || id.starts_with("local:") {
+            if (idx as i64) < current_index {
+                removed_before += 1;
+            }
+        } else {
+            filtered.push(id.clone());
+        }
+    }
+    if filtered.is_empty() {
+        return (filtered, 0);
+    }
+    let adjusted = (current_index - removed_before).clamp(0, (filtered.len() as i64) - 1);
+    (filtered, adjusted)
+}
+
+pub fn next_index_on_finish(current_index: i64, len: usize, repeat_mode: &str) -> Option<i64> {
+    if len == 0 {
+        return None;
+    }
+    let len_i64 = len as i64;
+    let clamped = current_index.clamp(0, len_i64 - 1);
+    match normalize_repeat_mode(repeat_mode) {
+        "ONE" => Some(clamped),
+        "ALL" => Some((clamped + 1).rem_euclid(len_i64)),
+        _ => (clamped + 1 < len_i64).then_some(clamped + 1),
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct YnisonPlayerStateDto {
@@ -61,6 +107,8 @@ pub struct YnisonPlayerStateDto {
     pub entity_type: String,
     pub current_index: i64,
     pub track_ids: Vec<String>,
+    #[serde(default = "default_repeat_mode")]
+    pub repeat_mode: String,
     pub timestamp_ms: i64,
     pub from_device_id: Option<String>,
 }
@@ -86,6 +134,8 @@ pub struct YnisonLocalStateUpdate {
     pub progress_ms: i64,
     pub duration_ms: i64,
     pub volume: f64,
+    #[serde(default = "default_repeat_mode")]
+    pub repeat_mode: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -114,6 +164,26 @@ pub enum YnisonRemoteCommand {
         paused: bool,
         #[serde(rename = "progressMs")]
         progress_ms: i64,
+        #[serde(rename = "durationMs", default)]
+        duration_ms: i64,
+        #[serde(rename = "repeatMode", default = "default_repeat_mode")]
+        repeat_mode: String,
+    },
+    UpdateQueue {
+        #[serde(rename = "trackIds")]
+        track_ids: Vec<String>,
+        #[serde(rename = "currentIndex")]
+        current_index: i64,
+        #[serde(rename = "entityId")]
+        entity_id: String,
+        #[serde(rename = "entityType")]
+        entity_type: String,
+        #[serde(rename = "repeatMode", default = "default_repeat_mode")]
+        repeat_mode: String,
+    },
+    SetRepeatMode {
+        #[serde(rename = "repeatMode")]
+        repeat_mode: String,
     },
     SetVolume {
         #[serde(rename = "deviceId")]
@@ -689,10 +759,16 @@ impl YnisonManager {
                 entity_type,
                 paused,
                 progress_ms,
+                duration_ms,
+                repeat_mode,
             } => {
-                let playable_list: Vec<Value> = track_ids
+                let (filtered_ids, safe_idx) =
+                    filter_remote_tracks_and_index(&track_ids, current_index);
+                if filtered_ids.is_empty() {
+                    return None;
+                }
+                let playable_list: Vec<Value> = filtered_ids
                     .iter()
-                    .filter(|id| !id.is_empty() && !id.starts_with("local:"))
                     .map(|id| {
                         json!({
                             "playable_id": id,
@@ -701,21 +777,14 @@ impl YnisonManager {
                         })
                     })
                     .collect();
-                if playable_list.is_empty() {
-                    return None;
-                }
-                let safe_idx = current_index.clamp(0, (playable_list.len() as i64) - 1);
-                let dur = snap
-                    .player_state
-                    .as_ref()
-                    .map(|p| p.duration_ms)
-                    .unwrap_or(0);
+                let dur = duration_ms.max(0);
+                let norm_repeat = normalize_repeat_mode(&repeat_mode);
                 Some(json!({
                     "update_player_state": {
                         "player_state": {
                             "status": {
                                 "progress_ms": progress_ms.max(0),
-                                "duration_ms": dur.max(0),
+                                "duration_ms": dur,
                                 "paused": paused,
                                 "playback_speed": 1.0,
                                 "version": {
@@ -732,7 +801,136 @@ impl YnisonManager {
                                 "playable_list": playable_list,
                                 "from_optional": "genesis",
                                 "options": {
-                                    "repeat_mode": "NONE"
+                                    "repeat_mode": norm_repeat
+                                },
+                                "version": {
+                                    "device_id": cfg.device_id,
+                                    "version": ts.to_string(),
+                                    "timestamp_ms": ts
+                                }
+                            }
+                        }
+                    },
+                    "rid": uuid::Uuid::new_v4().to_string(),
+                    "player_action_timestamp_ms": ts,
+                    "activity_interception_type": "DO_NOT_INTERCEPT_BY_DEFAULT"
+                }))
+            }
+            YnisonRemoteCommand::UpdateQueue {
+                track_ids,
+                current_index,
+                entity_id,
+                entity_type,
+                repeat_mode,
+            } => {
+                let (filtered_ids, safe_idx) =
+                    filter_remote_tracks_and_index(&track_ids, current_index);
+                if filtered_ids.is_empty() {
+                    return None;
+                }
+                let playable_list: Vec<Value> = filtered_ids
+                    .iter()
+                    .map(|id| {
+                        json!({
+                            "playable_id": id,
+                            "playable_type": "TRACK",
+                            "from": "genesis"
+                        })
+                    })
+                    .collect();
+                let (progress_ms, duration_ms, paused, speed) = snap
+                    .player_state
+                    .as_ref()
+                    .map(|ps| {
+                        (
+                            effective_progress_ms(ps, ts),
+                            ps.duration_ms.max(0),
+                            ps.paused,
+                            if ps.playback_speed > 0.0 { ps.playback_speed } else { 1.0 },
+                        )
+                    })
+                    .unwrap_or((0, 0, true, 1.0));
+                let norm_repeat = normalize_repeat_mode(&repeat_mode);
+                Some(json!({
+                    "update_player_state": {
+                        "player_state": {
+                            "status": {
+                                "progress_ms": progress_ms,
+                                "duration_ms": duration_ms,
+                                "paused": paused,
+                                "playback_speed": speed,
+                                "version": {
+                                    "device_id": cfg.device_id,
+                                    "version": ts.to_string(),
+                                    "timestamp_ms": ts
+                                }
+                            },
+                            "player_queue": {
+                                "entity_id": entity_id,
+                                "entity_type": map_entity_type(&entity_type),
+                                "entity_context": "BASED_ON_ENTITY_BY_DEFAULT",
+                                "current_playable_index": safe_idx,
+                                "playable_list": playable_list,
+                                "from_optional": "genesis",
+                                "options": {
+                                    "repeat_mode": norm_repeat
+                                },
+                                "version": {
+                                    "device_id": cfg.device_id,
+                                    "version": ts.to_string(),
+                                    "timestamp_ms": ts
+                                }
+                            }
+                        }
+                    },
+                    "rid": uuid::Uuid::new_v4().to_string(),
+                    "player_action_timestamp_ms": ts,
+                    "activity_interception_type": "DO_NOT_INTERCEPT_BY_DEFAULT"
+                }))
+            }
+            YnisonRemoteCommand::SetRepeatMode { repeat_mode } => {
+                let ps = snap.player_state.as_ref()?;
+                let (filtered_ids, safe_idx) =
+                    filter_remote_tracks_and_index(&ps.track_ids, ps.current_index);
+                if filtered_ids.is_empty() {
+                    return None;
+                }
+                let playable_list: Vec<Value> = filtered_ids
+                    .iter()
+                    .map(|id| {
+                        json!({
+                            "playable_id": id,
+                            "playable_type": "TRACK",
+                            "from": "genesis"
+                        })
+                    })
+                    .collect();
+                let progress_ms = effective_progress_ms(ps, ts);
+                let speed = if ps.playback_speed > 0.0 { ps.playback_speed } else { 1.0 };
+                let norm_repeat = normalize_repeat_mode(&repeat_mode);
+                Some(json!({
+                    "update_player_state": {
+                        "player_state": {
+                            "status": {
+                                "progress_ms": progress_ms,
+                                "duration_ms": ps.duration_ms.max(0),
+                                "paused": ps.paused,
+                                "playback_speed": speed,
+                                "version": {
+                                    "device_id": cfg.device_id,
+                                    "version": ts.to_string(),
+                                    "timestamp_ms": ts
+                                }
+                            },
+                            "player_queue": {
+                                "entity_id": ps.entity_id,
+                                "entity_type": map_entity_type(&ps.entity_type),
+                                "entity_context": "BASED_ON_ENTITY_BY_DEFAULT",
+                                "current_playable_index": safe_idx,
+                                "playable_list": playable_list,
+                                "from_optional": "genesis",
+                                "options": {
+                                    "repeat_mode": norm_repeat
                                 },
                                 "version": {
                                     "device_id": cfg.device_id,
@@ -748,10 +946,13 @@ impl YnisonManager {
                 }))
             }
             YnisonRemoteCommand::ReportLocalState(local) => {
-                let playable_list: Vec<Value> = local
-                    .track_ids
+                let (filtered_ids, safe_idx) =
+                    filter_remote_tracks_and_index(&local.track_ids, local.current_index);
+                if filtered_ids.is_empty() {
+                    return None;
+                }
+                let playable_list: Vec<Value> = filtered_ids
                     .iter()
-                    .filter(|id| !id.is_empty() && !id.starts_with("local:"))
                     .map(|id| {
                         json!({
                             "playable_id": id,
@@ -760,12 +961,7 @@ impl YnisonManager {
                         })
                     })
                     .collect();
-                if playable_list.is_empty() {
-                    return None;
-                }
-                let safe_idx = local
-                    .current_index
-                    .clamp(0, (playable_list.len() as i64) - 1);
+                let norm_repeat = normalize_repeat_mode(&local.repeat_mode);
                 Some(json!({
                     "update_full_state": {
                         "player_state": {
@@ -788,7 +984,7 @@ impl YnisonManager {
                                 "playable_list": playable_list,
                                 "from_optional": "genesis",
                                 "options": {
-                                    "repeat_mode": "NONE"
+                                    "repeat_mode": norm_repeat
                                 },
                                 "version": {
                                     "device_id": cfg.device_id,
@@ -997,6 +1193,13 @@ fn parse_player_state(ps: &Value) -> Option<YnisonPlayerStateDto> {
         }
     }
 
+    let repeat_mode = queue
+        .pointer("/options/repeat_mode")
+        .and_then(|v| v.as_str())
+        .map(normalize_repeat_mode)
+        .unwrap_or("NONE")
+        .to_string();
+
     let track_id = if current_index >= 0 {
         track_ids.get(current_index as usize).cloned()
     } else {
@@ -1013,9 +1216,27 @@ fn parse_player_state(ps: &Value) -> Option<YnisonPlayerStateDto> {
         entity_type,
         current_index,
         track_ids,
+        repeat_mode,
         timestamp_ms,
         from_device_id,
     })
+}
+
+fn effective_progress_ms(ps: &YnisonPlayerStateDto, now: i64) -> i64 {
+    let mut progress = ps.progress_ms.max(0);
+    if !ps.paused && ps.timestamp_ms > 0 && now > ps.timestamp_ms {
+        let elapsed = (now - ps.timestamp_ms).clamp(0, 3_600_000);
+        let speed = if ps.playback_speed > 0.0 {
+            ps.playback_speed
+        } else {
+            1.0
+        };
+        progress = progress.saturating_add(((elapsed as f64) * speed).round() as i64);
+    }
+    if ps.duration_ms > 0 {
+        progress = progress.min(ps.duration_ms);
+    }
+    progress.max(0)
 }
 
 fn parse_i64_field(v: Option<&Value>) -> i64 {
@@ -1025,4 +1246,83 @@ fn parse_i64_field(v: Option<&Value>) -> i64 {
     val.as_i64()
         .or_else(|| val.as_str().and_then(|s| s.parse::<i64>().ok()))
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_normalize_repeat_mode() {
+        assert_eq!(normalize_repeat_mode("one"), "ONE");
+        assert_eq!(normalize_repeat_mode("ONE"), "ONE");
+        assert_eq!(normalize_repeat_mode(" all "), "ALL");
+        assert_eq!(normalize_repeat_mode("ALL"), "ALL");
+        assert_eq!(normalize_repeat_mode("off"), "NONE");
+        assert_eq!(normalize_repeat_mode("NONE"), "NONE");
+        assert_eq!(normalize_repeat_mode(""), "NONE");
+    }
+
+    #[test]
+    fn test_filter_remote_tracks_and_index() {
+        let list = vec![
+            "local:1".to_string(),
+            "100".to_string(),
+            "".to_string(),
+            "200".to_string(),
+            "local:2".to_string(),
+            "300".to_string(),
+        ];
+        let (filtered, idx) = filter_remote_tracks_and_index(&list, 3);
+        assert_eq!(filtered, vec!["100", "200", "300"]);
+        assert_eq!(idx, 1);
+
+        let (filtered2, idx2) = filter_remote_tracks_and_index(&list, 5);
+        assert_eq!(filtered2, vec!["100", "200", "300"]);
+        assert_eq!(idx2, 2);
+
+        let (empty, idx3) = filter_remote_tracks_and_index(&["local:a".to_string()], 0);
+        assert!(empty.is_empty());
+        assert_eq!(idx3, 0);
+    }
+
+    #[test]
+    fn test_next_index_on_finish() {
+        assert_eq!(next_index_on_finish(0, 0, "ALL"), None);
+        assert_eq!(next_index_on_finish(1, 3, "ONE"), Some(1));
+        assert_eq!(next_index_on_finish(2, 3, "ALL"), Some(0));
+        assert_eq!(next_index_on_finish(0, 3, "ALL"), Some(1));
+        assert_eq!(next_index_on_finish(2, 3, "NONE"), None);
+        assert_eq!(next_index_on_finish(1, 3, "NONE"), Some(2));
+    }
+
+    #[test]
+    fn test_parse_player_state_repeat_mode() {
+        let val = json!({
+            "status": {
+                "progress_ms": 12000,
+                "duration_ms": 180000,
+                "paused": false,
+                "playback_speed": 1.0,
+                "version": { "device_id": "spk", "timestamp_ms": 1000 }
+            },
+            "player_queue": {
+                "entity_id": "pl:1",
+                "entity_type": "PLAYLIST",
+                "current_playable_index": 1,
+                "playable_list": [
+                    { "playable_id": "10" },
+                    { "playable_id": "20" }
+                ],
+                "options": {
+                    "repeat_mode": "ONE"
+                },
+                "version": { "device_id": "spk", "timestamp_ms": 1000 }
+            }
+        });
+        let dto = parse_player_state(&val).expect("parsed state");
+        assert_eq!(dto.repeat_mode, "ONE");
+        assert_eq!(dto.track_id.as_deref(), Some("20"));
+        assert_eq!(dto.track_ids, vec!["10", "20"]);
+    }
 }

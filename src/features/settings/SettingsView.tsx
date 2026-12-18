@@ -324,6 +324,14 @@ function getSettingsSearchIndex(t: TFunction): SearchEntry[] {
     keywords: t("settings.oflayn_internet_set_zaderzhka_taymaut"),
   },
   {
+    id: "setting-smart-pause",
+    tab: "audio",
+    tabLabel: t("settings.zvuk"),
+    title: t("settings.umnaya_pauza"),
+    description: t("settings.umnaya_pauza_opisanie"),
+    keywords: t("settings.umnaya_pauza_klyuchevye_slova"),
+  },
+  {
     id: "setting-crossfade",
     tab: "audio",
     tabLabel: t("settings.zvuk"),
@@ -721,6 +729,11 @@ export function SettingsView() {
     endlessStream,
     skipDislikedTracks,
     offlineFallbackEnabled,
+    smartPauseEnabled,
+    smartPauseOnZeroVolume,
+    smartPauseRestoreVolumeOnPlay,
+    smartPauseRestoreVolumeMode,
+    smartPauseResumeOnSeek,
     showQuickAccessDock,
     highlightNewReleases,
     crossfadeSec,
@@ -788,6 +801,11 @@ export function SettingsView() {
     setEndlessStream,
     setSkipDislikedTracks,
     setOfflineFallbackEnabled,
+    setSmartPauseEnabled,
+    setSmartPauseOnZeroVolume,
+    setSmartPauseRestoreVolumeOnPlay,
+    setSmartPauseRestoreVolumeMode,
+    setSmartPauseResumeOnSeek,
     setShowQuickAccessDock,
     setHighlightNewReleases,
     setCrossfadeSec,
@@ -863,6 +881,11 @@ export function SettingsView() {
       endlessStream: s.endlessStream,
       skipDislikedTracks: s.skipDislikedTracks,
       offlineFallbackEnabled: s.offlineFallbackEnabled,
+      smartPauseEnabled: s.smartPauseEnabled,
+      smartPauseOnZeroVolume: s.smartPauseOnZeroVolume,
+      smartPauseRestoreVolumeOnPlay: s.smartPauseRestoreVolumeOnPlay,
+      smartPauseRestoreVolumeMode: s.smartPauseRestoreVolumeMode,
+      smartPauseResumeOnSeek: s.smartPauseResumeOnSeek,
       showQuickAccessDock: s.showQuickAccessDock,
       highlightNewReleases: s.highlightNewReleases,
       crossfadeSec: s.crossfadeSec,
@@ -930,6 +953,11 @@ export function SettingsView() {
       setEndlessStream: s.setEndlessStream,
       setSkipDislikedTracks: s.setSkipDislikedTracks,
       setOfflineFallbackEnabled: s.setOfflineFallbackEnabled,
+      setSmartPauseEnabled: s.setSmartPauseEnabled,
+      setSmartPauseOnZeroVolume: s.setSmartPauseOnZeroVolume,
+      setSmartPauseRestoreVolumeOnPlay: s.setSmartPauseRestoreVolumeOnPlay,
+      setSmartPauseRestoreVolumeMode: s.setSmartPauseRestoreVolumeMode,
+      setSmartPauseResumeOnSeek: s.setSmartPauseResumeOnSeek,
       setShowQuickAccessDock: s.setShowQuickAccessDock,
       setHighlightNewReleases: s.setHighlightNewReleases,
       setCrossfadeSec: s.setCrossfadeSec,
@@ -1722,7 +1750,7 @@ export function SettingsView() {
                       >
                         <span>{t("settings.o_prilozhenii_i_diagnostika")}</span>
                         <span className="flex items-center gap-2 font-mono text-xs font-normal text-muted">
-                          <span>v{bootstrap?.version ?? "1.11.0"}</span>
+                          <span>v{bootstrap?.version ?? "1.14.0"}</span>
                           {diagOpen ? (
                             <CaretDown size={14} weight="bold" />
                           ) : (
@@ -1736,7 +1764,7 @@ export function SettingsView() {
                           <div>
                             <div className="text-subtle">{t("settings.versiya")}</div>
                             <div className="mt-1 font-mono text-fg">
-                              Genesis v{bootstrap?.version ?? "1.11.0"}
+                              Genesis v{bootstrap?.version ?? "1.14.0"}
                             </div>
                           </div>
                           <div>
@@ -1929,6 +1957,109 @@ export function SettingsView() {
                         )}
                       </div>
                     )}
+
+                    <div
+                      id="setting-smart-pause"
+                      className={`scroll-mt-6 space-y-3 px-5 py-3.5 transition-colors ${
+                        highlightedId === "setting-smart-pause"
+                          ? "bg-accent/[0.08]"
+                          : ""
+                      }`}
+                    >
+                      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-5">
+                        <div className="min-w-0 flex-1">
+                          <div className="text-sm font-semibold text-fg">
+                            {t("settings.umnaya_pauza")}
+                          </div>
+                          <p className="mt-0.5 text-xs leading-relaxed text-fg/75 [text-wrap:pretty]">
+                            {t("settings.umnaya_pauza_opisanie")}
+                          </p>
+                        </div>
+                        <SettingsSwitch
+                          checked={smartPauseEnabled}
+                          label={t("settings.umnaya_pauza")}
+                          onChange={setSmartPauseEnabled}
+                        />
+                      </div>
+
+                      {smartPauseEnabled && (
+                        <div className="divide-y divide-border/35 rounded-xl bg-bg/55 ring-1 ring-border/45">
+                          <div className="flex flex-col gap-3 px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-5">
+                            <div className="min-w-0 flex-1">
+                              <div className="text-xs font-semibold text-fg">
+                                {t("settings.pauza_pri_nulevoy_gromkosti")}
+                              </div>
+                              <p className="mt-0.5 text-xs leading-relaxed text-fg/75 [text-wrap:pretty]">
+                                {t("settings.pauza_pri_nulevoy_gromkosti_opisanie")}
+                              </p>
+                            </div>
+                            <SettingsSwitch
+                              checked={smartPauseOnZeroVolume}
+                              label={t("settings.pauza_pri_nulevoy_gromkosti")}
+                              onChange={setSmartPauseOnZeroVolume}
+                            />
+                          </div>
+
+                          <div className="space-y-3 px-3.5 py-3">
+                            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-5">
+                              <div className="min-w-0 flex-1">
+                                <div className="text-xs font-semibold text-fg">
+                                  {t("settings.vosstanavlivat_gromkost_pri_zapuske")}
+                                </div>
+                                <p className="mt-0.5 text-xs leading-relaxed text-fg/75 [text-wrap:pretty]">
+                                  {t("settings.vosstanavlivat_gromkost_pri_zapuske_opisanie")}
+                                </p>
+                              </div>
+                              <SettingsSwitch
+                                checked={smartPauseRestoreVolumeOnPlay}
+                                label={t("settings.vosstanavlivat_gromkost_pri_zapuske")}
+                                onChange={setSmartPauseRestoreVolumeOnPlay}
+                              />
+                            </div>
+
+                            {smartPauseRestoreVolumeOnPlay && (
+                              <div className="space-y-1.5">
+                                <div className="text-[11px] font-medium text-fg/75">
+                                  {t("settings.uroven_vosstanovleniya_gromkosti")}
+                                </div>
+                                <SettingsSegmented
+                                  ariaLabel={t("settings.uroven_vosstanovleniya_gromkosti")}
+                                  columns={2}
+                                  value={smartPauseRestoreVolumeMode}
+                                  onChange={setSmartPauseRestoreVolumeMode}
+                                  options={[
+                                    {
+                                      id: "one_percent",
+                                      label: t("settings.do_1_protsenta"),
+                                    },
+                                    {
+                                      id: "previous",
+                                      label: t("settings.do_proshlogo_znacheniya"),
+                                    },
+                                  ]}
+                                />
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="flex flex-col gap-3 px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-5">
+                            <div className="min-w-0 flex-1">
+                              <div className="text-xs font-semibold text-fg">
+                                {t("settings.snimat_pauzu_pri_peremotke")}
+                              </div>
+                              <p className="mt-0.5 text-xs leading-relaxed text-fg/75 [text-wrap:pretty]">
+                                {t("settings.snimat_pauzu_pri_peremotke_opisanie")}
+                              </p>
+                            </div>
+                            <SettingsSwitch
+                              checked={smartPauseResumeOnSeek}
+                              label={t("settings.snimat_pauzu_pri_peremotke")}
+                              onChange={setSmartPauseResumeOnSeek}
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </div>
 
                     <SettingsRow
                       id="setting-volume-curve"

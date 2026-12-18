@@ -14,7 +14,10 @@ use tokio::sync::{mpsc, Mutex, Notify, RwLock};
 use tokio_rustls::TlsConnector;
 use ym_api::YmClient;
 use ym_stream::{content_type_for_codec, StreamProxyHandle};
-use ym_ynison::{YnisonDeviceDto, YnisonPlayerStateDto, YnisonRemoteCommand};
+use ym_ynison::{
+    next_index_on_finish, normalize_repeat_mode, YnisonDeviceDto, YnisonPlayerStateDto,
+    YnisonRemoteCommand,
+};
 
 const SSDP_MULTICAST_ADDR: &str = "239.255.255.250:1900";
 const MDNS_MULTICAST_ADDR: &str = "224.0.0.251:5353";
@@ -52,6 +55,7 @@ pub struct CastDevice {
     pub current_index: i64,
     pub entity_id: String,
     pub entity_type: String,
+    pub repeat_mode: String,
     pub duration_ms: i64,
     pub progress_ms: i64,
     pub last_poll_ms: i64,
@@ -762,6 +766,7 @@ impl CastManager {
                 dev.current_index = prev.current_index;
                 dev.entity_id = prev.entity_id.clone();
                 dev.entity_type = prev.entity_type.clone();
+                dev.repeat_mode = prev.repeat_mode.clone();
                 dev.duration_ms = prev.duration_ms;
                 dev.progress_ms = prev.progress_ms;
                 dev.last_poll_ms = prev.last_poll_ms;
@@ -868,6 +873,7 @@ impl CastManager {
             entity_type: dev.entity_type.clone(),
             current_index: dev.current_index,
             track_ids: dev.track_ids.clone(),
+            repeat_mode: dev.repeat_mode.clone(),
             timestamp_ms: self.next_timestamp_ms(),
             from_device_id: Some(dev.id.clone()),
         })
@@ -936,6 +942,8 @@ impl CastManager {
                 entity_type,
                 paused,
                 progress_ms,
+                duration_ms,
+                repeat_mode,
             } => {
                 let active_id = self
                     .active_device_id
@@ -947,6 +955,7 @@ impl CastManager {
                     return Err("Пустая очередь воспроизведения".to_string());
                 }
                 let idx = (*current_index).clamp(0, (track_ids.len() - 1) as i64);
+                let norm_repeat = normalize_repeat_mode(repeat_mode).to_string();
                 {
                     let mut devs = self.devices.write().await;
                     if let Some(d) = devs.iter_mut().find(|d| d.id == active_id) {
@@ -954,6 +963,10 @@ impl CastManager {
                         d.current_index = idx;
                         d.entity_id = entity_id.clone();
                         d.entity_type = entity_type.clone();
+                        d.repeat_mode = norm_repeat;
+                        if *duration_ms > 0 {
+                            d.duration_ms = *duration_ms;
+                        }
                         d.progress_ms = (*progress_ms).max(0);
                         d.is_playing = !*paused;
                     }
@@ -968,6 +981,48 @@ impl CastManager {
                     (*progress_ms).max(0),
                 )
                 .await
+            }
+            YnisonRemoteCommand::UpdateQueue {
+                track_ids,
+                current_index,
+                entity_id,
+                entity_type,
+                repeat_mode,
+            } => {
+                let active_id = self
+                    .active_device_id
+                    .read()
+                    .await
+                    .clone()
+                    .ok_or_else(|| "Не выбрано устройство DLNA / Chromecast".to_string())?;
+                if track_ids.is_empty() {
+                    return Ok(());
+                }
+                let idx = (*current_index).clamp(0, (track_ids.len() - 1) as i64);
+                let norm_repeat = normalize_repeat_mode(repeat_mode).to_string();
+                let mut devs = self.devices.write().await;
+                if let Some(d) = devs.iter_mut().find(|d| d.id == active_id) {
+                    d.track_ids = track_ids.clone();
+                    d.current_index = idx;
+                    d.entity_id = entity_id.clone();
+                    d.entity_type = entity_type.clone();
+                    d.repeat_mode = norm_repeat;
+                }
+                Ok(())
+            }
+            YnisonRemoteCommand::SetRepeatMode { repeat_mode } => {
+                let active_id = self
+                    .active_device_id
+                    .read()
+                    .await
+                    .clone()
+                    .ok_or_else(|| "Не выбрано устройство DLNA / Chromecast".to_string())?;
+                let norm_repeat = normalize_repeat_mode(repeat_mode).to_string();
+                let mut devs = self.devices.write().await;
+                if let Some(d) = devs.iter_mut().find(|d| d.id == active_id) {
+                    d.repeat_mode = norm_repeat;
+                }
+                Ok(())
             }
             YnisonRemoteCommand::SetPlayingStatus {
                 paused,
@@ -1053,7 +1108,12 @@ impl CastManager {
             if d.track_ids.is_empty() {
                 return Ok(());
             }
-            let next_idx = (d.current_index + delta).clamp(0, (d.track_ids.len() - 1) as i64);
+            let len_i64 = d.track_ids.len() as i64;
+            let next_idx = if normalize_repeat_mode(&d.repeat_mode) == "ALL" {
+                (d.current_index + delta).rem_euclid(len_i64)
+            } else {
+                (d.current_index + delta).clamp(0, len_i64 - 1)
+            };
             d.current_index = next_idx;
             d.progress_ms = 0;
             d.is_playing = true;
@@ -1210,8 +1270,11 @@ impl CastManager {
                         d.last_poll_ms = now_ms();
 
                         if finished {
-                            let next_idx = d.current_index + 1;
-                            if (next_idx as usize) < d.track_ids.len() {
+                            if let Some(next_idx) = next_index_on_finish(
+                                d.current_index,
+                                d.track_ids.len(),
+                                &d.repeat_mode,
+                            ) {
                                 d.current_index = next_idx;
                                 d.progress_ms = 0;
                                 d.is_playing = true;
@@ -1263,8 +1326,11 @@ impl CastManager {
                             d.last_poll_ms = now_ms();
 
                             if finished {
-                                let next_idx = d.current_index + 1;
-                                if (next_idx as usize) < d.track_ids.len() {
+                                if let Some(next_idx) = next_index_on_finish(
+                                    d.current_index,
+                                    d.track_ids.len(),
+                                    &d.repeat_mode,
+                                ) {
                                     d.current_index = next_idx;
                                     d.progress_ms = 0;
                                     d.is_playing = true;
@@ -1466,6 +1532,7 @@ fn parse_dlna_description(location_url: &str, xml: &str) -> Option<CastDevice> {
         current_index: 0,
         entity_id: String::new(),
         entity_type: "VARIOUS".to_string(),
+        repeat_mode: "NONE".to_string(),
         duration_ms: 0,
         progress_ms: 0,
         last_poll_ms: 0,
@@ -2011,6 +2078,7 @@ fn mdns_accum_to_devices(acc: &MdnsAccum) -> Vec<CastDevice> {
             current_index: 0,
             entity_id: String::new(),
             entity_type: "VARIOUS".to_string(),
+            repeat_mode: "NONE".to_string(),
             duration_ms: 0,
             progress_ms: 0,
             last_poll_ms: 0,

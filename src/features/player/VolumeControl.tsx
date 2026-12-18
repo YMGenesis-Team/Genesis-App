@@ -13,7 +13,13 @@ export function VolumeControl({
   variant = "popover",
 }: VolumeControlProps) {
   const { t } = useTranslation();
-  const { volume, setVolume, volumeDisplayMode } = useAppStore();
+  const {
+    volume,
+    setVolume,
+    volumeDisplayMode,
+    beginVolumeGesture,
+    endVolumeGesture,
+  } = useAppStore();
   const [open, setOpen] = useState(false);
   const [dragging, setDragging] = useState(false);
   const trackRef = useRef<HTMLDivElement>(null);
@@ -98,6 +104,7 @@ export function VolumeControl({
       onPointerDown={(e) => {
         e.currentTarget.setPointerCapture(e.pointerId);
         setDragging(true);
+        beginVolumeGesture();
         updateFromPointer(e.clientX);
       }}
       onPointerMove={(e) => {
@@ -107,9 +114,13 @@ export function VolumeControl({
         if (dragging) {
           updateFromPointer(e.clientX);
           setDragging(false);
+          endVolumeGesture();
         }
       }}
-      onPointerCancel={() => setDragging(false)}
+      onPointerCancel={() => {
+        setDragging(false);
+        endVolumeGesture();
+      }}
       className={`group flex h-7 cursor-pointer items-center select-none touch-none ${
         variant === "inline" ? "min-w-0 flex-1" : "w-[6.5rem]"
       }`}

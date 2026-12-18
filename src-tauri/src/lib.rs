@@ -4,6 +4,7 @@ mod glagol;
 mod hotkey_hud;
 mod hotkeys;
 mod priority;
+mod single_instance;
 mod stats_sync;
 mod tray;
 mod updater;
@@ -1451,7 +1452,7 @@ async fn ynison_sync_now(
     state: tauri::State<'_, AppState>,
 ) -> Result<YnisonSnapshotDto, String> {
     if let Some(tok) = state.oauth_token().await {
-        state.glagol.ping_active(&tok).await;
+        let _ = state.glagol.poll_active(&tok).await;
     }
     if state.cast.active_device_id().await.is_some() {
         let _ = state
@@ -1741,8 +1742,12 @@ async fn set_auto_update_enabled(
 async fn get_release_notes(
     state: tauri::State<'_, AppState>,
     version: Option<String>,
+    from_version: Option<String>,
 ) -> Result<Option<String>, String> {
-    Ok(state.updater.get_release_notes(version.as_deref()).await)
+    Ok(state
+        .updater
+        .get_release_notes(version.as_deref(), from_version.as_deref())
+        .await)
 }
 
 #[tauri::command]
@@ -1924,10 +1929,12 @@ async fn send_wave_feedback(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    single_instance::acquire_or_exit();
     let boot_priority_flags = priority::init_webview2_env_before_builder();
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .setup(move |app| {
+            single_instance::start_reveal_listener(app.handle().clone());
             let app_data_dir = app
                 .path()
                 .app_data_dir()
@@ -2107,6 +2114,12 @@ pub fn run() {
                             && st.cast.poll_active(&st.stream_proxy, &st.client).await
                         {
                             st.emit_merged_ynison_snapshot(&app_cast_poll).await;
+                        } else if st.glagol.active_station_id().await.is_some() {
+                            if let Some(tok) = st.oauth_token().await {
+                                if st.glagol.poll_active(&tok).await {
+                                    st.emit_merged_ynison_snapshot(&app_cast_poll).await;
+                                }
+                            }
                         }
                     }
                 }

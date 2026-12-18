@@ -176,12 +176,16 @@ export function PlayerBar() {
           }}
           onPointerUp={(e) => {
             if (!draggingSeek) return;
+            const ratio = calcSeekRatio(e.clientX) ?? dragRatio;
             setDraggingSeek(false);
             setDragRatio(null);
             try {
               e.currentTarget.releasePointerCapture(e.pointerId);
             } catch {
               // ignore
+            }
+            if (ratio !== null) {
+              seekTo(ratio * currentTrack.durationSec, { userInitiated: true });
             }
           }}
           onPointerCancel={() => {
@@ -389,7 +393,7 @@ export function PlayerBar() {
               durationSec={currentTrack.durationSec}
               isPlaying={isPlaying}
               waveEnabled={waveInBar}
-              onSeek={seekTo}
+              onSeek={(sec) => seekTo(sec, { userInitiated: true })}
             />
             <span className="w-9">{formatTime(currentTrack.durationSec)}</span>
           </div>

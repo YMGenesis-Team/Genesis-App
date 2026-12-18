@@ -158,6 +158,8 @@ export interface YnisonDevice {
 
 export type YnisonConnectionState = "disconnected" | "connecting" | "connected";
 
+export type YnisonRepeatMode = "NONE" | "ALL" | "ONE";
+
 export interface YnisonPlayerState {
   trackId: string | null;
   durationMs: number;
@@ -168,6 +170,7 @@ export interface YnisonPlayerState {
   entityType: string;
   currentIndex: number;
   trackIds: string[];
+  repeatMode?: YnisonRepeatMode;
   timestampMs: number;
   fromDeviceId: string | null;
 }
@@ -189,6 +192,7 @@ export interface YnisonLocalStateUpdate {
   progressMs: number;
   durationMs: number;
   volume: number;
+  repeatMode?: YnisonRepeatMode;
 }
 
 export type YnisonRemoteCommand =
@@ -207,7 +211,18 @@ export type YnisonRemoteCommand =
       entityType: string;
       paused: boolean;
       progressMs: number;
+      durationMs?: number;
+      repeatMode?: YnisonRepeatMode;
     }
+  | {
+      type: "update_queue";
+      trackIds: string[];
+      currentIndex: number;
+      entityId: string;
+      entityType: string;
+      repeatMode?: YnisonRepeatMode;
+    }
+  | { type: "set_repeat_mode"; repeatMode: YnisonRepeatMode }
   | { type: "set_volume"; deviceId: string; volume: number }
   | { type: "next" }
   | { type: "prev" };
@@ -505,8 +520,11 @@ export const tauriApi = {
     invoke<void>("install_downloaded_update", { relaunch }),
   setAutoUpdateEnabled: (enabled: boolean) =>
     invoke<UpdateState>("set_auto_update_enabled", { enabled }),
-  getReleaseNotes: (version?: string | null) =>
-    invoke<string | null>("get_release_notes", { version: version ?? null }),
+  getReleaseNotes: (version?: string | null, fromVersion?: string | null) =>
+    invoke<string | null>("get_release_notes", {
+      version: version ?? null,
+      fromVersion: fromVersion ?? null,
+    }),
   prepareTrackStream: (trackId: string, preferLossless = true) =>
     invoke<PreparedTrackStream>("prepare_track_stream", {
       trackId,

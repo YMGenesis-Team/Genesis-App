@@ -1,22 +1,23 @@
+import { useEffect, useRef, useState } from "react";
 import {
-  Books,
-  ChartBar,
+  Check,
   Disc,
   DotsSixVertical,
-  DownloadSimple,
-  Fire,
-  FolderSimple,
   GearSix,
-  Heart,
-  HeartBreak,
   Playlist,
   PushPin,
-  Sparkle,
+  SlidersHorizontal,
   User,
 } from "@phosphor-icons/react";
-import { WaveIcon } from "../components/GenesisIcons";
 import {
+  ALL_COLLECTION_SECTIONS,
+  SectionIcon,
+  WaveIcon,
+} from "../components/GenesisIcons";
+import {
+  getCollectionSectionTitle,
   playlistKey,
+  sectionToQuickAccess,
   useAppStore,
   type AppRoute,
   type CollectionSectionId,
@@ -25,41 +26,19 @@ import {
 import { usePinnedReorder } from "../utils/usePinnedReorder";
 import { useTranslation } from "react-i18next";
 
-const MAIN_NAV = [
-  { route: { view: "wave" } as AppRoute, labelKey: "app.moya_volna", Icon: WaveIcon },
-  { route: { view: "foryou" } as AppRoute, labelKey: "app.dlya_vas", Icon: Sparkle },
+const MAIN_NAV: {
+  route: AppRoute;
+  labelKey: string;
+  iconSection: "wave" | "foryou" | "collection";
+}[] = [
+  { route: { view: "wave" }, labelKey: "app.moya_volna", iconSection: "wave" },
+  { route: { view: "foryou" }, labelKey: "app.dlya_vas", iconSection: "foryou" },
   {
-    route: { view: "collection" } as AppRoute,
+    route: { view: "collection" },
     labelKey: "app.kollektsiya",
-    Icon: Books,
+    iconSection: "collection",
   },
 ];
-
-function SectionPinIcon({
-  section,
-  active,
-}: {
-  section: CollectionSectionId;
-  active: boolean;
-}) {
-  const cls = active ? "text-accent" : "text-fg/80";
-  switch (section) {
-    case "likes":
-      return <Heart size={16} weight="fill" className={cls} />;
-    case "playlists":
-      return <Playlist size={16} weight="duotone" className={cls} />;
-    case "offline":
-      return <DownloadSimple size={16} weight="duotone" className={cls} />;
-    case "local":
-      return <FolderSimple size={16} weight="duotone" className={cls} />;
-    case "stats":
-      return <ChartBar size={16} weight="duotone" className={cls} />;
-    case "favorites":
-      return <Fire size={16} weight="duotone" className={cls} />;
-    case "dislikes":
-      return <HeartBreak size={16} weight="duotone" className={cls} />;
-  }
-}
 
 export function Sidebar() {
   const { t } = useTranslation();
@@ -68,17 +47,56 @@ export function Sidebar() {
     sidebarCollapsed,
     playerBarInset,
     pinnedItems,
-    playlists,
-    likedPlaylists,
-    likedTracks,
-    offlineTracks,
-    dislikedIds,
     navigate,
     togglePinItem,
     reorderPinnedItems,
     applyWaveSettings,
     startStationWave,
   } = useAppStore();
+
+  const [tabsMenuOpen, setTabsMenuOpen] = useState(false);
+  const [tabsMenuPos, setTabsMenuPos] = useState<{ top: number; left: number } | null>(
+    null,
+  );
+  const tabsBtnRef = useRef<HTMLButtonElement>(null);
+  const tabsPopoverRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (sidebarCollapsed) setTabsMenuOpen(false);
+  }, [sidebarCollapsed]);
+
+  useEffect(() => {
+    if (!tabsMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (
+        tabsPopoverRef.current?.contains(target) ||
+        tabsBtnRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setTabsMenuOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setTabsMenuOpen(false);
+    };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [tabsMenuOpen]);
+
+  const pinnedSectionSet = new Set<CollectionSectionId>(
+    pinnedItems
+      .filter((i): i is Extract<QuickAccessItem, { kind: "section" }> => i.kind === "section")
+      .map((i) => i.section),
+  );
+  const visibleSectionTabs = ALL_COLLECTION_SECTIONS.filter((sec) =>
+    pinnedSectionSet.has(sec),
+  );
+  const mediaPins = pinnedItems.filter((i) => i.kind !== "section");
 
   const {
     draggingId,
@@ -134,8 +152,6 @@ export function Sidebar() {
     return false;
   }
 
-  const totalPlaylists = playlists.length + likedPlaylists.length;
-
   function itemSubtitle(item: QuickAccessItem): string {
     if (item.kind === "playlist") {
       return t("app.arg0_trekov", { arg0: item.playlist.trackCount });
@@ -145,20 +161,6 @@ export function Sidebar() {
     }
     if (item.kind === "artist") {
       return t("app.ispolnitel");
-    }
-    if (item.kind === "section") {
-      switch (item.section) {
-        case "likes":
-          return t("app.arg0_trekov", { arg0: likedTracks.length });
-        case "playlists":
-          return t("app.arg0_pleylistov", { arg0: totalPlaylists });
-        case "offline":
-          return t("app.arg0_trekov", { arg0: offlineTracks.length });
-        case "dislikes":
-          return t("app.arg0_trekov", { arg0: dislikedIds.size });
-        default:
-          return t("app.razdel");
-      }
     }
     return t("app.volna");
   }
@@ -190,42 +192,163 @@ export function Sidebar() {
       </div>
 
       <nav className="space-y-0.5 px-2.5 py-2">
-        {MAIN_NAV.map(({ route: itemRoute, labelKey, Icon }) => {
+        {MAIN_NAV.map(({ route: itemRoute, labelKey, iconSection }) => {
           const label = t(labelKey);
           const active = route.view === itemRoute.view;
+          const isCollection = itemRoute.view === "collection";
           return (
-            <button
+            <div
               key={itemRoute.view}
-              title={sidebarCollapsed ? label : undefined}
-              onClick={() => navigate(itemRoute)}
-              className={`flex w-full items-center rounded-xl px-2.5 py-2 text-sm font-medium transition-colors ${
-                sidebarCollapsed ? "justify-center" : "gap-3"
-              } ${
+              className={`group/col flex items-center rounded-xl transition-colors ${
                 active
                   ? "bg-fg/10 text-fg"
                   : "text-fg/65 hover:bg-fg/6 hover:text-fg"
               }`}
             >
-              <Icon
-                size={18}
-                weight={active ? "fill" : "regular"}
-                className={`shrink-0 ${active ? "text-accent" : ""}`}
-              />
-              {!sidebarCollapsed && <span className="truncate">{label}</span>}
-            </button>
+              <button
+                type="button"
+                title={sidebarCollapsed ? label : undefined}
+                onClick={() => navigate(itemRoute)}
+                className={`flex min-w-0 flex-1 items-center rounded-xl px-2.5 py-2 text-sm font-medium ${
+                  sidebarCollapsed ? "justify-center" : "gap-3"
+                }`}
+              >
+                <SectionIcon
+                  section={iconSection}
+                  size={18}
+                  weight={active ? "fill" : "regular"}
+                  className={`shrink-0 ${active ? "text-accent" : ""}`}
+                />
+                {!sidebarCollapsed && <span className="truncate">{label}</span>}
+              </button>
+
+              {isCollection && !sidebarCollapsed && (
+                <button
+                  ref={tabsBtnRef}
+                  type="button"
+                  aria-label={t("app.nastroit_vkladki")}
+                  title={t("app.nastroit_vkladki")}
+                  aria-expanded={tabsMenuOpen}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (tabsMenuOpen) {
+                      setTabsMenuOpen(false);
+                    } else {
+                      const rect = tabsBtnRef.current?.getBoundingClientRect();
+                      if (rect) {
+                        setTabsMenuPos({
+                          top: Math.max(
+                            8,
+                            Math.min(window.innerHeight - 300, rect.top - 4),
+                          ),
+                          left: rect.right + 10,
+                        });
+                      }
+                      setTabsMenuOpen(true);
+                    }
+                  }}
+                  className={`mr-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-all ${
+                    tabsMenuOpen
+                      ? "bg-fg/10 text-accent opacity-100"
+                      : "text-subtle opacity-0 hover:bg-fg/10 hover:text-fg group-hover/col:opacity-100 focus-visible:opacity-100"
+                  }`}
+                >
+                  <SlidersHorizontal size={14} weight="bold" />
+                </button>
+              )}
+            </div>
           );
         })}
+
+        {visibleSectionTabs.length > 0 && (
+          <>
+            <div className="mx-2 my-1.5 border-t border-border/35" />
+            {visibleSectionTabs.map((sec) => {
+              const title = getCollectionSectionTitle(sec);
+              const active =
+                sec === "playlists"
+                  ? route.view === "playlists" ||
+                    route.view === "collectionPlaylists"
+                  : route.view === sec;
+              return (
+                <button
+                  key={sec}
+                  type="button"
+                  title={sidebarCollapsed ? title : t("app.skryt_vkladku")}
+                  onClick={() => navigate({ view: sec })}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    togglePinItem(sectionToQuickAccess(sec));
+                  }}
+                  className={`flex w-full items-center rounded-xl px-2.5 py-2 text-sm font-medium transition-colors ${
+                    sidebarCollapsed ? "justify-center" : "gap-3"
+                  } ${
+                    active
+                      ? "bg-fg/10 text-fg"
+                      : "text-fg/65 hover:bg-fg/6 hover:text-fg"
+                  }`}
+                >
+                  <SectionIcon
+                    section={sec}
+                    size={18}
+                    weight={active ? "fill" : "regular"}
+                    className={`shrink-0 ${active ? "text-accent" : ""}`}
+                  />
+                  {!sidebarCollapsed && <span className="truncate">{title}</span>}
+                </button>
+              );
+            })}
+          </>
+        )}
       </nav>
 
-      {!sidebarCollapsed && pinnedItems.length > 0 && (
+      {tabsMenuOpen && !sidebarCollapsed && tabsMenuPos && (
+        <div
+          ref={tabsPopoverRef}
+          style={{ top: tabsMenuPos.top, left: tabsMenuPos.left }}
+          className="animate-page-enter fixed z-50 w-56 rounded-2xl bg-bg/92 p-1.5 shadow-2xl ring-1 ring-border-strong backdrop-blur-xl"
+        >
+          <div className="px-2.5 pb-1.5 pt-1 text-[11px] font-semibold text-subtle">
+            {t("app.nastroit_vkladki")}
+          </div>
+          <div className="space-y-0.5">
+            {ALL_COLLECTION_SECTIONS.map((sec) => {
+              const enabled = pinnedSectionSet.has(sec);
+              return (
+                <button
+                  key={sec}
+                  type="button"
+                  onClick={() => togglePinItem(sectionToQuickAccess(sec))}
+                  className="flex w-full items-center justify-between gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-fg/85 transition-colors hover:bg-hover hover:text-fg"
+                >
+                  <span className="flex min-w-0 items-center gap-2.5">
+                    <SectionIcon
+                      section={sec}
+                      size={16}
+                      weight={enabled ? "fill" : "regular"}
+                      className={enabled ? "text-accent" : "text-muted"}
+                    />
+                    <span className="truncate">{getCollectionSectionTitle(sec)}</span>
+                  </span>
+                  {enabled && (
+                    <Check size={14} weight="bold" className="shrink-0 text-accent" />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {!sidebarCollapsed && mediaPins.length > 0 && (
         <div className="flex items-center justify-between px-4 pb-2 pt-4 text-xs font-semibold text-subtle">
           <span>{t("app.zakreplyonnye")}</span>
-          <span className="font-mono tabular-nums">{pinnedItems.length}</span>
+          <span className="font-mono tabular-nums">{mediaPins.length}</span>
         </div>
       )}
 
       <div className="flex-1 space-y-0.5 overflow-y-auto px-2.5 pb-4">
-        {pinnedItems.map((item) => {
+        {mediaPins.map((item) => {
           const active = isItemActive(item);
           const isDragged =
             draggingId === item.id || touchDraggingId === item.id;
@@ -281,18 +404,6 @@ export function Sidebar() {
                       }}
                     >
                       <WaveIcon size={16} weight="duotone" className="text-fg" />
-                    </div>
-                  ) : item.kind === "section" ? (
-                    <div
-                      className="flex h-full w-full items-center justify-center"
-                      style={{
-                        background:
-                          item.section === "likes"
-                            ? "linear-gradient(135deg, rgba(var(--accent-rgb), 0.38), rgba(var(--cover-rgb-2), 0.28))"
-                            : "rgba(var(--cover-rgb), 0.14)",
-                      }}
-                    >
-                      <SectionPinIcon section={item.section} active={active} />
                     </div>
                   ) : item.coverUrl ? (
                     <img

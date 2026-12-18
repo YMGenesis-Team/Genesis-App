@@ -18,6 +18,7 @@ const GITHUB_LATEST_WEB_URL: &str =
 const GITHUB_RELEASES_ATOM_URL: &str =
     "https://github.com/ikuza47/Genesis/releases.atom";
 const GITHUB_REPO_WEB_BASE: &str = "https://github.com/ikuza47/Genesis";
+const GITHUB_RAW_BASE: &str = "https://raw.githubusercontent.com/ikuza47/Genesis";
 const KV_AUTO_UPDATE: &str = "auto_update_enabled";
 const LOCAL_CHANGELOG: &str = include_str!("../../CHANGELOG.md");
 
@@ -135,10 +136,16 @@ pub fn parse_core_version(raw: &str) -> Option<(u64, u64, u64)> {
         .next()
         .unwrap_or("")
         .trim();
+    if !core.contains('.') {
+        return None;
+    }
     let mut parts = core.split('.');
     let major = parts.next()?.parse::<u64>().ok()?;
-    let minor = parts.next().unwrap_or("0").parse::<u64>().ok()?;
+    let minor = parts.next()?.parse::<u64>().ok()?;
     let patch = parts.next().unwrap_or("0").parse::<u64>().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
     Some((major, minor, patch))
 }
 
@@ -149,72 +156,251 @@ pub fn is_newer_version(current: &str, candidate: &str) -> bool {
     }
 }
 
-pub fn extract_changelog_section(changelog: &str, version: &str) -> Option<String> {
-    let target = version.trim().trim_start_matches(['v', 'V']);
-    if target.is_empty() {
-        return None;
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangelogEntry {
+    pub version: String,
+    pub header_line: Option<String>,
+    pub categories: Vec<(String, Vec<String>)>,
+}
+
+fn parse_h1_version_token(line: &str) -> Option<String> {
+    let trimmed = line.trim();
+    let rest = trimmed.strip_prefix("# ")?.trim();
+    let token = if let Some(inner) = rest.strip_prefix('[') {
+        inner.split(']').next().unwrap_or("").trim()
+    } else {
+        rest.split_whitespace().next().unwrap_or("").trim()
+    };
+    let clean = token.trim_start_matches(['v', 'V']);
+    if clean.is_empty()
+        || clean.eq_ignore_ascii_case("unreleased")
+        || clean.eq_ignore_ascii_case("changelog")
+        || parse_core_version(clean).is_none()
+    {
+        None
+    } else {
+        Some(clean.to_string())
     }
-    let target_core = target.split(['-', '+']).next().unwrap_or("");
-    let lines: Vec<&str> = changelog.lines().collect();
+}
 
-    let parse_heading_token = |line: &str| -> Option<String> {
-        let trimmed = line.trim();
-        let rest = trimmed.strip_prefix("## ")?.trim();
-        let token = if let Some(inner) = rest.strip_prefix('[') {
-            inner.split(']').next().unwrap_or("").trim()
-        } else {
-            rest.split_whitespace().next().unwrap_or("").trim()
-        };
-        let clean = token.trim_start_matches(['v', 'V']);
-        if clean.is_empty() || clean.eq_ignore_ascii_case("unreleased") {
-            None
-        } else {
-            Some(clean.to_string())
-        }
-    };
+fn append_category_item(categories: &mut Vec<(String, Vec<String>)>, cat: &str, item: String) {
+    if let Some((_, items)) = categories.iter_mut().find(|(name, _)| name == cat) {
+        items.push(item);
+    } else {
+        categories.push((cat.to_string(), vec![item]));
+    }
+}
 
-    let collect_body = |start_idx: usize| -> Option<String> {
-        let mut body = Vec::new();
-        for line in &lines[start_idx..] {
-            if line.trim_start().starts_with("## ") {
-                break;
+pub fn parse_changelog_entries(changelog: &str) -> Vec<ChangelogEntry> {
+    let mut entries = Vec::new();
+    let mut current: Option<ChangelogEntry> = None;
+    let mut current_category = String::new();
+
+    for raw_line in changelog.lines() {
+        let trimmed = raw_line.trim();
+
+        if let Some(version) = parse_h1_version_token(trimmed) {
+            if let Some(entry) = current.take() {
+                entries.push(entry);
             }
-            body.push(*line);
+            current = Some(ChangelogEntry {
+                version,
+                header_line: None,
+                categories: Vec::new(),
+            });
+            current_category.clear();
+            continue;
         }
-        let text = body.join("\n").trim().to_string();
-        if text.is_empty() {
-            None
-        } else {
-            Some(text)
-        }
-    };
 
-    // 1. Exact version match first
-    for (idx, line) in lines.iter().enumerate() {
-        if let Some(token) = parse_heading_token(line) {
-            if token == target {
-                if let Some(body) = collect_body(idx + 1) {
-                    return Some(body);
+        if trimmed.starts_with("# ") {
+            if let Some(entry) = current.take() {
+                entries.push(entry);
+            }
+            current_category.clear();
+            continue;
+        }
+
+        let Some(entry) = current.as_mut() else {
+            continue;
+        };
+
+        if trimmed.is_empty() {
+            continue;
+        }
+
+        if let Some(h2) = trimmed.strip_prefix("## ") {
+            if entry.header_line.is_none() {
+                let h2_clean = h2.trim();
+                if !h2_clean.is_empty() {
+                    entry.header_line = Some(format!("## {h2_clean}"));
                 }
             }
+            continue;
+        }
+
+        if let Some(h3) = trimmed.strip_prefix("### ") {
+            current_category = h3.trim().to_string();
+            continue;
+        }
+
+        let is_indented = raw_line.starts_with(' ') || raw_line.starts_with('\t');
+        if !is_indented && (trimmed.starts_with("- ") || trimmed.starts_with("* ")) {
+            append_category_item(
+                &mut entry.categories,
+                &current_category,
+                raw_line.trim_end().to_string(),
+            );
+        } else if is_indented {
+            if let Some((_, items)) = entry
+                .categories
+                .iter_mut()
+                .find(|(name, _)| name == &current_category)
+            {
+                if let Some(last) = items.last_mut() {
+                    last.push('\n');
+                    last.push_str(raw_line.trim_end());
+                    continue;
+                }
+            }
+            if trimmed.starts_with("- ") || trimmed.starts_with("* ") {
+                append_category_item(
+                    &mut entry.categories,
+                    &current_category,
+                    trimmed.to_string(),
+                );
+            }
+        }
+    }
+
+    if let Some(entry) = current.take() {
+        entries.push(entry);
+    }
+
+    entries
+}
+
+fn format_single_entry(entry: &ChangelogEntry) -> Option<String> {
+    let mut blocks = Vec::new();
+    if let Some(header) = &entry.header_line {
+        blocks.push(header.clone());
+    }
+    for (cat, items) in &entry.categories {
+        if items.is_empty() {
+            continue;
+        }
+        let body = items.join("\n");
+        if cat.is_empty() {
+            blocks.push(body);
+        } else {
+            blocks.push(format!("### {cat}\n{body}"));
+        }
+    }
+    if blocks.is_empty() {
+        None
+    } else {
+        Some(blocks.join("\n\n"))
+    }
+}
+
+pub fn extract_changelog_section(changelog: &str, version: &str) -> Option<String> {
+    let target = version.trim().trim_start_matches(['v', 'V']);
+    if target.is_empty() || target.eq_ignore_ascii_case("unreleased") {
+        return None;
+    }
+
+    let entries = parse_changelog_entries(changelog);
+
+    // 1. Exact version match first
+    if let Some(entry) = entries.iter().find(|e| e.version == target) {
+        if let Some(formatted) = format_single_entry(entry) {
+            return Some(formatted);
         }
     }
 
     // 2. Fallback to core SemVer (a.b.c) match
-    if !target_core.is_empty() {
-        for (idx, line) in lines.iter().enumerate() {
-            if let Some(token) = parse_heading_token(line) {
-                let token_core = token.split(['-', '+']).next().unwrap_or("");
-                if token_core == target_core {
-                    if let Some(body) = collect_body(idx + 1) {
-                        return Some(body);
-                    }
-                }
+    if let Some(target_core) = parse_core_version(target) {
+        if let Some(entry) = entries
+            .iter()
+            .find(|e| parse_core_version(&e.version) == Some(target_core))
+        {
+            if let Some(formatted) = format_single_entry(entry) {
+                return Some(formatted);
             }
         }
     }
 
     None
+}
+
+pub fn extract_changelog_range(
+    changelog: &str,
+    from_version: &str,
+    to_version: &str,
+) -> Option<String> {
+    let Some(from_core) = parse_core_version(from_version) else {
+        return extract_changelog_section(changelog, to_version);
+    };
+    let Some(to_core) = parse_core_version(to_version) else {
+        return extract_changelog_section(changelog, to_version);
+    };
+    if from_core >= to_core {
+        return extract_changelog_section(changelog, to_version);
+    }
+
+    let entries = parse_changelog_entries(changelog);
+    let matched: Vec<&ChangelogEntry> = entries
+        .iter()
+        .filter(|e| {
+            parse_core_version(&e.version)
+                .is_some_and(|ver| ver > from_core && ver <= to_core)
+        })
+        .collect();
+
+    if matched.is_empty() {
+        return extract_changelog_section(changelog, to_version);
+    }
+    if matched.len() == 1 {
+        return format_single_entry(matched[0]);
+    }
+
+    let canonical_order = ["Добавлено", "Изменено", "Исправлено", "Удалено"];
+    let mut merged: Vec<(String, Vec<String>)> = Vec::new();
+
+    for entry in matched {
+        for (cat, items) in &entry.categories {
+            for item in items {
+                append_category_item(&mut merged, cat, item.clone());
+            }
+        }
+    }
+
+    let mut ordered_blocks = Vec::new();
+    for canonical in canonical_order {
+        if let Some((_, items)) = merged.iter().find(|(name, _)| name == canonical) {
+            if !items.is_empty() {
+                ordered_blocks.push(format!("### {canonical}\n{}", items.join("\n")));
+            }
+        }
+    }
+
+    for (name, items) in &merged {
+        if items.is_empty() || name.is_empty() || canonical_order.contains(&name.as_str()) {
+            continue;
+        }
+        ordered_blocks.push(format!("### {name}\n{}", items.join("\n")));
+    }
+
+    if let Some((_, items)) = merged.iter().find(|(name, _)| name.is_empty()) {
+        if !items.is_empty() {
+            ordered_blocks.push(items.join("\n"));
+        }
+    }
+
+    if ordered_blocks.is_empty() {
+        None
+    } else {
+        Some(ordered_blocks.join("\n\n"))
+    }
 }
 
 fn sanitize_path_segment(raw: &str) -> String {
@@ -426,13 +612,18 @@ impl UpdateManager {
             .trim_start_matches(['v', 'V'])
             .to_string();
 
-        let resolved_notes = if let Some(body) = release.body.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            Some(body.to_string())
-        } else {
-            self.fetch_release_notes(&release.tag_name).await
-        };
-
         if !is_newer_version(&current_ver, &latest_ver) {
+            let resolved_notes = if let Some(body) = release
+                .body
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                Some(body.to_string())
+            } else {
+                self.fetch_release_notes_range(None, &release.tag_name)
+                    .await
+            };
             let mut st = self.state.write().await;
             st.status = UpdateStatus::UpToDate;
             st.latest_version = Some(latest_ver);
@@ -442,6 +633,19 @@ impl UpdateManager {
             self.emit_state(app).await;
             return self.get_state().await;
         }
+
+        let resolved_notes = match self
+            .fetch_release_notes_range(Some(&current_ver), &release.tag_name)
+            .await
+        {
+            Some(notes) => Some(notes),
+            None => release
+                .body
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string),
+        };
 
         let Some((asset, sha_asset)) = select_platform_asset(&release.assets) else {
             let mut st = self.state.write().await;
@@ -606,29 +810,45 @@ impl UpdateManager {
             .map_err(|e| format!("Ошибка разбора ответа GitHub: {e}"))
     }
 
-    pub async fn get_release_notes(&self, version: Option<&str>) -> Option<String> {
+    pub async fn get_release_notes(
+        &self,
+        version: Option<&str>,
+        from_version: Option<&str>,
+    ) -> Option<String> {
         let current_ver = env!("CARGO_PKG_VERSION");
         let target = version
             .map(str::trim)
             .filter(|v| !v.is_empty())
             .unwrap_or(current_ver);
         let normalized = target.trim_start_matches(['v', 'V']);
+        let from_clean = from_version.map(str::trim).filter(|v| !v.is_empty());
 
-        if normalized == current_ver
-            || parse_core_version(normalized) == parse_core_version(current_ver)
-        {
-            if let Some(local) = extract_changelog_section(LOCAL_CHANGELOG, normalized) {
-                return Some(local);
+        let is_local_or_older = normalized == current_ver
+            || matches!(
+                (parse_core_version(normalized), parse_core_version(current_ver)),
+                (Some(t), Some(c)) if t <= c
+            );
+
+        if is_local_or_older {
+            let local = match from_clean {
+                Some(from) => extract_changelog_range(LOCAL_CHANGELOG, from, normalized),
+                None => extract_changelog_section(LOCAL_CHANGELOG, normalized),
+            };
+            if let Some(notes) = local {
+                return Some(notes);
             }
         }
 
         {
             let st = self.state.read().await;
             if let Some(latest) = st.latest_version.as_deref() {
-                if (latest == normalized
-                    || parse_core_version(latest) == parse_core_version(normalized))
-                    && st.release_notes.is_some()
-                {
+                let matches_latest = latest == normalized
+                    || parse_core_version(latest) == parse_core_version(normalized);
+                let matches_from = from_clean.is_none()
+                    || from_clean.is_some_and(|f| {
+                        f == current_ver || parse_core_version(f) == parse_core_version(current_ver)
+                    });
+                if matches_latest && matches_from && st.release_notes.is_some() {
                     return st.release_notes.clone();
                 }
             }
@@ -639,7 +859,62 @@ impl UpdateManager {
         } else {
             format!("v{normalized}")
         };
-        self.fetch_release_notes(&tag).await
+        self.fetch_release_notes_range(from_clean, &tag).await
+    }
+
+    async fn fetch_remote_changelog(&self, tag: &str) -> Option<String> {
+        let candidates = [
+            format!("{GITHUB_REPO_WEB_BASE}/releases/download/{tag}/changelog.md"),
+            format!("{GITHUB_RAW_BASE}/{tag}/CHANGELOG.md"),
+        ];
+        for url in candidates {
+            if let Ok(resp) = self.http.get(&url).send().await {
+                if resp.status().is_success() {
+                    if let Ok(text) = resp.text().await {
+                        let trimmed = text.trim();
+                        if !trimmed.is_empty() {
+                            return Some(trimmed.to_string());
+                        }
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    async fn fetch_release_notes_range(
+        &self,
+        from_version: Option<&str>,
+        tag: &str,
+    ) -> Option<String> {
+        let current_ver = env!("CARGO_PKG_VERSION");
+        let normalized = tag.trim().trim_start_matches(['v', 'V']);
+        let extract_from = |md: &str| -> Option<String> {
+            match from_version.map(str::trim).filter(|v| !v.is_empty()) {
+                Some(from) => extract_changelog_range(md, from, normalized),
+                None => extract_changelog_section(md, normalized),
+            }
+        };
+
+        let is_local_or_older = normalized == current_ver
+            || matches!(
+                (parse_core_version(normalized), parse_core_version(current_ver)),
+                (Some(t), Some(c)) if t <= c
+            );
+
+        if is_local_or_older {
+            if let Some(local) = extract_from(LOCAL_CHANGELOG) {
+                return Some(local);
+            }
+        }
+
+        if let Some(remote_changelog) = self.fetch_remote_changelog(tag).await {
+            if let Some(notes) = extract_from(&remote_changelog) {
+                return Some(notes);
+            }
+        }
+
+        self.fetch_release_notes(tag).await
     }
 
     async fn fetch_release_notes(&self, tag: &str) -> Option<String> {
@@ -937,6 +1212,8 @@ mod tests {
         assert_eq!(parse_core_version("1.6.2-remote-lyrics-drag-gestures"), Some((1, 6, 2)));
         assert_eq!(parse_core_version("v1.6.3-auto-updater-nsis"), Some((1, 6, 3)));
         assert_eq!(parse_core_version("V2.0.1"), Some((2, 0, 1)));
+        assert_eq!(parse_core_version("1.11"), Some((1, 11, 0)));
+        assert_eq!(parse_core_version("2026-12-18"), None);
         assert_eq!(parse_core_version("invalid"), None);
     }
 
@@ -1000,26 +1277,83 @@ mod tests {
 
     #[test]
     fn extracts_changelog_section_by_exact_or_core_version() {
-        let md = r#"# Changelog
-
-## [Unreleased]
-
-## [v1.8.0-wave-dedup-session] - 2026-04-17
+        let md = r#"# v1.8.0-wave-dedup-session
+## 2026-04-17 — Волна и сессии
+### Добавлено
 - Rotor sessions
+  - Подпункт сессии
 
-## [v1.7.3-fill-bar-android-backup] - 2026-04-16
+# v1.7.3-fill-bar-android-backup
+## 2026-04-16 — Прогресс-бар и Android
+### Добавлено
 - Android backup
 - Fill seek strip
 "#;
         assert_eq!(
             extract_changelog_section(md, "1.8.0-wave-dedup-session").as_deref(),
-            Some("- Rotor sessions")
+            Some("## 2026-04-17 — Волна и сессии\n\n### Добавлено\n- Rotor sessions\n  - Подпункт сессии")
         );
         assert_eq!(
             extract_changelog_section(md, "v1.7.3").as_deref(),
-            Some("- Android backup\n- Fill seek strip")
+            Some("## 2026-04-16 — Прогресс-бар и Android\n\n### Добавлено\n- Android backup\n- Fill seek strip")
         );
         assert_eq!(extract_changelog_section(md, "9.9.9"), None);
+        assert_eq!(extract_changelog_section(md, "2026-04-17"), None);
         assert_eq!(extract_changelog_section(md, "Unreleased"), None);
+    }
+
+    #[test]
+    fn extracts_and_merges_changelog_range_by_category() {
+        let md = r#"# v1.11.0
+## 2026-12-18 — Локализация
+### Добавлено
+- Поддержка языков
+### Дополнительно
+- Проверка локалей
+
+# v1.10.1
+## 2026-12-18 — Страница артиста
+### Изменено
+- Улучшена карточка артиста
+### Исправлено
+- Мелкий баг на странице
+
+# v1.10.0-offline-fallback
+## 2026-12-18 — Офлайн-режим
+### Добавлено
+- Офлайн-замена трека
+### Удалено
+- Старый fallback
+
+# v1.9.4
+## 2026-12-17 — Android OAuth
+### Исправлено
+- Токен на Android
+"#;
+
+        let merged = extract_changelog_range(md, "1.9.4", "1.11.0").unwrap();
+        assert_eq!(
+            merged,
+            concat!(
+                "### Добавлено\n- Поддержка языков\n- Офлайн-замена трека\n\n",
+                "### Изменено\n- Улучшена карточка артиста\n\n",
+                "### Исправлено\n- Мелкий баг на странице\n\n",
+                "### Удалено\n- Старый fallback\n\n",
+                "### Дополнительно\n- Проверка локалей"
+            )
+        );
+        assert!(!merged.contains("Токен на Android"));
+
+        // Single-version range keeps H2 header
+        assert_eq!(
+            extract_changelog_range(md, "1.10.1", "1.11.0").as_deref(),
+            Some("## 2026-12-18 — Локализация\n\n### Добавлено\n- Поддержка языков\n\n### Дополнительно\n- Проверка локалей")
+        );
+
+        // Equal/reversed range returns target version section
+        assert_eq!(
+            extract_changelog_range(md, "1.11.0", "1.11.0"),
+            extract_changelog_section(md, "1.11.0")
+        );
     }
 }

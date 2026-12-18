@@ -280,13 +280,15 @@ jobs:
 
           def extract_from_changelog(text: str, ver: str, core: str) -> str | None:
               lines = text.splitlines()
-              heading_re = re.compile(r"^##\s+\[?([^\]\s]+)\]?.*$")
+              heading_re = re.compile(r"^#\s+\[?([^\]\s]+)\]?.*$")
               start_idx = None
               for idx, line in enumerate(lines):
                   m = heading_re.match(line.strip())
                   if not m:
                       continue
                   token = m.group(1).lstrip("vV")
+                  if "." not in token:
+                      continue
                   if token == ver or token.split("-", 1)[0] == core:
                       start_idx = idx + 1
                       break
@@ -294,7 +296,7 @@ jobs:
                   return None
               body_lines = []
               for line in lines[start_idx:]:
-                  if line.startswith("## "):
+                  if line.lstrip().startswith("# "):
                       break
                   body_lines.append(line)
               body = "\n".join(body_lines).strip()
@@ -303,10 +305,15 @@ jobs:
           notes = None
           changelog_path = pathlib.Path("CHANGELOG.md")
           if changelog_path.exists():
+              changelog_text = changelog_path.read_text(encoding="utf-8")
               notes = extract_from_changelog(
-                  changelog_path.read_text(encoding="utf-8"),
+                  changelog_text,
                   version,
                   core_version,
+              )
+              pathlib.Path("release-assets/changelog.md").write_text(
+                  changelog_text,
+                  encoding="utf-8",
               )
 
           if not notes:

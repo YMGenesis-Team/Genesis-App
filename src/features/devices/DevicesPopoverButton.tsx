@@ -65,10 +65,10 @@ export function DevicesPopoverButton() {
             : t("devices.ustroystva_ynison")
         }
         onClick={() => setDevicesPopoverOpen(!devicesPopoverOpen)}
-        className={`relative flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-hover ${
+        className={`relative flex h-9 w-9 items-center justify-center rounded-lg transition-colors hover:bg-hover ${
           devicesPopoverOpen || isRemoteControlling
             ? "text-accent"
-            : "text-fg/75 hover:text-fg"
+            : "text-muted hover:text-fg"
         }`}
       >
         {remoteTarget?.deviceType === "speaker" ? (
@@ -103,12 +103,7 @@ export function DevicesPopoverButton() {
       </button>
 
       {devicesPopoverOpen && (
-        <div
-          style={{
-            backgroundColor: "color-mix(in oklch, var(--bg) 96%, var(--fg) 4%)",
-          }}
-          className="animate-page-enter absolute bottom-full right-0 z-50 mb-3 w-80 rounded-2xl border border-border-strong/70 p-3.5 shadow-2xl"
-        >
+        <div className="animate-page-enter absolute bottom-10 right-0 z-50 w-[304px] rounded-2xl bg-bg/92 p-2.5 shadow-2xl ring-1 ring-border-strong backdrop-blur-xl">
           <DevicesDrawer />
         </div>
       )}

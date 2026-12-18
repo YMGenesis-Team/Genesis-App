@@ -12,7 +12,10 @@ use tokio::sync::RwLock;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{connect_async_tls_with_config, Connector};
 use uuid::Uuid;
-use ym_ynison::{YnisonDeviceDto, YnisonPlayerStateDto, YnisonRemoteCommand};
+use ym_ynison::{
+    filter_remote_tracks_and_index, next_index_on_finish, normalize_repeat_mode, YnisonDeviceDto,
+    YnisonPlayerStateDto, YnisonRemoteCommand,
+};
 
 const QUASAR_DEVICE_LIST_URL: &str = "https://quasar.yandex.net/glagol/device_list";
 const QUASAR_TOKEN_URL: &str = "https://quasar.yandex.net/glagol/token";
@@ -30,8 +33,12 @@ pub struct GlagolStation {
     pub current_track_id: Option<String>,
     pub track_ids: Vec<String>,
     pub current_index: i64,
+    pub entity_id: String,
+    pub entity_type: String,
+    pub repeat_mode: String,
     pub duration_ms: i64,
     pub progress_ms: i64,
+    pub last_command_ms: i64,
 }
 
 #[derive(Debug)]
@@ -118,6 +125,7 @@ pub struct GlagolManager {
     stations: RwLock<Vec<GlagolStation>>,
     active_station_id: RwLock<Option<String>>,
     jwt_cache: RwLock<HashMap<String, (String, Instant)>>,
+    poll_lock: tokio::sync::Mutex<()>,
 }
 
 impl GlagolManager {
@@ -131,6 +139,7 @@ impl GlagolManager {
             stations: RwLock::new(Vec::new()),
             active_station_id: RwLock::new(None),
             jwt_cache: RwLock::new(HashMap::new()),
+            poll_lock: tokio::sync::Mutex::new(()),
         })
     }
 
@@ -228,8 +237,16 @@ impl GlagolManager {
                     current_track_id: prev.and_then(|p| p.current_track_id.clone()),
                     track_ids: prev.map(|p| p.track_ids.clone()).unwrap_or_default(),
                     current_index: prev.map(|p| p.current_index).unwrap_or(0),
+                    entity_id: prev.map(|p| p.entity_id.clone()).unwrap_or_default(),
+                    entity_type: prev
+                        .map(|p| p.entity_type.clone())
+                        .unwrap_or_else(|| "VARIOUS".to_string()),
+                    repeat_mode: prev
+                        .map(|p| p.repeat_mode.clone())
+                        .unwrap_or_else(|| "NONE".to_string()),
                     duration_ms: prev.map(|p| p.duration_ms).unwrap_or(0),
                     progress_ms: prev.map(|p| p.progress_ms).unwrap_or(0),
+                    last_command_ms: prev.map(|p| p.last_command_ms).unwrap_or(0),
                 });
             }
         }
@@ -381,6 +398,154 @@ impl GlagolManager {
             .await;
     }
 
+    async fn send_repeat_command(&self, oauth_token: &str, station_id: &str, repeat_mode: &str) {
+        let mode_str = match normalize_repeat_mode(repeat_mode) {
+            "ONE" => "One",
+            "ALL" => "All",
+            _ => "None",
+        };
+        let _ = self
+            .send_command(
+                oauth_token,
+                station_id,
+                json!({ "command": "repeat", "mode": mode_str }),
+            )
+            .await;
+    }
+
+    async fn play_track_at_index(
+        &self,
+        oauth_token: &str,
+        station_id: &str,
+        idx: i64,
+    ) -> Result<(), String> {
+        let tid = {
+            let guard = self.stations.read().await;
+            let st = guard
+                .iter()
+                .find(|s| s.id == station_id)
+                .ok_or_else(|| "Яндекс Станция не найдена".to_string())?;
+            if st.track_ids.is_empty() {
+                return Ok(());
+            }
+            let safe_idx = idx.clamp(0, (st.track_ids.len() as i64) - 1) as usize;
+            st.track_ids[safe_idx].clone()
+        };
+        self.send_command(
+            oauth_token,
+            station_id,
+            json!({
+                "command": "playMusic",
+                "id": tid,
+                "type": "track",
+                "from": "yandexmusic"
+            }),
+        )
+        .await?;
+        let mut guard = self.stations.write().await;
+        if let Some(st) = guard.iter_mut().find(|s| s.id == station_id) {
+            let safe_idx = idx.clamp(0, (st.track_ids.len().max(1) as i64) - 1);
+            st.current_index = safe_idx;
+            st.current_track_id = Some(tid);
+            st.progress_ms = 0;
+            st.is_playing = true;
+            st.last_command_ms = now_ms();
+        }
+        Ok(())
+    }
+
+    pub async fn poll_active(&self, oauth_token: &str) -> bool {
+        let tok = oauth_token.trim();
+        if tok.is_empty() {
+            return false;
+        }
+        let Some(sid) = self.active_station_id().await else {
+            return false;
+        };
+        let Ok(_guard) = self.poll_lock.try_lock() else {
+            return false;
+        };
+
+        let prev = {
+            let guard = self.stations.read().await;
+            guard.iter().find(|s| s.id == sid).cloned()
+        };
+        let Some(prev) = prev else {
+            return false;
+        };
+
+        if self
+            .send_command(tok, &sid, json!({ "command": "ping" }))
+            .await
+            .is_err()
+        {
+            return false;
+        }
+
+        let cur = {
+            let guard = self.stations.read().await;
+            guard.iter().find(|s| s.id == sid).cloned()
+        };
+        let Some(cur) = cur else {
+            return false;
+        };
+
+        let mut changed = prev.is_playing != cur.is_playing
+            || prev.current_track_id != cur.current_track_id
+            || prev.duration_ms != cur.duration_ms
+            || (prev.progress_ms - cur.progress_ms).abs() >= 400
+            || (prev.volume - cur.volume).abs() > 0.01
+            || prev.repeat_mode != cur.repeat_mode
+            || prev.current_index != cur.current_index;
+
+        if now_ms() - cur.last_command_ms < 4000 || cur.track_ids.is_empty() {
+            return changed;
+        }
+
+        let stopped_at_end = prev.is_playing
+            && !cur.is_playing
+            && prev.duration_ms > 5000
+            && prev.progress_ms >= prev.duration_ms.saturating_sub(6000);
+        let jumped_at_end = prev.current_track_id.is_some()
+            && cur.current_track_id != prev.current_track_id
+            && prev.duration_ms > 5000
+            && prev.progress_ms >= prev.duration_ms.saturating_sub(8000)
+            && cur.progress_ms < 20000;
+
+        if stopped_at_end || jumped_at_end {
+            if let Some(next_idx) =
+                next_index_on_finish(prev.current_index, cur.track_ids.len(), &cur.repeat_mode)
+            {
+                let target_tid = cur.track_ids.get(next_idx as usize).cloned();
+                let already_on_target =
+                    jumped_at_end && target_tid.is_some() && cur.current_track_id == target_tid;
+                if already_on_target {
+                    let mut guard = self.stations.write().await;
+                    if let Some(st) = guard.iter_mut().find(|s| s.id == sid) {
+                        st.current_index = next_idx;
+                    }
+                    changed = true;
+                } else if self.play_track_at_index(tok, &sid, next_idx).await.is_ok() {
+                    changed = true;
+                }
+            }
+        } else if prev.current_track_id.is_some() && cur.current_track_id != prev.current_track_id
+        {
+            if let Some(ref new_tid) = cur.current_track_id {
+                if !cur.track_ids.contains(new_tid) {
+                    let mut guard = self.stations.write().await;
+                    if let Some(st) = guard.iter_mut().find(|s| s.id == sid) {
+                        st.track_ids = vec![new_tid.clone()];
+                        st.current_index = 0;
+                    }
+                    changed = true;
+                }
+            }
+        }
+
+        changed
+    }
+
     pub async fn handle_remote_command(
         &self,
         oauth_token: &str,
@@ -427,6 +592,7 @@ impl GlagolManager {
                     let mut guard = self.stations.write().await;
                     if let Some(cur) = guard.iter_mut().find(|s| s.id == station_id) {
                         cur.progress_ms = (*progress_ms).max(0);
+                        cur.last_command_ms = now_ms();
                     }
                     if let Some(st) = prev.as_ref() {
                         if st.is_playing == !paused {
@@ -442,6 +608,7 @@ impl GlagolManager {
                     let mut guard = self.stations.write().await;
                     if let Some(cur) = guard.iter_mut().find(|s| s.id == station_id) {
                         cur.is_playing = !paused;
+                        cur.last_command_ms = now_ms();
                     }
                 }
                 Ok(())
@@ -449,20 +616,19 @@ impl GlagolManager {
             YnisonRemoteCommand::PlayQueue {
                 track_ids,
                 current_index,
+                entity_id,
+                entity_type,
                 paused,
                 progress_ms,
-                ..
+                duration_ms,
+                repeat_mode,
             } => {
-                let clean: Vec<String> = track_ids
-                    .iter()
-                    .filter(|id| !id.is_empty() && !id.starts_with("local:"))
-                    .cloned()
-                    .collect();
+                let (clean, idx) = filter_remote_tracks_and_index(track_ids, *current_index);
                 if clean.is_empty() {
                     return Ok(());
                 }
-                let idx = (*current_index).clamp(0, (clean.len() as i64) - 1);
                 let tid = clean[idx as usize].clone();
+                let norm_repeat = normalize_repeat_mode(repeat_mode).to_string();
                 self.send_command(
                     oauth_token,
                     station_id,
@@ -488,17 +654,88 @@ impl GlagolManager {
                         .send_command(oauth_token, station_id, json!({ "command": "stop" }))
                         .await;
                 }
+                if norm_repeat != "NONE" {
+                    self.send_repeat_command(oauth_token, station_id, &norm_repeat)
+                        .await;
+                }
                 let mut guard = self.stations.write().await;
                 if let Some(st) = guard.iter_mut().find(|s| s.id == station_id) {
                     st.current_track_id = Some(tid);
                     st.track_ids = clean;
                     st.current_index = idx;
+                    st.entity_id = entity_id.clone();
+                    st.entity_type = entity_type.clone();
+                    st.repeat_mode = norm_repeat;
+                    if *duration_ms > 0 {
+                        st.duration_ms = *duration_ms;
+                    }
                     st.is_playing = !paused;
                     st.progress_ms = (*progress_ms).max(0);
+                    st.last_command_ms = now_ms();
                 }
                 Ok(())
             }
+            YnisonRemoteCommand::UpdateQueue {
+                track_ids,
+                current_index,
+                entity_id,
+                entity_type,
+                repeat_mode,
+            } => {
+                let (clean, idx) = filter_remote_tracks_and_index(track_ids, *current_index);
+                if clean.is_empty() {
+                    return Ok(());
+                }
+                let norm_repeat = normalize_repeat_mode(repeat_mode).to_string();
+                let repeat_changed = {
+                    let mut guard = self.stations.write().await;
+                    if let Some(st) = guard.iter_mut().find(|s| s.id == station_id) {
+                        let changed = st.repeat_mode != norm_repeat;
+                        st.track_ids = clean;
+                        st.current_index = idx;
+                        st.entity_id = entity_id.clone();
+                        st.entity_type = entity_type.clone();
+                        st.repeat_mode = norm_repeat.clone();
+                        changed
+                    } else {
+                        false
+                    }
+                };
+                if repeat_changed {
+                    self.send_repeat_command(oauth_token, station_id, &norm_repeat)
+                        .await;
+                }
+                Ok(())
+            }
+            YnisonRemoteCommand::SetRepeatMode { repeat_mode } => {
+                let norm_repeat = normalize_repeat_mode(repeat_mode).to_string();
+                {
+                    let mut guard = self.stations.write().await;
+                    if let Some(st) = guard.iter_mut().find(|s| s.id == station_id) {
+                        st.repeat_mode = norm_repeat.clone();
+                        st.last_command_ms = now_ms();
+                    }
+                }
+                self.send_repeat_command(oauth_token, station_id, &norm_repeat)
+                    .await;
+                Ok(())
+            }
             YnisonRemoteCommand::Next => {
+                let target_idx = {
+                    let guard = self.stations.read().await;
+                    guard.iter().find(|s| s.id == station_id).and_then(|st| {
+                        if st.track_ids.is_empty() {
+                            None
+                        } else if normalize_repeat_mode(&st.repeat_mode) == "ALL" {
+                            Some((st.current_index + 1).rem_euclid(st.track_ids.len() as i64))
+                        } else {
+                            Some((st.current_index + 1).clamp(0, (st.track_ids.len() as i64) - 1))
+                        }
+                    })
+                };
+                if let Some(idx) = target_idx {
+                    return self.play_track_at_index(oauth_token, station_id, idx).await;
+                }
                 self.send_command(oauth_token, station_id, json!({ "command": "next" }))
                     .await?;
                 let _ = self
@@ -507,6 +744,21 @@ impl GlagolManager {
                 Ok(())
             }
             YnisonRemoteCommand::Prev => {
+                let target_idx = {
+                    let guard = self.stations.read().await;
+                    guard.iter().find(|s| s.id == station_id).and_then(|st| {
+                        if st.track_ids.is_empty() {
+                            None
+                        } else if normalize_repeat_mode(&st.repeat_mode) == "ALL" {
+                            Some((st.current_index - 1).rem_euclid(st.track_ids.len() as i64))
+                        } else {
+                            Some((st.current_index - 1).clamp(0, (st.track_ids.len() as i64) - 1))
+                        }
+                    })
+                };
+                if let Some(idx) = target_idx {
+                    return self.play_track_at_index(oauth_token, station_id, idx).await;
+                }
                 self.send_command(oauth_token, station_id, json!({ "command": "prev" }))
                     .await?;
                 let _ = self
@@ -541,12 +793,31 @@ impl GlagolManager {
                 } else {
                     Some(tid.to_string())
                 };
+                if let Some(ref cur_tid) = st.current_track_id {
+                    let cur_matches = st
+                        .track_ids
+                        .get(st.current_index.max(0) as usize)
+                        .is_some_and(|id| id == cur_tid);
+                    if !cur_matches {
+                        if let Some(pos) = st.track_ids.iter().position(|id| id == cur_tid) {
+                            st.current_index = pos as i64;
+                        }
+                    }
+                }
             }
             if let Some(dur) = ps.get("duration").and_then(|v| v.as_f64()) {
                 st.duration_ms = (dur * 1000.0).round() as i64;
             }
             if let Some(prog) = ps.get("progress").and_then(|v| v.as_f64()) {
                 st.progress_ms = (prog * 1000.0).round() as i64;
+            }
+            if now_ms() - st.last_command_ms > 4000 {
+                if let Some(rm) = ps
+                    .pointer("/entityInfo/repeatMode")
+                    .and_then(|v| v.as_str())
+                {
+                    st.repeat_mode = normalize_repeat_mode(rm).to_string();
+                }
             }
         }
     }
@@ -583,16 +854,27 @@ impl GlagolManager {
         } else {
             tid.iter().cloned().collect()
         };
+        let entity_id = if st.entity_id.is_empty() {
+            st.id.clone()
+        } else {
+            st.entity_id.clone()
+        };
+        let entity_type = if st.entity_type.is_empty() {
+            "VARIOUS".to_string()
+        } else {
+            st.entity_type.clone()
+        };
         Some(YnisonPlayerStateDto {
             track_id: tid,
             duration_ms: st.duration_ms,
             progress_ms: st.progress_ms,
             paused: !st.is_playing,
             playback_speed: 1.0,
-            entity_id: st.id.clone(),
-            entity_type: "VARIOUS".to_string(),
+            entity_id,
+            entity_type,
             current_index: st.current_index,
             track_ids,
+            repeat_mode: st.repeat_mode.clone(),
             timestamp_ms: now_ms(),
             from_device_id: Some(format!("glagol:{}", st.id)),
         })

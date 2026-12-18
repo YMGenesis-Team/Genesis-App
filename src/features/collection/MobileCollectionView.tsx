@@ -2,19 +2,19 @@ import { useEffect, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import {
   ArrowDown,
+  BookmarkSimple,
   CaretRight,
   ChartBar,
   Crown,
   Disc,
   DotsThreeVertical,
-  Fire,
-  FolderOpen,
-  Heart,
+  DownloadSimple,
+  FolderSimple,
   HeartBreak,
   Playlist,
   PushPin,
-  Record,
   User,
+  VinylRecord,
 } from "@phosphor-icons/react";
 import {
   isTauriRuntime,
@@ -22,7 +22,7 @@ import {
   type StatTopTrack,
   type TrackItem,
 } from "../../api/tauriApi";
-import { WaveIcon } from "../../components/GenesisIcons";
+import { SectionIcon, WaveIcon } from "../../components/GenesisIcons";
 import { MarqueeText } from "../../components/MarqueeText";
 import { useAppStore, type QuickAccessItem } from "../../store/appStore";
 import { usePinnedReorder } from "../../utils/usePinnedReorder";
@@ -349,21 +349,21 @@ export function MobileCollectionView() {
       id: "albums",
       label: t("collection.albomy"),
       sub: `${likedAlbums.length}`,
-      Icon: Record,
+      Icon: VinylRecord,
       onClick: () => navigate({ view: "likedAlbums" }),
     },
     {
       id: "offline",
       label: t("collection.skachannoe"),
       sub: `${offlineTracks.length}`,
-      Icon: ArrowDown,
+      Icon: DownloadSimple,
       onClick: () => navigate({ view: "offline" }),
     },
     {
       id: "likedPlaylists",
       label: t("collection.podborki"),
       sub: `${likedPlaylists.length}`,
-      Icon: Heart,
+      Icon: BookmarkSimple,
       onClick: () => navigate({ view: "collectionPlaylists" }),
     },
     {
@@ -377,7 +377,7 @@ export function MobileCollectionView() {
       id: "local",
       label: t("collection.fayly"),
       sub: t("collection.lokalnye"),
-      Icon: FolderOpen,
+      Icon: FolderSimple,
       onClick: () => navigate({ view: "local" }),
     },
   ];
@@ -446,30 +446,12 @@ export function MobileCollectionView() {
                         <WaveIcon size={28} weight="duotone" className="text-fg" />
                       </div>
                     ) : item.kind === "section" ? (
-                      <div
-                        className="flex h-full w-full items-center justify-center"
-                        style={{
-                          background:
-                            item.section === "likes"
-                              ? "linear-gradient(135deg, rgba(var(--accent-rgb), 0.36), rgba(var(--cover-rgb-2), 0.28))"
-                              : "rgba(var(--cover-rgb), 0.14)",
-                        }}
-                      >
-                        {item.section === "likes" ? (
-                          <Heart size={28} weight="fill" className="text-accent" />
-                        ) : item.section === "offline" ? (
-                          <ArrowDown size={28} weight="bold" className="text-fg" />
-                        ) : item.section === "stats" ? (
-                          <ChartBar size={28} weight="duotone" className="text-fg" />
-                        ) : item.section === "local" ? (
-                          <FolderOpen size={28} weight="duotone" className="text-fg" />
-                        ) : item.section === "favorites" ? (
-                          <Fire size={28} weight="duotone" className="text-fg" />
-                        ) : item.section === "dislikes" ? (
-                          <HeartBreak size={28} weight="duotone" className="text-fg" />
-                        ) : (
-                          <Playlist size={28} weight="duotone" className="text-fg" />
-                        )}
+                      <div className="flex h-full w-full items-center justify-center bg-surface-2 text-fg/85">
+                        <SectionIcon
+                          section={item.section}
+                          size={28}
+                          weight="duotone"
+                        />
                       </div>
                     ) : item.coverUrl ? (
                       <img
@@ -515,14 +497,8 @@ export function MobileCollectionView() {
           onClick={() => navigate({ view: "likes" })}
           className="flex w-full items-center gap-3.5 px-4 text-left active:opacity-80"
         >
-          <div
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl shadow"
-            style={{
-              background:
-                "linear-gradient(135deg, rgba(var(--cover-rgb), 0.9), rgba(var(--cover-rgb-2), 0.5))",
-            }}
-          >
-            <Heart size={22} weight="fill" className="text-fg" />
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-surface-2 text-accent shadow">
+            <SectionIcon section="likes" size={22} weight="duotone" />
           </div>
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1 font-display text-lg font-extrabold tracking-tight text-fg">
@@ -556,11 +532,11 @@ export function MobileCollectionView() {
             className="flex w-full items-center gap-3.5 px-4 text-left active:opacity-80"
           >
             <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-surface-2 text-accent shadow">
-              {secondaryHasFavorites ? (
-                <Fire size={22} weight="fill" />
-              ) : (
-                <ArrowDown size={20} weight="bold" />
-              )}
+              <SectionIcon
+                section={secondaryHasFavorites ? "favorites" : "offline"}
+                size={22}
+                weight="duotone"
+              />
             </div>
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1 font-display text-lg font-extrabold tracking-tight text-fg">

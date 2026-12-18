@@ -299,7 +299,7 @@ export function LyricsView({
   ]);
 
   const handleLyricSeek = (lyricTimeSec: number) => {
-    seekTo(Math.max(0, lyricTimeSec - totalOffsetSec));
+    seekTo(Math.max(0, lyricTimeSec - totalOffsetSec), { userInitiated: true });
     returnToTimeline("smooth");
   };
 

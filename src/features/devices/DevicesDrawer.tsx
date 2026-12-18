@@ -57,6 +57,14 @@ function deviceTypeLabel(dev: YnisonDevice): string {
   }
 }
 
+function isConnectableDevice(
+  dev: YnisonDevice,
+  controlTargetId: string | null,
+): boolean {
+  if (dev.isCurrent || controlTargetId === dev.deviceId) return true;
+  return !dev.isOffline && dev.canBePlayer;
+}
+
 export function DevicesDrawer({ onSelected }: { onSelected?: () => void }) {
   const { t } = useTranslation();
   const {
@@ -111,8 +119,15 @@ export function DevicesDrawer({ onSelected }: { onSelected?: () => void }) {
         new Promise((resolve) => window.setTimeout(resolve, 450)),
       ]);
       if (showFeedback) {
-        const count =
-          useAppStore.getState().ynisonState?.devices.length ?? 0;
+        const state = useAppStore.getState();
+        const curTargetId =
+          state.ynisonControlTargetId ??
+          state.ynisonState?.activeDeviceId ??
+          state.bootstrap?.deviceId ??
+          null;
+        const count = (state.ynisonState?.devices ?? []).filter((d) =>
+          isConnectableDevice(d, curTargetId),
+        ).length;
         setStatusHint(t("devices.naydeno_arg0", { arg0: count }));
         if (statusTimerRef.current !== null) {
           window.clearTimeout(statusTimerRef.current);
@@ -138,26 +153,31 @@ export function DevicesDrawer({ onSelected }: { onSelected?: () => void }) {
   const connState = ynisonState?.connectionState ?? "disconnected";
 
   const hiddenSet = new Set(hiddenYnisonDeviceIds);
-  const visibleDevices = devices.filter(
+  const connectableDevices = devices.filter((dev) =>
+    isConnectableDevice(dev, controlTargetId),
+  );
+  const visibleDevices = connectableDevices.filter(
     (dev) =>
       dev.isCurrent ||
       controlTargetId === dev.deviceId ||
       !hiddenSet.has(dev.deviceId),
   );
-  const hiddenCount = devices.length - visibleDevices.length;
+  const hiddenCount = connectableDevices.length - visibleDevices.length;
 
   return (
-    <div className="flex flex-col gap-2.5">
-      <div className="flex items-center justify-between gap-2 px-0.5">
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center justify-between gap-2 px-2 pb-1 pt-0.5">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="text-xs font-semibold text-fg">{t("devices.podklyuchenie")}</span>
+          <span className="text-xs font-semibold text-subtle">
+            {t("devices.podklyuchenie")}
+          </span>
           <span
-            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+            className={`inline-flex items-center gap-1.5 text-[11px] font-medium ${
               connState === "connected"
-                ? "bg-emerald-500/15 text-emerald-400"
+                ? "text-emerald-400/90"
                 : connState === "connecting"
-                  ? "bg-amber-500/15 text-amber-300"
-                  : "bg-fg/10 text-muted"
+                  ? "text-amber-300/90"
+                  : "text-muted"
             }`}
           >
             <span
@@ -182,10 +202,10 @@ export function DevicesDrawer({ onSelected }: { onSelected?: () => void }) {
           aria-label={t("devices.poisk_ustroystv")}
           disabled={refreshing}
           onClick={() => void refresh(true)}
-          className="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-xl bg-fg/[0.08] px-3 text-[11px] font-semibold text-fg/90 transition-all hover:bg-fg/[0.15] active:scale-95 disabled:opacity-65"
+          className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-2 text-[11px] font-medium text-muted transition-colors hover:bg-hover hover:text-fg disabled:opacity-65"
         >
           <ArrowClockwise
-            size={14}
+            size={13}
             weight="bold"
             className={refreshing ? "animate-spin text-accent" : ""}
           />
@@ -194,20 +214,20 @@ export function DevicesDrawer({ onSelected }: { onSelected?: () => void }) {
       </div>
 
       {statusHint && (
-        <div className="px-1 text-[11px] font-medium text-accent">
+        <div className="px-2 text-[11px] font-medium text-accent">
           {statusHint}
         </div>
       )}
 
       {ynisonState?.lastError && connState === "disconnected" && (
-        <div className="rounded-xl bg-danger/10 px-3 py-2 text-[11px] text-danger">
+        <div className="rounded-xl bg-danger/10 px-2.5 py-2 text-[11px] text-danger">
           {ynisonState.lastError}
         </div>
       )}
 
-      <div className="max-h-72 space-y-1.5 overflow-y-auto pr-0.5">
+      <div className="max-h-64 space-y-1 overflow-y-auto [scrollbar-width:thin]">
         {visibleDevices.length === 0 ? (
-          <div className="rounded-xl bg-bg/45 px-3 py-4 text-center text-xs text-muted">
+          <div className="px-2 py-4 text-center text-xs text-muted">
             {t("devices.net_aktivnykh_ustroystv_voydi_v")}
           </div>
         ) : (
@@ -216,11 +236,11 @@ export function DevicesDrawer({ onSelected }: { onSelected?: () => void }) {
             return (
               <div
                 key={dev.deviceId}
-                className={`rounded-xl px-2.5 py-2 transition-colors ${
+                className={`group rounded-xl px-2.5 py-2 transition-colors ${
                   isSelected
-                    ? "bg-accent/14 ring-1 ring-accent/40"
-                    : "bg-bg/45 hover:bg-hover"
-                } ${dev.isOffline ? "opacity-50" : ""}`}
+                    ? "bg-accent/12 ring-1 ring-accent/28"
+                    : "hover:bg-hover"
+                } ${dev.isOffline ? "opacity-55" : ""}`}
               >
                 <div className="flex items-center gap-1.5">
                   <button
@@ -235,8 +255,8 @@ export function DevicesDrawer({ onSelected }: { onSelected?: () => void }) {
                     <div
                       className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
                         isSelected
-                          ? "bg-accent text-accent-fg"
-                          : "bg-fg/[0.07] text-fg/80"
+                          ? "bg-accent/16 text-accent"
+                          : "bg-fg/[0.06] text-fg/70"
                       }`}
                     >
                       {renderDeviceIcon(dev.deviceType)}
@@ -267,7 +287,7 @@ export function DevicesDrawer({ onSelected }: { onSelected?: () => void }) {
                       title={t("devices.skryt_ustroystvo_iz_spiska")}
                       aria-label={t("devices.skryt_arg0", { arg0: dev.title })}
                       onClick={() => hideYnisonDevice(dev.deviceId)}
-                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted/75 transition-colors hover:bg-fg/10 hover:text-fg"
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted/75 opacity-0 transition-opacity hover:bg-fg/10 hover:text-fg group-hover:opacity-100 focus-visible:opacity-100"
                     >
                       <X size={13} weight="bold" />
                     </button>
@@ -302,12 +322,12 @@ export function DevicesDrawer({ onSelected }: { onSelected?: () => void }) {
         )}
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/35 pt-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/45 pt-2">
         {hiddenCount > 0 ? (
           <button
             type="button"
             onClick={unhideAllYnisonDevices}
-            className="inline-flex min-h-[30px] items-center gap-1.5 rounded-lg px-2 text-[11px] font-medium text-muted transition-colors hover:bg-fg/[0.06] hover:text-fg"
+            className="inline-flex h-7 items-center gap-1.5 rounded-lg px-2 text-[11px] font-medium text-muted transition-colors hover:bg-hover hover:text-fg"
           >
             <Eye size={13} weight="bold" />
             <span>{t("devices.pokazat_skrytye")}{hiddenCount})</span>
@@ -320,7 +340,7 @@ export function DevicesDrawer({ onSelected }: { onSelected?: () => void }) {
           <button
             type="button"
             onClick={() => void reconnectYnison()}
-            className="inline-flex min-h-[30px] items-center gap-1.5 rounded-xl bg-accent/15 px-3 text-[11px] font-semibold text-accent transition-colors hover:bg-accent/25"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-accent/14 px-2.5 py-1.5 text-xs font-semibold text-accent transition-colors hover:bg-accent/22"
           >
             <PlugsConnected size={14} weight="bold" />
             <span>{t("devices.podklyuchitsya")}</span>
@@ -329,7 +349,7 @@ export function DevicesDrawer({ onSelected }: { onSelected?: () => void }) {
           <button
             type="button"
             onClick={() => void disconnectYnison()}
-            className="inline-flex min-h-[30px] items-center gap-1.5 rounded-xl bg-danger/12 px-3 text-[11px] font-semibold text-danger transition-colors hover:bg-danger/22"
+            className="inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-medium text-muted transition-colors hover:bg-danger/12 hover:text-danger"
           >
             <Plugs size={14} weight="bold" />
             <span>{t("devices.otklyuchitsya")}</span>

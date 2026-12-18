@@ -4,20 +4,14 @@ import {
   ArrowsClockwise,
   CaretLeft,
   CaretRight,
-  ChartBar,
   Disc,
-  DownloadSimple,
-  Fire,
-  FolderSimple,
-  Heart,
-  HeartBreak,
   Playlist,
   PushPin,
   SlidersHorizontal,
   User,
   X,
 } from "@phosphor-icons/react";
-import { WaveIcon } from "../../components/GenesisIcons";
+import { SectionIcon, WaveIcon } from "../../components/GenesisIcons";
 import {
   playlistKey,
   resolveEffectiveVisualColors,
@@ -446,14 +440,8 @@ export function HomeView() {
             title={t("home.mne_nravitsya_arg0_trekov", { arg0: likedTracks.length })}
             className="group flex w-20 shrink-0 flex-col items-center gap-2 text-center"
           >
-            <div
-              className="flex h-[70px] w-[70px] items-center justify-center rounded-2xl shadow-lg ring-1 ring-fg/10 transition-transform duration-200 group-hover:scale-105"
-              style={{
-                background:
-                  "linear-gradient(135deg, rgba(var(--cover-rgb), 0.85), rgba(var(--cover-rgb-2), 0.45))",
-              }}
-            >
-              <Heart size={24} weight="fill" className="text-fg" />
+            <div className="flex h-[70px] w-[70px] items-center justify-center rounded-2xl bg-surface-2/85 text-fg/85 shadow-lg ring-1 ring-fg/10 transition-transform duration-200 group-hover:scale-105">
+              <SectionIcon section="likes" size={24} weight="duotone" />
             </div>
             <span className="w-full truncate text-xs font-medium text-fg/75 transition-colors group-hover:text-fg">
               {t("home.lyubimoe")}
@@ -497,25 +485,8 @@ export function HomeView() {
                       <WaveIcon size={24} weight="duotone" className="text-fg" />
                     </div>
                   ) : item.kind === "section" ? (
-                    <div
-                      className="flex h-full w-full items-center justify-center"
-                      style={{
-                        background: "rgba(var(--cover-rgb), 0.16)",
-                      }}
-                    >
-                      {item.section === "offline" ? (
-                        <DownloadSimple size={24} weight="duotone" className="text-fg" />
-                      ) : item.section === "stats" ? (
-                        <ChartBar size={24} weight="duotone" className="text-fg" />
-                      ) : item.section === "local" ? (
-                        <FolderSimple size={24} weight="duotone" className="text-fg" />
-                      ) : item.section === "favorites" ? (
-                        <Fire size={24} weight="duotone" className="text-fg" />
-                      ) : item.section === "dislikes" ? (
-                        <HeartBreak size={24} weight="duotone" className="text-fg" />
-                      ) : (
-                        <Playlist size={24} weight="duotone" className="text-fg" />
-                      )}
+                    <div className="flex h-full w-full items-center justify-center bg-surface-2/85 text-fg/85">
+                      <SectionIcon section={item.section} size={24} weight="duotone" />
                     </div>
                   ) : item.coverUrl ? (
                     <img

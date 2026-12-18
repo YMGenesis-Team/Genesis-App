@@ -167,7 +167,7 @@ function NowPlayingTimeline() {
         durationSec={durationSec}
         isPlaying={isPlaying}
         waveEnabled={waveEnabled}
-        onSeek={seekTo}
+        onSeek={(sec) => seekTo(sec, { userInitiated: true })}
       />
       <div className="flex justify-between px-1 font-mono text-xs tabular-nums text-muted">
         <span>{formatTime(positionSec)}</span>

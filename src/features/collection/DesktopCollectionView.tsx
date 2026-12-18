@@ -2,20 +2,20 @@ import { useEffect, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import {
   ArrowDown,
+  BookmarkSimple,
   CaretRight,
   ChartBar,
   Crown,
   Disc,
   DotsThreeVertical,
-  Fire,
-  FolderOpen,
-  Heart,
+  DownloadSimple,
+  FolderSimple,
   HeartBreak,
   Play,
   Playlist,
   PushPin,
-  Record,
   User,
+  VinylRecord,
 } from "@phosphor-icons/react";
 import {
   isTauriRuntime,
@@ -23,7 +23,7 @@ import {
   type StatTopTrack,
   type TrackItem,
 } from "../../api/tauriApi";
-import { WaveIcon } from "../../components/GenesisIcons";
+import { SectionIcon, WaveIcon } from "../../components/GenesisIcons";
 import { HorizontalShelf } from "../../components/HorizontalShelf";
 import { MarqueeText } from "../../components/MarqueeText";
 import {
@@ -369,14 +369,14 @@ export function DesktopCollectionView() {
       id: "albums",
       label: t("collection.albomy"),
       sub: `${likedAlbums.length}`,
-      Icon: Record,
+      Icon: VinylRecord,
       onClick: () => navigate({ view: "likedAlbums" }),
     },
     {
       id: "offline",
       label: t("collection.skachannoe"),
       sub: t("collection.arg0_trekov", { arg0: offlineTracks.length }),
-      Icon: ArrowDown,
+      Icon: DownloadSimple,
       pinSection: "offline",
       onClick: () => navigate({ view: "offline" }),
     },
@@ -384,7 +384,7 @@ export function DesktopCollectionView() {
       id: "likedPlaylists",
       label: t("collection.podborki"),
       sub: `${likedPlaylists.length}`,
-      Icon: Heart,
+      Icon: BookmarkSimple,
       onClick: () => navigate({ view: "collectionPlaylists" }),
     },
     {
@@ -399,7 +399,7 @@ export function DesktopCollectionView() {
       id: "local",
       label: t("collection.fayly"),
       sub: t("collection.lokalnye"),
-      Icon: FolderOpen,
+      Icon: FolderSimple,
       pinSection: "local",
       onClick: () => navigate({ view: "local" }),
     },
@@ -487,14 +487,8 @@ export function DesktopCollectionView() {
                   onClick={() => navigate({ view: "likes" })}
                   className="group flex items-center gap-3.5 text-left"
                 >
-                  <div
-                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl shadow"
-                    style={{
-                      background:
-                        "linear-gradient(135deg, rgba(var(--cover-rgb), 0.9), rgba(var(--cover-rgb-2), 0.5))",
-                    }}
-                  >
-                    <Heart size={22} weight="fill" className="text-fg" />
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-surface-2 text-accent shadow">
+                    <SectionIcon section="likes" size={22} weight="duotone" />
                   </div>
                   <div>
                     <div className="flex items-center gap-1 font-display text-xl font-extrabold tracking-tight text-fg group-hover:text-accent">
@@ -521,14 +515,8 @@ export function DesktopCollectionView() {
         ) : (
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3.5">
-              <div
-                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl shadow"
-                style={{
-                  background:
-                    "linear-gradient(135deg, rgba(var(--cover-rgb), 0.9), rgba(var(--cover-rgb-2), 0.5))",
-                }}
-              >
-                <Heart size={22} weight="fill" className="text-fg" />
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl shadow bg-surface-2 text-accent">
+                <SectionIcon section="likes" size={22} weight="duotone" />
               </div>
               <div>
                 <div className="font-display text-xl font-extrabold tracking-tight text-fg">
@@ -564,11 +552,11 @@ export function DesktopCollectionView() {
                   className="group flex items-center gap-3.5 text-left"
                 >
                   <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-surface-2 text-accent shadow">
-                    {secondaryHasFavorites ? (
-                      <Fire size={22} weight="fill" />
-                    ) : (
-                      <ArrowDown size={20} weight="bold" />
-                    )}
+                    <SectionIcon
+                      section={secondarySectionId}
+                      size={22}
+                      weight="duotone"
+                    />
                   </div>
                   <div>
                     <div className="flex items-center gap-1 font-display text-xl font-extrabold tracking-tight text-fg group-hover:text-accent">

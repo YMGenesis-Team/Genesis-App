@@ -308,6 +308,7 @@ pub fn relaunch_app(app: AppHandle) {
         {
             let _ = hud_win.destroy();
         }
+        crate::single_instance::release();
     }
     app.restart();
 }
