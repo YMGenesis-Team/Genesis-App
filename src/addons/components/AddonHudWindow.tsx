@@ -10,7 +10,17 @@ export function AddonHudWindow() {
 
   useEffect(() => {
     document.documentElement.style.background = "transparent";
+    document.documentElement.style.colorScheme = "normal";
     document.body.style.background = "transparent";
+    document.body.style.colorScheme = "normal";
+    document.body.style.overflow = "hidden";
+    document.body.style.margin = "0";
+    document.body.style.userSelect = "none";
+    const root = document.getElementById("root");
+    if (root) {
+      root.style.background = "transparent";
+      root.style.overflow = "hidden";
+    }
 
     const params = new URLSearchParams(window.location.search);
     const label = params.get("label") ?? "";
@@ -107,6 +117,7 @@ export function AddonHudWindow() {
       title={init.label}
       sandbox="allow-scripts"
       srcDoc={init.srcdoc}
+      style={{ background: "transparent", colorScheme: "normal" }}
       className="fixed inset-0 h-screen w-screen border-0 bg-transparent"
     />
   );

@@ -57,7 +57,7 @@ function buildSdkBootstrapScript(opts: SandboxDocOptions): string {
         root.style.setProperty(k, String(vars[k]));
       }
     });
-    if (vars["color-scheme"]) {
+    if (vars["color-scheme"] && META.mode !== "hud") {
       root.style.colorScheme = String(vars["color-scheme"]);
     }
   }

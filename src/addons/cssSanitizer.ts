@@ -1,7 +1,13 @@
 import { domainMatchesPattern } from "./permissions";
 import type { AddonPermission } from "./types";
 
-const ALLOWED_IMAGE_HOSTS = ["avatars.yandex.net", "avatars.mds.yandex.net"];
+const ALLOWED_IMAGE_HOSTS = [
+  "avatars.yandex.net",
+  "avatars.mds.yandex.net",
+  "music-avatars.music.yandex.net",
+  "*.music.yandex.net",
+  "avatars.yandex.ru",
+];
 
 function isAllowedCssUrl(
   rawUrl: string,
@@ -24,7 +30,7 @@ function isAllowedCssUrl(
   try {
     const parsed = new URL(trimmed);
     const host = parsed.hostname.toLowerCase();
-    if (ALLOWED_IMAGE_HOSTS.includes(host)) return true;
+    if (ALLOWED_IMAGE_HOSTS.some((pat) => domainMatchesPattern(host, pat))) return true;
     return approvedDomains.some((pat) => domainMatchesPattern(host, pat));
   } catch {
     return false;

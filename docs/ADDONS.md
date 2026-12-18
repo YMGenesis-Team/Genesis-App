@@ -38,7 +38,7 @@ Genesis runs every addon inside an isolated sandboxed iframe:
   - `default-src 'none'`
   - `script-src 'unsafe-inline'` (no external scripts, no `eval`)
   - `style-src 'unsafe-inline'`
-  - `img-src data: blob: https://avatars.yandex.net https://avatars.mds.yandex.net` (+ approved `networkDomains`, or `https: http:` if `network.any`)
+  - `img-src data: blob: https://avatars.yandex.net https://avatars.mds.yandex.net https://music-avatars.music.yandex.net https://*.music.yandex.net https://avatars.yandex.ru` (+ approved `networkDomains`, or `https: http:` if `network.any`)
   - `font-src data:`
   - `connect-src 'none'`, `frame-src 'none'`, `object-src 'none'`, `base-uri 'none'`, `form-action 'none'`
 - **CORS-Free Network Proxy (`genesis.net.fetch`)**: Executed in Rust (`reqwest`) with:

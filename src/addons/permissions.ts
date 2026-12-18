@@ -278,7 +278,7 @@ export function buildSandboxCsp(
     "default-src 'none'",
     "script-src 'unsafe-inline'",
     "style-src 'unsafe-inline'",
-    `img-src data: blob: https://avatars.yandex.net https://avatars.mds.yandex.net${imgExtra}`,
+    `img-src data: blob: https://avatars.yandex.net https://avatars.mds.yandex.net https://music-avatars.music.yandex.net https://*.music.yandex.net https://avatars.yandex.ru${imgExtra}`,
     "font-src data:",
     "connect-src 'none'",
     "frame-src 'none'",
