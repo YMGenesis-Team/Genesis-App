@@ -1,67 +1,45 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   ArrowsLeftRight,
-  CaretRight,
   ChartBar,
-  Check,
   Clock,
-  Copy,
   Disc,
+  DotsThree,
   Fire,
-  LinkBreak,
+  Minus,
   MusicNotes,
+  Play,
   Trash,
-  User,
+  TrendDown,
+  TrendUp,
   WifiHigh,
 } from "@phosphor-icons/react";
+import { useTranslation } from "react-i18next";
+import { useShallow } from "zustand/react/shallow";
 import {
   isTauriRuntime,
   tauriApi,
   type ListeningStats,
+  type StatsPeriod,
+  type StatsSortBy,
+  type TrackItem,
 } from "../../api/tauriApi";
 import { useAppStore } from "../../store/appStore";
-import { formatLocaleDate, formatLocaleTime } from "../../utils/formatLocale";
-import { useTranslation } from "react-i18next";
-import i18n from "../../i18n";
-
-type StatsPeriod = "week" | "month" | "year" | "all";
-
-const PERIODS: { id: StatsPeriod; labelKey: string }[] = [
-  { id: "week", labelKey: "stats.nedelya" },
-  { id: "month", labelKey: "stats.mesyats" },
-  { id: "year", labelKey: "stats.god" },
-  { id: "all", labelKey: "stats.vsyo_vremya" },
-];
-
-function formatDurationLong(seconds: number): string {
-  const s = Math.max(0, Math.round(seconds));
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  if (h > 0) return i18n.t("stats.arg0_ch_arg1_min", { arg0: h, arg1: m });
-  if (m > 0) return i18n.t("stats.arg0_min", { arg0: m });
-  return i18n.t("stats.arg0_sek", { arg0: s });
-}
-
-function formatDayShort(dayKey: string): string {
-  const parts = dayKey.split("-");
-  if (parts.length !== 3) return dayKey;
-  return `${parts[2]}.${parts[1]}`;
-}
-
-function formatSyncTimeAgo(unixSec: number | null | undefined): string {
-  if (!unixSec) return i18n.t("stats.eshchyo_ne_bylo");
-  const diff = Math.max(0, Math.floor(Date.now() / 1000) - unixSec);
-  if (diff < 30) return i18n.t("stats.tolko_chto");
-  if (diff < 60) return i18n.t("stats.arg0_s_nazad", { arg0: diff });
-  const mins = Math.floor(diff / 60);
-  if (mins < 60) return i18n.t("stats.arg0_min_nazad", { arg0: mins });
-  const hours = Math.floor(mins / 60);
-  if (hours < 24) return i18n.t("stats.arg0_ch_nazad", { arg0: hours });
-  return formatLocaleDate(unixSec * 1000, {
-    day: "2-digit",
-    month: "2-digit",
-  });
-}
+import { formatLocaleTime } from "../../utils/formatLocale";
+import { StatsCharts } from "./StatsCharts";
+import { StatsRecentSection } from "./StatsRecentSection";
+import { StatsSyncDialog } from "./StatsSyncDialog";
+import { StatsTopSection } from "./StatsTopSection";
+import {
+  STATS_PERIODS,
+  formatDelta,
+  formatDurationLong,
+  getLocalTodayStartUnix,
+  loadSavedStatsPeriod,
+  saveStatsPeriod,
+  statToTrackItem,
+} from "./statsUtils";
 
 export function StatsView() {
   const { t } = useTranslation();
@@ -74,36 +52,97 @@ export function StatsView() {
     syncStatsWithAddress,
     removeStatsSyncPeer,
     navigate,
-  } = useAppStore();
-  const [period, setPeriod] = useState<StatsPeriod>("month");
+    likedTracks,
+    offlineTracks,
+    currentTrackId,
+    isPlaying,
+    playTrack,
+    openTrackMenu,
+  } = useAppStore(
+    useShallow((s) => ({
+      wideLayout: s.wideLayout,
+      statsSyncStatus: s.statsSyncStatus,
+      syncPreferences: s.syncPreferences,
+      refreshStatsSyncStatus: s.refreshStatsSyncStatus,
+      syncStatsNow: s.syncStatsNow,
+      syncStatsWithAddress: s.syncStatsWithAddress,
+      removeStatsSyncPeer: s.removeStatsSyncPeer,
+      navigate: s.navigate,
+      likedTracks: s.likedTracks,
+      offlineTracks: s.offlineTracks,
+      currentTrackId: s.currentTrack.id,
+      isPlaying: s.isPlaying,
+      playTrack: s.playTrack,
+      openTrackMenu: s.openTrackMenu,
+    })),
+  );
+
+  const [period, setPeriod] = useState<StatsPeriod>(loadSavedStatsPeriod);
+  const [sortBy, setSortBy] = useState<StatsSortBy>("seconds");
   const [stats, setStats] = useState<ListeningStats | null>(null);
   const [loading, setLoading] = useState(false);
   const [syncing, setSyncing] = useState(false);
-  const [manualAddr, setManualAddr] = useState("");
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
-  const [copiedAddr, setCopiedAddr] = useState(false);
-  const [confirmClear, setConfirmClear] = useState(false);
+  const [syncDialogOpen, setSyncDialogOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [resetDialogOpen, setResetDialogOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
 
-  const load = useCallback(async (p: StatsPeriod) => {
+  const load = useCallback(async (p: StatsPeriod, sort: StatsSortBy) => {
     if (!isTauriRuntime()) return;
     setLoading(true);
     try {
-      const data = await tauriApi.getListeningStats(p);
+      const data = await tauriApi.getListeningStats(p, {
+        sort,
+        todayStartUnix: getLocalTodayStartUnix(),
+      });
       setStats(data);
     } catch {
-      // ignore
+      // ignore transient IPC failures
     } finally {
       setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    void load(period);
-  }, [period, load, statsSyncStatus?.lastSyncAt]);
+    void load(period, sortBy);
+  }, [period, sortBy, load, statsSyncStatus?.lastSyncAt]);
 
   useEffect(() => {
     void refreshStatsSyncStatus();
   }, [refreshStatsSyncStatus]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenuOpen(false);
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [menuOpen]);
+
+  useEffect(() => {
+    if (!resetDialogOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setResetDialogOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [resetDialogOpen]);
+
+  const handlePeriodChange = (next: StatsPeriod) => {
+    setPeriod(next);
+    saveStatsPeriod(next);
+  };
 
   async function handleSync() {
     if (!isTauriRuntime()) return;
@@ -111,7 +150,7 @@ export function StatsView() {
     setSyncMessage(null);
     try {
       await syncStatsNow();
-      await load(period);
+      await load(period, sortBy);
       setSyncMessage(t("stats.sinkhronizatsiya_zavershena"));
     } catch (err) {
       setSyncMessage(String(err));
@@ -126,9 +165,10 @@ export function StatsView() {
     setSyncMessage(null);
     try {
       await syncStatsWithAddress(addr);
-      await load(period);
-      setManualAddr("");
-      setSyncMessage(t("stats.sinkhronizatsiya_s_arg0_vypolnena", { arg0: addr }));
+      await load(period, sortBy);
+      setSyncMessage(
+        t("stats.sinkhronizatsiya_s_arg0_vypolnena", { arg0: addr }),
+      );
     } catch (err) {
       setSyncMessage(String(err));
     } finally {
@@ -136,533 +176,436 @@ export function StatsView() {
     }
   }
 
-  const localEndpoint =
-    statsSyncStatus && statsSyncStatus.localPort > 0
-      ? `${statsSyncStatus.localAddr}:${statsSyncStatus.localPort}`
-      : "—";
-
-  async function handleCopyEndpoint() {
-    if (localEndpoint === "—") return;
-    try {
-      await navigator.clipboard.writeText(localEndpoint);
-      setCopiedAddr(true);
-      window.setTimeout(() => setCopiedAddr(false), 1600);
-    } catch {
-      // ignore
-    }
-  }
-
-  async function handleClear() {
-    if (!confirmClear) {
-      setConfirmClear(true);
-      return;
-    }
-    setConfirmClear(false);
+  async function handleConfirmClear() {
+    setResetDialogOpen(false);
     if (!isTauriRuntime()) return;
     await tauriApi.clearListeningStats();
-    void load(period);
+    void load(period, sortBy);
   }
 
-  const maxDaySec = Math.max(
-    1,
-    ...(stats?.dailyActivity.map((d) => d.seconds) ?? [1]),
+  const knownTrackMap = useMemo(() => {
+    const map = new Map<string, TrackItem>();
+    for (const tr of offlineTracks) map.set(tr.id, tr);
+    for (const tr of likedTracks) map.set(tr.id, tr);
+    return map;
+  }, [likedTracks, offlineTracks]);
+
+  const topTrackList = useMemo(
+    () => (stats?.topTracks ?? []).map((r) => statToTrackItem(r, knownTrackMap)),
+    [stats?.topTracks, knownTrackMap],
   );
-  const maxHourSec = Math.max(
-    1,
-    ...(stats?.hourlyActivity.map((h) => h.seconds) ?? [1]),
-  );
+
+  const heroTrack = stats?.topTracks[0] ?? null;
+  const heroTrackItem = topTrackList[0] ?? null;
+
+  const totalSec = stats?.totalSeconds ?? 0;
+  const timeDelta = formatDelta(totalSec, stats?.previousSeconds);
+  const playsDelta = formatDelta(stats?.totalPlays ?? 0, stats?.previousPlays);
+  const activeDays = Math.max(0, stats?.activeDays ?? 0);
+  const avgPerDaySec =
+    period === "today"
+      ? totalSec
+      : activeDays > 0
+        ? Math.round(totalSec / activeDays)
+        : 0;
+
+  const hasPeers = (statsSyncStatus?.discoveredPeers.length ?? 0) > 0;
+  const hasLastSync = Boolean(statsSyncStatus?.lastSyncAt);
+  const activePeriodLabel =
+    t(STATS_PERIODS.find((p) => p.id === period)?.labelKey ?? "stats.mesyats");
 
   return (
     <div
-      className={`mx-auto space-y-8 px-8 py-10 pb-16 lg:px-12 ${
+      className={`mx-auto space-y-5 px-4 py-5 pb-28 sm:space-y-6 sm:px-6 sm:py-8 lg:px-10 lg:pb-16 ${
         wideLayout ? "max-w-none" : "max-w-6xl"
       }`}
     >
       {/* Header */}
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div className="space-y-1">
-          <h1 className="font-display text-3xl font-extrabold tracking-tight text-fg sm:text-4xl">
-            {t("stats.statistika")}
-          </h1>
-          {statsSyncStatus?.lastSyncAt && (
-            <p className="text-xs text-muted">
-              {t("stats.poslednyaya_sinkhronizatsiya")}{" "}
-              {formatLocaleTime(statsSyncStatus.lastSyncAt * 1000, {
-                hour: "2-digit",
-                minute: "2-digit",
-              })}
-            </p>
-          )}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            disabled={syncing}
-            onClick={() => void handleSync()}
-            className="flex items-center gap-1.5 rounded-full bg-surface/80 px-3.5 py-2 text-xs font-semibold text-fg transition-colors hover:bg-accent/15 hover:text-accent disabled:opacity-50"
-          >
-            <ArrowsLeftRight
-              size={14}
-              weight="bold"
-              className={syncing ? "animate-pulse" : ""}
-            />
-            {syncing ? t("stats.sinkhronizatsiya") : t("stats.sinkhronizirovat")}
-          </button>
-          <div className="flex items-center gap-1 rounded-full bg-surface/80 p-1">
-            {PERIODS.map((p) => (
-              <button
-                key={p.id}
-                onClick={() => setPeriod(p.id)}
-                className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ${
-                  period === p.id
-                    ? "bg-accent text-accent-fg"
-                    : "text-muted hover:text-fg"
-                }`}
-              >
-                {t(p.labelKey)}
-              </button>
-            ))}
-          </div>
-
-          <button
-            onClick={() => void handleClear()}
-            className={`flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold transition-colors ${
-              confirmClear
-                ? "bg-danger text-white"
-                : "bg-surface/80 text-muted hover:bg-danger/15 hover:text-danger"
-            }`}
-          >
-            <Trash size={14} weight="bold" />
-            {confirmClear ? t("stats.tochno_sbrosit") : t("stats.sbrosit")}
-          </button>
-        </div>
-      </div>
-
-      {/* KPI Cards */}
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <div className="rounded-2xl bg-surface/75 ring-1 ring-border/55 p-5">
-          <div className="flex items-center gap-2 text-xs font-semibold text-muted">
-            <Clock size={15} weight="duotone" className="text-accent" />
-            {t("stats.vremya_proslushivaniya")}
-          </div>
-          <div className="mt-2 font-display text-2xl font-extrabold tabular-nums text-fg">
-            {loading && !stats
-              ? "—"
-              : formatDurationLong(stats?.totalSeconds ?? 0)}
-          </div>
-        </div>
-
-        <div className="rounded-2xl bg-surface/75 ring-1 ring-border/55 p-5">
-          <div className="flex items-center gap-2 text-xs font-semibold text-muted">
-            <Fire size={15} weight="duotone" className="text-accent" />
-            {t("stats.dney_podryad")}
-          </div>
-          <div className="mt-2 font-display text-2xl font-extrabold tabular-nums text-fg">
-            {loading && !stats ? "—" : `${stats?.streakDays ?? 0}`}
-          </div>
-        </div>
-
-        <div className="rounded-2xl bg-surface/75 ring-1 ring-border/55 p-5">
-          <div className="flex items-center gap-2 text-xs font-semibold text-muted">
-            <MusicNotes size={15} weight="duotone" className="text-accent" />
-            {t("stats.proslushivaniy_ff56d")}
-          </div>
-          <div className="mt-2 font-display text-2xl font-extrabold tabular-nums text-fg">
-            {loading && !stats ? "—" : `${stats?.totalPlays ?? 0}`}
-          </div>
-        </div>
-
-        <div className="rounded-2xl bg-surface/75 ring-1 ring-border/55 p-5">
-          <div className="flex items-center gap-2 text-xs font-semibold text-muted">
-            <ChartBar size={15} weight="duotone" className="text-accent" />
-            {t("stats.unikalnykh")}
-          </div>
-          <div className="mt-2 font-display text-2xl font-extrabold tabular-nums text-fg">
-            {loading && !stats ? "—" : `${stats?.uniqueTracks ?? 0}`}
-          </div>
-          <div className="mt-0.5 text-xs text-muted">
-            {stats?.uniqueArtists ?? 0} {t("stats.ispolniteley")}
-          </div>
-        </div>
-      </div>
-
-      {/* Charts */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        {/* Daily Activity */}
-        <div className="space-y-4 rounded-2xl bg-surface/75 ring-1 ring-border/55 p-5">
-          <div className="flex items-center justify-between">
-            <h2 className="font-display text-sm font-bold text-fg">
-              {t("stats.aktivnost_po_dnyam")}
-            </h2>
-            <span className="text-xs text-subtle">{t("stats.poslednie_dni")}</span>
-          </div>
-          {!stats || stats.dailyActivity.length === 0 ? (
-            <div className="flex h-36 items-center justify-center text-xs text-muted">
-              {t("stats.poka_net_dannykh_za_vybrannyy")}
-            </div>
-          ) : (
-            <div className="flex h-36 items-end gap-2 pt-2">
-              {stats.dailyActivity.map((d) => {
-                const pct = Math.max(8, Math.round((d.seconds / maxDaySec) * 100));
-                return (
-                  <div
-                    key={d.dayKey}
-                    title={t("stats.arg0_arg1_arg2_trekov", { arg0: d.dayKey, arg1: formatDurationLong(d.seconds), arg2: d.plays })}
-                    className="flex h-full flex-1 flex-col items-center justify-end gap-1.5"
-                  >
-                    <div
-                      style={{ height: `${pct}%` }}
-                      className="w-full max-w-[28px] rounded-t-md bg-accent/80 transition-opacity hover:opacity-100"
-                    />
-                    <span className="font-mono text-[10px] text-subtle">
-                      {formatDayShort(d.dayKey)}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-
-        {/* Hourly Rhythm */}
-        <div className="space-y-4 rounded-2xl bg-surface/75 ring-1 ring-border/55 p-5">
-          <div className="flex items-center justify-between">
-            <h2 className="font-display text-sm font-bold text-fg">
-              {t("stats.ritm_po_chasam_sutok")}
-            </h2>
-            <span className="text-xs text-subtle">00:00 — 23:00</span>
-          </div>
-          <div className="flex h-36 items-end gap-1 pt-2">
-            {(stats?.hourlyActivity ?? Array.from({ length: 24 }, (_, hour) => ({ hour, seconds: 0 }))).map(
-              (h) => {
-                const pct =
-                  h.seconds > 0
-                    ? Math.max(8, Math.round((h.seconds / maxHourSec) * 100))
-                    : 4;
-                return (
-                  <div
-                    key={h.hour}
-                    title={`${String(h.hour).padStart(2, "0")}:00 — ${formatDurationLong(h.seconds)}`}
-                    className="flex h-full flex-1 flex-col items-center justify-end gap-1.5"
-                  >
-                    <div
-                      style={{ height: `${pct}%` }}
-                      className={`w-full rounded-t-sm ${
-                        h.seconds > 0 ? "bg-accent/80" : "bg-surface-2"
-                      }`}
-                    />
-                    <span className="font-mono text-[9px] text-subtle">
-                      {h.hour % 6 === 0 ? String(h.hour).padStart(2, "0") : ""}
-                    </span>
-                  </div>
-                );
-              },
+      <div className="flex flex-col gap-4">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0 space-y-1">
+            <h1 className="font-display text-2xl font-extrabold tracking-tight text-fg sm:text-4xl">
+              {t("stats.statistika")}
+            </h1>
+            {statsSyncStatus?.lastSyncAt && (
+              <p className="text-xs text-muted">
+                {t("stats.poslednyaya_sinkhronizatsiya")}{" "}
+                {formatLocaleTime(statsSyncStatus.lastSyncAt * 1000, {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                })}
+              </p>
             )}
           </div>
-        </div>
-      </div>
 
-      {/* Top Tracks & Top Artists */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        {/* Top Tracks */}
-        <div className="space-y-3 rounded-2xl bg-surface/75 ring-1 ring-border/55 p-5">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="font-display text-sm font-bold text-fg">
-              {t("stats.top_trekov")}
-            </h2>
+          <div className="flex shrink-0 items-center gap-2">
             <button
               type="button"
-              onClick={() => navigate({ view: "favorites" })}
-              className="flex items-center gap-1 text-xs font-semibold text-accent transition-opacity hover:opacity-80"
+              onClick={() => setSyncDialogOpen(true)}
+              className="inline-flex items-center gap-2 rounded-full bg-surface/75 px-3.5 py-2 text-xs font-semibold text-fg ring-1 ring-border/45 transition-colors hover:bg-hover hover:text-accent"
             >
-              {t("stats.vse_lyubimye_treki")}
-              <CaretRight size={13} weight="bold" />
+              <span className="relative flex items-center">
+                <WifiHigh size={15} weight="duotone" className="text-accent" />
+                {(hasPeers || hasLastSync) && (
+                  <span
+                    className={`absolute -right-0.5 -top-0.5 h-1.5 w-1.5 rounded-full ${
+                      hasPeers ? "bg-emerald-400" : "bg-accent"
+                    }`}
+                  />
+                )}
+              </span>
+              <span className="hidden sm:inline">
+                {t("stats.sinkhronizirovat")}
+              </span>
+              <span className="sm:hidden">{t("stats.sinkhr")}</span>
             </button>
-          </div>
-          {!stats || stats.topTracks.length === 0 ? (
-            <div className="py-8 text-center text-xs text-muted">
-              {t("stats.poslushay_neskolko_trekov_i_zdes")}
-            </div>
-          ) : (
-            <div className="space-y-1.5">
-              {stats.topTracks.map((t, idx) => (
-                <div
-                  key={t.trackId}
-                  className="flex items-center gap-3 rounded-xl px-2.5 py-2 transition-colors hover:bg-hover"
-                >
-                  <span className="w-5 text-right font-mono text-xs font-bold text-subtle">
-                    {idx + 1}
-                  </span>
-                  <div className="h-10 w-10 shrink-0 overflow-hidden rounded-lg bg-surface-2">
-                    {t.coverUrl ? (
-                      <img
-                        src={t.coverUrl}
-                        alt=""
-                        className="h-full w-full object-cover"
-                      />
-                    ) : (
-                      <div className="flex h-full w-full items-center justify-center text-subtle">
-                        <Disc size={16} weight="duotone" />
-                      </div>
-                    )}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-xs font-semibold text-fg">
-                      {t.title}
-                    </div>
-                    <div className="truncate text-xs text-muted">
-                      {t.artist}
-                    </div>
-                  </div>
-                  <div className="shrink-0 text-right">
-                    <div className="font-mono text-xs font-bold tabular-nums text-fg">
-                      {t.plays}×
-                    </div>
-                    <div className="font-mono text-[10px] tabular-nums text-subtle">
-                      {formatDurationLong(t.seconds)}
-                    </div>
-                  </div>
+
+            <div ref={menuRef} className="relative">
+              <button
+                type="button"
+                aria-label={t("stats.eshchyo_deystviya")}
+                aria-expanded={menuOpen}
+                onClick={() => setMenuOpen((v) => !v)}
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-surface/75 text-muted ring-1 ring-border/45 transition-colors hover:bg-hover hover:text-fg"
+              >
+                <DotsThree size={18} weight="bold" />
+              </button>
+
+              {menuOpen && (
+                <div className="absolute right-0 top-11 z-30 min-w-[210px] overflow-hidden rounded-2xl bg-bg/95 p-1.5 shadow-xl ring-1 ring-border/60 backdrop-blur-xl">
+                  <button
+                    type="button"
+                    disabled={syncing}
+                    onClick={() => {
+                      setMenuOpen(false);
+                      void handleSync();
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-semibold text-fg transition-colors hover:bg-hover disabled:opacity-50"
+                  >
+                    <ArrowsLeftRight
+                      size={15}
+                      weight="bold"
+                      className={`text-accent ${syncing ? "animate-pulse" : ""}`}
+                    />
+                    {syncing
+                      ? t("stats.sinkhronizatsiya")
+                      : t("stats.sinkhronizirovat_seychas")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setResetDialogOpen(true);
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-semibold text-danger transition-colors hover:bg-danger/12"
+                  >
+                    <Trash size={15} weight="bold" />
+                    {t("stats.sbrosit_statistiku")}
+                  </button>
                 </div>
-              ))}
+              )}
             </div>
-          )}
+          </div>
         </div>
 
-        {/* Top Artists */}
-        <div className="space-y-3 rounded-2xl bg-surface/75 ring-1 ring-border/55 p-5">
-          <h2 className="font-display text-sm font-bold text-fg">
-            {t("stats.top_ispolniteley")}
-          </h2>
-          {!stats || stats.topArtists.length === 0 ? (
-            <div className="py-8 text-center text-xs text-muted">
-              {t("stats.zdes_poyavyatsya_tvoi_samye_proslushivaemy")}
-            </div>
-          ) : (
-            <div className="space-y-1.5">
-              {stats.topArtists.map((a, idx) => (
-                <div
-                  key={a.artist}
-                  className="flex items-center gap-3 rounded-xl px-2.5 py-2 transition-colors hover:bg-hover"
+        {/* Period Switcher */}
+        <div className="-mx-1 overflow-x-auto px-1 pb-0.5">
+          <div className="inline-flex min-w-max items-center gap-1 rounded-full bg-surface/75 p-1 ring-1 ring-border/45">
+            {STATS_PERIODS.map((p) => {
+              const active = period === p.id;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => handlePeriodChange(p.id)}
+                  className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                    active
+                      ? "bg-accent text-accent-fg"
+                      : "text-muted hover:text-fg"
+                  }`}
                 >
-                  <span className="w-5 text-right font-mono text-xs font-bold text-subtle">
-                    {idx + 1}
-                  </span>
-                  <div className="h-10 w-10 shrink-0 overflow-hidden rounded-full bg-surface-2">
-                    {a.coverUrl ? (
-                      <img
-                        src={a.coverUrl}
-                        alt=""
-                        className="h-full w-full object-cover"
-                      />
-                    ) : (
-                      <div className="flex h-full w-full items-center justify-center text-subtle">
-                        <User size={16} weight="duotone" />
-                      </div>
-                    )}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-xs font-semibold text-fg">
-                      {a.artist}
-                    </div>
-                    <div className="text-xs text-muted">
-                      {a.plays} {t("stats.proslushivaniy")}
-                    </div>
-                  </div>
-                  <div className="shrink-0 font-mono text-xs font-bold tabular-nums text-fg">
-                    {formatDurationLong(a.seconds)}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
+                  {t(p.labelKey)}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
 
-      {/* Bottom: LAN Stats Sync & Connection History */}
-      <div className="space-y-4 rounded-2xl bg-surface/75 p-5 ring-1 ring-border/55">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <WifiHigh size={17} weight="duotone" className="text-accent" />
+      {/* Main Content */}
+      <div
+        className={`space-y-5 sm:space-y-6 ${
+          loading && stats ? "opacity-75 transition-opacity" : "transition-opacity"
+        }`}
+      >
+        {/* Hero Section */}
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+          {/* Left: Hero Summary + 4 Compact Metrics */}
+          <div
+            style={{
+              backgroundImage:
+                "radial-gradient(circle at 8% 12%, rgba(var(--accent-rgb), 0.14), transparent 56%)",
+            }}
+            className="flex flex-col justify-between gap-5 rounded-2xl bg-surface/75 p-5 ring-1 ring-border/50 sm:p-6 lg:col-span-7"
+          >
             <div>
-              <h2 className="font-display text-sm font-bold text-fg">
-                {t("stats.sinkhronizatsiya_mezhdu_ustroystvami")}
-              </h2>
-              <p className="text-xs text-muted">
-                {t("stats.pryamoy_obmen_po_wi_fi")}
-              </p>
-              <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
-                <span
-                  className={`rounded-full px-2 py-0.5 font-medium ${
-                    syncPreferences.syncStats
-                      ? "bg-accent/15 text-accent"
-                      : "bg-surface-2 text-subtle"
-                  }`}
-                >
-                  {t("stats.statistika_a04dc")}{" "}{syncPreferences.syncStats ? t("stats.vkl") : t("stats.vykl")}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-accent/90">
+                  {activePeriodLabel} · {t("stats.vremya_proslushivaniya")}
                 </span>
-                <span
-                  className={`rounded-full px-2 py-0.5 font-medium ${
-                    syncPreferences.syncLyrics
-                      ? "bg-accent/15 text-accent"
-                      : "bg-surface-2 text-subtle"
-                  }`}
-                >
-                  {t("stats.subtitry")}{" "}{syncPreferences.syncLyrics ? t("stats.vkl") : t("stats.vykl")}
-                </span>
-                <span
-                  className={`rounded-full px-2 py-0.5 font-medium ${
-                    syncPreferences.syncPins
-                      ? "bg-accent/15 text-accent"
-                      : "bg-surface-2 text-subtle"
-                  }`}
-                >
-                  {t("stats.zakrepy")}{" "}{syncPreferences.syncPins ? t("stats.vkl") : t("stats.vykl")}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => navigate({ view: "settings", tab: "general" })}
-                  className="rounded-full bg-fg/[0.06] px-2.5 py-0.5 font-semibold text-fg/80 transition-colors hover:bg-fg/[0.12] hover:text-fg"
-                >
-                  {t("stats.nastroit")}
-                </button>
+                {timeDelta && (
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-mono text-[11px] font-semibold ${
+                      timeDelta.direction === "up"
+                        ? "bg-emerald-500/15 text-emerald-400"
+                        : timeDelta.direction === "down"
+                          ? "bg-rose-500/15 text-rose-400"
+                          : "bg-surface-2 text-muted"
+                    }`}
+                  >
+                    {timeDelta.direction === "up" ? (
+                      <TrendUp size={12} weight="bold" />
+                    ) : timeDelta.direction === "down" ? (
+                      <TrendDown size={12} weight="bold" />
+                    ) : (
+                      <Minus size={12} weight="bold" />
+                    )}
+                    {timeDelta.text} {t("stats.k_proshlomu_periodu")}
+                  </span>
+                )}
+              </div>
+
+              <div className="mt-2 font-display text-3xl font-extrabold tracking-tight tabular-nums text-fg sm:text-4xl">
+                {loading && !stats ? "—" : formatDurationLong(totalSec)}
+              </div>
+            </div>
+
+            {/* 4 Compact Metrics */}
+            <div className="grid grid-cols-2 gap-3 border-t border-border/40 pt-4 sm:grid-cols-4">
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted">
+                  <MusicNotes size={13} weight="duotone" className="text-accent" />
+                  <span className="truncate">
+                    {t("stats.proslushivaniy_ff56d")}
+                  </span>
+                </div>
+                <div className="mt-1 flex items-baseline gap-1.5">
+                  <span className="font-display text-lg font-bold tabular-nums text-fg">
+                    {loading && !stats ? "—" : stats?.totalPlays ?? 0}
+                  </span>
+                  {playsDelta && (
+                    <span
+                      className={`font-mono text-[10px] font-semibold ${
+                        playsDelta.direction === "up"
+                          ? "text-emerald-400"
+                          : playsDelta.direction === "down"
+                            ? "text-rose-400"
+                            : "text-subtle"
+                      }`}
+                    >
+                      {playsDelta.text}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted">
+                  <Fire size={13} weight="duotone" className="text-accent" />
+                  <span className="truncate">{t("stats.dney_podryad")}</span>
+                </div>
+                <div className="mt-1 font-display text-lg font-bold tabular-nums text-fg">
+                  {loading && !stats ? "—" : stats?.streakDays ?? 0}
+                </div>
+                {(stats?.bestStreakDays ?? 0) > 0 && (
+                  <div className="truncate text-[10px] text-subtle">
+                    {t("stats.rekord_arg0", { arg0: stats!.bestStreakDays })}
+                  </div>
+                )}
+              </div>
+
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted">
+                  <Clock size={13} weight="duotone" className="text-accent" />
+                  <span className="truncate">{t("stats.v_srednem")}</span>
+                </div>
+                <div className="mt-1 font-display text-lg font-bold tabular-nums text-fg">
+                  {loading && !stats ? "—" : formatDurationLong(avgPerDaySec)}
+                </div>
+                <div className="truncate text-[10px] text-subtle">
+                  {period === "today"
+                    ? t("stats.segodnya")
+                    : `${t("stats.v_den")} · ${activeDays} ${t("stats.dn_n")}`}
+                </div>
+              </div>
+
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted">
+                  <ChartBar size={13} weight="duotone" className="text-accent" />
+                  <span className="truncate">{t("stats.unikalnykh")}</span>
+                </div>
+                <div className="mt-1 font-display text-lg font-bold tabular-nums text-fg">
+                  {loading && !stats ? "—" : stats?.uniqueTracks ?? 0}
+                </div>
+                <div className="truncate text-[10px] text-subtle">
+                  {stats?.uniqueArtists ?? 0} {t("stats.ispolniteley")} ·{" "}
+                  {stats?.uniqueAlbums ?? 0} {t("stats.albomov")}
+                </div>
               </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 rounded-xl bg-bg/55 px-3 py-1.5 text-xs ring-1 ring-border/45">
-            <span className="text-muted">{t("stats.adres")}</span>
-            <span className="font-mono font-semibold text-fg">
-              {localEndpoint}
-            </span>
-            <button
-              type="button"
-              aria-label={t("stats.skopirovat_adres")}
-              onClick={() => void handleCopyEndpoint()}
-              className="flex h-6 w-6 items-center justify-center rounded-md text-muted transition-colors hover:bg-hover hover:text-fg"
-            >
-              {copiedAddr ? (
-                <Check size={13} weight="bold" className="text-emerald-400" />
+          {/* Right: #1 Spotlight Card */}
+          <div className="relative overflow-hidden rounded-2xl bg-surface/75 p-5 ring-1 ring-border/50 sm:p-6 lg:col-span-5">
+            {heroTrack?.coverUrl && (
+              <img
+                src={heroTrack.coverUrl}
+                alt=""
+                aria-hidden="true"
+                className="pointer-events-none absolute -right-8 -top-8 h-48 w-48 rounded-full object-cover opacity-20 blur-3xl"
+              />
+            )}
+
+            <div className="relative z-10 flex h-full flex-col justify-between gap-4">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-accent/90">
+                  {t("stats.glavnyy_trek_perioda")}
+                </span>
+                {heroTrack && (
+                  <span className="rounded-full bg-accent/15 px-2 py-0.5 font-mono text-[11px] font-bold text-accent">
+                    #1
+                  </span>
+                )}
+              </div>
+
+              {heroTrack && heroTrackItem ? (
+                <button
+                  type="button"
+                  onClick={() => void playTrack(heroTrackItem, topTrackList)}
+                  className="group flex items-center gap-3.5 rounded-xl bg-bg/45 p-3 text-left ring-1 ring-border/40 transition-colors hover:bg-hover/80"
+                >
+                  <div className="relative h-16 w-16 shrink-0 overflow-hidden rounded-xl bg-surface-2 shadow-md">
+                    {heroTrack.coverUrl ? (
+                      <img
+                        src={heroTrack.coverUrl}
+                        alt=""
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-full w-full items-center justify-center text-subtle">
+                        <Disc size={24} weight="duotone" />
+                      </div>
+                    )}
+                    <div className="absolute inset-0 flex items-center justify-center bg-black/45 opacity-0 transition-opacity group-hover:opacity-100">
+                      <Play size={18} weight="fill" className="text-white" />
+                    </div>
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate font-display text-sm font-bold text-fg transition-colors group-hover:text-accent">
+                      {heroTrack.title}
+                    </div>
+                    <div className="truncate text-xs text-muted">
+                      {heroTrack.artist}
+                    </div>
+                    <div className="mt-1.5 font-mono text-[11px] tabular-nums text-subtle">
+                      {formatDurationLong(heroTrack.seconds)} ·{" "}
+                      {heroTrack.plays}×
+                    </div>
+                  </div>
+                </button>
               ) : (
-                <Copy size={13} />
+                <div className="flex flex-1 items-center justify-center py-6 text-center text-xs text-muted">
+                  {t("stats.poslushay_neskolko_trekov_i_zdes")}
+                </div>
               )}
-            </button>
+            </div>
           </div>
         </div>
 
-        {(statsSyncStatus?.discoveredPeers.length ?? 0) > 0 && (
-          <div className="space-y-2">
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-subtle">
-              {t("stats.naydeny_v_seti")}
-            </div>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {statsSyncStatus!.discoveredPeers.map((peer) => (
-                <div
-                  key={peer.deviceId}
-                  className="flex items-center justify-between gap-3 rounded-xl bg-surface-2/70 px-3.5 py-2.5 text-xs"
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate font-semibold text-fg">
-                      {peer.deviceName}
-                    </div>
-                    <div className="truncate font-mono text-[11px] text-muted">
-                      {peer.address}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={syncing}
-                    onClick={() => void handleSyncPeer(peer.address)}
-                    className="shrink-0 rounded-full bg-accent/15 px-3 py-1 text-xs font-semibold text-accent transition-colors hover:bg-accent hover:text-accent-fg disabled:opacity-50"
-                  >
-                    {t("stats.sinkhr")}
-                  </button>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
+        {/* Charts: Activity, Hourly Rhythm, Calendar Heatmap */}
+        <StatsCharts period={period} stats={stats} />
 
-        {(statsSyncStatus?.syncedPeers.length ?? 0) > 0 && (
-          <div className="space-y-2">
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-subtle">
-              {t("stats.istoriya_soedineniy")}
-            </div>
-            <div className="space-y-1.5">
-              {statsSyncStatus!.syncedPeers.map((peer) => (
-                <div
-                  key={peer.peerDeviceId}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-bg/45 px-3.5 py-2.5 text-xs"
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate font-semibold text-fg">
-                      {peer.peerName}
-                    </div>
-                    <div className="truncate text-[11px] text-muted">
-                      {formatSyncTimeAgo(peer.lastSyncAt)} · +
-                      {peer.totalSyncedIn} {t("stats.polucheno")}{peer.totalSyncedOut}{" "}
-                      {t("stats.otpravleno")}
-                      {peer.lastAddr ? ` · ${peer.lastAddr}` : ""}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    {peer.lastAddr && (
-                      <button
-                        type="button"
-                        disabled={syncing}
-                        onClick={() => void handleSyncPeer(peer.lastAddr)}
-                        className="rounded-full bg-fg/10 px-3 py-1 text-xs font-semibold text-fg/90 transition-colors hover:bg-accent hover:text-accent-fg disabled:opacity-50"
-                      >
-                        {t("stats.obnovit")}
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      title={t("stats.otvyazat_ustroystvo_iz_istorii_sinkhroniza")}
-                      onClick={() => void removeStatsSyncPeer(peer.peerDeviceId)}
-                      className="inline-flex items-center gap-1 rounded-full bg-danger/12 px-2.5 py-1 text-xs font-semibold text-danger transition-colors hover:bg-danger hover:text-white"
-                    >
-                      <LinkBreak size={13} weight="bold" />
-                      {t("stats.otvyazat")}
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
+        {/* Top Lists: Tracks / Artists / Albums */}
+        <StatsTopSection
+          stats={stats}
+          sortBy={sortBy}
+          onSortChange={setSortBy}
+          knownTrackMap={knownTrackMap}
+          currentTrackId={currentTrackId}
+          isPlaying={isPlaying}
+          onPlayTrack={playTrack}
+          onOpenTrackMenu={openTrackMenu}
+          onNavigate={navigate}
+        />
 
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (manualAddr.trim()) {
-              void handleSyncPeer(manualAddr.trim());
-            }
-          }}
-          className="flex flex-wrap items-center gap-2"
-        >
-          <input
-            type="text"
-            value={manualAddr}
-            onChange={(e) => setManualAddr(e.target.value)}
-            placeholder={t("stats.podklyuchit_po_ip_port_naprimer")}
-            className="min-w-[220px] flex-1 rounded-xl bg-bg/60 px-3 py-2 font-mono text-xs text-fg ring-1 ring-border/45 placeholder:font-sans placeholder:text-subtle focus:ring-accent"
-          />
-          <button
-            type="submit"
-            disabled={syncing || !manualAddr.trim()}
-            className="rounded-xl bg-surface-2 px-4 py-2 text-xs font-semibold text-fg ring-1 ring-border/45 transition-colors hover:bg-accent hover:text-accent-fg disabled:opacity-45"
-          >
-            {t("stats.podklyuchit")}
-          </button>
-        </form>
-
-        {syncMessage && (
-          <div className="rounded-xl bg-surface-2/80 px-3 py-2 text-xs text-fg/85">
-            {syncMessage}
-          </div>
-        )}
+        {/* Recently Played */}
+        <StatsRecentSection
+          recentPlays={stats?.recentPlays ?? []}
+          knownTrackMap={knownTrackMap}
+          currentTrackId={currentTrackId}
+          onPlayTrack={playTrack}
+        />
       </div>
+
+      {/* LAN Sync Dialog / Bottom Sheet */}
+      <StatsSyncDialog
+        open={syncDialogOpen}
+        onClose={() => setSyncDialogOpen(false)}
+        statsSyncStatus={statsSyncStatus}
+        syncPreferences={syncPreferences}
+        syncing={syncing}
+        syncMessage={syncMessage}
+        onSyncNow={handleSync}
+        onSyncPeer={handleSyncPeer}
+        onRemovePeer={removeStatsSyncPeer}
+        onNavigate={navigate}
+      />
+
+      {/* Reset Confirmation Dialog */}
+      {resetDialogOpen &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-50 flex items-end justify-center bg-black/65 backdrop-blur-sm sm:items-center sm:p-4"
+            onClick={() => setResetDialogOpen(false)}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={t("stats.sbrosit_statistiku")}
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                paddingBottom: "max(1.25rem, env(safe-area-inset-bottom))",
+              }}
+              className="w-full space-y-4 rounded-t-3xl bg-bg/95 p-5 shadow-2xl ring-1 ring-border/60 sm:max-w-sm sm:rounded-2xl sm:pb-5"
+            >
+              <div className="space-y-1.5">
+                <h2 className="font-display text-base font-bold text-fg">
+                  {t("stats.sbrosit_statistiku")}
+                </h2>
+                <p className="text-xs leading-relaxed text-muted">
+                  {t("stats.sbrosit_statistiku_opisanie")}
+                </p>
+              </div>
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setResetDialogOpen(false)}
+                  className="rounded-xl bg-surface-2 px-4 py-2 text-xs font-semibold text-fg transition-colors hover:bg-hover"
+                >
+                  {t("stats.otmena")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleConfirmClear()}
+                  className="rounded-xl bg-danger px-4 py-2 text-xs font-semibold text-white transition-opacity hover:opacity-90"
+                >
+                  {t("stats.tochno_sbrosit")}
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }

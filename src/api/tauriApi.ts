@@ -408,8 +408,15 @@ export const tauriApi = {
     dayKey: string;
     hour: number;
   }) => invoke<void>("record_play_stat", params),
-  getListeningStats: (period: "week" | "month" | "year" | "all") =>
-    invoke<ListeningStats>("get_listening_stats", { period }),
+  getListeningStats: (
+    period: StatsPeriod,
+    options?: { sort?: StatsSortBy; todayStartUnix?: number },
+  ) =>
+    invoke<ListeningStats>("get_listening_stats", {
+      period,
+      sort: options?.sort,
+      todayStartUnix: options?.todayStartUnix,
+    }),
   clearListeningStats: () => invoke<void>("clear_listening_stats"),
   uploadLocalTrackToPlaylist: (
     kind: number,
@@ -756,6 +763,27 @@ export interface StatTopArtist {
   seconds: number;
 }
 
+export type StatsPeriod = "today" | "week" | "month" | "year" | "all";
+export type StatsSortBy = "seconds" | "plays";
+
+export interface StatTopAlbum {
+  album: string;
+  artist: string;
+  coverUrl: string | null;
+  plays: number;
+  seconds: number;
+}
+
+export interface StatRecentPlay {
+  trackId: string;
+  title: string;
+  artist: string;
+  album: string;
+  coverUrl: string | null;
+  playedSec: number;
+  playedAt: number;
+}
+
 export interface StatDayBucket {
   dayKey: string;
   seconds: number;
@@ -769,14 +797,22 @@ export interface StatHourBucket {
 
 export interface ListeningStats {
   totalSeconds: number;
+  previousSeconds: number | null;
   totalPlays: number;
+  previousPlays: number | null;
   uniqueTracks: number;
   uniqueArtists: number;
+  uniqueAlbums: number;
   streakDays: number;
+  bestStreakDays: number;
+  activeDays: number;
   topTracks: StatTopTrack[];
   topArtists: StatTopArtist[];
+  topAlbums: StatTopAlbum[];
   dailyActivity: StatDayBucket[];
   hourlyActivity: StatHourBucket[];
+  heatmapActivity: StatDayBucket[];
+  recentPlays: StatRecentPlay[];
 }
 
 export interface SyncPreferences {

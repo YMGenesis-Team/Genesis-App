@@ -275,36 +275,97 @@ impl StorageDb {
         Ok(())
     }
 
-    pub fn get_listening_stats(&self, period: &str) -> Result<ListeningStatsDto, StorageError> {
+    pub fn get_listening_stats(
+        &self,
+        period: &str,
+        sort: Option<&str>,
+        today_start_unix: Option<i64>,
+    ) -> Result<ListeningStatsDto, StorageError> {
         let now = Self::now_unix();
-        let since = match period {
-            "week" => now - 7 * 86_400,
-            "month" => now - 30 * 86_400,
-            "year" => now - 365 * 86_400,
-            _ => 0,
+        let (since, prev_window): (i64, Option<(i64, i64)>) = match period {
+            "today" => {
+                let s = today_start_unix.unwrap_or(now - 86_400);
+                (s, Some((s - 86_400, s)))
+            }
+            "week" => {
+                let s = today_start_unix
+                    .map(|t| t - 6 * 86_400)
+                    .unwrap_or(now - 7 * 86_400);
+                (s, Some((s - 7 * 86_400, s)))
+            }
+            "month" => {
+                let s = today_start_unix
+                    .map(|t| t - 29 * 86_400)
+                    .unwrap_or(now - 30 * 86_400);
+                (s, Some((s - 30 * 86_400, s)))
+            }
+            "year" => {
+                let s = today_start_unix
+                    .map(|t| t - 364 * 86_400)
+                    .unwrap_or(now - 365 * 86_400);
+                (s, Some((s - 365 * 86_400, s)))
+            }
+            _ => (0, None),
+        };
+
+        let order_clause = if sort == Some("plays") {
+            "ORDER BY plays DESC, secs DESC"
+        } else {
+            "ORDER BY secs DESC, plays DESC"
         };
 
         let conn = self.conn.lock().expect("sqlite lock poisoned");
 
-        let (total_seconds, total_plays, unique_tracks, unique_artists): (i64, i64, i64, i64) = conn
-            .query_row(
-                "SELECT COALESCE(SUM(played_sec), 0), COUNT(*), COUNT(DISTINCT track_id), COUNT(DISTINCT artist)
-                 FROM play_events WHERE played_at >= ?1",
-                params![since],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-            )?;
+        let (total_seconds, total_plays, unique_tracks, unique_artists, unique_albums, active_days): (
+            i64,
+            i64,
+            i64,
+            i64,
+            i64,
+            i64,
+        ) = conn.query_row(
+            "SELECT COALESCE(SUM(played_sec), 0), COUNT(*), COUNT(DISTINCT track_id),
+                    COUNT(DISTINCT CASE WHEN artist != '' THEN artist END),
+                    COUNT(DISTINCT CASE WHEN album != '' THEN album END),
+                    COUNT(DISTINCT day_key)
+             FROM play_events WHERE played_at >= ?1",
+            params![since],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            },
+        )?;
 
-        // Top 10 tracks
+        let (previous_seconds, previous_plays) = if let Some((ps, pe)) = prev_window {
+            let (p_sec, p_plays): (i64, i64) = conn.query_row(
+                "SELECT COALESCE(SUM(played_sec), 0), COUNT(*)
+                 FROM play_events WHERE played_at >= ?1 AND played_at < ?2",
+                params![ps, pe],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            (Some(p_sec), Some(p_plays))
+        } else {
+            (None, None)
+        };
+
+        // Top 15 tracks
         let mut top_tracks = Vec::new();
         {
-            let mut stmt = conn.prepare(
+            let sql = format!(
                 "SELECT track_id, title, artist, MAX(cover_url), COUNT(*) as plays, SUM(played_sec) as secs
                  FROM play_events
                  WHERE played_at >= ?1
                  GROUP BY track_id
-                 ORDER BY secs DESC, plays DESC
-                 LIMIT 10",
-            )?;
+                 {order_clause}
+                 LIMIT 15"
+            );
+            let mut stmt = conn.prepare(&sql)?;
             let rows = stmt.query_map(params![since], |r| {
                 Ok(StatTopTrack {
                     track_id: r.get(0)?,
@@ -320,17 +381,18 @@ impl StorageDb {
             }
         }
 
-        // Top 10 artists
+        // Top 15 artists
         let mut top_artists = Vec::new();
         {
-            let mut stmt = conn.prepare(
+            let sql = format!(
                 "SELECT artist, MAX(cover_url), COUNT(*) as plays, SUM(played_sec) as secs
                  FROM play_events
                  WHERE played_at >= ?1 AND artist != ''
                  GROUP BY artist
-                 ORDER BY secs DESC, plays DESC
-                 LIMIT 10",
-            )?;
+                 {order_clause}
+                 LIMIT 15"
+            );
+            let mut stmt = conn.prepare(&sql)?;
             let rows = stmt.query_map(params![since], |r| {
                 Ok(StatTopArtist {
                     artist: r.get(0)?,
@@ -344,7 +406,33 @@ impl StorageDb {
             }
         }
 
-        // Daily activity (up to last 14 active days in period)
+        // Top 15 albums
+        let mut top_albums = Vec::new();
+        {
+            let sql = format!(
+                "SELECT album, artist, MAX(cover_url), COUNT(*) as plays, SUM(played_sec) as secs
+                 FROM play_events
+                 WHERE played_at >= ?1 AND album != ''
+                 GROUP BY album, artist
+                 {order_clause}
+                 LIMIT 15"
+            );
+            let mut stmt = conn.prepare(&sql)?;
+            let rows = stmt.query_map(params![since], |r| {
+                Ok(StatTopAlbum {
+                    album: r.get(0)?,
+                    artist: r.get(1)?,
+                    cover_url: r.get(2)?,
+                    plays: r.get(3)?,
+                    seconds: r.get(4)?,
+                })
+            })?;
+            for row in rows.flatten() {
+                top_albums.push(row);
+            }
+        }
+
+        // Daily activity across period (gap-filled on frontend)
         let mut daily_activity = Vec::new();
         {
             let mut stmt = conn.prepare(
@@ -352,8 +440,8 @@ impl StorageDb {
                  FROM play_events
                  WHERE played_at >= ?1
                  GROUP BY day_key
-                 ORDER BY day_key DESC
-                 LIMIT 14",
+                 ORDER BY day_key ASC
+                 LIMIT 2000",
             )?;
             let rows = stmt.query_map(params![since], |r| {
                 Ok(StatDayBucket {
@@ -365,7 +453,31 @@ impl StorageDb {
             for row in rows.flatten() {
                 daily_activity.push(row);
             }
-            daily_activity.reverse();
+        }
+
+        // Calendar heatmap (~52 weeks)
+        let heatmap_since = today_start_unix
+            .map(|t| t - 370 * 86_400)
+            .unwrap_or(now - 371 * 86_400);
+        let mut heatmap_activity = Vec::new();
+        {
+            let mut stmt = conn.prepare(
+                "SELECT day_key, SUM(played_sec) as secs, COUNT(*) as plays
+                 FROM play_events
+                 WHERE played_at >= ?1
+                 GROUP BY day_key
+                 ORDER BY day_key ASC",
+            )?;
+            let rows = stmt.query_map(params![heatmap_since], |r| {
+                Ok(StatDayBucket {
+                    day_key: r.get(0)?,
+                    seconds: r.get(1)?,
+                    plays: r.get(2)?,
+                })
+            })?;
+            for row in rows.flatten() {
+                heatmap_activity.push(row);
+            }
         }
 
         // Hourly activity (0..23)
@@ -395,7 +507,32 @@ impl StorageDb {
             })
             .collect();
 
-        // Consecutive listening streak across all history (using distinct day timestamps)
+        // Recent plays (last 20 overall)
+        let mut recent_plays = Vec::new();
+        {
+            let mut stmt = conn.prepare(
+                "SELECT track_id, title, artist, album, cover_url, played_sec, played_at
+                 FROM play_events
+                 ORDER BY played_at DESC, id DESC
+                 LIMIT 20",
+            )?;
+            let rows = stmt.query_map([], |r| {
+                Ok(StatRecentPlay {
+                    track_id: r.get(0)?,
+                    title: r.get(1)?,
+                    artist: r.get(2)?,
+                    album: r.get(3)?,
+                    cover_url: r.get(4)?,
+                    played_sec: r.get(5)?,
+                    played_at: r.get(6)?,
+                })
+            })?;
+            for row in rows.flatten() {
+                recent_plays.push(row);
+            }
+        }
+
+        // Consecutive listening streak & best streak across all history
         let mut all_days = Vec::new();
         {
             let mut stmt = conn.prepare(
@@ -413,7 +550,7 @@ impl StorageDb {
         if let Some(&first) = all_days.first() {
             if first >= today_day - 1 {
                 let mut expected = first;
-                for d in all_days {
+                for &d in &all_days {
                     if d == expected {
                         streak_days += 1;
                         expected -= 1;
@@ -423,17 +560,43 @@ impl StorageDb {
                 }
             }
         }
+        let mut best_streak_days: i64 = 0;
+        let mut cur_run: i64 = 0;
+        let mut prev_day: Option<i64> = None;
+        for &d in &all_days {
+            if let Some(p) = prev_day {
+                if d == p - 1 {
+                    cur_run += 1;
+                } else if d < p - 1 {
+                    cur_run = 1;
+                }
+            } else {
+                cur_run = 1;
+            }
+            if cur_run > best_streak_days {
+                best_streak_days = cur_run;
+            }
+            prev_day = Some(d);
+        }
 
         Ok(ListeningStatsDto {
             total_seconds,
+            previous_seconds,
             total_plays,
+            previous_plays,
             unique_tracks,
             unique_artists,
+            unique_albums,
             streak_days,
+            best_streak_days,
+            active_days,
             top_tracks,
             top_artists,
+            top_albums,
             daily_activity,
             hourly_activity,
+            heatmap_activity,
+            recent_plays,
         })
     }
 
@@ -757,6 +920,28 @@ pub struct StatTopArtist {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct StatTopAlbum {
+    pub album: String,
+    pub artist: String,
+    pub cover_url: Option<String>,
+    pub plays: i64,
+    pub seconds: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StatRecentPlay {
+    pub track_id: String,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub cover_url: Option<String>,
+    pub played_sec: i64,
+    pub played_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct StatDayBucket {
     pub day_key: String,
     pub seconds: i64,
@@ -774,14 +959,22 @@ pub struct StatHourBucket {
 #[serde(rename_all = "camelCase")]
 pub struct ListeningStatsDto {
     pub total_seconds: i64,
+    pub previous_seconds: Option<i64>,
     pub total_plays: i64,
+    pub previous_plays: Option<i64>,
     pub unique_tracks: i64,
     pub unique_artists: i64,
+    pub unique_albums: i64,
     pub streak_days: i64,
+    pub best_streak_days: i64,
+    pub active_days: i64,
     pub top_tracks: Vec<StatTopTrack>,
     pub top_artists: Vec<StatTopArtist>,
+    pub top_albums: Vec<StatTopAlbum>,
     pub daily_activity: Vec<StatDayBucket>,
     pub hourly_activity: Vec<StatHourBucket>,
+    pub heatmap_activity: Vec<StatDayBucket>,
+    pub recent_plays: Vec<StatRecentPlay>,
 }
 
 #[cfg_attr(not(any(target_os = "android", test)), allow(dead_code))]
@@ -946,6 +1139,50 @@ mod tests {
         clear_token_in_dir(&dir).unwrap();
         assert_eq!(load_token_from_dir(&dir).unwrap(), None);
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn listening_stats_aggregates_and_periods() {
+        let dir = std::env::temp_dir().join(format!("ym-storage-stats-{}", Uuid::new_v4()));
+        let paths = StoragePaths::from_root(dir.clone());
+        let db = StorageDb::open(&paths).expect("open db");
+
+        db.record_play_event("t1", "Song One", "Artist A", "Album One", None, 120, "2026-12-18", 14)
+            .expect("record 1");
+        db.record_play_event("t2", "Song Two", "Artist B", "Album Two", None, 40, "2026-12-18", 14)
+            .expect("record 2");
+        db.record_play_event("t2", "Song Two", "Artist B", "Album Two", None, 40, "2026-12-18", 15)
+            .expect("record 3");
+
+        let by_sec = db
+            .get_listening_stats("month", None, None)
+            .expect("stats by sec");
+        assert_eq!(by_sec.total_seconds, 200);
+        assert_eq!(by_sec.total_plays, 3);
+        assert_eq!(by_sec.unique_tracks, 2);
+        assert_eq!(by_sec.unique_artists, 2);
+        assert_eq!(by_sec.unique_albums, 2);
+        assert_eq!(by_sec.active_days, 1);
+        assert!(by_sec.best_streak_days >= 1);
+        assert_eq!(by_sec.top_tracks[0].track_id, "t1");
+        assert_eq!(by_sec.top_albums.len(), 2);
+        assert_eq!(by_sec.recent_plays.len(), 3);
+        assert!(!by_sec.heatmap_activity.is_empty());
+
+        let by_plays = db
+            .get_listening_stats("month", Some("plays"), None)
+            .expect("stats by plays");
+        assert_eq!(by_plays.top_tracks[0].track_id, "t2");
+        assert_eq!(by_plays.top_tracks[0].plays, 2);
+
+        let all_stats = db
+            .get_listening_stats("all", None, None)
+            .expect("stats all");
+        assert_eq!(all_stats.previous_seconds, None);
+        assert_eq!(all_stats.previous_plays, None);
+
+        drop(db);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

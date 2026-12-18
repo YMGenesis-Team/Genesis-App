@@ -864,10 +864,12 @@ async fn record_play_stat(
 async fn get_listening_stats(
     state: tauri::State<'_, AppState>,
     period: String,
+    sort: Option<String>,
+    today_start_unix: Option<i64>,
 ) -> Result<ListeningStatsDto, String> {
     state
         .db
-        .get_listening_stats(&period)
+        .get_listening_stats(&period, sort.as_deref(), today_start_unix)
         .map_err(|e| e.to_string())
 }
 
