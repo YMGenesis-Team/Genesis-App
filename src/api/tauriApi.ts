@@ -522,6 +522,8 @@ export const tauriApi = {
     invoke<void>("install_downloaded_update", { relaunch }),
   setAutoUpdateEnabled: (enabled: boolean) =>
     invoke<UpdateState>("set_auto_update_enabled", { enabled }),
+  setUpdateChannel: (channel: UpdateChannel) =>
+    invoke<UpdateState>("set_update_channel", { channel }),
   getReleaseNotes: (version?: string | null, fromVersion?: string | null) =>
     invoke<string | null>("get_release_notes", {
       version: version ?? null,
@@ -800,6 +802,8 @@ export interface AppSyncDataUpdatedEvent {
   pinsUpdated: boolean;
 }
 
+export type UpdateChannel = "stable" | "alpha";
+
 export type UpdateStatus =
   | "idle"
   | "checking"
@@ -820,4 +824,6 @@ export interface UpdateState {
   downloadedPath?: string | null;
   error: string | null;
   autoUpdateEnabled: boolean;
+  channel: UpdateChannel;
+  isDowngrade?: boolean;
 }

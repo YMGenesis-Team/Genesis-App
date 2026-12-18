@@ -1,0 +1,352 @@
+name: Alpha Pre-Release Build
+
+on:
+  push:
+    branches:
+      - alpha
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: alpha-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check-version:
+    name: Check alpha version & create pre-release
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      tag: ${{ steps.ver.outputs.tag }}
+      should_release: ${{ steps.ver.outputs.should_release }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify alpha version & tag availability
+        id: ver
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          readarray -t VER_INFO < <(python3 - <<'PY'
+          import json, os, pathlib, re, tomllib
+
+          event_name = os.environ.get("EVENT_NAME", "")
+          pkg_ver = json.loads(pathlib.Path("package.json").read_text(encoding="utf-8"))["version"].strip()
+          cargo_ver = tomllib.loads(pathlib.Path("Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"]["version"].strip()
+          tauri_ver = json.loads(pathlib.Path("src-tauri/tauri.conf.json").read_text(encoding="utf-8"))["version"].strip()
+
+          if event_name != "workflow_dispatch" and not any("-alpha." in v for v in (pkg_ver, cargo_ver, tauri_ver)):
+              print(pkg_ver)
+              print(f"v{pkg_ver}")
+              print("false")
+              raise SystemExit(0)
+
+          if not (pkg_ver == cargo_ver == tauri_ver):
+              raise SystemExit(
+                  f"Version mismatch! package.json={pkg_ver}, Cargo.toml={cargo_ver}, tauri.conf.json={tauri_ver}"
+              )
+
+          if event_name != "workflow_dispatch" and not re.match(r"^\d+\.\d+\.\d+-alpha\.\d+$", pkg_ver):
+              raise SystemExit(
+                  f"Alpha version must match X.Y.Z-alpha.N, got: {pkg_ver}"
+              )
+
+          print(pkg_ver)
+          print(f"v{pkg_ver}")
+          print("true")
+          PY
+          )
+
+          VERSION="${VER_INFO[0]}"
+          TAG="${VER_INFO[1]}"
+          ELIGIBLE="${VER_INFO[2]}"
+          echo "Detected version: ${VERSION} (tag: ${TAG}, eligible: ${ELIGIBLE})"
+
+          if [[ "${ELIGIBLE}" != "true" ]]; then
+            echo "Non-alpha version on push to alpha (e.g. main sync) — skipping alpha build."
+            SHOULD_RELEASE="false"
+          elif [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            SHOULD_RELEASE="true"
+          elif git ls-remote --exit-code --tags origin "refs/tags/${TAG}" >/dev/null 2>&1; then
+            echo "Tag ${TAG} already exists on origin — skipping alpha build."
+            SHOULD_RELEASE="false"
+          else
+            SHOULD_RELEASE="true"
+          fi
+
+          {
+            echo "version=${VERSION}"
+            echo "tag=${TAG}"
+            echo "should_release=${SHOULD_RELEASE}"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Generate alpha release notes
+        if: steps.ver.outputs.should_release == 'true'
+        shell: bash
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+          TAG: ${{ steps.ver.outputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          python3 - <<'PY'
+          import os, pathlib, re, subprocess
+
+          version = os.environ["VERSION"].strip()
+          tag = os.environ["TAG"].strip()
+
+          def extract_exact_from_changelog(text: str, ver: str) -> str | None:
+              lines = text.splitlines()
+              heading_re = re.compile(r"^#\s+\[?([^\]\s]+)\]?.*$")
+              start_idx = None
+              for idx, line in enumerate(lines):
+                  m = heading_re.match(line.strip())
+                  if not m:
+                      continue
+                  token = m.group(1).lstrip("vV")
+                  if "." not in token:
+                      continue
+                  if token == ver:
+                      start_idx = idx + 1
+                      break
+              if start_idx is None:
+                  return None
+              body_lines = []
+              for line in lines[start_idx:]:
+                  if line.lstrip().startswith("# "):
+                      break
+                  body_lines.append(line)
+              body = "\n".join(body_lines).strip()
+              return body or None
+
+          notes = None
+          changelog_path = pathlib.Path("CHANGELOG.md")
+          if changelog_path.exists():
+              changelog_text = changelog_path.read_text(encoding="utf-8")
+              notes = extract_exact_from_changelog(changelog_text, version)
+              pathlib.Path("release-assets/changelog.md").write_text(
+                  changelog_text,
+                  encoding="utf-8",
+              )
+
+          if not notes:
+              tags_out = subprocess.check_output(
+                  ["git", "tag", "--sort=-creatordate"],
+                  text=True,
+              ).splitlines()
+              prev_tag = next((t.strip() for t in tags_out if t.strip() and t.strip() != tag), None)
+              rev_range = f"{prev_tag}..HEAD" if prev_tag else "HEAD"
+              commits = subprocess.check_output(
+                  ["git", "log", rev_range, "--no-merges", "--pretty=format:- %s (%h)"],
+                  text=True,
+              ).strip()
+              if commits:
+                  heading = f"## Изменения с {prev_tag}" if prev_tag else "## Изменения"
+                  notes = f"{heading}\n\n{commits}"
+              else:
+                  notes = f"Тестовый пре-релиз {tag}"
+
+          pathlib.Path("release-assets/release-notes.md").write_text(notes + "\n", encoding="utf-8")
+          print("Generated release-notes.md:")
+          print(notes)
+          PY
+
+      - name: Create GitHub Pre-Release
+        if: steps.ver.outputs.should_release == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: Genesis ${{ steps.ver.outputs.tag }}
+          prerelease: true
+          make_latest: "false"
+          body_path: release-assets/release-notes.md
+          generate_release_notes: false
+          fail_on_unmatched_files: true
+          files: |
+            release-assets/*
+
+  build-windows:
+    name: Build & Upload Windows Alpha (.exe)
+    needs: check-version
+    if: needs.check-version.outputs.should_release == 'true'
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Build Tauri Windows NSIS installer
+        run: npx tauri build --bundles nsis
+
+      - name: Stage Windows installer & SHA-256
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem -Path "target\release\bundle\nsis\*setup.exe" -File -ErrorAction SilentlyContinue |
+            Sort-Object LastWriteTime -Descending |
+            Select-Object -First 1
+          if (-not $setup) {
+            throw "Windows NSIS setup executable not found in target\release\bundle\nsis"
+          }
+          New-Item -ItemType Directory -Force -Path "release-out" | Out-Null
+          $outSetup = "release-out\yandex-music-genesis-setup.exe"
+          Copy-Item -Force $setup.FullName $outSetup
+          $hash = (Get-FileHash -Path $outSetup -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content -Path "$outSetup.sha256" -Value $hash -NoNewline
+
+      - name: Upload Windows asset to Pre-Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.check-version.outputs.tag }}
+        run: |
+          $files = Get-ChildItem -Path "release-out" -File | Select-Object -ExpandProperty FullName
+          gh release upload "$env:TAG" @files --clobber
+
+  build-android:
+    name: Build & Upload Android Alpha (.apk)
+    needs: check-version
+    if: needs.check-version.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Rust toolchain (aarch64-linux-android)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Configure Android SDK & NDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          export PATH="${SDK_ROOT}/cmdline-tools/latest/bin:${SDK_ROOT}/platform-tools:${PATH}"
+
+          NDK_DIR=""
+          if [[ -n "${ANDROID_NDK_HOME:-}" && -d "${ANDROID_NDK_HOME}" ]]; then
+            NDK_DIR="${ANDROID_NDK_HOME}"
+          elif [[ -d "${SDK_ROOT}/ndk" ]]; then
+            NDK_DIR="$(find "${SDK_ROOT}/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1 || true)"
+          fi
+
+          if [[ -z "${NDK_DIR}" ]]; then
+            yes | sdkmanager --licenses >/dev/null 2>&1 || true
+            sdkmanager "ndk;27.2.12479018"
+            NDK_DIR="${SDK_ROOT}/ndk/27.2.12479018"
+          fi
+
+          {
+            echo "ANDROID_HOME=${SDK_ROOT}"
+            echo "ANDROID_SDK_ROOT=${SDK_ROOT}"
+            echo "NDK_HOME=${NDK_DIR}"
+            echo "ANDROID_NDK_HOME=${NDK_DIR}"
+          } >> "${GITHUB_ENV}"
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Build Android release APK
+        run: npx tauri android build --apk --target aarch64
+
+      - name: Sign Android APK
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          ANDROID_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
+        run: |
+          set -euo pipefail
+          APK_PATH="$(find src-tauri/gen/android/app/build/outputs/apk -type f -name '*release*.apk' | sort | head -n 1 || true)"
+          if [[ -z "${APK_PATH}" ]]; then
+            APK_PATH="$(find src-tauri/gen/android/app/build/outputs/apk -type f -name '*.apk' | sort | head -n 1 || true)"
+          fi
+          if [[ -z "${APK_PATH}" ]]; then
+            echo "Built APK not found!" >&2
+            exit 1
+          fi
+
+          BUILD_TOOLS_DIR="$(find "${ANDROID_HOME}/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          APKSIGNER="${BUILD_TOOLS_DIR}/apksigner"
+          ZIPALIGN="${BUILD_TOOLS_DIR}/zipalign"
+          if [[ ! -x "${APKSIGNER}" ]]; then
+            echo "apksigner not found in ${ANDROID_HOME}/build-tools" >&2
+            exit 1
+          fi
+          if [[ ! -x "${ZIPALIGN}" ]]; then
+            echo "zipalign not found in ${ANDROID_HOME}/build-tools" >&2
+            exit 1
+          fi
+
+          if [[ -z "${ANDROID_KEYSTORE_BASE64}" || -z "${ANDROID_KEY_ALIAS}" || -z "${ANDROID_KEYSTORE_PASS}" ]]; then
+            echo "Missing required Android signing secrets (ANDROID_KEYSTORE_BASE64, ANDROID_KEY_ALIAS, ANDROID_KEYSTORE_PASS). Refusing to generate an ephemeral keystore." >&2
+            exit 1
+          fi
+
+          printf '%s' "${ANDROID_KEYSTORE_BASE64}" | tr -cd 'A-Za-z0-9+/=' | base64 --decode > /tmp/release.keystore
+          KS_PATH="/tmp/release.keystore"
+          KS_ALIAS="${ANDROID_KEY_ALIAS}"
+          KS_PASS="${ANDROID_KEYSTORE_PASS}"
+          KEY_PASS="${ANDROID_KEY_PASS:-${ANDROID_KEYSTORE_PASS}}"
+
+          mkdir -p release-out
+          ALIGNED_APK="/tmp/aligned-release.apk"
+          OUT_APK="release-out/yandex-music-genesis-signed.apk"
+
+          "${ZIPALIGN}" -p -f 4 "${APK_PATH}" "${ALIGNED_APK}"
+
+          "${APKSIGNER}" sign \
+            --ks "${KS_PATH}" \
+            --ks-key-alias "${KS_ALIAS}" \
+            --ks-pass "pass:${KS_PASS}" \
+            --key-pass "pass:${KEY_PASS}" \
+            --out "${OUT_APK}" \
+            "${ALIGNED_APK}"
+
+          "${APKSIGNER}" verify --print-certs "${OUT_APK}"
+          sha256sum "${OUT_APK}" | awk '{print $1}' | tr -d '\n' > "${OUT_APK}.sha256"
+
+      - name: Upload Android asset to Pre-Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.check-version.outputs.tag }}
+        run: |
+          gh release upload "${TAG}" release-out/* --clobber

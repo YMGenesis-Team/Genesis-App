@@ -38,7 +38,7 @@ use crate::stats_sync::{
     LyricsOverridesSyncDoc, PinsSyncDoc, StatsSyncResultDto, StatsSyncService, StatsSyncStatusDto,
     SyncPreferencesDto,
 };
-use crate::updater::{UpdateManager, UpdateStateDto};
+use crate::updater::{UpdateChannel, UpdateManager, UpdateStateDto};
 
 fn build_device_title() -> String {
     let host = std::env::var("COMPUTERNAME")
@@ -1744,6 +1744,15 @@ async fn set_auto_update_enabled(
 }
 
 #[tauri::command]
+async fn set_update_channel(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    channel: UpdateChannel,
+) -> Result<UpdateStateDto, String> {
+    state.updater.set_update_channel(&app, channel).await
+}
+
+#[tauri::command]
 async fn get_release_notes(
     state: tauri::State<'_, AppState>,
     version: Option<String>,
@@ -2313,6 +2322,7 @@ pub fn run() {
             check_for_updates,
             install_downloaded_update,
             set_auto_update_enabled,
+            set_update_channel,
             get_release_notes,
             prepare_track_stream,
             prune_stream_cache,

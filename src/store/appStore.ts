@@ -45,6 +45,7 @@ import {
   type SyncedLyricsEntry,
   type SyncPreferences,
   type TrackItem,
+  type UpdateChannel,
   type UpdateState,
   type WaveSettingsInput,
   type YnisonPlayerState,
@@ -1532,6 +1533,7 @@ interface AppStore {
   checkForUpdates: (autoDownload?: boolean) => Promise<void>;
   installDownloadedUpdate: (relaunch?: boolean) => Promise<void>;
   setAutoUpdateEnabled: (enabled: boolean) => Promise<void>;
+  setUpdateChannel: (channel: UpdateChannel) => Promise<void>;
   dismissUpdateBanner: (version: string) => void;
   openWhatsNew: (mode?: "available" | "installed") => Promise<void>;
   closeWhatsNew: () => void;
@@ -6182,7 +6184,9 @@ export const useAppStore = create<AppStore>((set, get) => {
       if (!isTauriRuntime()) return;
       const curState = get();
       const downloadedPath = curState.updateState?.downloadedPath;
+      const isDowngrade = curState.updateState?.isDowngrade === true;
       if (
+        !isDowngrade &&
         (curState.bootstrap?.platform === "android" || isMobilePlatform()) &&
         downloadedPath &&
         typeof window !== "undefined" &&
@@ -6213,6 +6217,34 @@ export const useAppStore = create<AppStore>((set, get) => {
         set({ updateState });
       } catch {
         // ignore
+      }
+    },
+
+    setUpdateChannel: async (channel) => {
+      set((s) => ({
+        updateBannerDismissedVersion: null,
+        updateState: s.updateState
+          ? {
+              ...s.updateState,
+              channel,
+              status: "checking",
+              error: null,
+              downloadProgress: 0,
+              downloadedPath: null,
+              isDowngrade: false,
+            }
+          : null,
+      }));
+      if (!isTauriRuntime()) return;
+      try {
+        const updateState = await tauriApi.setUpdateChannel(channel);
+        set({ updateState, updateBannerDismissedVersion: null });
+      } catch (err) {
+        set((s) => ({
+          updateState: s.updateState
+            ? { ...s.updateState, status: "error", error: String(err) }
+            : null,
+        }));
       }
     },
 

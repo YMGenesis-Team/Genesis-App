@@ -284,6 +284,14 @@ function getSettingsSearchIndex(t: TFunction): SearchEntry[] {
     keywords: t("settings.obnovlenie_avtoobnovlenie_versiya_github_s"),
   },
   {
+    id: "setting-update-channel",
+    tab: "general",
+    tabLabel: t("settings.osnovnye"),
+    title: t("settings.kanal_obnovleniy"),
+    description: t("settings.kanal_obnovleniy_desc"),
+    keywords: t("settings.kanal_obnovleniy_keywords"),
+  },
+  {
     id: "setting-quality",
     tab: "audio",
     tabLabel: t("settings.zvuk"),
@@ -756,6 +764,7 @@ export function SettingsView() {
     checkForUpdates,
     installDownloadedUpdate,
     setAutoUpdateEnabled,
+    setUpdateChannel,
     openWhatsNew,
     setQualityMode,
     setAccentMode,
@@ -908,6 +917,7 @@ export function SettingsView() {
       checkForUpdates: s.checkForUpdates,
       installDownloadedUpdate: s.installDownloadedUpdate,
       setAutoUpdateEnabled: s.setAutoUpdateEnabled,
+      setUpdateChannel: s.setUpdateChannel,
       openWhatsNew: s.openWhatsNew,
       setQualityMode: s.setQualityMode,
       setAccentMode: s.setAccentMode,
@@ -1613,21 +1623,76 @@ export function SettingsView() {
                       }
                     />
                     <SettingsRow
+                      id="setting-update-channel"
+                      highlighted={highlightedId === "setting-update-channel"}
+                      stacked
+                      title={t("settings.kanal_obnovleniy")}
+                      description={t("settings.kanal_obnovleniy_desc")}
+                      control={
+                        <SettingsSegmented
+                          ariaLabel={t("settings.kanal_obnovleniy")}
+                          columns={2}
+                          disabled={
+                            updateState?.status === "checking" ||
+                            updateState?.status === "downloading"
+                          }
+                          value={
+                            updateState?.channel ??
+                            (bootstrap?.version?.toLowerCase().includes("-alpha")
+                              ? "alpha"
+                              : "stable")
+                          }
+                          onChange={(next) => {
+                            const currentChannel =
+                              updateState?.channel ??
+                              (bootstrap?.version?.toLowerCase().includes("-alpha")
+                                ? "alpha"
+                                : "stable");
+                            if (
+                              next === currentChannel ||
+                              updateState?.status === "checking" ||
+                              updateState?.status === "downloading"
+                            ) {
+                              return;
+                            }
+                            void setUpdateChannel(next);
+                          }}
+                          options={[
+                            { id: "stable", label: t("settings.kanal_stable") },
+                            { id: "alpha", label: t("settings.kanal_alpha") },
+                          ]}
+                        />
+                      }
+                    />
+                    <SettingsRow
                       title={t("settings.obnovleniya_prilozheniya")}
                       description={
-                        updateState?.status === "checking"
-                          ? t("settings.proveryaem_nalichie_novoy_versii")
-                          : updateState?.status === "downloading"
-                            ? t("settings.zagruzka_obnovleniya_v_arg0_arg1", { arg0: updateState.latestVersion ?? "", arg1: updateState.downloadProgress })
-                            : updateState?.status === "ready"
-                              ? t("settings.versiya_v_arg0_skachana_i", { arg0: updateState.latestVersion ?? "" })
-                              : updateState?.status === "available"
-                                ? t("settings.dostupna_novaya_versiya_v_arg0", { arg0: updateState.latestVersion ?? "" })
-                                : updateState?.status === "up_to_date"
-                                  ? t("settings.ustanovlena_aktualnaya_versiya")
-                                  : updateState?.status === "error"
-                                    ? updateState.error ?? t("settings.ne_udalos_proverit_obnovleniya")
-                                    : t("settings.proverka_relizov_github_vruchnuyu_ili")
+                        <div className="space-y-1.5">
+                          <div>
+                            {updateState?.status === "checking"
+                              ? t("settings.proveryaem_nalichie_novoy_versii")
+                              : updateState?.status === "downloading"
+                                ? t("settings.zagruzka_obnovleniya_v_arg0_arg1", { arg0: updateState.latestVersion ?? "", arg1: updateState.downloadProgress })
+                                : updateState?.status === "ready"
+                                  ? t("settings.versiya_v_arg0_skachana_i", { arg0: updateState.latestVersion ?? "" })
+                                  : updateState?.status === "available"
+                                    ? updateState.error ??
+                                      t("settings.dostupna_novaya_versiya_v_arg0", { arg0: updateState.latestVersion ?? "" })
+                                    : updateState?.status === "up_to_date"
+                                      ? t("settings.ustanovlena_aktualnaya_versiya")
+                                      : updateState?.status === "error"
+                                        ? updateState.error ?? t("settings.ne_udalos_proverit_obnovleniya")
+                                        : t("settings.proverka_relizov_github_vruchnuyu_ili")}
+                          </div>
+                          {isMobile &&
+                            updateState?.isDowngrade &&
+                            (updateState?.status === "ready" ||
+                              updateState?.status === "available") && (
+                              <div className="rounded-lg border border-amber-400/35 bg-amber-500/10 px-2.5 py-1.5 text-[11px] leading-snug text-amber-200">
+                                {t("settings.android_downgrade_warning")}
+                              </div>
+                            )}
+                        </div>
                       }
                       control={
                         <div className="flex flex-wrap items-center justify-end gap-2">
@@ -1644,7 +1709,11 @@ export function SettingsView() {
                               onClick={() => void installDownloadedUpdate(true)}
                               className="rounded-xl bg-accent px-3.5 py-2 text-xs font-bold text-accent-fg transition-transform hover:scale-[1.02] active:scale-[0.98]"
                             >
-                              {isMobile ? t("settings.ustanovit") : t("settings.perezapustit_i_obnovit")}
+                              {isMobile && updateState.isDowngrade
+                                ? t("settings.skachat_v_brauzere")
+                                : isMobile
+                                  ? t("settings.ustanovit")
+                                  : t("settings.perezapustit_i_obnovit")}
                             </button>
                           ) : updateState?.status === "available" ? (
                             <button

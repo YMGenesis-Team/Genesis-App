@@ -148,6 +148,7 @@ export function SettingsSegmented<T extends string>({
   onChange,
   ariaLabel,
   columns,
+  disabled = false,
 }: {
   options: readonly { id: T; label: string }[];
   value: T;
@@ -155,6 +156,7 @@ export function SettingsSegmented<T extends string>({
   ariaLabel: string;
   fullWidth?: boolean;
   columns?: 2 | 3;
+  disabled?: boolean;
 }) {
   const effectiveCols =
     columns ?? (options.length === 2 ? 2 : options.length === 3 ? 3 : 2);
@@ -171,9 +173,10 @@ export function SettingsSegmented<T extends string>({
           <button
             key={opt.id}
             type="button"
+            disabled={disabled}
             aria-pressed={active}
             onClick={() => onChange(opt.id)}
-            className={`inline-flex min-h-[34px] w-full items-center justify-center rounded-lg px-3.5 py-1.5 text-center text-xs font-semibold transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
+            className={`inline-flex min-h-[34px] w-full items-center justify-center rounded-lg px-3.5 py-1.5 text-center text-xs font-semibold transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50 ${
               active
                 ? "bg-accent/18 text-fg"
                 : "text-fg/72 hover:bg-fg/[0.06] hover:text-fg"

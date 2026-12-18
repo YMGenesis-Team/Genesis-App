@@ -12,7 +12,7 @@ use tokio::sync::RwLock;
 use ym_storage::StorageDb;
 
 const GITHUB_RELEASES_API: &str =
-    "https://api.github.com/repos/ikuza47/Genesis/releases?per_page=10";
+    "https://api.github.com/repos/ikuza47/Genesis/releases?per_page=20";
 const GITHUB_LATEST_WEB_URL: &str =
     "https://github.com/ikuza47/Genesis/releases/latest";
 const GITHUB_RELEASES_ATOM_URL: &str =
@@ -20,7 +20,15 @@ const GITHUB_RELEASES_ATOM_URL: &str =
 const GITHUB_REPO_WEB_BASE: &str = "https://github.com/ikuza47/Genesis";
 const GITHUB_RAW_BASE: &str = "https://raw.githubusercontent.com/ikuza47/Genesis";
 const KV_AUTO_UPDATE: &str = "auto_update_enabled";
+const KV_UPDATE_CHANNEL: &str = "update_channel";
 const LOCAL_CHANGELOG: &str = include_str!("../../CHANGELOG.md");
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateChannel {
+    Stable,
+    Alpha,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -47,6 +55,8 @@ pub struct UpdateStateDto {
     pub downloaded_path: Option<String>,
     pub error: Option<String>,
     pub auto_update_enabled: bool,
+    pub channel: UpdateChannel,
+    pub is_downgrade: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -56,6 +66,10 @@ struct GitHubRelease {
     body: Option<String>,
     #[serde(default)]
     draft: bool,
+    #[serde(default)]
+    prerelease: bool,
+    #[serde(default)]
+    synthetic: bool,
     #[serde(default)]
     assets: Vec<GitHubAsset>,
 }
@@ -101,6 +115,7 @@ fn extract_tags_from_atom(xml: &str) -> Vec<String> {
 }
 
 fn build_web_release(tag: String) -> GitHubRelease {
+    let prerelease = is_alpha_version(&tag);
     let html_url = format!("{GITHUB_REPO_WEB_BASE}/releases/tag/{tag}");
     let dl_base = format!("{GITHUB_REPO_WEB_BASE}/releases/download/{tag}");
     GitHubRelease {
@@ -108,6 +123,8 @@ fn build_web_release(tag: String) -> GitHubRelease {
         html_url,
         body: None,
         draft: false,
+        prerelease,
+        synthetic: true,
         assets: vec![
             GitHubAsset {
                 name: "yandex-music-genesis-setup.exe".to_string(),
@@ -127,6 +144,16 @@ fn build_web_release(tag: String) -> GitHubRelease {
             },
         ],
     }
+}
+
+pub fn is_alpha_version(raw: &str) -> bool {
+    let trimmed = raw.trim().trim_start_matches(['v', 'V']);
+    let without_build = trimmed.split('+').next().unwrap_or("");
+    let Some((_, pre)) = without_build.split_once('-') else {
+        return false;
+    };
+    let pre_lower = pre.trim().to_ascii_lowercase();
+    pre_lower == "alpha" || pre_lower.starts_with("alpha.")
 }
 
 pub fn parse_core_version(raw: &str) -> Option<(u64, u64, u64)> {
@@ -149,9 +176,34 @@ pub fn parse_core_version(raw: &str) -> Option<(u64, u64, u64)> {
     Some((major, minor, patch))
 }
 
+pub fn parse_version_key(raw: &str) -> Option<((u64, u64, u64), u8, u64)> {
+    let core = parse_core_version(raw)?;
+    if is_alpha_version(raw) {
+        let trimmed = raw.trim().trim_start_matches(['v', 'V']);
+        let without_build = trimmed.split('+').next().unwrap_or("");
+        let pre = without_build.split_once('-').map(|(_, p)| p).unwrap_or("");
+        let pre_lower = pre.trim().to_ascii_lowercase();
+        let alpha_num = pre_lower
+            .strip_prefix("alpha.")
+            .and_then(|rest| rest.split('.').next())
+            .and_then(|n| n.parse::<u64>().ok())
+            .unwrap_or(0);
+        Some((core, 0, alpha_num))
+    } else {
+        Some((core, 1, 0))
+    }
+}
+
 pub fn is_newer_version(current: &str, candidate: &str) -> bool {
-    match (parse_core_version(current), parse_core_version(candidate)) {
+    match (parse_version_key(current), parse_version_key(candidate)) {
         (Some(cur), Some(cand)) => cand > cur,
+        _ => false,
+    }
+}
+
+pub fn is_older_version(current: &str, candidate: &str) -> bool {
+    match (parse_version_key(current), parse_version_key(candidate)) {
+        (Some(cur), Some(cand)) => cand < cur,
         _ => false,
     }
 }
@@ -317,14 +369,15 @@ pub fn extract_changelog_section(changelog: &str, version: &str) -> Option<Strin
         }
     }
 
-    // 2. Fallback to core SemVer (a.b.c) match
-    if let Some(target_core) = parse_core_version(target) {
-        if let Some(entry) = entries
-            .iter()
-            .find(|e| parse_core_version(&e.version) == Some(target_core))
-        {
-            if let Some(formatted) = format_single_entry(entry) {
-                return Some(formatted);
+    // 2. Fallback to core SemVer (a.b.c) match for non-alpha versions
+    if !is_alpha_version(target) {
+        if let Some(target_core) = parse_core_version(target) {
+            if let Some(entry) = entries.iter().find(|e| {
+                !is_alpha_version(&e.version) && parse_core_version(&e.version) == Some(target_core)
+            }) {
+                if let Some(formatted) = format_single_entry(entry) {
+                    return Some(formatted);
+                }
             }
         }
     }
@@ -337,13 +390,13 @@ pub fn extract_changelog_range(
     from_version: &str,
     to_version: &str,
 ) -> Option<String> {
-    let Some(from_core) = parse_core_version(from_version) else {
+    let Some(from_key) = parse_version_key(from_version) else {
         return extract_changelog_section(changelog, to_version);
     };
-    let Some(to_core) = parse_core_version(to_version) else {
+    let Some(to_key) = parse_version_key(to_version) else {
         return extract_changelog_section(changelog, to_version);
     };
-    if from_core >= to_core {
+    if from_key >= to_key {
         return extract_changelog_section(changelog, to_version);
     }
 
@@ -351,8 +404,8 @@ pub fn extract_changelog_range(
     let matched: Vec<&ChangelogEntry> = entries
         .iter()
         .filter(|e| {
-            parse_core_version(&e.version)
-                .is_some_and(|ver| ver > from_core && ver <= to_core)
+            parse_version_key(&e.version)
+                .is_some_and(|ver| ver > from_key && ver <= to_key)
         })
         .collect();
 
@@ -490,6 +543,17 @@ impl UpdateManager {
             .unwrap_or_else(|_| reqwest::Client::new());
 
         let current_ver = env!("CARGO_PKG_VERSION").to_string();
+        let channel = db
+            .get_json::<UpdateChannel>(KV_UPDATE_CHANNEL)
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| {
+                if is_alpha_version(&current_ver) {
+                    UpdateChannel::Alpha
+                } else {
+                    UpdateChannel::Stable
+                }
+            });
         let current_release_notes = extract_changelog_section(LOCAL_CHANGELOG, &current_ver);
 
         Arc::new(Self {
@@ -507,6 +571,8 @@ impl UpdateManager {
                 downloaded_path: None,
                 error: None,
                 auto_update_enabled,
+                channel,
+                is_downgrade: false,
             }),
             downloaded_file: RwLock::new(None),
             download_url: RwLock::new(None),
@@ -548,10 +614,42 @@ impl UpdateManager {
         Ok(self.state.read().await.clone())
     }
 
+    pub async fn set_update_channel(
+        &self,
+        app: &AppHandle,
+        channel: UpdateChannel,
+    ) -> Result<UpdateStateDto, String> {
+        self.db
+            .set_json(KV_UPDATE_CHANNEL, &channel)
+            .map_err(|e| e.to_string())?;
+        *self.downloaded_file.write().await = None;
+        *self.download_url.write().await = None;
+        {
+            let mut st = self.state.write().await;
+            st.channel = channel;
+            st.downloaded_path = None;
+            st.download_progress = 0;
+            st.error = None;
+            st.is_downgrade = false;
+        }
+        self.emit_state(app).await;
+        Ok(self.check_for_updates_with_options(app, true, true).await)
+    }
+
     pub async fn check_for_updates(
         &self,
         app: &AppHandle,
         auto_download: bool,
+    ) -> UpdateStateDto {
+        self.check_for_updates_with_options(app, auto_download, false)
+            .await
+    }
+
+    async fn check_for_updates_with_options(
+        &self,
+        app: &AppHandle,
+        auto_download: bool,
+        force: bool,
     ) -> UpdateStateDto {
         if self
             .busy
@@ -561,7 +659,9 @@ impl UpdateManager {
             return self.get_state().await;
         }
 
-        let res = self.run_check_and_download(app, auto_download).await;
+        let res = self
+            .run_check_and_download(app, auto_download, force)
+            .await;
         self.busy.store(false, Ordering::SeqCst);
         res
     }
@@ -570,18 +670,21 @@ impl UpdateManager {
         &self,
         app: &AppHandle,
         auto_download: bool,
+        force: bool,
     ) -> UpdateStateDto {
         let current_ver = env!("CARGO_PKG_VERSION").to_string();
-        {
+        let channel = {
             let mut st = self.state.write().await;
             st.status = UpdateStatus::Checking;
             st.error = None;
             st.download_progress = 0;
             st.downloaded_path = None;
-        }
+            st.is_downgrade = false;
+            st.channel
+        };
         self.emit_state(app).await;
 
-        let releases = match self.fetch_releases().await {
+        let releases = match self.fetch_releases(channel).await {
             Ok(list) => list,
             Err(err) => {
                 let mut st = self.state.write().await;
@@ -595,12 +698,18 @@ impl UpdateManager {
 
         let best = releases
             .into_iter()
-            .filter(|r| !r.draft && parse_core_version(&r.tag_name).is_some())
-            .max_by_key(|r| parse_core_version(&r.tag_name).unwrap_or((0, 0, 0)));
+            .filter(|r| {
+                !r.draft
+                    && parse_version_key(&r.tag_name).is_some()
+                    && (channel == UpdateChannel::Alpha
+                        || (!r.prerelease && !is_alpha_version(&r.tag_name)))
+            })
+            .max_by_key(|r| parse_version_key(&r.tag_name));
 
         let Some(release) = best else {
             let mut st = self.state.write().await;
             st.status = UpdateStatus::UpToDate;
+            st.is_downgrade = false;
             drop(st);
             self.emit_state(app).await;
             return self.get_state().await;
@@ -612,7 +721,12 @@ impl UpdateManager {
             .trim_start_matches(['v', 'V'])
             .to_string();
 
-        if !is_newer_version(&current_ver, &latest_ver) {
+        let current_clean = current_ver.trim().trim_start_matches(['v', 'V']);
+        let same_exact = current_clean.eq_ignore_ascii_case(&latest_ver);
+        let newer = is_newer_version(&current_ver, &latest_ver);
+        let downgrade = is_older_version(&current_ver, &latest_ver);
+
+        if !(newer || (force && !same_exact)) {
             let resolved_notes = if let Some(body) = release
                 .body
                 .as_deref()
@@ -629,6 +743,7 @@ impl UpdateManager {
             st.latest_version = Some(latest_ver);
             st.release_url = Some(release.html_url);
             st.release_notes = resolved_notes;
+            st.is_downgrade = false;
             drop(st);
             self.emit_state(app).await;
             return self.get_state().await;
@@ -653,13 +768,33 @@ impl UpdateManager {
             st.latest_version = Some(latest_ver);
             st.release_url = Some(release.html_url);
             st.release_notes = resolved_notes;
-            st.error = Some("Установочный файл для этой платформы ещё не опубликован".to_string());
+            st.is_downgrade = downgrade;
+            st.error = Some("Релиз ещё собирается для вашей платформы, попробуйте позже".to_string());
             drop(st);
             self.emit_state(app).await;
             return self.get_state().await;
         };
 
         *self.download_url.write().await = Some(asset.browser_download_url.clone());
+
+        if !auto_download && release.synthetic {
+            if let Ok(resp) = self.http.head(&asset.browser_download_url).send().await {
+                if resp.status() == reqwest::StatusCode::NOT_FOUND {
+                    let mut st = self.state.write().await;
+                    st.status = UpdateStatus::Available;
+                    st.latest_version = Some(latest_ver);
+                    st.release_url = Some(release.html_url);
+                    st.release_notes = resolved_notes;
+                    st.is_downgrade = downgrade;
+                    st.error = Some(
+                        "Релиз ещё собирается для вашей платформы, попробуйте позже".to_string(),
+                    );
+                    drop(st);
+                    self.emit_state(app).await;
+                    return self.get_state().await;
+                }
+            }
+        }
 
         let expected_sha = if let Some(sa) = sha_asset {
             self.fetch_sha256_text(&sa.browser_download_url).await.ok()
@@ -688,6 +823,7 @@ impl UpdateManager {
                 st.release_notes = resolved_notes;
                 st.download_progress = 100;
                 st.downloaded_path = Some(ready_path);
+                st.is_downgrade = downgrade;
                 drop(st);
                 self.emit_state(app).await;
                 return self.get_state().await;
@@ -707,6 +843,7 @@ impl UpdateManager {
             st.release_url = Some(release.html_url.clone());
             st.release_notes = resolved_notes;
             st.download_progress = 0;
+            st.is_downgrade = downgrade;
         }
         self.emit_state(app).await;
 
@@ -732,6 +869,7 @@ impl UpdateManager {
                 st.download_progress = 100;
                 st.downloaded_path = Some(ready_path);
                 st.error = None;
+                st.is_downgrade = downgrade;
                 drop(st);
                 self.emit_state(app).await;
             }
@@ -740,7 +878,10 @@ impl UpdateManager {
                 st.status = UpdateStatus::Available;
                 st.download_progress = 0;
                 st.downloaded_path = None;
-                st.error = Some("Релиз ещё собирается на GitHub, попробуйте позже".to_string());
+                st.is_downgrade = downgrade;
+                st.error = Some(
+                    "Релиз ещё собирается для вашей платформы, попробуйте позже".to_string(),
+                );
                 drop(st);
                 self.emit_state(app).await;
             }
@@ -757,44 +898,71 @@ impl UpdateManager {
         self.get_state().await
     }
 
-    async fn fetch_releases(&self) -> Result<Vec<GitHubRelease>, String> {
-        // 1. Primary: GitHub web redirect /releases/latest (no API rate limit)
-        if let Ok(no_redir) = reqwest::Client::builder()
+    async fn fetch_latest_web_release(&self) -> Option<GitHubRelease> {
+        let no_redir = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(15))
             .redirect(reqwest::redirect::Policy::none())
             .user_agent(concat!("YandexMusicGenesis/", env!("CARGO_PKG_VERSION")))
             .build()
+            .ok()?;
+        let resp = no_redir.get(GITHUB_LATEST_WEB_URL).send().await.ok()?;
+        if let Some(loc) = resp
+            .headers()
+            .get(reqwest::header::LOCATION)
+            .and_then(|v| v.to_str().ok())
         {
-            if let Ok(resp) = no_redir.get(GITHUB_LATEST_WEB_URL).send().await {
-                if let Some(loc) = resp
-                    .headers()
-                    .get(reqwest::header::LOCATION)
-                    .and_then(|v| v.to_str().ok())
-                {
-                    if let Some(tag) = extract_tag_from_release_url(loc) {
-                        return Ok(vec![build_web_release(tag)]);
+            if let Some(tag) = extract_tag_from_release_url(loc) {
+                return Some(build_web_release(tag));
+            }
+        }
+        extract_tag_from_release_url(resp.url().as_str()).map(build_web_release)
+    }
+
+    async fn fetch_atom_releases(&self) -> Option<Vec<GitHubRelease>> {
+        let resp = self.http.get(GITHUB_RELEASES_ATOM_URL).send().await.ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        let xml = resp.text().await.ok()?;
+        let tags = extract_tags_from_atom(&xml);
+        if tags.is_empty() {
+            None
+        } else {
+            Some(tags.into_iter().map(build_web_release).collect())
+        }
+    }
+
+    async fn fetch_releases(&self, channel: UpdateChannel) -> Result<Vec<GitHubRelease>, String> {
+        match channel {
+            UpdateChannel::Stable => {
+                // 1. Primary: GitHub web redirect /releases/latest (non-prerelease, no API rate limit)
+                if let Some(rel) = self.fetch_latest_web_release().await {
+                    if !is_alpha_version(&rel.tag_name) {
+                        return Ok(vec![rel]);
                     }
                 }
-                if let Some(tag) = extract_tag_from_release_url(resp.url().as_str()) {
-                    return Ok(vec![build_web_release(tag)]);
+
+                // 2. Fallback 1: GitHub Atom feed filtered to stable tags
+                if let Some(list) = self.fetch_atom_releases().await {
+                    let stable: Vec<GitHubRelease> = list
+                        .into_iter()
+                        .filter(|r| !is_alpha_version(&r.tag_name))
+                        .collect();
+                    if !stable.is_empty() {
+                        return Ok(stable);
+                    }
+                }
+            }
+            UpdateChannel::Alpha => {
+                // 1. Primary: GitHub Atom feed (includes both alpha pre-releases and stable releases)
+                if let Some(list) = self.fetch_atom_releases().await {
+                    return Ok(list);
                 }
             }
         }
 
-        // 2. Fallback 1: GitHub Atom feed /releases.atom (also no API rate limit)
-        if let Ok(resp) = self.http.get(GITHUB_RELEASES_ATOM_URL).send().await {
-            if resp.status().is_success() {
-                if let Ok(xml) = resp.text().await {
-                    let tags = extract_tags_from_atom(&xml);
-                    if !tags.is_empty() {
-                        return Ok(tags.into_iter().map(build_web_release).collect());
-                    }
-                }
-            }
-        }
-
-        // 3. Fallback 2: GitHub REST API
+        // Fallback: GitHub REST API
         let resp = self
             .http
             .get(GITHUB_RELEASES_API)
@@ -805,9 +973,21 @@ impl UpdateManager {
         if !resp.status().is_success() {
             return Err(format!("GitHub вернул HTTP {}", resp.status()));
         }
-        resp.json::<Vec<GitHubRelease>>()
+        let list = resp
+            .json::<Vec<GitHubRelease>>()
             .await
-            .map_err(|e| format!("Ошибка разбора ответа GitHub: {e}"))
+            .map_err(|e| format!("Ошибка разбора ответа GitHub: {e}"))?;
+
+        if channel == UpdateChannel::Alpha {
+            if !list.is_empty() {
+                return Ok(list);
+            }
+            if let Some(rel) = self.fetch_latest_web_release().await {
+                return Ok(vec![rel]);
+            }
+        }
+
+        Ok(list)
     }
 
     pub async fn get_release_notes(
@@ -825,7 +1005,7 @@ impl UpdateManager {
 
         let is_local_or_older = normalized == current_ver
             || matches!(
-                (parse_core_version(normalized), parse_core_version(current_ver)),
+                (parse_version_key(normalized), parse_version_key(current_ver)),
                 (Some(t), Some(c)) if t <= c
             );
 
@@ -843,10 +1023,10 @@ impl UpdateManager {
             let st = self.state.read().await;
             if let Some(latest) = st.latest_version.as_deref() {
                 let matches_latest = latest == normalized
-                    || parse_core_version(latest) == parse_core_version(normalized);
+                    || parse_version_key(latest) == parse_version_key(normalized);
                 let matches_from = from_clean.is_none()
                     || from_clean.is_some_and(|f| {
-                        f == current_ver || parse_core_version(f) == parse_core_version(current_ver)
+                        f == current_ver || parse_version_key(f) == parse_version_key(current_ver)
                     });
                 if matches_latest && matches_from && st.release_notes.is_some() {
                     return st.release_notes.clone();
@@ -898,7 +1078,7 @@ impl UpdateManager {
 
         let is_local_or_older = normalized == current_ver
             || matches!(
-                (parse_core_version(normalized), parse_core_version(current_ver)),
+                (parse_version_key(normalized), parse_version_key(current_ver)),
                 (Some(t), Some(c)) if t <= c
             );
 
@@ -921,7 +1101,7 @@ impl UpdateManager {
         let current_ver = env!("CARGO_PKG_VERSION");
         let normalized = tag.trim().trim_start_matches(['v', 'V']);
         if normalized == current_ver
-            || parse_core_version(normalized) == parse_core_version(current_ver)
+            || parse_version_key(normalized) == parse_version_key(current_ver)
         {
             if let Some(local) = extract_changelog_section(LOCAL_CHANGELOG, normalized) {
                 return Some(local);
@@ -1094,16 +1274,25 @@ impl UpdateManager {
         {
             use tauri_plugin_opener::OpenerExt;
             let _ = relaunch;
-            if let Some(path) = self.downloaded_file.read().await.clone().filter(|p| p.exists()) {
-                let path_str = path.to_string_lossy().to_string();
-                if app.opener().open_path(&path_str, None::<&str>).is_ok() {
-                    return Ok(());
+            let is_downgrade = self.state.read().await.is_downgrade;
+            if !is_downgrade {
+                if let Some(path) = self.downloaded_file.read().await.clone().filter(|p| p.exists()) {
+                    let path_str = path.to_string_lossy().to_string();
+                    if app.opener().open_path(&path_str, None::<&str>).is_ok() {
+                        return Ok(());
+                    }
                 }
             }
             if let Some(url) = self.download_url.read().await.clone() {
                 app.opener()
                     .open_url(&url, None::<&str>)
                     .map_err(|e| format!("Не удалось открыть установщик APK: {e}"))?;
+                return Ok(());
+            }
+            if let Some(url) = self.state.read().await.release_url.clone() {
+                app.opener()
+                    .open_url(&url, None::<&str>)
+                    .map_err(|e| format!("Не удалось открыть страницу релиза: {e}"))?;
                 return Ok(());
             }
             return Err("Ссылка на обновление недоступна".to_string());
@@ -1232,6 +1421,25 @@ mod tests {
             "1.6.3-auto-updater-nsis",
             "v1.6.2-remote-lyrics-drag-gestures"
         ));
+    }
+
+    #[test]
+    fn detects_alpha_and_orders_prereleases() {
+        assert!(is_alpha_version("1.14.2-alpha.1"));
+        assert!(is_alpha_version("v1.14.2-alpha.10"));
+        assert!(is_alpha_version("1.14.2-alpha"));
+        assert!(!is_alpha_version("1.14.2"));
+        assert!(!is_alpha_version("1.10.0-offline-fallback-and-priority"));
+
+        assert!(is_newer_version("1.14.1", "1.14.2-alpha.1"));
+        assert!(is_newer_version("1.14.2-alpha.1", "1.14.2-alpha.2"));
+        assert!(is_newer_version("1.14.2-alpha.2", "1.14.2-alpha.10"));
+        assert!(is_newer_version("1.14.2-alpha.10", "1.14.2"));
+        assert!(!is_newer_version("1.14.2", "1.14.2-alpha.1"));
+
+        assert!(is_older_version("1.14.2-alpha.1", "1.14.1"));
+        assert!(is_older_version("1.14.2", "1.14.2-alpha.3"));
+        assert!(!is_older_version("1.14.2-alpha.1", "1.14.2-alpha.1"));
     }
 
     #[test]
