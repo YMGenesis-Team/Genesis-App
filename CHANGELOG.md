@@ -1,3 +1,23 @@
+# v1.17.0-alpha.1
+## 2026-12-18 — Изолированная система аддонов (API v1), локальные серверы и внешние HUD-окна
+
+### Добавлено
+- **Изолированная среда выполнения аддонов (`window.genesis`, API v1)** для Windows и Android:
+  - Песочница `<iframe sandbox="allow-scripts">` (opaque `null` origin, без `allow-same-origin`) с жёсткой CSP (`connect-src 'none'`, без `eval`) и `postMessage` JSON-RPC мостом с проверкой `event.source` и случайного `sessionToken`.
+  - Полная изоляция OAuth-токена аккаунта и запрет доступа к `auth_*`, сырому Tauri `invoke`, `localStorage`, ФС, автообновлению и внутреннему stream-прокси.
+  - 4 уровня рисков разрешений (`safe`, `standard`, `elevated`, `dangerous`), окно подтверждения прав перед включением и при расширении прав / `networkDomains` после обновления.
+  - Обязательное поле `platform` (`both` / `android` / `windows`) в `manifest.json` с блокировкой запуска несовместимых аддонов.
+  - CORS-free сетевой прокси `genesis.net.fetch` в Rust (`addon_net_fetch`) с проверкой `networkDomains` на всех редиректах и блокировкой локального stream-прокси.
+  - Изолированное хранилище `genesis.storage` (SQLite KV, до 2 МБ на аддон), декларативные настройки `settingsSchema` / `settingsPage`, санитизация глобального CSS (`ui.css`) и стрим спектра `audio:frame`.
+- **UI-слоты и менеджер в «Настройки → Аддоны»**:
+  - Страницы в сайдбаре и мобильной коллекции, кнопки в `PlayerBar`, пункты в контекстном меню трека, виджеты в «Сейчас играет», тосты, диалоги, модалки.
+  - Установка `.zip` / `.gaddon` архивов (с защитой от Zip Slip), открытие папки `addons/` на Windows, перезагрузка аддонов и встроенный просмотр логов/ошибок.
+- **Локальные HTTP/SSE-серверы (`genesis.server`, право `server.local`)**:
+  - До 3 серверов на аддон строго на `127.0.0.1` (порт `0` или `1024..65535`): раздача статики (`staticDir`), JSON-снэпшоты (`setState`), SSE `/events` (`publish`) и опциональный обработчик `GET`/`POST` (`server:request` + `respond`).
+- **Внешние десктопные HUD-окна (`genesis.hud`, право `hud.window`)**:
+  - До 3 прозрачных безрамочных окон вне главного окна (только Windows/десктоп): click-through уведомления без перехвата фокуса (`interactive: false`) с `autoHideMs` и интерактивные перетаскиваемые окна (`interactive: true`, `startDragging()`).
+- **Документация и примеры**: `docs/ADDONS.md` (с секцией для ИИ), `docs/genesis-addon.d.ts` и примеры `now-playing-card`, `mini-visualizer`, `obs-overlay`.
+
 # v1.16.0
 ## 2026-12-18 — Новые настройки для ПК и Android
 
