@@ -9,6 +9,7 @@ mod stats_sync;
 mod tray;
 mod updater;
 mod win_media;
+mod window_state;
 
 use std::sync::Arc;
 
@@ -2156,12 +2157,19 @@ pub fn run() {
             app.manage(priority::PriorityState::new(boot_priority_flags));
             let _ = tray::init(app.handle());
             win_media::init(app.handle());
-            if let Some(saved_settings) = app
+            let saved_settings = app
                 .state::<AppState>()
                 .db
                 .get_json::<serde_json::Value>("app_settings")
                 .ok()
-                .flatten()
+                .flatten();
+            let remember_window_state = saved_settings
+                .as_ref()
+                .and_then(|s| s.get("rememberWindowState"))
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
+            app.manage(window_state::WindowStateManager::new(remember_window_state));
+            if let Some(saved_settings) = saved_settings
             {
                 if saved_settings
                     .get("useNativeTitlebar")
@@ -2197,12 +2205,25 @@ pub fn run() {
                 let app_data_dir = app.state::<AppState>().storage.app_data_dir.clone();
                 priority::sync_flag_file(&app_data_dir, false);
             }
+            window_state::restore_main_window(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| {
             if window.label() == "main" {
                 match event {
-                    tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Focused(_) => {
+                    tauri::WindowEvent::Resized(_) => {
+                        window_state::on_window_moved_or_resized(window);
+                        let is_min = window.is_minimized().unwrap_or(false);
+                        let is_vis = window.is_visible().unwrap_or(true);
+                        priority::emit_window_visibility(
+                            window.app_handle(),
+                            is_min || !is_vis,
+                        );
+                    }
+                    tauri::WindowEvent::Moved(_) => {
+                        window_state::on_window_moved_or_resized(window);
+                    }
+                    tauri::WindowEvent::Focused(_) => {
                         let is_min = window.is_minimized().unwrap_or(false);
                         let is_vis = window.is_visible().unwrap_or(true);
                         priority::emit_window_visibility(
@@ -2211,6 +2232,7 @@ pub fn run() {
                         );
                     }
                     tauri::WindowEvent::CloseRequested { api, .. } => {
+                        window_state::save_now(window);
                         let tray_state = window.app_handle().state::<tray::TrayState>();
                         let close_to_tray = tray_state
                             .close_to_tray
@@ -2294,6 +2316,7 @@ pub fn run() {
             save_app_settings,
             load_app_settings,
             set_window_decorations,
+            window_state::set_remember_window_state,
             scan_local_folder,
             get_local_library,
             remove_local_folder,

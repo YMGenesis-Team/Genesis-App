@@ -104,6 +104,7 @@ pub fn init(app: &AppHandle) -> Result<(), String> {
                 reveal_main_window(app);
             }
             "tray-quit" => {
+                crate::window_state::flush_on_exit(app);
                 let state = app.state::<TrayState>();
                 state.allow_exit.store(true, Ordering::SeqCst);
                 app.state::<crate::AppState>()
@@ -154,6 +155,7 @@ pub fn reveal_main_window(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.show();
         let _ = win.unminimize();
+        crate::window_state::apply_pending_maximize(&win);
         let _ = win.set_focus();
         crate::priority::emit_window_visibility(app, false);
     }

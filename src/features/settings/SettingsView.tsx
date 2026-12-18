@@ -639,6 +639,15 @@ function getSettingsSearchIndex(t: TFunction): SearchEntry[] {
     desktopOnly: true,
   },
   {
+    id: "setting-remember-window-state",
+    tab: "system",
+    tabLabel: t("settings.sistema"),
+    title: t("settings.sohranyat_pozitsiyu_i_razmer_okna"),
+    description: t("settings.sohranyat_pozitsiyu_i_razmer_okna_opisanie"),
+    keywords: t("settings.sohranyat_pozitsiyu_i_razmer_okna_klyuchevye_slova"),
+    desktopOnly: true,
+  },
+  {
     id: "setting-tray",
     tab: "system",
     tabLabel: t("settings.sistema"),
@@ -739,6 +748,7 @@ export function SettingsView() {
     offlineFallbackEnabled,
     smartPauseEnabled,
     smartPauseOnZeroVolume,
+    smartPauseResumeFromZeroVolume,
     smartPauseRestoreVolumeOnPlay,
     smartPauseRestoreVolumeMode,
     smartPauseResumeOnSeek,
@@ -812,6 +822,7 @@ export function SettingsView() {
     setOfflineFallbackEnabled,
     setSmartPauseEnabled,
     setSmartPauseOnZeroVolume,
+    setSmartPauseResumeFromZeroVolume,
     setSmartPauseRestoreVolumeOnPlay,
     setSmartPauseRestoreVolumeMode,
     setSmartPauseResumeOnSeek,
@@ -892,6 +903,7 @@ export function SettingsView() {
       offlineFallbackEnabled: s.offlineFallbackEnabled,
       smartPauseEnabled: s.smartPauseEnabled,
       smartPauseOnZeroVolume: s.smartPauseOnZeroVolume,
+      smartPauseResumeFromZeroVolume: s.smartPauseResumeFromZeroVolume,
       smartPauseRestoreVolumeOnPlay: s.smartPauseRestoreVolumeOnPlay,
       smartPauseRestoreVolumeMode: s.smartPauseRestoreVolumeMode,
       smartPauseResumeOnSeek: s.smartPauseResumeOnSeek,
@@ -965,6 +977,7 @@ export function SettingsView() {
       setOfflineFallbackEnabled: s.setOfflineFallbackEnabled,
       setSmartPauseEnabled: s.setSmartPauseEnabled,
       setSmartPauseOnZeroVolume: s.setSmartPauseOnZeroVolume,
+      setSmartPauseResumeFromZeroVolume: s.setSmartPauseResumeFromZeroVolume,
       setSmartPauseRestoreVolumeOnPlay: s.setSmartPauseRestoreVolumeOnPlay,
       setSmartPauseRestoreVolumeMode: s.setSmartPauseRestoreVolumeMode,
       setSmartPauseResumeOnSeek: s.setSmartPauseResumeOnSeek,
@@ -2066,6 +2079,22 @@ export function SettingsView() {
                               checked={smartPauseOnZeroVolume}
                               label={t("settings.pauza_pri_nulevoy_gromkosti")}
                               onChange={setSmartPauseOnZeroVolume}
+                            />
+                          </div>
+
+                          <div className="flex flex-col gap-3 px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-5">
+                            <div className="min-w-0 flex-1">
+                              <div className="text-xs font-semibold text-fg">
+                                {t("settings.snimat_pauzu_pri_gromkosti_s_nulya")}
+                              </div>
+                              <p className="mt-0.5 text-xs leading-relaxed text-fg/75 [text-wrap:pretty]">
+                                {t("settings.snimat_pauzu_pri_gromkosti_s_nulya_opisanie")}
+                              </p>
+                            </div>
+                            <SettingsSwitch
+                              checked={smartPauseResumeFromZeroVolume}
+                              label={t("settings.snimat_pauzu_pri_gromkosti_s_nulya")}
+                              onChange={setSmartPauseResumeFromZeroVolume}
                             />
                           </div>
 

@@ -20,12 +20,14 @@ export function DesktopSystemSettings({
     closeToTray,
     highPriorityBackground,
     useNativeTitlebar,
+    rememberWindowState,
     discordRpcEnabled,
     discordClientId,
     discordShowButton,
     setCloseToTray,
     setHighPriorityBackground,
     setUseNativeTitlebar,
+    setRememberWindowState,
     setDiscordRpcEnabled,
     setDiscordClientId,
     setDiscordShowButton,
@@ -100,6 +102,20 @@ export function DesktopSystemSettings({
                 { id: "custom", label: t("settings.modifitsirovannyy") },
                 { id: "native", label: t("settings.standartnyy") },
               ]}
+            />
+          }
+        />
+
+        <SettingsRow
+          id="setting-remember-window-state"
+          highlighted={highlightedId === "setting-remember-window-state"}
+          title={t("settings.sohranyat_pozitsiyu_i_razmer_okna")}
+          description={t("settings.sohranyat_pozitsiyu_i_razmer_okna_opisanie")}
+          control={
+            <SettingsSwitch
+              checked={rememberWindowState}
+              label={t("settings.sohranyat_pozitsiyu_i_razmer_okna")}
+              onChange={setRememberWindowState}
             />
           }
         />

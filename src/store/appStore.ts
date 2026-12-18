@@ -576,6 +576,7 @@ interface PersistedSettings {
   offlineFallbackEnabled: boolean;
   smartPauseEnabled: boolean;
   smartPauseOnZeroVolume: boolean;
+  smartPauseResumeFromZeroVolume: boolean;
   smartPauseRestoreVolumeOnPlay: boolean;
   smartPauseRestoreVolumeMode: SmartPauseRestoreVolumeMode;
   smartPauseResumeOnSeek: boolean;
@@ -584,6 +585,7 @@ interface PersistedSettings {
   showQuickAccessDock: boolean;
   highlightNewReleases: boolean;
   useNativeTitlebar: boolean;
+  rememberWindowState: boolean;
   waveHistoryWindow: number;
   waveNoRepeat: boolean;
   uiScale: UiScaleSettings;
@@ -927,6 +929,7 @@ function loadSettings(): PersistedSettings {
     offlineFallbackEnabled: false,
     smartPauseEnabled: true,
     smartPauseOnZeroVolume: true,
+    smartPauseResumeFromZeroVolume: false,
     smartPauseRestoreVolumeOnPlay: false,
     smartPauseRestoreVolumeMode: "previous",
     smartPauseResumeOnSeek: true,
@@ -935,6 +938,7 @@ function loadSettings(): PersistedSettings {
     showQuickAccessDock: true,
     highlightNewReleases: true,
     useNativeTitlebar: false,
+    rememberWindowState: true,
     waveHistoryWindow: DEFAULT_WAVE_HISTORY_WINDOW,
     waveNoRepeat: false,
     uiScale: DEFAULT_UI_SCALE,
@@ -1006,6 +1010,9 @@ function loadSettings(): PersistedSettings {
         parsed.smartPauseOnZeroVolume !== undefined
           ? Boolean(parsed.smartPauseOnZeroVolume)
           : defaults.smartPauseOnZeroVolume,
+      smartPauseResumeFromZeroVolume: Boolean(
+        parsed.smartPauseResumeFromZeroVolume,
+      ),
       smartPauseRestoreVolumeOnPlay: Boolean(parsed.smartPauseRestoreVolumeOnPlay),
       smartPauseRestoreVolumeMode: normalizeSmartPauseRestoreVolumeMode(
         parsed.smartPauseRestoreVolumeMode,
@@ -1028,6 +1035,10 @@ function loadSettings(): PersistedSettings {
         parsed.useNativeTitlebar !== undefined
           ? Boolean(parsed.useNativeTitlebar)
           : defaults.useNativeTitlebar,
+      rememberWindowState:
+        parsed.rememberWindowState !== undefined
+          ? Boolean(parsed.rememberWindowState)
+          : defaults.rememberWindowState,
       volumeDisplayMode: normalizeVolumeDisplayMode(parsed.volumeDisplayMode),
       volumeCurve: normalizeVolumeCurve(parsed.volumeCurve),
       npFocusDelaySec: normalizeNpFocusDelay(parsed.npFocusDelaySec),
@@ -1229,6 +1240,7 @@ interface AppStore {
   offlineFallbackActive: boolean;
   smartPauseEnabled: boolean;
   smartPauseOnZeroVolume: boolean;
+  smartPauseResumeFromZeroVolume: boolean;
   smartPauseRestoreVolumeOnPlay: boolean;
   smartPauseRestoreVolumeMode: SmartPauseRestoreVolumeMode;
   smartPauseResumeOnSeek: boolean;
@@ -1237,6 +1249,7 @@ interface AppStore {
   showQuickAccessDock: boolean;
   highlightNewReleases: boolean;
   useNativeTitlebar: boolean;
+  rememberWindowState: boolean;
   waveHistoryWindow: number;
   waveNoRepeat: boolean;
   uiScale: UiScaleSettings;
@@ -1450,6 +1463,7 @@ interface AppStore {
   setOfflineFallbackEnabled: (enabled: boolean) => void;
   setSmartPauseEnabled: (enabled: boolean) => void;
   setSmartPauseOnZeroVolume: (enabled: boolean) => void;
+  setSmartPauseResumeFromZeroVolume: (enabled: boolean) => void;
   setSmartPauseRestoreVolumeOnPlay: (enabled: boolean) => void;
   setSmartPauseRestoreVolumeMode: (mode: SmartPauseRestoreVolumeMode) => void;
   setSmartPauseResumeOnSeek: (enabled: boolean) => void;
@@ -1458,6 +1472,7 @@ interface AppStore {
   setShowQuickAccessDock: (enabled: boolean) => void;
   setHighlightNewReleases: (enabled: boolean) => void;
   setUseNativeTitlebar: (enabled: boolean) => void;
+  setRememberWindowState: (enabled: boolean) => void;
   setDiscordRpcEnabled: (enabled: boolean) => void;
   setDiscordClientId: (clientId: string) => void;
   setDiscordShowButton: (show: boolean) => void;
@@ -1505,7 +1520,7 @@ interface AppStore {
   playNext: () => Promise<void>;
   playPrev: () => Promise<void>;
   seekTo: (sec: number, opts?: { userInitiated?: boolean }) => void;
-  setVolume: (vol: number) => void;
+  setVolume: (vol: number, opts?: { skipAutoResume?: boolean }) => void;
   triggerHotkeyHud: (
     payload: HotkeyHudPayload,
     displayMode?: HotkeyDisplayMode | null,
@@ -1708,7 +1723,7 @@ function restoreVolumeIfNeededForPlay(state: AppStore): void {
     state.smartPauseRestoreVolumeMode === "one_percent"
       ? 0.01
       : clampPreZeroVolume(state.smartPausePreZeroVolume);
-  state.setVolume(target);
+  state.setVolume(target, { skipAutoResume: true });
 }
 let ynisonStartupHandled = false;
 let lastRemoteProgressSig: {
@@ -2254,6 +2269,7 @@ export const useAppStore = create<AppStore>((set, get) => {
       offlineFallbackEnabled: s.offlineFallbackEnabled,
       smartPauseEnabled: s.smartPauseEnabled,
       smartPauseOnZeroVolume: s.smartPauseOnZeroVolume,
+      smartPauseResumeFromZeroVolume: s.smartPauseResumeFromZeroVolume,
       smartPauseRestoreVolumeOnPlay: s.smartPauseRestoreVolumeOnPlay,
       smartPauseRestoreVolumeMode: s.smartPauseRestoreVolumeMode,
       smartPauseResumeOnSeek: s.smartPauseResumeOnSeek,
@@ -2262,6 +2278,7 @@ export const useAppStore = create<AppStore>((set, get) => {
       showQuickAccessDock: s.showQuickAccessDock,
       highlightNewReleases: s.highlightNewReleases,
       useNativeTitlebar: s.useNativeTitlebar,
+      rememberWindowState: s.rememberWindowState,
       waveHistoryWindow: s.waveHistoryWindow,
       waveNoRepeat: s.waveNoRepeat,
       uiScale: s.uiScale,
@@ -2503,6 +2520,10 @@ export const useAppStore = create<AppStore>((set, get) => {
         typeof saved.smartPauseOnZeroVolume === "boolean"
           ? saved.smartPauseOnZeroVolume
           : cur.smartPauseOnZeroVolume,
+      smartPauseResumeFromZeroVolume:
+        typeof saved.smartPauseResumeFromZeroVolume === "boolean"
+          ? saved.smartPauseResumeFromZeroVolume
+          : cur.smartPauseResumeFromZeroVolume,
       smartPauseRestoreVolumeOnPlay:
         typeof saved.smartPauseRestoreVolumeOnPlay === "boolean"
           ? saved.smartPauseRestoreVolumeOnPlay
@@ -2535,6 +2556,10 @@ export const useAppStore = create<AppStore>((set, get) => {
         typeof saved.useNativeTitlebar === "boolean"
           ? saved.useNativeTitlebar
           : cur.useNativeTitlebar,
+      rememberWindowState:
+        typeof saved.rememberWindowState === "boolean"
+          ? saved.rememberWindowState
+          : cur.rememberWindowState,
       endlessStream:
         typeof saved.endlessStream === "boolean"
           ? saved.endlessStream
@@ -3328,6 +3353,8 @@ export const useAppStore = create<AppStore>((set, get) => {
     offlineFallbackActive: false,
     smartPauseEnabled: initialSettings.smartPauseEnabled ?? true,
     smartPauseOnZeroVolume: initialSettings.smartPauseOnZeroVolume ?? true,
+    smartPauseResumeFromZeroVolume:
+      initialSettings.smartPauseResumeFromZeroVolume ?? false,
     smartPauseRestoreVolumeOnPlay:
       initialSettings.smartPauseRestoreVolumeOnPlay ?? false,
     smartPauseRestoreVolumeMode:
@@ -3340,6 +3367,7 @@ export const useAppStore = create<AppStore>((set, get) => {
     showQuickAccessDock: initialSettings.showQuickAccessDock ?? true,
     highlightNewReleases: initialSettings.highlightNewReleases ?? true,
     useNativeTitlebar: initialSettings.useNativeTitlebar ?? false,
+    rememberWindowState: initialSettings.rememberWindowState ?? true,
     waveHistoryWindow: initialSettings.waveHistoryWindow,
     waveNoRepeat: initialSettings.waveNoRepeat,
     uiScale: initialSettings.uiScale,
@@ -4072,6 +4100,11 @@ export const useAppStore = create<AppStore>((set, get) => {
       persistCurrentSettings();
     },
 
+    setSmartPauseResumeFromZeroVolume: (smartPauseResumeFromZeroVolume) => {
+      set({ smartPauseResumeFromZeroVolume });
+      persistCurrentSettings();
+    },
+
     setSmartPauseRestoreVolumeOnPlay: (smartPauseRestoreVolumeOnPlay) => {
       set({ smartPauseRestoreVolumeOnPlay });
       persistCurrentSettings();
@@ -4114,6 +4147,11 @@ export const useAppStore = create<AppStore>((set, get) => {
 
     setUseNativeTitlebar: (useNativeTitlebar) => {
       set({ useNativeTitlebar });
+      persistCurrentSettings();
+    },
+
+    setRememberWindowState: (rememberWindowState) => {
+      set({ rememberWindowState });
       persistCurrentSettings();
     },
 
@@ -5489,7 +5527,7 @@ export const useAppStore = create<AppStore>((set, get) => {
       }
     },
 
-    setVolume: (volume) => {
+    setVolume: (volume, opts) => {
       const clamped = Math.max(0, Math.min(1, volume));
       const state = get();
       if (isRemoteControlActive(state) && state.ynisonControlTargetId) {
@@ -5535,6 +5573,18 @@ export const useAppStore = create<AppStore>((set, get) => {
       ) {
         clearOfflineStartTimer();
         audioEngine.pause();
+      } else if (
+        !opts?.skipAutoResume &&
+        state.smartPauseEnabled &&
+        state.smartPauseResumeFromZeroVolume &&
+        wasZero &&
+        !nowZero &&
+        !state.isPlaying &&
+        state.hasPlayedTrack
+      ) {
+        void audioEngine.play().catch((err) => {
+          set({ playbackError: String(err) });
+        });
       }
       const ourId = state.bootstrap?.deviceId;
       if (isTauriRuntime() && state.account && ourId) {

@@ -478,6 +478,8 @@ export const tauriApi = {
   loadAppSettings: () => invoke<unknown>("load_app_settings"),
   setWindowDecorations: (native: boolean) =>
     invoke<void>("set_window_decorations", { native }),
+  setRememberWindowState: (enabled: boolean) =>
+    invoke<void>("set_remember_window_state", { enabled }),
   setAppBackgroundState: (inBackground: boolean) =>
     invoke<void>("set_app_background_state", { inBackground }),
   scanLocalFolder: (folderPath: string) =>
