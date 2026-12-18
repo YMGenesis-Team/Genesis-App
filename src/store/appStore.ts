@@ -160,6 +160,7 @@ export interface PlaybackSource {
   title?: string;
 }
 export type AccentMode = "dynamic" | "tidal" | "custom";
+export type AccentColorSource = "cover" | "yandex";
 export type WaveTitleInvertMode = "difference" | "exclusion";
 export type CollectionSectionId =
   | "likes"
@@ -531,6 +532,7 @@ function sanitizeTrackLyricsOverrideEntry(
 interface PersistedSettings {
   language: string;
   accentMode: AccentMode;
+  accentColorSource: AccentColorSource;
   customAccentRgb: string;
   customAccentSourceLabel: string | null;
   fckCensorEnabled: boolean;
@@ -789,6 +791,10 @@ function normalizeWaveTitleInvertMode(val: unknown): WaveTitleInvertMode {
   return val === "exclusion" ? "exclusion" : "difference";
 }
 
+function normalizeAccentColorSource(val: unknown): AccentColorSource {
+  return val === "yandex" ? "yandex" : "cover";
+}
+
 function clampWaveTitleInvertStrength(val: unknown): number {
   const n = Number(val);
   if (!Number.isFinite(n)) return 1;
@@ -884,6 +890,7 @@ function loadSettings(): PersistedSettings {
   const defaults: PersistedSettings = {
     language: "auto",
     accentMode: "dynamic",
+    accentColorSource: "cover",
     customAccentRgb: "124, 92, 255",
     customAccentSourceLabel: null,
     fckCensorEnabled: true,
@@ -986,6 +993,7 @@ function loadSettings(): PersistedSettings {
           ? parsed.language.trim()
           : defaults.language,
       qualityMode,
+      accentColorSource: normalizeAccentColorSource(parsed.accentColorSource),
       timelineAccentColor:
         parsed.timelineAccentColor !== undefined
           ? Boolean(parsed.timelineAccentColor)
@@ -1193,6 +1201,7 @@ interface AppStore {
   // Appearance & Preferences
   language: string;
   accentMode: AccentMode;
+  accentColorSource: AccentColorSource;
   customAccentRgb: string;
   customAccentSourceLabel: string | null;
   fckCensorEnabled: boolean;
@@ -1378,6 +1387,7 @@ interface AppStore {
 
   // Actions — Appearance & Startup
   setAccentMode: (mode: AccentMode) => void;
+  setAccentColorSource: (source: AccentColorSource) => void;
   setCustomAccentColor: (rgb: string, sourceLabel?: string | null) => void;
   setAccentFromTrack: (track: TrackItem) => Promise<void>;
   setFckCensorEnabled: (enabled: boolean) => void;
@@ -2224,6 +2234,7 @@ export const useAppStore = create<AppStore>((set, get) => {
     return {
       language: s.language,
       accentMode: s.accentMode,
+      accentColorSource: s.accentColorSource,
       customAccentRgb: s.customAccentRgb,
       customAccentSourceLabel: s.customAccentSourceLabel,
       fckCensorEnabled: s.fckCensorEnabled,
@@ -2312,7 +2323,63 @@ export const useAppStore = create<AppStore>((set, get) => {
     saveSettings(collectPersistedSettings(get()));
   }
 
+  function applyTrackAccent(
+    track: TrackItem,
+    resting: boolean,
+    fallbackRgb: string | null = null,
+  ): { primaryRgb: string | null; secondaryRgb: string | null } {
+    const state = get();
+    const rgbTuple = parseHexToRgb(track.accentColor);
+    const yandexRgb = rgbTuple
+      ? `${rgbTuple[0]}, ${rgbTuple[1]}, ${rgbTuple[2]}`
+      : null;
+
+    if (state.accentColorSource === "yandex" && yandexRgb) {
+      applyAccentCss(
+        state.accentMode,
+        yandexRgb,
+        resting,
+        yandexRgb,
+        state.customAccentRgb,
+      );
+      return { primaryRgb: yandexRgb, secondaryRgb: yandexRgb };
+    }
+
+    const initialRgb = yandexRgb ?? fallbackRgb;
+    applyAccentCss(
+      state.accentMode,
+      initialRgb,
+      resting,
+      initialRgb,
+      state.customAccentRgb,
+    );
+
+    if (track.coverUrl) {
+      void extractCoverPalette(track.coverUrl).then((pal) => {
+        if (!pal) return;
+        const cur = get();
+        if (cur.currentTrack.id !== track.id) return;
+        if (cur.accentColorSource === "yandex" && parseHexToRgb(track.accentColor)) {
+          return;
+        }
+        const pStr = `${pal.primary[0]}, ${pal.primary[1]}, ${pal.primary[2]}`;
+        const sStr = `${pal.secondary[0]}, ${pal.secondary[1]}, ${pal.secondary[2]}`;
+        applyAccentCss(
+          cur.accentMode,
+          pStr,
+          !cur.hasPlayedTrack || !cur.isPlaying,
+          sStr,
+          cur.customAccentRgb,
+        );
+        set({ activeCoverRgb: pStr, activeSecondaryRgb: sStr });
+      });
+    }
+
+    return { primaryRgb: initialRgb, secondaryRgb: initialRgb };
+  }
+
   function applySavedSettings(saved: Partial<PersistedSettings>) {
+    const prevAccentColorSource = get().accentColorSource;
     const eqBands =
       Array.isArray(saved.eqBands) &&
       saved.eqBands.length === EQ_FREQUENCIES.length
@@ -2361,6 +2428,10 @@ export const useAppStore = create<AppStore>((set, get) => {
           ? saved.language.trim()
           : cur.language,
       accentMode: saved.accentMode ?? cur.accentMode,
+      accentColorSource:
+        saved.accentColorSource !== undefined
+          ? normalizeAccentColorSource(saved.accentColorSource)
+          : cur.accentColorSource,
       customAccentRgb:
         typeof saved.customAccentRgb === "string" && saved.customAccentRgb
           ? saved.customAccentRgb
@@ -2668,13 +2739,25 @@ export const useAppStore = create<AppStore>((set, get) => {
       : get().uiScale;
     applyUiScaleCss(nextUiScale);
     const curAfter = get();
-    applyAccentCss(
-      curAfter.accentMode,
-      curAfter.activeCoverRgb,
-      !curAfter.hasPlayedTrack || !curAfter.isPlaying,
-      curAfter.activeSecondaryRgb,
-      curAfter.customAccentRgb,
-    );
+    if (
+      curAfter.currentTrackRaw &&
+      curAfter.accentColorSource !== prevAccentColorSource
+    ) {
+      const { primaryRgb, secondaryRgb } = applyTrackAccent(
+        curAfter.currentTrackRaw,
+        !curAfter.hasPlayedTrack || !curAfter.isPlaying,
+        curAfter.activeCoverRgb,
+      );
+      set({ activeCoverRgb: primaryRgb, activeSecondaryRgb: secondaryRgb });
+    } else {
+      applyAccentCss(
+        curAfter.accentMode,
+        curAfter.activeCoverRgb,
+        !curAfter.hasPlayedTrack || !curAfter.isPlaying,
+        curAfter.activeSecondaryRgb,
+        curAfter.customAccentRgb,
+      );
+    }
     void tauriApi.setFckCensorEnabled(curAfter.fckCensorEnabled).catch(() => {});
   }
 
@@ -3304,6 +3387,7 @@ export const useAppStore = create<AppStore>((set, get) => {
 
     language: initialSettings.language ?? "auto",
     accentMode: initialSettings.accentMode,
+    accentColorSource: normalizeAccentColorSource(initialSettings.accentColorSource),
     customAccentRgb: initialSettings.customAccentRgb ?? "124, 92, 255",
     customAccentSourceLabel: initialSettings.customAccentSourceLabel ?? null,
     fckCensorEnabled: initialSettings.fckCensorEnabled ?? true,
@@ -3533,6 +3617,21 @@ export const useAppStore = create<AppStore>((set, get) => {
       persistCurrentSettings();
     },
 
+    setAccentColorSource: (accentColorSource) => {
+      const normalized = normalizeAccentColorSource(accentColorSource);
+      set({ accentColorSource: normalized });
+      const s = get();
+      if (s.currentTrackRaw) {
+        const { primaryRgb, secondaryRgb } = applyTrackAccent(
+          s.currentTrackRaw,
+          !s.hasPlayedTrack || !s.isPlaying,
+          s.activeCoverRgb,
+        );
+        set({ activeCoverRgb: primaryRgb, activeSecondaryRgb: secondaryRgb });
+      }
+      persistCurrentSettings();
+    },
+
     setCustomAccentColor: (rgb, sourceLabel = null) => {
       const s = get();
       applyAccentCss(
@@ -3553,19 +3652,39 @@ export const useAppStore = create<AppStore>((set, get) => {
     setAccentFromTrack: async (track) => {
       let rgbStr: string | null = null;
       const fromHex = parseHexToRgb(track.accentColor);
-      if (fromHex) {
-        rgbStr = `${fromHex[0]}, ${fromHex[1]}, ${fromHex[2]}`;
-      }
-      if (track.coverUrl) {
-        try {
-          const pal = await extractCoverPalette(track.coverUrl);
-          if (pal) {
-            rgbStr = `${pal.primary[0]}, ${pal.primary[1]}, ${pal.primary[2]}`;
+      const yandexRgb = fromHex
+        ? `${fromHex[0]}, ${fromHex[1]}, ${fromHex[2]}`
+        : null;
+
+      if (get().accentColorSource === "yandex") {
+        if (yandexRgb) {
+          rgbStr = yandexRgb;
+        } else if (track.coverUrl) {
+          try {
+            const pal = await extractCoverPalette(track.coverUrl);
+            if (pal) {
+              rgbStr = `${pal.primary[0]}, ${pal.primary[1]}, ${pal.primary[2]}`;
+            }
+          } catch {
+            // fallback below
           }
-        } catch {
-          // fallback to accentColor if available
+        }
+      } else {
+        if (track.coverUrl) {
+          try {
+            const pal = await extractCoverPalette(track.coverUrl);
+            if (pal) {
+              rgbStr = `${pal.primary[0]}, ${pal.primary[1]}, ${pal.primary[2]}`;
+            }
+          } catch {
+            // fallback to accentColor if available
+          }
+        }
+        if (!rgbStr && yandexRgb) {
+          rgbStr = yandexRgb;
         }
       }
+
       if (!rgbStr) {
         rgbStr = get().activeCoverRgb ?? get().customAccentRgb;
       }
@@ -4439,6 +4558,7 @@ export const useAppStore = create<AppStore>((set, get) => {
         const obj = parsed as Partial<PersistedSettings>;
         const hasKnownKey =
           "accentMode" in obj ||
+          "accentColorSource" in obj ||
           "qualityMode" in obj ||
           "volume" in obj ||
           "playerBarStyle" in obj ||
@@ -4816,36 +4936,11 @@ export const useAppStore = create<AppStore>((set, get) => {
         qualityLabel: effectiveLossless ? "FLAC" : "MP3",
       };
 
-      const rgbTuple = parseHexToRgb(track.accentColor);
-      const coverRgb = rgbTuple
-        ? `${rgbTuple[0]}, ${rgbTuple[1]}, ${rgbTuple[2]}`
-        : null;
       // Resting accent stays neutral on startup if restored on pause!
-      applyAccentCss(
-        prevState.accentMode,
-        coverRgb,
+      const { primaryRgb: coverRgb, secondaryRgb } = applyTrackAccent(
+        track,
         !autoplay,
-        coverRgb,
-        prevState.customAccentRgb,
       );
-
-      // Extract exact 2-color palette from the actual cover art asynchronously
-      if (track.coverUrl) {
-        void extractCoverPalette(track.coverUrl).then((pal) => {
-          if (!pal || get().currentTrack.id !== track.id) return;
-          const pStr = `${pal.primary[0]}, ${pal.primary[1]}, ${pal.primary[2]}`;
-          const sStr = `${pal.secondary[0]}, ${pal.secondary[1]}, ${pal.secondary[2]}`;
-          const cur = get();
-          applyAccentCss(
-            cur.accentMode,
-            pStr,
-            !cur.isPlaying,
-            sStr,
-            cur.customAccentRgb,
-          );
-          set({ activeCoverRgb: pStr, activeSecondaryRgb: sStr });
-        });
-      }
 
       set((state) => {
         if (isOfflineFallbackTrack) {
@@ -4855,6 +4950,7 @@ export const useAppStore = create<AppStore>((set, get) => {
             currentCoverUrl: track.coverUrl,
             currentAlbumId: track.albumId,
             activeCoverRgb: coverRgb,
+            activeSecondaryRgb: secondaryRgb,
             hasPlayedTrack: true,
             positionSec: startSec,
             isBuffering: autoplay,
@@ -4890,6 +4986,7 @@ export const useAppStore = create<AppStore>((set, get) => {
           currentCoverUrl: track.coverUrl,
           currentAlbumId: track.albumId,
           activeCoverRgb: coverRgb,
+          activeSecondaryRgb: secondaryRgb,
           hasPlayedTrack: true,
           waveActive: fromWave,
           waveStationLabel: fromWave ? state.waveStationLabel : null,
@@ -5861,16 +5958,10 @@ export const useAppStore = create<AppStore>((set, get) => {
             .then((track) => {
               const cur = get();
               if (!isRemoteControlActive(cur)) return;
-              const rgbTuple = parseHexToRgb(track.accentColor);
-              const coverRgb = rgbTuple
-                ? `${rgbTuple[0]}, ${rgbTuple[1]}, ${rgbTuple[2]}`
-                : cur.activeCoverRgb;
-              applyAccentCss(
-                cur.accentMode,
-                coverRgb,
+              const { primaryRgb: coverRgb, secondaryRgb } = applyTrackAccent(
+                track,
                 !cur.isPlaying,
-                coverRgb,
-                cur.customAccentRgb,
+                cur.activeCoverRgb,
               );
               set({
                 currentTrack: {
@@ -5885,6 +5976,7 @@ export const useAppStore = create<AppStore>((set, get) => {
                 currentCoverUrl: track.coverUrl,
                 currentAlbumId: track.albumId,
                 activeCoverRgb: coverRgb,
+                activeSecondaryRgb: secondaryRgb,
                 hasPlayedTrack: true,
               });
             })

@@ -382,6 +382,14 @@ function getSettingsSearchIndex(t: TFunction): SearchEntry[] {
     keywords: t("settings.tsvet_aktsent_tema_palitra_oblozhka"),
   },
   {
+    id: "setting-accent-source",
+    tab: "appearance",
+    tabLabel: t("settings.vneshniy_vid"),
+    title: t("settings.metod_vybora_aktsenta"),
+    description: t("settings.metod_vybora_aktsenta_opisanie"),
+    keywords: t("settings.metod_vybora_aktsenta_klyuchevye_slova"),
+  },
+  {
     id: "setting-backdrop",
     tab: "appearance",
     tabLabel: t("settings.vneshniy_vid"),
@@ -702,6 +710,7 @@ export function SettingsView() {
     ynisonStartupMode,
     qualityMode,
     accentMode,
+    accentColorSource,
     customAccentRgb,
     customAccentSourceLabel,
     fckCensorEnabled,
@@ -778,6 +787,7 @@ export function SettingsView() {
     openWhatsNew,
     setQualityMode,
     setAccentMode,
+    setAccentColorSource,
     setCustomAccentColor,
     setAccentFromTrack,
     setFckCensorEnabled,
@@ -857,6 +867,7 @@ export function SettingsView() {
       ynisonStartupMode: s.ynisonStartupMode,
       qualityMode: s.qualityMode,
       accentMode: s.accentMode,
+      accentColorSource: s.accentColorSource,
       customAccentRgb: s.customAccentRgb,
       customAccentSourceLabel: s.customAccentSourceLabel,
       fckCensorEnabled: s.fckCensorEnabled,
@@ -933,6 +944,7 @@ export function SettingsView() {
       openWhatsNew: s.openWhatsNew,
       setQualityMode: s.setQualityMode,
       setAccentMode: s.setAccentMode,
+      setAccentColorSource: s.setAccentColorSource,
       setCustomAccentColor: s.setCustomAccentColor,
       setAccentFromTrack: s.setAccentFromTrack,
       setFckCensorEnabled: s.setFckCensorEnabled,
@@ -2370,6 +2382,27 @@ export function SettingsView() {
                         </div>
                       }
                     />
+
+                    {accentMode === "dynamic" && (
+                      <SettingsRow
+                        id="setting-accent-source"
+                        highlighted={highlightedId === "setting-accent-source"}
+                        stacked
+                        title={t("settings.metod_vybora_aktsenta")}
+                        description={t("settings.metod_vybora_aktsenta_opisanie")}
+                        control={
+                          <SettingsSegmented
+                            ariaLabel={t("settings.metod_vybora_aktsenta")}
+                            value={accentColorSource}
+                            onChange={setAccentColorSource}
+                            options={[
+                              { id: "cover", label: t("settings.analiz_oblozhki") },
+                              { id: "yandex", label: t("settings.yandeks_muzyka") },
+                            ]}
+                          />
+                        }
+                      />
+                    )}
 
                     <SettingsRow
                       id="setting-backdrop"
