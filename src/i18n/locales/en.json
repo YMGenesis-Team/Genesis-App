@@ -1252,14 +1252,9 @@
     "zapuski": "Plays",
     "zapuskov": "plays",
     "zdes_poyavyatsya_tvoi_samye_proslushivaemye_albomy": "Your most-played albums will appear here",
-    "sravnenie_ustroystv": "Device comparison",
-    "eto_ustroystvo": "This device",
-    "ustroystv_arg0": "Devices: {{arg0}}",
-    "sinkhroniziruy_dlya_sravneniya": "Sync a second device over LAN to compare stats",
-    "top_artist": "Top artist",
-    "pik_chas": "Peak",
-    "trekov_n": "tracks",
-    "dobavit_ustroystvo": "Connect"
+    "svoy_period": "Custom",
+    "ot": "From",
+    "do": "To"
   },
   "store": {
     "albom": "Album",

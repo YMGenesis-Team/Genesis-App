@@ -1254,14 +1254,9 @@
     "zapuski": "Запуски",
     "zapuskov": "запусков",
     "zdes_poyavyatsya_tvoi_samye_proslushivaemye_albomy": "Здесь появятся твои самые прослушиваемые альбомы",
-    "sravnenie_ustroystv": "Сравнение устройств",
-    "eto_ustroystvo": "Это устройство",
-    "ustroystv_arg0": "Устройств: {{arg0}}",
-    "sinkhroniziruy_dlya_sravneniya": "Подключи второе устройство по LAN, чтобы сравнивать статистику",
-    "top_artist": "Топ-артист",
-    "pik_chas": "Пик",
-    "trekov_n": "треков",
-    "dobavit_ustroystvo": "Подключить"
+    "svoy_period": "Свой период",
+    "ot": "От",
+    "do": "До"
   },
   "store": {
     "albom": "Альбом",

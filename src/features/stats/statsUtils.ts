@@ -10,6 +10,12 @@ import i18n from "../../i18n";
 import { formatLocaleDate } from "../../utils/formatLocale";
 
 export const STATS_PERIOD_STORAGE_KEY = "genesis_stats_period_v1";
+export const STATS_CUSTOM_RANGE_STORAGE_KEY = "genesis_stats_custom_range_v1";
+
+export interface CustomDateRange {
+  start: string;
+  end: string;
+}
 
 export const STATS_PERIODS: { id: StatsPeriod; labelKey: string }[] = [
   { id: "today", labelKey: "stats.segodnya" },
@@ -17,6 +23,7 @@ export const STATS_PERIODS: { id: StatsPeriod; labelKey: string }[] = [
   { id: "month", labelKey: "stats.mesyats" },
   { id: "year", labelKey: "stats.god" },
   { id: "all", labelKey: "stats.vsyo_vremya" },
+  { id: "custom", labelKey: "stats.svoy_period" },
 ];
 
 export function loadSavedStatsPeriod(): StatsPeriod {
@@ -27,7 +34,8 @@ export function loadSavedStatsPeriod(): StatsPeriod {
       raw === "week" ||
       raw === "month" ||
       raw === "year" ||
-      raw === "all"
+      raw === "all" ||
+      raw === "custom"
     ) {
       return raw;
     }
@@ -43,6 +51,67 @@ export function saveStatsPeriod(period: StatsPeriod): void {
   } catch {
     // ignore storage errors
   }
+}
+
+export function getDefaultCustomDateRange(): CustomDateRange {
+  const end = new Date();
+  end.setHours(0, 0, 0, 0);
+  const start = new Date(end);
+  start.setDate(end.getDate() - 6);
+  return {
+    start: toLocalDayKey(start),
+    end: toLocalDayKey(end),
+  };
+}
+
+export function loadSavedCustomRange(): CustomDateRange {
+  try {
+    const raw = localStorage.getItem(STATS_CUSTOM_RANGE_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<CustomDateRange>;
+      if (
+        typeof parsed.start === "string" &&
+        typeof parsed.end === "string" &&
+        parseDayKeyToDate(parsed.start) &&
+        parseDayKeyToDate(parsed.end)
+      ) {
+        return parsed.start <= parsed.end
+          ? { start: parsed.start, end: parsed.end }
+          : { start: parsed.end, end: parsed.start };
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return getDefaultCustomDateRange();
+}
+
+export function saveCustomRange(range: CustomDateRange): void {
+  try {
+    localStorage.setItem(STATS_CUSTOM_RANGE_STORAGE_KEY, JSON.stringify(range));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function dayKeyToLocalStartUnix(dayKey: string): number {
+  const d = parseDayKeyToDate(dayKey);
+  if (!d) return getLocalTodayStartUnix();
+  return Math.floor(d.getTime() / 1000);
+}
+
+export function formatCustomRangeLabel(range: CustomDateRange): string {
+  const s = parseDayKeyToDate(range.start);
+  const e = parseDayKeyToDate(range.end);
+  if (!s || !e) return `${range.start} — ${range.end}`;
+  const sameYear = s.getFullYear() === e.getFullYear();
+  const opts: Intl.DateTimeFormatOptions = sameYear
+    ? { day: "numeric", month: "short" }
+    : { day: "numeric", month: "short", year: "numeric" };
+  if (range.start === range.end) {
+    return formatLocaleDate(s, opts);
+  }
+  return `${formatLocaleDate(s, opts)} — ${formatLocaleDate(e, opts)}`;
 }
 
 export function getLocalTodayStartUnix(): number {
@@ -228,6 +297,7 @@ export function buildActivitySeries(
   period: StatsPeriod,
   dailyActivity: StatDayBucket[],
   hourlyActivity: StatHourBucket[],
+  customRange?: CustomDateRange | null,
 ): ActivityBarPoint[] {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
@@ -253,6 +323,75 @@ export function buildActivitySeries(
   const dayMap = new Map<string, StatDayBucket>();
   for (const d of dailyActivity) {
     dayMap.set(d.dayKey, d);
+  }
+
+  if (period === "custom" && customRange) {
+    const startDate = parseDayKeyToDate(customRange.start);
+    const endDate = parseDayKeyToDate(customRange.end);
+    if (startDate && endDate && startDate.getTime() <= endDate.getTime()) {
+      const dayCount =
+        Math.round((endDate.getTime() - startDate.getTime()) / 86_400_000) + 1;
+      if (dayCount <= 45) {
+        const tickStep = dayCount <= 10 ? 1 : dayCount <= 21 ? 3 : 7;
+        const points: ActivityBarPoint[] = [];
+        for (let idx = 0; idx < dayCount; idx++) {
+          const d = new Date(startDate);
+          d.setDate(startDate.getDate() + idx);
+          const key = toLocalDayKey(d);
+          const hit = dayMap.get(key);
+          points.push({
+            key,
+            label: formatDayShort(key),
+            fullLabel: formatDayFull(key),
+            seconds: hit?.seconds ?? 0,
+            plays: hit?.plays ?? 0,
+            showTick: idx === 0 || idx === dayCount - 1 || idx % tickStep === 0,
+          });
+        }
+        return points;
+      }
+
+      const monthMap = new Map<string, { seconds: number; plays: number }>();
+      for (const d of dailyActivity) {
+        const mKey = d.dayKey.slice(0, 7);
+        const prev = monthMap.get(mKey);
+        if (prev) {
+          prev.seconds += d.seconds;
+          prev.plays += d.plays;
+        } else {
+          monthMap.set(mKey, { seconds: d.seconds, plays: d.plays });
+        }
+      }
+      const totalMonths = Math.max(
+        1,
+        Math.min(
+          24,
+          (endDate.getFullYear() - startDate.getFullYear()) * 12 +
+            (endDate.getMonth() - startDate.getMonth()) +
+            1,
+        ),
+      );
+      const endYear = endDate.getFullYear();
+      const endMonth = endDate.getMonth();
+      const step = totalMonths > 12 ? 3 : 2;
+      const points: ActivityBarPoint[] = [];
+      for (let i = totalMonths - 1; i >= 0; i--) {
+        const d = new Date(endYear, endMonth - i, 1);
+        const mKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+        const hit = monthMap.get(mKey);
+        const idx = totalMonths - 1 - i;
+        points.push({
+          key: mKey,
+          label: formatMonthShort(mKey),
+          fullLabel: formatMonthFull(mKey),
+          seconds: hit?.seconds ?? 0,
+          plays: hit?.plays ?? 0,
+          showTick:
+            totalMonths <= 6 || idx % step === 0 || idx === totalMonths - 1,
+        });
+      }
+      return points;
+    }
   }
 
   if (period === "week" || period === "month") {
@@ -334,7 +473,7 @@ export interface HeatmapCell {
   seconds: number;
   plays: number;
   level: 0 | 1 | 2 | 3 | 4;
-  isFuture: boolean;
+  isHidden: boolean;
 }
 
 export interface HeatmapGridData {
@@ -345,32 +484,66 @@ export interface HeatmapGridData {
 }
 
 export function buildHeatmapGrid(
-  heatmapActivity: StatDayBucket[],
-  weeksCount = 52,
+  dailyActivity: StatDayBucket[],
+  period: StatsPeriod,
+  customRange?: CustomDateRange | null,
 ): HeatmapGridData {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
-  const monOffset = (today.getDay() + 6) % 7;
 
-  const start = new Date(today);
-  start.setDate(today.getDate() - ((weeksCount - 1) * 7 + monOffset));
+  let endDate = new Date(today);
+  if (period === "custom" && customRange) {
+    const parsedEnd = parseDayKeyToDate(customRange.end);
+    if (parsedEnd && parsedEnd.getTime() < today.getTime()) {
+      endDate = parsedEnd;
+    }
+  }
 
   const dayMap = new Map<string, StatDayBucket>();
+  let firstActiveDate: Date | null = null;
   let maxDaySec = 0;
   let totalSeconds = 0;
   let activeDays = 0;
 
-  for (const d of heatmapActivity) {
+  for (const d of dailyActivity) {
+    if (d.seconds <= 0) continue;
+    const parsed = parseDayKeyToDate(d.dayKey);
+    if (!parsed || parsed.getTime() > endDate.getTime()) continue;
     dayMap.set(d.dayKey, d);
+    totalSeconds += d.seconds;
+    activeDays += 1;
+    if (d.seconds > maxDaySec) maxDaySec = d.seconds;
+    if (!firstActiveDate || parsed.getTime() < firstActiveDate.getTime()) {
+      firstActiveDate = parsed;
+    }
   }
+
+  if (!firstActiveDate) {
+    return { weeks: [], monthLabels: [], totalSeconds: 0, activeDays: 0 };
+  }
+
+  const firstMonOffset = (firstActiveDate.getDay() + 6) % 7;
+  const gridStart = new Date(firstActiveDate);
+  gridStart.setDate(firstActiveDate.getDate() - firstMonOffset);
+
+  const endMonOffset = (endDate.getDay() + 6) % 7;
+  const gridEnd = new Date(endDate);
+  gridEnd.setDate(endDate.getDate() + (6 - endMonOffset));
+
+  const totalDays =
+    Math.round((gridEnd.getTime() - gridStart.getTime()) / 86_400_000) + 1;
+  const weeksCount = Math.max(1, Math.ceil(totalDays / 7));
 
   const rawWeeks: {
     date: Date;
     dayKey: string;
     seconds: number;
     plays: number;
-    isFuture: boolean;
+    isHidden: boolean;
   }[][] = [];
+
+  const firstTime = firstActiveDate.getTime();
+  const endTime = endDate.getTime();
 
   for (let w = 0; w < weeksCount; w++) {
     const col: {
@@ -378,22 +551,22 @@ export function buildHeatmapGrid(
       dayKey: string;
       seconds: number;
       plays: number;
-      isFuture: boolean;
+      isHidden: boolean;
     }[] = [];
     for (let r = 0; r < 7; r++) {
-      const d = new Date(start);
-      d.setDate(start.getDate() + w * 7 + r);
-      const isFuture = d.getTime() > today.getTime();
+      const d = new Date(gridStart);
+      d.setDate(gridStart.getDate() + w * 7 + r);
+      const t = d.getTime();
+      const isHidden = t < firstTime || t > endTime;
       const dayKey = toLocalDayKey(d);
-      const hit = isFuture ? undefined : dayMap.get(dayKey);
-      const seconds = hit?.seconds ?? 0;
-      const plays = hit?.plays ?? 0;
-      if (!isFuture && seconds > 0) {
-        totalSeconds += seconds;
-        activeDays += 1;
-        if (seconds > maxDaySec) maxDaySec = seconds;
-      }
-      col.push({ date: d, dayKey, seconds, plays, isFuture });
+      const hit = isHidden ? undefined : dayMap.get(dayKey);
+      col.push({
+        date: d,
+        dayKey,
+        seconds: hit?.seconds ?? 0,
+        plays: hit?.plays ?? 0,
+        isHidden,
+      });
     }
     rawWeeks.push(col);
   }
@@ -404,9 +577,9 @@ export function buildHeatmapGrid(
   let lastLabelWeek = -4;
 
   const weeks: HeatmapCell[][] = rawWeeks.map((col, wIdx) => {
-    const firstValid = col.find((c) => !c.isFuture) ?? col[0];
+    const firstValid = col.find((c) => !c.isHidden) ?? col[0];
     const m = firstValid.date.getMonth();
-    if (m !== lastMonth && wIdx - lastLabelWeek >= 3) {
+    if (m !== lastMonth && (wIdx === 0 || wIdx - lastLabelWeek >= 3)) {
       monthLabels.push({
         weekIndex: wIdx,
         label: formatLocaleDate(firstValid.date, { month: "short" }).replace(
@@ -422,7 +595,7 @@ export function buildHeatmapGrid(
 
     return col.map((cell) => {
       let level: 0 | 1 | 2 | 3 | 4 = 0;
-      if (!cell.isFuture && cell.seconds > 0) {
+      if (!cell.isHidden && cell.seconds > 0) {
         const ratio = cell.seconds / denom;
         if (ratio > 0.75) level = 4;
         else if (ratio > 0.5) level = 3;
@@ -435,7 +608,7 @@ export function buildHeatmapGrid(
         seconds: cell.seconds,
         plays: cell.plays,
         level,
-        isFuture: cell.isFuture,
+        isHidden: cell.isHidden,
       };
     });
   });

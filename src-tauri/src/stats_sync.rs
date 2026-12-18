@@ -550,10 +550,6 @@ impl StatsSyncService {
         }
     }
 
-    pub fn local_device_info(&self) -> (&str, &str) {
-        (&self.device_name, &self.platform)
-    }
-
     pub async fn get_status(&self) -> Result<StatsSyncStatusDto, String> {
         let now = now_unix();
         {

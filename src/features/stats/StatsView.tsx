@@ -28,18 +28,23 @@ import {
 import { useAppStore } from "../../store/appStore";
 import { formatLocaleTime } from "../../utils/formatLocale";
 import { StatsCharts } from "./StatsCharts";
-import { StatsDevicesSection } from "./StatsDevicesSection";
 import { StatsRecentSection } from "./StatsRecentSection";
 import { StatsSyncDialog } from "./StatsSyncDialog";
 import { StatsTopSection } from "./StatsTopSection";
 import {
   STATS_PERIODS,
+  dayKeyToLocalStartUnix,
+  formatCustomRangeLabel,
   formatDelta,
   formatDurationLong,
   getLocalTodayStartUnix,
+  loadSavedCustomRange,
   loadSavedStatsPeriod,
+  saveCustomRange,
   saveStatsPeriod,
   statToTrackItem,
+  toLocalDayKey,
+  type CustomDateRange,
 } from "./statsUtils";
 
 export function StatsView() {
@@ -79,6 +84,9 @@ export function StatsView() {
   );
 
   const [period, setPeriod] = useState<StatsPeriod>(loadSavedStatsPeriod);
+  const [customRange, setCustomRange] = useState<CustomDateRange>(
+    loadSavedCustomRange,
+  );
   const [sortBy, setSortBy] = useState<StatsSortBy>("seconds");
   const [stats, setStats] = useState<ListeningStats | null>(null);
   const [loading, setLoading] = useState(false);
@@ -89,25 +97,34 @@ export function StatsView() {
   const [resetDialogOpen, setResetDialogOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
-  const load = useCallback(async (p: StatsPeriod, sort: StatsSortBy) => {
-    if (!isTauriRuntime()) return;
-    setLoading(true);
-    try {
-      const data = await tauriApi.getListeningStats(p, {
-        sort,
-        todayStartUnix: getLocalTodayStartUnix(),
-      });
-      setStats(data);
-    } catch {
-      // ignore transient IPC failures
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const load = useCallback(
+    async (p: StatsPeriod, sort: StatsSortBy, range: CustomDateRange) => {
+      if (!isTauriRuntime()) return;
+      setLoading(true);
+      try {
+        const data = await tauriApi.getListeningStats(p, {
+          sort,
+          todayStartUnix: getLocalTodayStartUnix(),
+          startUnix:
+            p === "custom" ? dayKeyToLocalStartUnix(range.start) : undefined,
+          endUnix:
+            p === "custom"
+              ? dayKeyToLocalStartUnix(range.end) + 86_400
+              : undefined,
+        });
+        setStats(data);
+      } catch {
+        // ignore transient IPC failures
+      } finally {
+        setLoading(false);
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
-    void load(period, sortBy);
-  }, [period, sortBy, load, statsSyncStatus?.lastSyncAt]);
+    void load(period, sortBy, customRange);
+  }, [period, sortBy, customRange, load, statsSyncStatus?.lastSyncAt]);
 
   useEffect(() => {
     void refreshStatsSyncStatus();
@@ -145,13 +162,33 @@ export function StatsView() {
     saveStatsPeriod(next);
   };
 
+  const handleCustomStartChange = (nextStart: string) => {
+    if (!nextStart) return;
+    const next: CustomDateRange =
+      nextStart > customRange.end
+        ? { start: nextStart, end: nextStart }
+        : { start: nextStart, end: customRange.end };
+    setCustomRange(next);
+    saveCustomRange(next);
+  };
+
+  const handleCustomEndChange = (nextEnd: string) => {
+    if (!nextEnd) return;
+    const next: CustomDateRange =
+      nextEnd < customRange.start
+        ? { start: nextEnd, end: nextEnd }
+        : { start: customRange.start, end: nextEnd };
+    setCustomRange(next);
+    saveCustomRange(next);
+  };
+
   async function handleSync() {
     if (!isTauriRuntime()) return;
     setSyncing(true);
     setSyncMessage(null);
     try {
       await syncStatsNow();
-      await load(period, sortBy);
+      await load(period, sortBy, customRange);
       setSyncMessage(t("stats.sinkhronizatsiya_zavershena"));
     } catch (err) {
       setSyncMessage(String(err));
@@ -166,7 +203,7 @@ export function StatsView() {
     setSyncMessage(null);
     try {
       await syncStatsWithAddress(addr);
-      await load(period, sortBy);
+      await load(period, sortBy, customRange);
       setSyncMessage(
         t("stats.sinkhronizatsiya_s_arg0_vypolnena", { arg0: addr }),
       );
@@ -181,7 +218,7 @@ export function StatsView() {
     setResetDialogOpen(false);
     if (!isTauriRuntime()) return;
     await tauriApi.clearListeningStats();
-    void load(period, sortBy);
+    void load(period, sortBy, customRange);
   }
 
   const knownTrackMap = useMemo(() => {
@@ -213,7 +250,13 @@ export function StatsView() {
   const hasPeers = (statsSyncStatus?.discoveredPeers.length ?? 0) > 0;
   const hasLastSync = Boolean(statsSyncStatus?.lastSyncAt);
   const activePeriodLabel =
-    t(STATS_PERIODS.find((p) => p.id === period)?.labelKey ?? "stats.mesyats");
+    period === "custom"
+      ? formatCustomRangeLabel(customRange)
+      : t(
+          STATS_PERIODS.find((p) => p.id === period)?.labelKey ??
+            "stats.mesyats",
+        );
+  const maxSelectableDate = toLocalDayKey(new Date());
 
   return (
     <div
@@ -310,26 +353,56 @@ export function StatsView() {
         </div>
 
         {/* Period Switcher */}
-        <div className="-mx-1 overflow-x-auto px-1 pb-0.5">
-          <div className="inline-flex min-w-max items-center gap-1 rounded-full bg-surface/75 p-1 ring-1 ring-border/45">
-            {STATS_PERIODS.map((p) => {
-              const active = period === p.id;
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => handlePeriodChange(p.id)}
-                  className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ${
-                    active
-                      ? "bg-accent text-accent-fg"
-                      : "text-muted hover:text-fg"
-                  }`}
-                >
-                  {t(p.labelKey)}
-                </button>
-              );
-            })}
+        <div className="space-y-2.5">
+          <div className="-mx-2 overflow-x-auto px-2 py-1.5">
+            <div className="inline-flex min-w-max items-center gap-1 rounded-full bg-surface/75 p-1 ring-1 ring-border/45">
+              {STATS_PERIODS.map((p) => {
+                const active = period === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => handlePeriodChange(p.id)}
+                    className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                      active
+                        ? "bg-accent text-accent-fg"
+                        : "text-muted hover:text-fg"
+                    }`}
+                  >
+                    {t(p.labelKey)}
+                  </button>
+                );
+              })}
+            </div>
           </div>
+
+          {period === "custom" && (
+            <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-surface/65 px-3.5 py-2.5 ring-1 ring-border/45">
+              <label className="flex items-center gap-2 text-xs text-muted">
+                <span>{t("stats.ot")}</span>
+                <input
+                  type="date"
+                  value={customRange.start}
+                  max={maxSelectableDate}
+                  onChange={(e) => handleCustomStartChange(e.target.value)}
+                  style={{ colorScheme: "dark" }}
+                  className="rounded-lg bg-bg/70 px-2.5 py-1 font-mono text-xs text-fg ring-1 ring-border/50 focus:outline-none focus:ring-accent"
+                />
+              </label>
+              <span className="text-xs text-subtle">—</span>
+              <label className="flex items-center gap-2 text-xs text-muted">
+                <span>{t("stats.do")}</span>
+                <input
+                  type="date"
+                  value={customRange.end}
+                  max={maxSelectableDate}
+                  onChange={(e) => handleCustomEndChange(e.target.value)}
+                  style={{ colorScheme: "dark" }}
+                  className="rounded-lg bg-bg/70 px-2.5 py-1 font-mono text-xs text-fg ring-1 ring-border/50 focus:outline-none focus:ring-accent"
+                />
+              </label>
+            </div>
+          )}
         </div>
       </div>
 
@@ -524,12 +597,11 @@ export function StatsView() {
         </div>
 
         {/* Charts: Activity, Hourly Rhythm, Calendar Heatmap */}
-        <StatsCharts period={period} stats={stats} />
-
-        {/* Cross-Device Comparison */}
-        <StatsDevicesSection
-          deviceStats={stats?.deviceStats ?? []}
-          onOpenSync={() => setSyncDialogOpen(true)}
+        <StatsCharts
+          period={period}
+          periodLabel={activePeriodLabel}
+          customRange={period === "custom" ? customRange : null}
+          stats={stats}
         />
 
         {/* Top Lists: Tracks / Artists / Albums */}
