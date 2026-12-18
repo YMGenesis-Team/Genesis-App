@@ -582,6 +582,24 @@ class GenesisAudioEngine {
     return { bass, mid, treble, level };
   }
 
+  /** Returns normalized (0..255) FFT frequency bins for addon visualizers. */
+  getFrequencyData(): number[] {
+    if (this.useNativeAndroid()) {
+      if (!this.nativePlaying) return new Array(32).fill(0);
+      const t = (typeof performance !== "undefined" ? performance.now() : 0) * 0.005;
+      return Array.from({ length: 32 }, (_, i) => {
+        const wave = Math.sin(t + i * 0.45) * 0.5 + 0.5;
+        const falloff = 1 - (i / 32) * 0.65;
+        return Math.round(wave * falloff * 180);
+      });
+    }
+    if (!this.analyser || this.audio.paused) {
+      return [];
+    }
+    this.analyser.getByteFrequencyData(this.freqBins);
+    return Array.from(this.freqBins);
+  }
+
   private isWindowsDesktopTauri(): boolean {
     if (typeof window === "undefined") return false;
     const hasTauri = "__TAURI_INTERNALS__" in window;

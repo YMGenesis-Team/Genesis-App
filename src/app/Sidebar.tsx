@@ -26,6 +26,8 @@ import {
 } from "../store/appStore";
 import { usePinnedReorder } from "../utils/usePinnedReorder";
 import { useTranslation } from "react-i18next";
+import { useAddonStore } from "../addons/addonStore";
+import { AddonIcon } from "../addons/icons";
 
 const MAIN_NAV: {
   route: AppRoute;
@@ -43,6 +45,7 @@ const MAIN_NAV: {
 
 export function Sidebar() {
   const { t } = useTranslation();
+  const addonPages = useAddonStore((s) => s.pages);
   const {
     route,
     sidebarCollapsed,
@@ -343,6 +346,47 @@ export function Sidebar() {
             )}
           </>
         ) : null}
+
+        {addonPages.length > 0 && (
+          <>
+            <div className="mx-2 my-1.5 border-t border-border/35" />
+            {addonPages.map((pg) => {
+              const active =
+                route.view === "addon" &&
+                route.addonId === pg.addonId &&
+                route.pageId === pg.id;
+              return (
+                <button
+                  key={`${pg.addonId}:${pg.id}`}
+                  type="button"
+                  title={sidebarCollapsed ? pg.title : undefined}
+                  onClick={() =>
+                    navigate({
+                      view: "addon",
+                      addonId: pg.addonId,
+                      pageId: pg.id,
+                    })
+                  }
+                  className={`flex w-full items-center rounded-xl px-2.5 py-2 text-sm font-medium transition-colors ${
+                    sidebarCollapsed ? "justify-center" : "gap-3"
+                  } ${
+                    active
+                      ? "bg-fg/10 text-fg"
+                      : "text-fg/65 hover:bg-fg/6 hover:text-fg"
+                  }`}
+                >
+                  <AddonIcon
+                    name={pg.icon}
+                    size={18}
+                    weight={active ? "fill" : "regular"}
+                    className={`shrink-0 ${active ? "text-accent" : ""}`}
+                  />
+                  {!sidebarCollapsed && <span className="truncate">{pg.title}</span>}
+                </button>
+              );
+            })}
+          </>
+        )}
       </nav>
 
       {!sidebarCollapsed && mediaPins.length > 0 && (

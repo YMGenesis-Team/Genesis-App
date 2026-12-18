@@ -16,6 +16,9 @@ import { DesktopShell } from "./app/DesktopShell";
 import { MobileShell } from "./app/MobileShell";
 import { audioEngine } from "./audio/audioEngine";
 import { HotkeyHud } from "./features/player/HotkeyHud";
+import { AddonModalHost } from "./addons/components/AddonModalHost";
+import { AddonToastHost } from "./addons/components/AddonToastHost";
+import { addonRuntime } from "./addons/addonRuntime";
 import { useAppStore } from "./store/appStore";
 import { openYandexMusicUrl } from "./utils/yandexLinks";
 import { buildSystemLabels, changeAppLanguage } from "./i18n";
@@ -57,6 +60,7 @@ export function App() {
     sleepTimerEndsAt,
     reducedMotion,
     appInBackground,
+    authModalOpen,
     setBootstrap,
     setAccount,
     setAuthModalOpen,
@@ -84,6 +88,7 @@ export function App() {
       sleepTimerEndsAt: s.sleepTimerEndsAt,
       reducedMotion: s.reducedMotion,
       appInBackground: s.appInBackground,
+      authModalOpen: s.authModalOpen,
       setBootstrap: s.setBootstrap,
       setAccount: s.setAccount,
       setAuthModalOpen: s.setAuthModalOpen,
@@ -110,6 +115,15 @@ export function App() {
     if (!isTauriRuntime()) return;
     void tauriApi.setAppBackgroundState(appInBackground).catch(() => {});
   }, [appInBackground]);
+
+  useEffect(() => {
+    addonRuntime.setAuthPaused(authModalOpen);
+  }, [authModalOpen]);
+
+  useEffect(() => {
+    if (!bootstrap || !isTauriRuntime()) return;
+    void addonRuntime.init();
+  }, [bootstrap]);
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", "obsidian");
@@ -633,6 +647,8 @@ export function App() {
     <>
       {isMobile ? <MobileShell /> : <DesktopShell />}
       <HotkeyHud />
+      <AddonToastHost />
+      <AddonModalHost />
     </>
   );
 }

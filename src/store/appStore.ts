@@ -80,7 +80,8 @@ export type AppRoute =
   | { view: "inStyle"; artistId: string; artistName: string }
   | { view: "local" }
   | { view: "stats" }
-  | { view: "settings"; tab?: SettingsTabId };
+  | { view: "settings"; tab?: SettingsTabId }
+  | { view: "addon"; addonId: string; pageId: string };
 
 export type SettingsTabId =
   | "playback"

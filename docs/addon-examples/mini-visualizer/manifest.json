@@ -1,0 +1,10 @@
+{
+  "id": "mini-visualizer",
+  "name": "Mini Spectrum Visualizer",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "main": "index.js",
+  "description": "Renders an audio-reactive spectrum bar canvas inside the Now Playing overlay.",
+  "author": "Genesis Team",
+  "permissions": ["ui.slots", "audio.visualizer"]
+}

@@ -22,6 +22,8 @@ import {
   type SettingsSubpageId,
 } from "./settingsNavigation";
 import { AccountCard } from "./sections/AccountCard";
+import { AddonsSection } from "./sections/AddonsSection";
+import { useAddonStore } from "../../addons/addonStore";
 import {
   AppPerformanceSection,
   DiagnosticsSubpage,
@@ -252,6 +254,9 @@ export function SettingsView() {
     }, 2000);
   }
 
+  const addonsCount = useAddonStore((s) =>
+    Object.values(s.runtimeStatus).filter((st) => st === "running").length,
+  );
   const updateAvailable =
     updateState?.status === "available" || updateState?.status === "ready";
 
@@ -305,7 +310,7 @@ export function SettingsView() {
       player: focusLabel,
       lyrics: lyricsSummary,
       data: `${enabledSyncCount}/3`,
-      addons: "",
+      addons: addonsCount > 0 ? String(addonsCount) : "",
       hotkeys: t("settings.hotkeys_count_short", {
         count: enabledHotkeysCount,
         defaultValue: `${enabledHotkeysCount} активн.`,
@@ -332,6 +337,7 @@ export function SettingsView() {
     discordRpcEnabled,
     closeToTray,
     appVersion,
+    addonsCount,
   ]);
 
   const isSearching = searchQuery.trim().length > 0;
@@ -406,6 +412,8 @@ export function SettingsView() {
         );
       case "data":
         return <DataSyncSection highlightedId={highlightedId} />;
+      case "addons":
+        return <AddonsSection />;
       case "hotkeys":
         return !isMobile ? <GlobalHotkeysSection /> : null;
       case "system":

@@ -12,6 +12,7 @@ import {
   Pause,
   Play,
   Playlist,
+  PuzzlePiece,
   Queue,
   Repeat,
   RepeatOnce,
@@ -20,8 +21,12 @@ import {
   SkipForward,
   SpeakerHigh,
   User,
+  X,
 } from "@phosphor-icons/react";
 import { tauriApi } from "../../api/tauriApi";
+import { useAddonStore } from "../../addons/addonStore";
+import { AddonIframeView } from "../../addons/components/AddonIframeView";
+import { AddonIcon } from "../../addons/icons";
 import { audioEngine } from "../../audio/audioEngine";
 import { LyricsIcon, WaveIcon } from "../../components/GenesisIcons";
 import { MarqueeText } from "../../components/MarqueeText";
@@ -342,6 +347,16 @@ export function NowPlayingOverlay() {
   const [sheetVisible, setSheetVisible] = useState(false);
   const sideMode: SideMode = nowPlayingSideMode;
   const setSideMode = setNowPlayingSideMode;
+  const nowPlayingWidgets = useAddonStore((s) => s.nowPlayingWidgets);
+  const [activeAddonWidgetKey, setActiveAddonWidgetKey] = useState<string | null>(null);
+  const activeAddonWidget =
+    nowPlayingWidgets.find((w) => `${w.addonId}:${w.id}` === activeAddonWidgetKey) ?? null;
+
+  useEffect(() => {
+    if (activeAddonWidgetKey && !activeAddonWidget) {
+      setActiveAddonWidgetKey(null);
+    }
+  }, [activeAddonWidgetKey, activeAddonWidget]);
   const [lyricsStatus, setLyricsStatus] = useState<LyricsAvailability>("loading");
   const [queueTab, setQueueTab] = useState<"next" | "history">("next");
   const [idle, setIdle] = useState(false);
@@ -761,7 +776,8 @@ export function NowPlayingOverlay() {
   const hasFoundLyrics = sideMode === "lyrics" && lyricsStatus === "found";
   const effectiveSideMode: SideMode =
     sideMode === "lyrics" && lyricsStatus === "empty" ? "none" : sideMode;
-  const cinemaIdle = idle && (effectiveSideMode === "none" || showLyricsPanel);
+  const desktopHasSide = effectiveSideMode !== "none" || Boolean(activeAddonWidget);
+  const cinemaIdle = idle && (effectiveSideMode === "none" || showLyricsPanel) && !activeAddonWidget;
   const effectiveFocusMode = !cinemaIdle
     ? "off"
     : npFocusMode === "clean_lyrics"
@@ -779,7 +795,19 @@ export function NowPlayingOverlay() {
       (hasFoundLyrics && effectiveFocusMode === "modern"));
 
   function toggleSide(target: Exclude<SideMode, "none">) {
+    setActiveAddonWidgetKey(null);
     setSideMode(sideMode === target ? "none" : target);
+  }
+
+  function toggleAddonWidgets() {
+    if (nowPlayingWidgets.length === 0) return;
+    if (activeAddonWidget) {
+      setActiveAddonWidgetKey(null);
+    } else {
+      setSideMode("none");
+      const first = nowPlayingWidgets[0];
+      setActiveAddonWidgetKey(`${first.addonId}:${first.id}`);
+    }
   }
 
   async function handleLike(forceTrue = false) {
@@ -1528,6 +1556,48 @@ export function NowPlayingOverlay() {
                   )}
                 </div>
               </div>
+            ) : activeAddonWidget ? (
+              <div className="flex min-h-0 flex-1 flex-col rounded-2xl bg-surface/90 p-3">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto [scrollbar-width:none]">
+                    {nowPlayingWidgets.map((w) => {
+                      const key = `${w.addonId}:${w.id}`;
+                      const selected = key === `${activeAddonWidget.addonId}:${activeAddonWidget.id}`;
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => setActiveAddonWidgetKey(key)}
+                          className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
+                            selected
+                              ? "bg-active text-fg"
+                              : "text-muted hover:text-fg"
+                          }`}
+                        >
+                          <AddonIcon name={w.icon} size={13} />
+                          <span>{w.title}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveAddonWidgetKey(null)}
+                    aria-label="Close widget"
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-muted hover:bg-hover hover:text-fg"
+                  >
+                    <X size={14} weight="bold" />
+                  </button>
+                </div>
+                <div className="min-h-0 flex-1 overflow-hidden rounded-xl">
+                  <AddonIframeView
+                    addonId={activeAddonWidget.addonId}
+                    file={activeAddonWidget.file}
+                    viewId={`np:${activeAddonWidget.id}`}
+                    className="h-full w-full"
+                  />
+                </div>
+              </div>
             ) : !showLyricsPanel ? (
               <div className="relative flex flex-1 flex-col items-center justify-center">
                 {nextPreviewTrack && (
@@ -1768,6 +1838,23 @@ export function NowPlayingOverlay() {
                     />
                   </button>
 
+                  {nowPlayingWidgets.length > 0 && (
+                    <button
+                      aria-label={t("addons.widgets", { defaultValue: "Виджеты аддонов" })}
+                      onClick={toggleAddonWidgets}
+                      className={`flex h-11 w-11 items-center justify-center rounded-full transition-colors active:bg-hover ${
+                        activeAddonWidget
+                          ? "bg-accent/15 text-accent"
+                          : "text-muted"
+                      }`}
+                    >
+                      <PuzzlePiece
+                        size={20}
+                        weight={activeAddonWidget ? "fill" : "regular"}
+                      />
+                    </button>
+                  )}
+
                   <button
                     aria-label={repeatLabel}
                     title={repeatLabel}
@@ -1799,7 +1886,7 @@ export function NowPlayingOverlay() {
             className={`relative z-10 mx-auto flex min-h-0 w-full max-w-6xl flex-1 items-center justify-center px-8 pb-8 pt-2 transition-[gap] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
               effectiveFocusMode === "clean_lyrics" ||
               (effectiveFocusMode === "modern" && hasFoundLyrics) ||
-              effectiveSideMode === "none"
+              !desktopHasSide
                 ? "gap-0"
                 : "gap-12"
             }`}
@@ -1817,7 +1904,7 @@ export function NowPlayingOverlay() {
                 effectiveFocusMode === "clean_lyrics" ||
                 (effectiveFocusMode === "modern" && hasFoundLyrics)
                   ? "pointer-events-none max-w-0 shrink-0 scale-95 overflow-hidden opacity-0"
-                  : effectiveSideMode === "none"
+                  : !desktopHasSide
                     ? "w-full max-w-[min(25.625rem,46vh)] opacity-100"
                     : "w-full max-w-[min(23.75rem,44vh)] shrink-0 opacity-100"
               }`}
@@ -2000,6 +2087,24 @@ export function NowPlayingOverlay() {
                   />
                 </button>
 
+                {nowPlayingWidgets.length > 0 && (
+                  <button
+                    aria-label={t("addons.widgets", { defaultValue: "Виджеты аддонов" })}
+                    title={t("addons.widgets", { defaultValue: "Виджеты аддонов" })}
+                    onClick={toggleAddonWidgets}
+                    className={`flex h-9 w-9 items-center justify-center rounded-full transition-colors hover:bg-hover ${
+                      activeAddonWidget
+                        ? "bg-accent/15 text-accent"
+                        : "text-muted hover:text-fg"
+                    }`}
+                  >
+                    <PuzzlePiece
+                      size={18}
+                      weight={activeAddonWidget ? "fill" : "regular"}
+                    />
+                  </button>
+                )}
+
                 <button
                   aria-label={repeatLabel}
                   title={repeatLabel}
@@ -2025,6 +2130,55 @@ export function NowPlayingOverlay() {
                 </div>
               </div>
             </div>
+
+            {activeAddonWidget && sideMode === "none" && (
+              <div className="flex h-full max-h-[37.5rem] min-h-0 flex-1 flex-col rounded-2xl bg-surface/65 p-4 backdrop-blur-md">
+                <div className="mb-3 flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto [scrollbar-width:none]">
+                    {nowPlayingWidgets.map((w) => {
+                      const key = `${w.addonId}:${w.id}`;
+                      const selected = key === `${activeAddonWidget.addonId}:${activeAddonWidget.id}`;
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => setActiveAddonWidgetKey(key)}
+                          className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                            selected
+                              ? "bg-active text-fg"
+                              : "text-muted hover:text-fg"
+                          }`}
+                        >
+                          <AddonIcon name={w.icon} size={14} />
+                          <span>{w.title}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveAddonWidgetKey(null)}
+                    aria-label="Close widget"
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted transition-colors hover:bg-hover hover:text-fg"
+                  >
+                    <X size={15} weight="bold" />
+                  </button>
+                </div>
+                <div className="min-h-0 flex-1 overflow-hidden rounded-xl">
+                  <AddonIframeView
+                    addonId={activeAddonWidget.addonId}
+                    file={activeAddonWidget.file}
+                    viewId={`np:${activeAddonWidget.id}`}
+                    className="h-full w-full"
+                    style={
+                      activeAddonWidget.height
+                        ? { minHeight: `${Math.min(500, Math.max(120, activeAddonWidget.height))}px` }
+                        : undefined
+                    }
+                  />
+                </div>
+              </div>
+            )}
 
             {sideMode === "queue" && (
               <div className="flex h-full max-h-[37.5rem] min-h-0 flex-1 flex-col rounded-2xl bg-surface/65 p-5 backdrop-blur-md">

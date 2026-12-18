@@ -1,0 +1,75 @@
+<!doctype html>
+<html>
+<head>
+  <style>
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+    }
+    .box {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      padding: 12px;
+      gap: 8px;
+    }
+    .head {
+      display: flex;
+      justify-content: space-between;
+      font-size: 11px;
+      color: var(--muted, #a1a1aa);
+    }
+    canvas {
+      width: 100%;
+      flex: 1;
+      border-radius: 12px;
+      background: rgba(0, 0, 0, 0.22);
+    }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <div class="head">
+      <span>Audio Spectrum</span>
+      <span id="lvl">Level: 0%</span>
+    </div>
+    <canvas id="c"></canvas>
+  </div>
+  <script>
+    var canvas = document.getElementById("c");
+    var ctx = canvas.getContext("2d");
+    var lvlEl = document.getElementById("lvl");
+
+    function resize() {
+      var dpr = window.devicePixelRatio || 1;
+      canvas.width = canvas.clientWidth * dpr;
+      canvas.height = canvas.clientHeight * dpr;
+    }
+    window.addEventListener("resize", resize);
+    resize();
+
+    genesis.on("audio:frame", function (ev) {
+      var bins = ev.bins || [];
+      var accent = getComputedStyle(document.documentElement)
+        .getPropertyValue("--accent").trim() || "#ffffff";
+      lvlEl.textContent = "Level: " + Math.round((ev.energy.level || 0) * 100) + "%";
+
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      var count = Math.min(32, bins.length || 32);
+      var gap = 4;
+      var barW = Math.max(2, (canvas.width - gap * (count + 1)) / count);
+      ctx.fillStyle = accent;
+
+      for (var i = 0; i < count; i++) {
+        var v = (bins[i] || 0) / 255;
+        var h = Math.max(4, v * (canvas.height - 16));
+        var x = gap + i * (barW + gap);
+        var y = canvas.height - h - 8;
+        ctx.fillRect(x, y, barW, h);
+      }
+    });
+  </script>
+</body>
+</html>

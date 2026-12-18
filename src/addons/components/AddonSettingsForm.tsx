@@ -1,0 +1,249 @@
+import { useEffect, useState } from "react";
+import { X } from "@phosphor-icons/react";
+import { useTranslation } from "react-i18next";
+import { addonRuntime } from "../addonRuntime";
+import { SettingsSwitch } from "../../features/settings/SettingsPrimitives";
+import type { InstalledAddon, SettingsSchemaField } from "../types";
+import { AddonIframeView } from "./AddonIframeView";
+
+function fieldInitialValue(
+  field: SettingsSchemaField,
+  stored: Record<string, unknown>,
+): unknown {
+  if (field.key in stored) return stored[field.key];
+  if (field.default !== undefined) return field.default;
+  if (field.type === "toggle" || field.type === "boolean") return false;
+  if (field.type === "number") return field.min ?? 0;
+  return "";
+}
+
+export function AddonSettingsModal({
+  addon,
+  onClose,
+}: {
+  addon: InstalledAddon;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation();
+  const manifest = addon.manifest;
+  const [values, setValues] = useState<Record<string, unknown>>({});
+  const [loaded, setLoaded] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    addonRuntime
+      .getAddonSettings(addon.id)
+      .then((res) => {
+        if (active) {
+          setValues(res);
+          setLoaded(true);
+        }
+      })
+      .catch(() => {
+        if (active) setLoaded(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [addon.id]);
+
+  if (!manifest) return null;
+
+  const updateKey = (key: string, val: unknown) => {
+    setValues((prev) => ({ ...prev, [key]: val }));
+    void addonRuntime.updateAddonSettings(addon.id, { [key]: val });
+  };
+
+  return (
+    <div className="fixed inset-0 z-[85] flex items-center justify-center p-4">
+      <button
+        type="button"
+        onClick={onClose}
+        aria-label="Close"
+        className="absolute inset-0 bg-bg/75 backdrop-blur-sm"
+      />
+      <div className="relative z-10 flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-bg/95 shadow-2xl ring-1 ring-border-strong backdrop-blur-xl">
+        <div className="flex items-center justify-between gap-3 border-b border-border/45 px-5 py-3.5">
+          <div className="min-w-0">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-muted">
+              {t("addons.settings_title", { defaultValue: "Addon settings" })}
+            </div>
+            <h3 className="truncate text-base font-bold text-fg">
+              {manifest.name}
+            </h3>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg p-1.5 text-muted hover:bg-hover hover:text-fg"
+          >
+            <X size={16} weight="bold" />
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-5">
+          {manifest.settingsPage ? (
+            <AddonIframeView
+              addonId={addon.id}
+              file={manifest.settingsPage}
+              viewId={`settings:${addon.id}`}
+              className="h-[360px] w-full rounded-xl"
+            />
+          ) : !loaded ? (
+            <div className="py-8 text-center text-xs text-muted">...</div>
+          ) : (
+            <div className="space-y-4">
+              {manifest.settingsSchema.map((field) => {
+                const val = fieldInitialValue(field, values);
+                if (field.type === "toggle" || field.type === "boolean") {
+                  return (
+                    <div
+                      key={field.key}
+                      className="flex items-center justify-between gap-4 rounded-xl bg-surface/60 px-3.5 py-3 ring-1 ring-border/40"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-fg">
+                          {field.label}
+                        </div>
+                        {field.description && (
+                          <div className="mt-0.5 text-[11px] text-muted">
+                            {field.description}
+                          </div>
+                        )}
+                      </div>
+                      <SettingsSwitch
+                        checked={Boolean(val)}
+                        label={field.label}
+                        onChange={(checked) => updateKey(field.key, checked)}
+                      />
+                    </div>
+                  );
+                }
+
+                if (field.type === "select") {
+                  return (
+                    <label
+                      key={field.key}
+                      className="block rounded-xl bg-surface/60 px-3.5 py-3 ring-1 ring-border/40"
+                    >
+                      <div className="text-xs font-semibold text-fg">
+                        {field.label}
+                      </div>
+                      {field.description && (
+                        <div className="mt-0.5 text-[11px] text-muted">
+                          {field.description}
+                        </div>
+                      )}
+                      <select
+                        value={String(val ?? "")}
+                        onChange={(e) => updateKey(field.key, e.target.value)}
+                        className="mt-2 w-full rounded-lg bg-bg/85 px-3 py-1.5 text-xs text-fg ring-1 ring-border/60 focus:outline-none focus:ring-accent"
+                      >
+                        {(field.options ?? []).map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  );
+                }
+
+                if (field.type === "textarea") {
+                  return (
+                    <label
+                      key={field.key}
+                      className="block rounded-xl bg-surface/60 px-3.5 py-3 ring-1 ring-border/40"
+                    >
+                      <div className="text-xs font-semibold text-fg">
+                        {field.label}
+                      </div>
+                      {field.description && (
+                        <div className="mt-0.5 text-[11px] text-muted">
+                          {field.description}
+                        </div>
+                      )}
+                      <textarea
+                        rows={3}
+                        value={String(val ?? "")}
+                        placeholder={field.placeholder}
+                        onChange={(e) => updateKey(field.key, e.target.value)}
+                        className="mt-2 w-full rounded-lg bg-bg/85 px-3 py-1.5 text-xs text-fg ring-1 ring-border/60 focus:outline-none focus:ring-accent"
+                      />
+                    </label>
+                  );
+                }
+
+                if (field.type === "color") {
+                  return (
+                    <label
+                      key={field.key}
+                      className="flex items-center justify-between gap-4 rounded-xl bg-surface/60 px-3.5 py-3 ring-1 ring-border/40"
+                    >
+                      <div>
+                        <div className="text-xs font-semibold text-fg">
+                          {field.label}
+                        </div>
+                        {field.description && (
+                          <div className="mt-0.5 text-[11px] text-muted">
+                            {field.description}
+                          </div>
+                        )}
+                      </div>
+                      <input
+                        type="color"
+                        value={String(val || "#ffffff")}
+                        onChange={(e) => updateKey(field.key, e.target.value)}
+                        className="h-8 w-12 cursor-pointer rounded border-0 bg-transparent"
+                      />
+                    </label>
+                  );
+                }
+
+                const inputType =
+                  field.type === "number"
+                    ? "number"
+                    : field.type === "password"
+                      ? "password"
+                      : "text";
+
+                return (
+                  <label
+                    key={field.key}
+                    className="block rounded-xl bg-surface/60 px-3.5 py-3 ring-1 ring-border/40"
+                  >
+                    <div className="text-xs font-semibold text-fg">
+                      {field.label}
+                    </div>
+                    {field.description && (
+                      <div className="mt-0.5 text-[11px] text-muted">
+                        {field.description}
+                      </div>
+                    )}
+                    <input
+                      type={inputType}
+                      min={field.min}
+                      max={field.max}
+                      step={field.step}
+                      value={String(val ?? "")}
+                      placeholder={field.placeholder}
+                      onChange={(e) =>
+                        updateKey(
+                          field.key,
+                          field.type === "number"
+                            ? Number(e.target.value)
+                            : e.target.value,
+                        )
+                      }
+                      className="mt-2 w-full rounded-lg bg-bg/85 px-3 py-1.5 text-xs text-fg ring-1 ring-border/60 focus:outline-none focus:ring-accent"
+                    />
+                  </label>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

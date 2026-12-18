@@ -1,0 +1,32 @@
+{
+  "id": "now-playing-card",
+  "name": "Now Playing Card",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "main": "index.js",
+  "description": "Adds a Now Playing summary page, widget, PlayerBar shortcut, and track menu action.",
+  "author": "Genesis Team",
+  "permissions": [
+    "player.read",
+    "ui.slots",
+    "ui.toast",
+    "ui.settings",
+    "storage",
+    "clipboard.write"
+  ],
+  "settingsSchema": [
+    {
+      "key": "showAlbum",
+      "type": "toggle",
+      "label": "Show album name",
+      "description": "Display album title below artist name in the card.",
+      "default": true
+    },
+    {
+      "key": "toastOnChange",
+      "type": "toggle",
+      "label": "Toast on track change",
+      "default": false
+    }
+  ]
+}

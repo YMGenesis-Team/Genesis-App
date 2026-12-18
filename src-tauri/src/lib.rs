@@ -1,3 +1,4 @@
+mod addons;
 mod cast;
 mod discord_rpc;
 mod glagol;
@@ -2382,6 +2383,16 @@ pub fn run() {
             priority::get_priority_status,
             priority::set_high_priority_background,
             priority::relaunch_app,
+            addons::addon_list,
+            addons::addon_get_bundle,
+            addons::addon_set_global_enabled,
+            addons::addon_set_enabled,
+            addons::addon_install_zip,
+            addons::addon_uninstall,
+            addons::addon_open_folder,
+            addons::addon_storage_get,
+            addons::addon_storage_set,
+            addons::addon_net_fetch,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Genesis");

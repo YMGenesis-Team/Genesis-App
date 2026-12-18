@@ -1,0 +1,90 @@
+<!doctype html>
+<html>
+<head>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <div class="row">
+        <img id="cover" class="cover" alt="" />
+        <div class="meta">
+          <div class="eyebrow">NOW PLAYING</div>
+          <h2 id="title" class="title">Loading...</h2>
+          <div id="artist" class="muted"></div>
+          <div id="album" class="subtle"></div>
+        </div>
+      </div>
+      <div class="actions">
+        <button id="copyBtn" class="btn">Copy Title</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="eyebrow">SAVED TRACK NOTES</div>
+      <div id="notesList" class="notes"></div>
+    </div>
+  </div>
+
+  <script>
+    async function renderTrack() {
+      var st = await genesis.player.getState();
+      var showAlbum = await genesis.settings.get("showAlbum", true);
+      var cover = document.getElementById("cover");
+      var title = document.getElementById("title");
+      var artist = document.getElementById("artist");
+      var album = document.getElementById("album");
+
+      if (!st.hasTrack) {
+        title.textContent = "Nothing playing";
+        artist.textContent = "Start a track in Genesis";
+        album.textContent = "";
+        cover.style.display = "none";
+        return;
+      }
+
+      title.textContent = st.summary.title;
+      artist.textContent = st.summary.artist;
+      album.textContent = showAlbum ? (st.summary.album || "") : "";
+      if (st.coverUrl) {
+        cover.src = st.coverUrl;
+        cover.style.display = "block";
+      } else {
+        cover.style.display = "none";
+      }
+    }
+
+    async function renderNotes() {
+      var notes = (await genesis.storage.get("notes", [])) || [];
+      var list = document.getElementById("notesList");
+      list.innerHTML = "";
+      if (notes.length === 0) {
+        list.textContent = "Right-click any track and choose 'Save to Now Playing Card notes'.";
+        return;
+      }
+      notes.forEach(function (n) {
+        var row = document.createElement("div");
+        row.className = "note-item";
+        row.textContent = n.artist + " — " + n.title;
+        list.appendChild(row);
+      });
+    }
+
+    document.getElementById("copyBtn").addEventListener("click", async function () {
+      var st = await genesis.player.getState();
+      if (!st.hasTrack) return;
+      await genesis.clipboard.writeText(st.summary.artist + " — " + st.summary.title);
+      await genesis.ui.toast("Copied!", "success");
+    });
+
+    genesis.on("track:change", renderTrack);
+    genesis.on("settings:change", renderTrack);
+    genesis.on("message", function (ev) {
+      if (ev.payload && ev.payload.type === "notes:updated") renderNotes();
+    });
+
+    renderTrack();
+    renderNotes();
+  </script>
+</body>
+</html>

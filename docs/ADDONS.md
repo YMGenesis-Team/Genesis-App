@@ -1,0 +1,429 @@
+# YandexMusicGenesis Addon System (API v1)
+
+This document is the complete, self-contained guide and API reference for building addons for **YandexMusicGenesis** (Desktop / Windows & Android).
+
+You can hand this file directly to an AI coding assistant together with a description of the addon you want to build.
+
+---
+
+## For AI Assistants (Read First)
+
+When generating a YandexMusicGenesis addon, follow **every** rule below strictly:
+
+1. **API Version & Target**: Target `apiVersion: 1`. Addons run on both **Windows (Desktop)** and **Android** inside sandboxed `<iframe sandbox="allow-scripts">` containers (`null` origin, no `allow-same-origin`).
+2. **No Build Step Required**: Write plain browser-compatible ES5/ES2020 JavaScript (`.js`) and standard HTML/CSS. Do **not** use `import`/`export` module syntax in `main` or `<script>` tags unless bundled into a single plain JS file. Do **not** use `eval()` or `new Function()` (blocked by CSP).
+3. **Only Use `window.genesis`**: Every capability goes through `window.genesis` (async Promise-based RPC + event listeners).
+   - **Never** access `window.parent`, `window.top`, host DOM, `localStorage`, `sessionStorage`, `window.__TAURI_INTERNALS__`, or `invoke()`.
+   - **Never** use browser `fetch()`, `XMLHttpRequest`, or `WebSocket` directly inside an addon — CSP sets `connect-src 'none'`. Always use `await genesis.net.fetch(url, init)` (requires `"network"` + `networkDomains`, or `"network.any"`).
+   - **Never** try to read or request an account OAuth token. Account tokens live strictly in Rust and are never exposed to addons or the webview.
+4. **Declare Exact Permissions**: Every `genesis.*` call checks the approved `permissions` array in `manifest.json`. Request the **minimum** permissions needed. If using `genesis.net.fetch`, list every domain in `networkDomains` (or request `"network.any"` only if truly arbitrary).
+5. **Valid ID & Relative Paths**:
+   - `manifest.json` `"id"` must match `^[a-z0-9][a-z0-9_-]{1,47}$` and must match the addon folder name.
+   - All paths (`main`, `styles`, `icon`, `settingsPage`, and `file` in `registerPage` / `registerNowPlayingWidget` / `openModal`) must be relative (e.g., `"index.js"`, `"ui/page.html"`), with no `..`, no backslashes `\`, and no leading `/`.
+6. **Use Genesis Theme CSS Variables**: View iframes automatically receive `--bg`, `--surface`, `--surface-2`, `--fg`, `--muted`, `--subtle`, `--accent`, `--accent-rgb`, `--accent-fg`, `--border`, `--border-strong`, `--danger`, `--hifi`, and live `theme:change` updates. Style your HTML views with these variables so your addon seamlessly matches Obsidian, Midnight, Crimson, and Light themes.
+7. **HTML View Assets**: Inside HTML views (`page.html`, `panel.html`, `modal.html`, `settings.html`), local `<link rel="stylesheet" href="...">` and `<script src="..."></script>` referencing files inside the addon folder are automatically inlined by the runtime. External `<script src="https://...">` is blocked by CSP.
+8. **Deliverable Format**: Provide all files (`manifest.json`, `index.js`, HTML/CSS files) clearly, and remind the user how to place the folder in `<app_data_dir>/addons/<id>/` or zip them into `<id>.zip` / `<id>.gaddon` to install via **Settings → Addons**.
+
+---
+
+## Architecture & Security Model
+
+Genesis runs every addon inside an isolated sandboxed iframe:
+
+- **Background Script (`main`)**: Runs in a hidden `<iframe sandbox="allow-scripts">` (opaque `null` origin, **no** `allow-same-origin`).
+- **View Iframes** (Pages, Now Playing Widgets, Modals, Custom Settings): Each view runs in its own `<iframe sandbox="allow-scripts">` with the exact same `window.genesis` bridge.
+- **RPC Bridge & Caller Authentication**: All communication uses `postMessage` verified on the host by `event.source === iframe.contentWindow` plus a per-session cryptographic `sessionToken`.
+- **Content Security Policy (CSP)**:
+  - `default-src 'none'`
+  - `script-src 'unsafe-inline'` (no external scripts, no `eval`)
+  - `style-src 'unsafe-inline'`
+  - `img-src data: blob: https://avatars.yandex.net https://avatars.mds.yandex.net` (+ approved `networkDomains`, or `https: http:` if `network.any`)
+  - `font-src data:`
+  - `connect-src 'none'`, `frame-src 'none'`, `object-src 'none'`, `base-uri 'none'`, `form-action 'none'`
+- **CORS-Free Network Proxy (`genesis.net.fetch`)**: Executed in Rust (`reqwest`) with:
+  - **No Genesis OAuth token or app cookies attached**
+  - Strict verification that the addon is enabled and `network` / `network.any` is approved
+  - Redirect validation (max 5 redirects; every redirect target is re-checked against `http`/`https`, `networkDomains`, and loopback stream proxy block)
+  - Blocked access to Genesis's internal loopback stream proxy (`127.0.0.1:<stream_proxy_port>`)
+  - 20-second timeout, 2 MB max request body, 5 MB max response body
+- **Global CSS Sanitization (`ui.css`)**: Styles listed in `manifest.styles` are stripped of `@import`, `expression()`, `-moz-binding`, `behavior:`, `javascript:`/`vbscript:` URLs, and disallowed external `url(...)` hosts before being injected into the host UI.
+- **Hard-Denied Capabilities** (never exposed to addons regardless of permissions):
+  - Yandex OAuth token or `TokenStore`
+  - `auth_*` commands
+  - Raw Tauri `invoke()`
+  - Arbitrary filesystem read/write or local folder scanning (`scan_local_folder`, `remove_local_folder`)
+  - App updater/relaunch/autostart controls (`install_downloaded_update`, `set_update_channel`, `relaunch_app`, `set_autostart_status`)
+- **Approval on Enable & Upgrade**: Newly installed or discovered addons always start **disabled**. Enabling an addon (or updating it with new permissions or new `networkDomains`) opens a permission review modal showing each permission and its risk tier.
+
+---
+
+## Quick Start (2-Minute Addon)
+
+Create a folder named `hello-genesis` containing two files:
+
+**`manifest.json`**
+```json
+{
+  "id": "hello-genesis",
+  "name": "Hello Genesis",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "main": "index.js",
+  "description": "Shows a toast when a new track starts playing.",
+  "author": "You",
+  "permissions": ["player.read", "ui.toast", "ui.slots"]
+}
+```
+
+**`index.js`**
+```js
+genesis.ui.registerPlayerBarButton({
+  id: "hello-btn",
+  title: "Say Hello",
+  icon: "sparkles"
+});
+
+genesis.on("ui:action", async function (ev) {
+  if (ev.kind === "playerBar" && ev.id === "hello-btn") {
+    const state = await genesis.player.getState();
+    const label = state.hasTrack
+      ? state.summary.title + " — " + state.summary.artist
+      : "Nothing playing";
+    await genesis.ui.toast("Now playing: " + label, "info");
+  }
+});
+
+genesis.on("track:change", function (ev) {
+  if (ev.track) {
+    console.log("Track changed:", ev.track.title);
+  }
+});
+```
+
+### Installing & Testing
+- **Windows (Live Folder)**: Open **Settings → Addons → Open folder**, copy `hello-genesis/` inside, click **Reload all**, then toggle it **On** and approve permissions. Edit files and click **Reload** on the addon card anytime.
+- **Windows & Android (Archive)**: Zip either the contents (`manifest.json` at zip root) or the `hello-genesis/` folder into `hello-genesis.zip` (or `.gaddon`) and click **Install .zip / .gaddon** in **Settings → Addons**.
+
+---
+
+## Packaging & Limits
+
+| Limit | Value |
+|---|---|
+| Archive format | `.zip` or `.gaddon` (ZIP with Deflate/Store) |
+| Max archive size | 20 MB |
+| Max uncompressed size | 50 MB |
+| Max files in archive | 200 (no symlinks; `__MACOSX` is ignored) |
+| Max single bundle text file | 2 MB (`.js`, `.mjs`, `.html`, `.htm`, `.css`, `.json`, `.svg`, `.txt`, `.md`) |
+| Max total bundle text read | 10 MB |
+| Max icon size | 256 KB (`.svg`, `.png`, `.webp`, `.jpg`, `.jpeg`) |
+| Max addon `storage` JSON | 2 MB |
+| Max `net.fetch` request / response | 2 MB request / 5 MB response (20s timeout) |
+
+---
+
+## `manifest.json` Reference
+
+```json
+{
+  "id": "my-addon",
+  "name": "My Addon",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "main": "index.js",
+  "description": "Short description of what this addon does.",
+  "author": "Author Name",
+  "homepage": "https://github.com/example/my-addon",
+  "icon": "icon.svg",
+  "permissions": ["player.read", "ui.slots", "ui.toast", "storage"],
+  "networkDomains": ["api.example.com", "*.musicbrainz.org"],
+  "styles": ["style.css"],
+  "settingsSchema": [
+    {
+      "key": "compactMode",
+      "type": "toggle",
+      "label": "Compact Mode",
+      "description": "Show less metadata",
+      "default": false
+    }
+  ],
+  "settingsPage": null,
+  "minAppVersion": "1.16.0"
+}
+```
+
+### Fields
+
+| Field | Required | Type | Validation / Notes |
+|---|---|---|---|
+| `id` | Yes | `string` | `^[a-z0-9][a-z0-9_-]{1,47}$` (2–48 chars). Must match folder name. |
+| `name` | Yes | `string` | 1–80 characters. |
+| `version` | Yes | `string` | 1–32 characters (SemVer recommended, e.g. `"1.0.0"`). |
+| `apiVersion` | Yes | `number` | Must be `1`. (Also accepts snake_case `api_version`). |
+| `main` | Yes | `string` | Relative path to background entry JS file (e.g. `"index.js"`). |
+| `description` | No | `string` | Displayed in Settings → Addons. |
+| `author` | No | `string` | Author name. |
+| `homepage` | No | `string` | Must start with `https://` or `http://`. |
+| `icon` | No | `string` | Relative path to `.svg`, `.png`, `.webp`, or `.jpg` (<= 256 KB). |
+| `permissions` | No | `string[]` | List of required permissions (see table below). |
+| `networkDomains` | No | `string[]` | Allowed hostnames for `network` (supports exact `"api.foo.com"` and wildcard `"*.foo.com"`). |
+| `styles` | No | `string[]` | Relative paths to CSS files injected into the host app (requires `"ui.css"`). |
+| `settingsSchema` | No | `SettingsField[]` | Declarative settings rendered natively in Genesis (see below). |
+| `settingsPage` | No | `string` | Relative path to a custom HTML settings view (overrides `settingsSchema` modal). |
+| `minAppVersion` | No | `string` | Informational minimum Genesis version. |
+
+### `settingsSchema` Field Types
+
+Each item in `settingsSchema` has:
+- `key` (`string`, required)
+- `type` (`"toggle"` | `"boolean"` | `"text"` | `"string"` | `"password"` | `"number"` | `"select"` | `"textarea"` | `"color"`, required)
+- `label` (`string`, required)
+- `description` (`string`, optional)
+- `default` (`boolean | string | number`, optional)
+- `placeholder` (`string`, optional)
+- `min`, `max`, `step` (`number`, optional — for `"number"`)
+- `options` (`Array<{ value: string; label: string }>`, required for `"select"`)
+
+---
+
+## Permissions & Risk Tiers
+
+Addons are gated by 4 risk tiers shown to the user before enabling:
+
+### `safe` (Minimal Risk)
+| Permission | Grants access to |
+|---|---|
+| `player.read` | `genesis.player.getState()`, `genesis.wave.getSettings()`, events `track:change`, `playback:state` |
+| `queue.read` | `genesis.queue.get()`, event `queue:change` |
+| `library.read` | `genesis.library.getLikedIds()`, `getDislikedIds()`, `getLikedTracks()`, `getPlaylists()`, `getPlaylistTracks()` |
+| `catalog.read` | `genesis.catalog.search()`, `getTrack()`, `getAlbum()`, `getArtist()`, `getForYou()` |
+| `lyrics.read` | `genesis.lyrics.get()`, `getOverrides()` |
+| `stats.read` | `genesis.stats.get()`, `getTopTracks()` |
+| `account.read` | `genesis.account.get()` (returns `{ authenticated, uid, login, displayName, avatarUrl, hasPlus }` — **never** tokens) |
+| `storage` | `genesis.storage.*` (isolated 2 MB KV store in SQLite) |
+| `ui.toast` | `genesis.ui.toast()`, `alert()`, `confirm()` |
+| `ui.settings` | `genesis.settings.*` (read/write this addon's own settings) |
+
+### `standard` (Standard Risk)
+| Permission | Grants access to |
+|---|---|
+| `player.control` | `genesis.player.play()`, `pause()`, `togglePlay()`, `next()`, `prev()`, `seek()`, `setVolume()`, `setRepeat()`, `setShuffle()` |
+| `queue.write` | `genesis.queue.playTrack()`, `playNext()`, `addToEnd()` |
+| `wave.control` | `genesis.wave.start()`, `updateSettings()` |
+| `ui.slots` | `genesis.ui.registerPage()`, `registerPlayerBarButton()`, `registerContextMenuItem()`, `registerNowPlayingWidget()`, `openModal()`, `closeModal()`, `navigate()` + `ui:action` event |
+| `audio.visualizer` | `genesis.audio.subscribeVisualizer()`, `unsubscribeVisualizer()`, `audio:frame` event (~30 fps FFT bins + energy) |
+| `eq.control` | `genesis.eq.get()`, `setEnabled()`, `setBand()`, `setPreset()` |
+| `clipboard.write` | `genesis.clipboard.writeText()` |
+
+### `elevated` (Elevated Risk)
+| Permission | Grants access to |
+|---|---|
+| `library.write` | `genesis.library.toggleLike()`, `setDislike()`, `createPlaylist()`, `renamePlaylist()`, `addTrackToPlaylist()`, `removeTrackFromPlaylist()` |
+| `ui.css` | Inject sanitized global CSS from `manifest.styles` into Genesis UI |
+| `network` | `genesis.net.fetch()` limited to `manifest.networkDomains` |
+| `devices.control` | `genesis.devices.getState()`, `setActive()`, `remoteControl()` |
+| `lyrics.write` | `genesis.lyrics.saveOverrides()` |
+| `system.openUrl` | `genesis.system.openUrl()` (`https://` URLs only) |
+
+### `dangerous` (High Risk)
+| Permission | Grants access to |
+|---|---|
+| `library.delete` | `genesis.library.deletePlaylist()` |
+| `stats.clear` | `genesis.stats.clear()` |
+| `network.any` | `genesis.net.fetch()` to any `http://` or `https://` host (still blocks Genesis stream proxy) |
+| `offline.manage` | `genesis.offline.getTracks()`, `download()`, `remove()` |
+
+---
+
+## `window.genesis` API Reference
+
+### `genesis.meta` (No permission required)
+Read-only metadata about the current execution context:
+```js
+genesis.meta // { id, name, version, mode: "background" | "view", viewId: string | null, data: unknown }
+```
+When opened via `genesis.ui.openModal({ ..., data })`, `genesis.meta.data` inside the modal iframe contains `data`.
+
+### Events: `genesis.on` / `genesis.off` / `genesis.once`
+```js
+const unsubscribe = genesis.on("track:change", (ev) => { ... });
+genesis.off("track:change", handler);
+genesis.once("playback:state", (ev) => { ... });
+```
+
+| Event | Required Permission | Payload |
+|---|---|---|
+| `track:change` | `player.read` | `{ track: TrackItem \| null, summary: TrackSummary, coverUrl: string \| null }` |
+| `playback:state` | `player.read` | `{ isPlaying, positionSec, durationSec, volume, repeatMode, shuffle }` (throttled ~1s for position ticks) |
+| `queue:change` | `queue.read` | `{ queue: TrackItem[], index: number }` |
+| `theme:change` | *(none)* | `Record<string, string>` (CSS variables map) |
+| `settings:change` | *(none)* | `Record<string, unknown>` (effective addon settings) |
+| `ui:action` | `ui.slots` | `{ kind: "playerBar" \| "contextMenu", id: string, track?: TrackItem }` |
+| `audio:frame` | `audio.visualizer` | `{ bins: number[], energy: { bass, mid, treble, level } }` (~30 fps while playing & subscribed) |
+| `message` | *(none)* | `{ from: "background" \| "view", viewId: string \| null, source: string, payload: unknown }` |
+
+### `genesis.player`
+- `getState()` *(perm: `player.read`)* → `Promise<{ hasTrack, isPlaying, positionSec, durationSec, volume, repeatMode, shuffle, coverUrl, track, summary }>`
+- `play()` / `pause()` / `togglePlay()` *(perm: `player.control`)* → `Promise<boolean>`
+- `next()` / `prev()` *(perm: `player.control`)* → `Promise<boolean>`
+- `seek(sec: number)` *(perm: `player.control`)* → `Promise<boolean>`
+- `setVolume(volume: number)` (`0..1`) *(perm: `player.control`)* → `Promise<boolean>`
+- `setRepeat(mode: "off" | "all" | "one")` *(perm: `player.control`)* → `Promise<RepeatMode>`
+- `setShuffle(enabled: boolean)` *(perm: `player.control`)* → `Promise<boolean>`
+
+### `genesis.queue`
+- `get()` *(perm: `queue.read`)* → `Promise<{ queue: TrackItem[], index: number, history: TrackItem[] }>`
+- `playTrack(track, queue?)` *(perm: `queue.write`)* → `Promise<boolean>`
+- `playNext(track)` *(perm: `queue.write`)* → `Promise<boolean>`
+- `addToEnd(track)` *(perm: `queue.write`)* → `Promise<boolean>`
+
+### `genesis.wave`
+- `getSettings()` *(perm: `player.read`)* → `Promise<{ active: boolean, stationId: string, settings: object }>`
+- `start(stationId?, label?)` *(perm: `wave.control`)* → `Promise<boolean>` (default `"user:onyourwave"`)
+- `updateSettings(settings)` *(perm: `wave.control`)* → `Promise<boolean>`
+
+### `genesis.library`
+- `getLikedIds()` *(perm: `library.read`)* → `Promise<string[]>`
+- `getDislikedIds()` *(perm: `library.read`)* → `Promise<string[]>`
+- `getLikedTracks()` *(perm: `library.read`)* → `Promise<TrackItem[]>`
+- `getPlaylists()` *(perm: `library.read`)* → `Promise<PlaylistItem[]>`
+- `getPlaylistTracks(ownerUid, kind)` *(perm: `library.read`)* → `Promise<TrackItem[]>`
+- `toggleLike(trackId, liked?)` *(perm: `library.write`)* → `Promise<boolean>`
+- `setDislike(trackId, disliked)` *(perm: `library.write`)* → `Promise<boolean>`
+- `createPlaylist(title, visibility?)` *(perm: `library.write`)* → `Promise<PlaylistItem | null>`
+- `renamePlaylist(kind, title)` *(perm: `library.write`)* → `Promise<PlaylistItem | null>`
+- `deletePlaylist(kind)` *(perm: `library.delete`)* → `Promise<boolean>`
+- `addTrackToPlaylist(kind, trackId, albumId?)` *(perm: `library.write`)* → `Promise<PlaylistItem>`
+- `removeTrackFromPlaylist(kind, trackId, positionHint?)` *(perm: `library.write`)* → `Promise<PlaylistItem>`
+
+### `genesis.catalog`
+All methods require `catalog.read`:
+- `search(query: string)`
+- `getTrack(trackId: string)`
+- `getAlbum(albumId: number)`
+- `getArtist(artistId: string)`
+- `getForYou()`
+
+### `genesis.lyrics`
+- `get(trackIdOrParams)` *(perm: `lyrics.read`)* — pass `"12345"` or `{ trackId, title?, artist?, album?, durationSec?, preferWordSync? }`
+- `getOverrides()` *(perm: `lyrics.read`)*
+- `saveOverrides(track, patch)` *(perm: `lyrics.write`)* — `track: { id, title, artist, coverUrl? }`, `patch: { offsetSec?, syncMode? }`
+
+### `genesis.stats`
+- `get(period?)` *(perm: `stats.read`)* — `"today" | "week" | "month" | "year" | "all"`
+- `getTopTracks(period?, limit?)` *(perm: `stats.read`)* — `"week" | "month" | "year" | "all"`
+- `clear()` *(perm: `stats.clear`)*
+
+### `genesis.account`
+- `get()` *(perm: `account.read`)* → `Promise<{ authenticated, uid, login, displayName, avatarUrl, hasPlus }>`
+
+### `genesis.devices`
+All methods require `devices.control`:
+- `getState()`
+- `setActive(deviceId: string)`
+- `remoteControl(command)`
+
+### `genesis.eq`
+All methods require `eq.control`:
+- `get()` → `Promise<{ enabled: boolean, bands: number[], presets: string[] }>`
+- `setEnabled(enabled: boolean)`
+- `setBand(index: number, gainDb: number)` (`0..9`, `-12..+12`)
+- `setPreset(gainsOrName: string | number[])`
+
+### `genesis.offline`
+All methods require `offline.manage`:
+- `getTracks()` → `Promise<TrackItem[]>`
+- `download(track: TrackItem)`
+- `remove(trackId: string)`
+
+### `genesis.storage`
+All methods require `storage` (isolated per addon in SQLite, 2 MB limit; key `"__settings__"` is reserved):
+- `get(key, defaultValue?)`
+- `set(key, value)`
+- `remove(key)`
+- `getAll()`
+- `clear()`
+
+### `genesis.settings`
+All methods require `ui.settings`:
+- `getAll()` → returns `manifest.settingsSchema` defaults merged with saved user values
+- `get(key, defaultValue?)`
+- `set(key, value)` → updates saved settings and broadcasts `settings:change`
+
+### `genesis.ui`
+- `toast(message, kind?)` *(perm: `ui.toast`)* — `kind`: `"info" | "success" | "warning" | "error"`
+- `alert(title, message)` *(perm: `ui.toast`)* → `Promise<void>`
+- `confirm(title, message)` *(perm: `ui.toast`)* → `Promise<boolean>`
+- `openModal({ title, file, width?, height?, data? })` *(perm: `ui.slots`)* → `Promise<void>`
+- `closeModal()` *(perm: `ui.slots`)*
+- `registerPage({ id, title, icon?, file })` *(perm: `ui.slots`)* — appears in Desktop Sidebar and Mobile Collection
+- `unregisterPage(id)` *(perm: `ui.slots`)*
+- `registerPlayerBarButton({ id, title, icon, active?, badge? })` *(perm: `ui.slots`)* — triggers `ui:action` `{ kind: "playerBar", id }`
+- `updatePlayerBarButton(id, patch)` *(perm: `ui.slots`)* — `patch`: `{ title?, icon?, active?, badge? }`
+- `unregisterPlayerBarButton(id)` *(perm: `ui.slots`)*
+- `registerContextMenuItem({ id, label, icon? })` *(perm: `ui.slots`)* — triggers `ui:action` `{ kind: "contextMenu", id, track }`
+- `unregisterContextMenuItem(id)` *(perm: `ui.slots`)*
+- `registerNowPlayingWidget({ id, title, icon?, file, height? })` *(perm: `ui.slots`)* — adds a panel toggle to the Now Playing overlay
+- `unregisterNowPlayingWidget(id)` *(perm: `ui.slots`)*
+- `navigate(route)` *(perm: `ui.slots`)* — e.g. `{ view: "addon", pageId: "main" }`, `{ view: "album", albumId: 123 }`, `{ view: "artist", artistId: "456" }`, `{ view: "search", query: "rock" }`, `{ view: "wave" }`
+- `getTheme()` *(no permission)* → `Promise<Record<string, string>>`
+
+### `genesis.net`
+- `fetch(url, init?)` *(perm: `network` + `networkDomains`, or `network.any`)*
+  - `init`: `{ method?, headers?, body?, responseType?: "text" | "json" | "base64" }`
+  - Returns `{ status, statusText, ok, url, headers, body, isBase64, data? }` (when `responseType === "json"`, `data` contains the parsed JSON).
+
+### `genesis.clipboard`, `genesis.system`, `genesis.messaging`, `genesis.audio`
+- `genesis.clipboard.writeText(text)` *(perm: `clipboard.write`)*
+- `genesis.system.openUrl(url)` *(perm: `system.openUrl`, `https://` only)*
+- `genesis.system.getAppInfo()` *(no permission)* → `Promise<{ version, platform, language }>`
+- `genesis.messaging.send(payload)` *(no permission)* — sends a `"message"` event between the addon's background script and its open view iframes
+- `genesis.audio.subscribeVisualizer()` / `unsubscribeVisualizer()` *(perm: `audio.visualizer`)* — automatically managed if you use `genesis.on("audio:frame", ...)`
+
+---
+
+## Supported Icon Names
+
+Pass any of these icon names as `icon` in `registerPage`, `registerPlayerBarButton`, `registerContextMenuItem`, or `registerNowPlayingWidget` (unknown names fall back to `puzzle`):
+
+`puzzle`, `music`, `heart`, `star`, `sparkles`, `sparkle`, `search`, `settings`, `info`, `globe`, `link`, `copy`, `download`, `upload`, `play`, `pause`, `queue`, `playlist`, `lyrics`, `waveform`, `sliders`, `radio`, `compass`, `clock`, `chart`, `terminal`, `code`, `bolt`, `lightning`, `bell`, `eye`, `filter`, `folder`, `image`, `palette`, `share`, `trash`, `edit`, `plus`, `check`, `x`, `external`.
+
+---
+
+## Synced Theme CSS Variables
+
+Every view iframe receives these CSS custom properties on `:root` (`document.documentElement`) automatically on load and whenever the theme or dynamic cover accent changes:
+
+`--bg`, `--surface`, `--surface-2`, `--hover`, `--active`, `--border`, `--border-strong`, `--fg`, `--muted`, `--subtle`, `--accent`, `--accent-rgb`, `--accent-fg`, `--cover-rgb`, `--cover-rgb-2`, `--hifi`, `--danger`, `color-scheme`.
+
+Example usage in a view HTML/CSS file:
+```css
+.card {
+  background: var(--surface, rgba(30, 30, 36, 0.8));
+  color: var(--fg, #f5f5f7);
+  border: 1px solid var(--border, rgba(255, 255, 255, 0.12));
+  border-radius: 14px;
+  padding: 14px;
+}
+.btn {
+  background: var(--accent, #fff);
+  color: var(--accent-fg, #111);
+}
+```
+
+---
+
+## Debugging & Common Pitfalls
+
+- **Logs**: Open **Settings → Addons → Logs** on any addon card. All `console.log/info/warn/error` calls, uncaught errors, and unhandled promise rejections from both background and view iframes appear there with timestamps.
+- **"Permission denied"**: Check that the permission is listed in `manifest.json` **and** that you re-enabled/approved the addon after editing `manifest.json`.
+- **Network error**: Remember `fetch()` is blocked by CSP (`connect-src 'none'`). Use `genesis.net.fetch(...)` and list the host in `networkDomains` (e.g. `"api.lyrics.ovh"` or `"*.github.com"`).
+- **View says "unavailable"**: Ensure the `file` path in `registerPage` / `registerNowPlayingWidget` / `openModal` matches a file inside the addon folder and has a text extension (`.html`, `.htm`, `.js`, `.css`, `.json`, `.svg`).
+
+---
+
+## Working Examples in This Repo
+
+- [`docs/genesis-addon.d.ts`](./genesis-addon.d.ts) — Full TypeScript definitions for `window.genesis`
+- [`docs/addon-examples/now-playing-card/`](./addon-examples/now-playing-card/manifest.json) — Complete example using a sidebar page, PlayerBar button, TrackContextMenu item, Now Playing widget, `settingsSchema`, `storage`, `ui.toast`, and `ui.css`
+- [`docs/addon-examples/mini-visualizer/`](./addon-examples/mini-visualizer/manifest.json) — Real-time audio spectrum canvas widget using `audio.visualizer`

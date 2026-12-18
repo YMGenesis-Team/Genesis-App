@@ -41,6 +41,7 @@ import {
 import { ForYouView } from "../features/foryou/ForYouView";
 import { HomeView } from "../features/home/HomeView";
 import { LocalFilesView } from "../features/local/LocalFilesView";
+import { AddonPageView } from "../addons/components/AddonPageView";
 import { LyricsView } from "../features/lyrics/LyricsView";
 import { NowPlayingOverlay } from "../features/player/NowPlayingOverlay";
 import { PlayerBar } from "../features/player/PlayerBar";
@@ -1066,6 +1067,11 @@ export function DesktopShell() {
 
             {/* FAVORITE TOP TRACKS */}
             {route.view === "favorites" && <FavoriteTracksView />}
+
+            {/* ADDON PAGE */}
+            {route.view === "addon" && (
+              <AddonPageView addonId={route.addonId} pageId={route.pageId} />
+            )}
             </div>
           </main>
         </div>

@@ -1,0 +1,583 @@
+import { useRef, useState } from "react";
+import {
+  ArrowsClockwise,
+  FolderOpen,
+  GearSix,
+  PuzzlePiece,
+  ShieldWarning,
+  TerminalWindow,
+  Trash,
+  UploadSimple,
+  WarningCircle,
+} from "@phosphor-icons/react";
+import { useTranslation } from "react-i18next";
+import { isTauriRuntime, tauriApi } from "../../../api/tauriApi";
+import { useAppStore } from "../../../store/appStore";
+import { useIsMobile } from "../../../utils/isMobile";
+import { addonRuntime } from "../../../addons/addonRuntime";
+import { useAddonStore } from "../../../addons/addonStore";
+import { getHighestRisk } from "../../../addons/permissions";
+import { AddonPermissionModal } from "../../../addons/components/AddonPermissionModal";
+import { AddonSettingsModal } from "../../../addons/components/AddonSettingsForm";
+import type { InstalledAddon, PermissionRisk } from "../../../addons/types";
+import {
+  SettingsGroup,
+  SettingsRow,
+  SettingsSectionHeader,
+  SettingsSwitch,
+} from "../SettingsPrimitives";
+
+function arrayBufferToBase64(buf: ArrayBuffer): string {
+  const bytes = new Uint8Array(buf);
+  const chunkSize = 0x8000;
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+function riskPillClass(risk: PermissionRisk): string {
+  switch (risk) {
+    case "safe":
+      return "bg-emerald-500/12 text-emerald-300 ring-emerald-500/25";
+    case "standard":
+      return "bg-sky-500/12 text-sky-300 ring-sky-500/25";
+    case "elevated":
+      return "bg-amber-500/15 text-amber-300 ring-amber-500/30";
+    case "dangerous":
+      return "bg-danger/15 text-danger ring-danger/35";
+  }
+}
+
+export function AddonsSection() {
+  const { t } = useTranslation();
+  const isMobile = useIsMobile();
+  const bootstrap = useAppStore((s) => s.bootstrap);
+  const isAndroid = bootstrap?.platform === "android";
+
+  const globalEnabled = useAddonStore((s) => s.globalEnabled);
+  const addonsDir = useAddonStore((s) => s.addonsDir);
+  const addons = useAddonStore((s) => s.addons);
+  const loading = useAddonStore((s) => s.loading);
+  const runtimeStatus = useAddonStore((s) => s.runtimeStatus);
+  const runtimeErrors = useAddonStore((s) => s.runtimeErrors);
+  const logs = useAddonStore((s) => s.logs);
+  const clearLogs = useAddonStore((s) => s.clearLogs);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [pendingApproveAddon, setPendingApproveAddon] =
+    useState<InstalledAddon | null>(null);
+  const [settingsAddon, setSettingsAddon] = useState<InstalledAddon | null>(
+    null,
+  );
+  const [openLogsId, setOpenLogsId] = useState<string | null>(null);
+  const [confirmUninstallId, setConfirmUninstallId] = useState<string | null>(
+    null,
+  );
+
+  async function handleFileSelected(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    if (file.size > 20 * 1024 * 1024) {
+      setActionError(
+        t("addons.archive_too_large", {
+          defaultValue: "Addon archive exceeds 20 MB limit.",
+        }),
+      );
+      return;
+    }
+    setBusy(true);
+    setActionError(null);
+    try {
+      const buf = await file.arrayBuffer();
+      const b64 = arrayBufferToBase64(buf);
+      const installed = await addonRuntime.installZip(b64);
+      if (installed.valid && !installed.enabled) {
+        setPendingApproveAddon(installed);
+      }
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleToggleAddon(addon: InstalledAddon, nextEnabled: boolean) {
+    setActionError(null);
+    if (nextEnabled && addon.needsPermissionApproval) {
+      setPendingApproveAddon(addon);
+      return;
+    }
+    try {
+      await addonRuntime.setAddonEnabled(addon.id, nextEnabled, false);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handleApproveAndEnable() {
+    if (!pendingApproveAddon) return;
+    const target = pendingApproveAddon;
+    setPendingApproveAddon(null);
+    setActionError(null);
+    try {
+      await addonRuntime.setAddonEnabled(target.id, true, true);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handleOpenFolder() {
+    setActionError(null);
+    try {
+      await tauriApi.addonOpenFolder();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handleUninstall(addonId: string) {
+    setConfirmUninstallId(null);
+    setActionError(null);
+    try {
+      await addonRuntime.uninstallAddon(addonId);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  return (
+    <div className="space-y-5">
+      <SettingsSectionHeader
+        title={t("addons.title", { defaultValue: "Addons" })}
+        description={t("addons.subtitle", {
+          defaultValue:
+            "Extend Genesis with sandboxed plugins, custom pages, visualizers, and themes. Account OAuth tokens are strictly isolated.",
+        })}
+      />
+
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".zip,.gaddon"
+        onChange={(e) => void handleFileSelected(e)}
+        className="hidden"
+      />
+
+      <SettingsGroup>
+        <SettingsRow
+          title={t("addons.global_enable", {
+            defaultValue: "Enable addon runtime",
+          })}
+          description={t("addons.global_enable_desc", {
+            defaultValue:
+              "Master switch for all installed addons. Disable to troubleshoot or run Genesis without extensions.",
+          })}
+          control={
+            <SettingsSwitch
+              checked={globalEnabled}
+              label={t("addons.global_enable", {
+                defaultValue: "Enable addon runtime",
+              })}
+              onChange={(checked) => {
+                setActionError(null);
+                void addonRuntime.setGlobalEnabled(checked).catch((err) => {
+                  setActionError(
+                    err instanceof Error ? err.message : String(err),
+                  );
+                });
+              }}
+            />
+          }
+        />
+
+        <SettingsRow
+          stacked={isMobile}
+          title={t("addons.manage_title", { defaultValue: "Manage & Install" })}
+          description={
+            addonsDir
+              ? t("addons.folder_path", {
+                  path: addonsDir,
+                  defaultValue: `Folder: ${addonsDir}`,
+                })
+              : undefined
+          }
+          control={
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={busy || !isTauriRuntime()}
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-3 py-1.5 text-xs font-semibold text-accent-fg transition-opacity hover:opacity-90 disabled:opacity-50"
+              >
+                <UploadSimple size={14} weight="bold" />
+                <span>
+                  {t("addons.install_zip", {
+                    defaultValue: "Install .zip / .gaddon",
+                  })}
+                </span>
+              </button>
+
+              {!isAndroid && !isMobile && (
+                <button
+                  type="button"
+                  disabled={!isTauriRuntime()}
+                  onClick={() => void handleOpenFolder()}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-surface px-3 py-1.5 text-xs font-medium text-fg/85 ring-1 ring-border/60 transition-colors hover:bg-hover disabled:opacity-50"
+                >
+                  <FolderOpen size={14} weight="bold" />
+                  <span>
+                    {t("addons.open_folder", { defaultValue: "Open folder" })}
+                  </span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                disabled={loading || !isTauriRuntime()}
+                onClick={() => void addonRuntime.reloadAll()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-surface px-3 py-1.5 text-xs font-medium text-fg/85 ring-1 ring-border/60 transition-colors hover:bg-hover disabled:opacity-50"
+              >
+                <ArrowsClockwise
+                  size={14}
+                  weight="bold"
+                  className={loading ? "animate-spin" : ""}
+                />
+                <span>
+                  {t("addons.reload_all", { defaultValue: "Reload all" })}
+                </span>
+              </button>
+            </div>
+          }
+        />
+      </SettingsGroup>
+
+      {actionError && (
+        <div className="flex items-start gap-2.5 rounded-2xl bg-danger/12 px-4 py-3 text-xs text-danger ring-1 ring-danger/30">
+          <WarningCircle size={16} weight="fill" className="mt-0.5 shrink-0" />
+          <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+            {actionError}
+          </div>
+        </div>
+      )}
+
+      {addons.length === 0 ? (
+        <div className="rounded-2xl bg-surface/55 px-5 py-10 text-center ring-1 ring-border/45">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-surface-2 text-accent/80 ring-1 ring-border/45">
+            <PuzzlePiece size={24} weight="duotone" />
+          </div>
+          <h3 className="mt-3 text-sm font-bold text-fg">
+            {t("addons.empty_title", { defaultValue: "No addons installed" })}
+          </h3>
+          <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed text-muted">
+            {t("addons.empty_desc", {
+              defaultValue:
+                "Install a .zip or .gaddon package, or place an addon folder with manifest.json inside the addons directory. See docs/ADDONS.md to build your own.",
+            })}
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {addons.map((addon) => {
+            const m = addon.manifest;
+            const status = runtimeStatus[addon.id] ?? "stopped";
+            const rtErr = runtimeErrors[addon.id];
+            const addonLogs = logs[addon.id] ?? [];
+            const highestRisk = m ? getHighestRisk(m.permissions) : "safe";
+            const hasSettings = Boolean(
+              m && (m.settingsSchema.length > 0 || m.settingsPage),
+            );
+            const logsOpen = openLogsId === addon.id;
+            const confirmingUninstall = confirmUninstallId === addon.id;
+
+            return (
+              <div
+                key={addon.id}
+                className="overflow-hidden rounded-2xl bg-surface/55 ring-1 ring-border/45"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-3 px-4 py-3.5 sm:px-5">
+                  <div className="flex min-w-0 flex-1 items-start gap-3">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-surface-2 text-accent ring-1 ring-border/45">
+                      {addon.iconDataUrl ? (
+                        <img
+                          src={addon.iconDataUrl}
+                          alt=""
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <PuzzlePiece size={20} weight="duotone" />
+                      )}
+                    </div>
+
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="truncate text-sm font-bold text-fg">
+                          {m?.name ?? addon.folderName}
+                        </span>
+                        {m && (
+                          <span className="rounded-md bg-bg/70 px-1.5 py-0.5 font-mono text-[10px] text-muted">
+                            v{m.version}
+                          </span>
+                        )}
+                        {!addon.valid ? (
+                          <span className="rounded-full bg-danger/15 px-2 py-0.5 text-[10px] font-semibold text-danger ring-1 ring-danger/30">
+                            {t("addons.status_invalid", {
+                              defaultValue: "Invalid",
+                            })}
+                          </span>
+                        ) : addon.needsPermissionApproval ? (
+                          <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-300 ring-1 ring-amber-500/30">
+                            {t("addons.status_approval", {
+                              defaultValue: "Needs approval",
+                            })}
+                          </span>
+                        ) : status === "running" ? (
+                          <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300 ring-1 ring-emerald-500/30">
+                            {t("addons.status_running", {
+                              defaultValue: "Running",
+                            })}
+                          </span>
+                        ) : status === "error" ? (
+                          <span className="rounded-full bg-danger/15 px-2 py-0.5 text-[10px] font-semibold text-danger ring-1 ring-danger/30">
+                            {t("addons.status_error", {
+                              defaultValue: "Error",
+                            })}
+                          </span>
+                        ) : (
+                          <span className="rounded-full bg-bg/70 px-2 py-0.5 text-[10px] font-semibold text-muted ring-1 ring-border/45">
+                            {t("addons.status_disabled", {
+                              defaultValue: "Disabled",
+                            })}
+                          </span>
+                        )}
+
+                        {m && (
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ring-1 ${riskPillClass(
+                              highestRisk,
+                            )}`}
+                          >
+                            {highestRisk}
+                          </span>
+                        )}
+                      </div>
+
+                      {m?.description && (
+                        <p className="mt-1 text-xs text-fg/75 [text-wrap:pretty]">
+                          {m.description}
+                        </p>
+                      )}
+
+                      <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted">
+                        <span className="font-mono">{addon.id}</span>
+                        {m?.author && <span>by {m.author}</span>}
+                        {m && m.permissions.length > 0 && (
+                          <span>
+                            {m.permissions.length}{" "}
+                            {t("addons.perms_count", {
+                              defaultValue: "permissions",
+                            })}
+                          </span>
+                        )}
+                      </div>
+
+                      {(addon.error || rtErr) && (
+                        <div className="mt-2 rounded-xl bg-danger/10 px-3 py-2 text-[11px] text-danger ring-1 ring-danger/25">
+                          {addon.error ?? rtErr}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-2">
+                    {addon.valid && (
+                      <SettingsSwitch
+                        checked={addon.enabled && !addon.needsPermissionApproval}
+                        label={m?.name ?? addon.id}
+                        disabled={!globalEnabled}
+                        onChange={(checked) =>
+                          void handleToggleAddon(addon, checked)
+                        }
+                      />
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/35 bg-bg/25 px-4 py-2 sm:px-5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {addon.valid && addon.needsPermissionApproval && (
+                      <button
+                        type="button"
+                        onClick={() => setPendingApproveAddon(addon)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-300 ring-1 ring-amber-500/30 hover:bg-amber-500/25"
+                      >
+                        <ShieldWarning size={13} weight="bold" />
+                        <span>
+                          {t("addons.review_permissions", {
+                            defaultValue: "Review permissions",
+                          })}
+                        </span>
+                      </button>
+                    )}
+
+                    {hasSettings && addon.enabled && (
+                      <button
+                        type="button"
+                        onClick={() => setSettingsAddon(addon)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-surface px-2.5 py-1 text-[11px] font-medium text-fg/85 ring-1 ring-border/50 hover:bg-hover"
+                      >
+                        <GearSix size={13} weight="bold" />
+                        <span>
+                          {t("addons.settings_btn", {
+                            defaultValue: "Settings",
+                          })}
+                        </span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setOpenLogsId((cur) =>
+                          cur === addon.id ? null : addon.id,
+                        )
+                      }
+                      className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium ring-1 transition-colors ${
+                        logsOpen
+                          ? "bg-accent/15 text-accent ring-accent/35"
+                          : "bg-surface text-fg/85 ring-border/50 hover:bg-hover"
+                      }`}
+                    >
+                      <TerminalWindow size={13} weight="bold" />
+                      <span>
+                        {t("addons.logs_btn", { defaultValue: "Logs" })} (
+                        {addonLogs.length})
+                      </span>
+                    </button>
+
+                    {addon.valid && addon.enabled && (
+                      <button
+                        type="button"
+                        onClick={() => void addonRuntime.reloadAddon(addon.id)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-surface px-2.5 py-1 text-[11px] font-medium text-fg/85 ring-1 ring-border/50 hover:bg-hover"
+                      >
+                        <ArrowsClockwise size={13} weight="bold" />
+                        <span>
+                          {t("addons.reload_short", { defaultValue: "Reload" })}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+
+                  <div>
+                    {confirmingUninstall ? (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => void handleUninstall(addon.id)}
+                          className="rounded-lg bg-danger px-2.5 py-1 text-[11px] font-semibold text-white hover:opacity-90"
+                        >
+                          {t("addons.confirm_uninstall", {
+                            defaultValue: "Confirm delete",
+                          })}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmUninstallId(null)}
+                          className="rounded-lg bg-surface px-2.5 py-1 text-[11px] font-medium text-muted ring-1 ring-border/50 hover:text-fg"
+                        >
+                          {t("addons.cancel", { defaultValue: "Cancel" })}
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmUninstallId(addon.id)}
+                        className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-muted transition-colors hover:bg-danger/12 hover:text-danger"
+                      >
+                        <Trash size={13} weight="bold" />
+                        <span>
+                          {t("addons.uninstall", { defaultValue: "Uninstall" })}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {logsOpen && (
+                  <div className="border-t border-border/35 bg-bg/70 px-4 py-3 sm:px-5">
+                    <div className="mb-2 flex items-center justify-between">
+                      <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                        {t("addons.console_logs", {
+                          defaultValue: "Runtime console",
+                        })}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => clearLogs(addon.id)}
+                        className="text-[11px] text-muted hover:text-fg"
+                      >
+                        {t("addons.clear_logs", { defaultValue: "Clear" })}
+                      </button>
+                    </div>
+                    <div className="max-h-48 space-y-1 overflow-y-auto rounded-xl bg-bg/90 p-2.5 font-mono text-[11px] ring-1 ring-border/40">
+                      {addonLogs.length === 0 ? (
+                        <div className="text-subtle">
+                          {t("addons.no_logs", {
+                            defaultValue: "No log entries yet.",
+                          })}
+                        </div>
+                      ) : (
+                        addonLogs.map((entry) => (
+                          <div
+                            key={entry.id}
+                            className={`flex gap-2 [overflow-wrap:anywhere] ${
+                              entry.level === "error"
+                                ? "text-danger"
+                                : entry.level === "warn"
+                                  ? "text-amber-300"
+                                  : entry.level === "info"
+                                    ? "text-sky-300"
+                                    : "text-fg/80"
+                            }`}
+                          >
+                            <span className="shrink-0 text-subtle">
+                              {new Date(entry.ts).toLocaleTimeString()}
+                            </span>
+                            <span className="shrink-0 text-muted">
+                              [{entry.source}]
+                            </span>
+                            <span>{entry.message}</span>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {pendingApproveAddon && (
+        <AddonPermissionModal
+          addon={pendingApproveAddon}
+          onCancel={() => setPendingApproveAddon(null)}
+          onApprove={() => void handleApproveAndEnable()}
+        />
+      )}
+
+      {settingsAddon && (
+        <AddonSettingsModal
+          addon={settingsAddon}
+          onClose={() => setSettingsAddon(null)}
+        />
+      )}
+    </div>
+  );
+}

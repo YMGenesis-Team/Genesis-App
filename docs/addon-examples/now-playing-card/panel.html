@@ -1,0 +1,35 @@
+<!doctype html>
+<html>
+<head>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="card">
+    <div class="eyebrow">TRACK SUMMARY</div>
+    <div id="title" class="title" style="font-size:15px;">—</div>
+    <div id="artist" class="muted"></div>
+    <div id="pos" class="subtle" style="margin-top:8px;font-family:monospace;">0:00 / 0:00</div>
+  </div>
+  <script>
+    function fmt(sec) {
+      sec = Math.max(0, Math.floor(sec || 0));
+      var m = Math.floor(sec / 60);
+      var s = sec % 60;
+      return m + ":" + (s < 10 ? "0" : "") + s;
+    }
+
+    async function sync() {
+      var st = await genesis.player.getState();
+      document.getElementById("title").textContent = st.hasTrack ? st.summary.title : "Idle";
+      document.getElementById("artist").textContent = st.hasTrack ? st.summary.artist : "";
+      document.getElementById("pos").textContent = fmt(st.positionSec) + " / " + fmt(st.durationSec);
+    }
+
+    genesis.on("track:change", sync);
+    genesis.on("playback:state", function (ev) {
+      document.getElementById("pos").textContent = fmt(ev.positionSec) + " / " + fmt(ev.durationSec);
+    });
+    sync();
+  </script>
+</body>
+</html>

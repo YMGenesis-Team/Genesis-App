@@ -29,6 +29,8 @@ import { usePinnedReorder } from "../../utils/usePinnedReorder";
 import { formatPlayCount } from "../tracks/FavoriteTracksView";
 import { useTranslation } from "react-i18next";
 import i18n from "../../i18n";
+import { useAddonStore } from "../../addons/addonStore";
+import { AddonIcon } from "../../addons/icons";
 
 function chunkTracks(list: TrackItem[], size: number, maxCols: number): TrackItem[][] {
   const cols: TrackItem[][] = [];
@@ -167,6 +169,7 @@ function TrackColumnsCarousel({
 
 export function MobileCollectionView() {
   const { t } = useTranslation();
+  const addonPages = useAddonStore((s) => s.pages);
   const {
     account,
     likedTracks,
@@ -641,6 +644,40 @@ export function MobileCollectionView() {
           ))}
         </div>
       </section>
+
+      {addonPages.length > 0 && (
+        <section className="space-y-3 px-4">
+          <h2 className="font-display text-lg font-extrabold tracking-tight text-fg">
+            {t("addons.title", { defaultValue: "Аддоны" })}
+          </h2>
+          <div className="grid grid-cols-2 gap-2.5">
+            {addonPages.map((pg) => (
+              <button
+                key={`${pg.addonId}:${pg.id}`}
+                type="button"
+                onClick={() =>
+                  navigate({
+                    view: "addon",
+                    addonId: pg.addonId,
+                    pageId: pg.id,
+                  })
+                }
+                className="flex min-h-[56px] items-center gap-3 rounded-xl bg-surface/90 p-2.5 text-left transition-colors active:bg-surface-2"
+              >
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-surface-2 text-accent">
+                  <AddonIcon name={pg.icon} size={19} weight="duotone" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-xs font-bold text-fg">
+                    {pg.title}
+                  </div>
+                  <div className="truncate text-xs text-muted">{pg.addonId}</div>
+                </div>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* 6. Bottom "Ваши дизлайки" button */}
       <div className="px-4 pt-1">

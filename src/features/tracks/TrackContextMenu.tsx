@@ -32,6 +32,9 @@ import { useIsMobile } from "../../utils/isMobile";
 import { useClampedMenuPosition } from "../../utils/useClampedMenuPosition";
 import { useTranslation } from "react-i18next";
 import i18n from "../../i18n";
+import { addonRuntime } from "../../addons/addonRuntime";
+import { useAddonStore } from "../../addons/addonStore";
+import { AddonIcon } from "../../addons/icons";
 
 const PROVIDER_OPTIONS: { id: LyricsProviderId | null; labelKey?: string; label?: string }[] = [
   { id: null, labelKey: "tracks.avto" },
@@ -55,6 +58,7 @@ function formatMenuOffset(sec: number): string {
 
 export function TrackContextMenu() {
   const { t } = useTranslation();
+  const addonContextItems = useAddonStore((s) => s.contextMenuItems);
   const {
     route,
     account,
@@ -685,6 +689,27 @@ export function TrackContextMenu() {
             </button>
           )}
         </div>
+      )}
+
+      {addonContextItems.length > 0 && (
+        <>
+          <div className="my-1 border-t border-border/50" />
+          {addonContextItems.map((item) => (
+            <MenuButton
+              key={`${item.addonId}:${item.id}`}
+              icon={<AddonIcon name={item.icon} size={15} />}
+              label={item.label}
+              onClick={() => {
+                addonRuntime.dispatchUiAction(item.addonId, {
+                  kind: "contextMenu",
+                  id: item.id,
+                  track,
+                });
+                closeTrackMenu();
+              }}
+            />
+          ))}
+        </>
       )}
     </>
   );

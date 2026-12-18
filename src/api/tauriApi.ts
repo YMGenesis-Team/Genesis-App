@@ -1,4 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
+import type {
+  AddonBundle,
+  AddonListResponse,
+  AddonNetFetchRequest,
+  AddonNetFetchResponse,
+  InstalledAddon,
+} from "../addons/types";
 
 export interface BootstrapInfo {
   version: string;
@@ -606,6 +613,30 @@ export const tauriApi = {
   relaunchApp: () => invoke<void>("relaunch_app"),
   updateDiscordRpc: (update: DiscordRpcUpdate) =>
     invoke<void>("update_discord_rpc", { update }),
+  addonList: () => invoke<AddonListResponse>("addon_list"),
+  addonGetBundle: (id: string) => invoke<AddonBundle>("addon_get_bundle", { id }),
+  addonSetGlobalEnabled: (enabled: boolean) =>
+    invoke<void>("addon_set_global_enabled", { enabled }),
+  addonSetEnabled: (
+    id: string,
+    enabled: boolean,
+    approvePermissions: boolean,
+  ) =>
+    invoke<void>("addon_set_enabled", {
+      id,
+      enabled,
+      approvePermissions,
+    }),
+  addonInstallZip: (base64Data: string) =>
+    invoke<InstalledAddon>("addon_install_zip", { base64Data }),
+  addonUninstall: (id: string) => invoke<void>("addon_uninstall", { id }),
+  addonOpenFolder: () => invoke<void>("addon_open_folder"),
+  addonStorageGet: (id: string) =>
+    invoke<string>("addon_storage_get", { id }),
+  addonStorageSet: (id: string, dataJson: string) =>
+    invoke<void>("addon_storage_set", { id, dataJson }),
+  addonNetFetch: (id: string, req: AddonNetFetchRequest) =>
+    invoke<AddonNetFetchResponse>("addon_net_fetch", { id, req }),
 };
 
 export type HotkeyDisplayMode = "app" | "global" | "none";

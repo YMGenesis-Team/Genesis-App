@@ -27,6 +27,9 @@ import { FillProgressBackdrop } from "./FillProgressBackdrop";
 import { VolumeControl } from "./VolumeControl";
 import { WaveTimeline } from "./WaveTimeline";
 import { useTranslation } from "react-i18next";
+import { addonRuntime } from "../../addons/addonRuntime";
+import { useAddonStore } from "../../addons/addonStore";
+import { AddonIcon } from "../../addons/icons";
 
 function formatTime(sec: number): string {
   if (!Number.isFinite(sec) || sec < 0) return "0:00";
@@ -37,6 +40,7 @@ function formatTime(sec: number): string {
 
 export function PlayerBar() {
   const { t } = useTranslation();
+  const addonButtons = useAddonStore((s) => s.playerBarButtons);
   const {
     currentTrack,
     currentTrackRaw,
@@ -414,6 +418,35 @@ export function PlayerBar() {
         <div className="mr-1">
           <EqPopoverButton direction="up" />
         </div>
+
+        {addonButtons.map((btn) => (
+          <button
+            key={`${btn.addonId}:${btn.id}`}
+            type="button"
+            aria-label={btn.title}
+            title={btn.title}
+            onClick={() =>
+              addonRuntime.dispatchUiAction(btn.addonId, {
+                kind: "playerBar",
+                id: btn.id,
+              })
+            }
+            className={`relative flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-hover ${
+              btn.active ? "text-accent" : "text-fg/75 hover:text-fg"
+            }`}
+          >
+            <AddonIcon
+              name={btn.icon}
+              size={17}
+              weight={btn.active ? "fill" : "regular"}
+            />
+            {btn.badge && (
+              <span className="absolute -right-0.5 -top-0.5 rounded-full bg-accent px-1 text-[9px] font-bold leading-tight text-accent-fg">
+                {btn.badge}
+              </span>
+            )}
+          </button>
+        ))}
 
         <button
           aria-label={t("player.teksty")}

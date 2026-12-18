@@ -1,0 +1,1558 @@
+import { openUrl } from "@tauri-apps/plugin-opener";
+import {
+  isTauriRuntime,
+  tauriApi,
+  type TrackItem,
+  type YnisonRemoteCommand,
+} from "../api/tauriApi";
+import { audioEngine, EQ_PRESETS } from "../audio/audioEngine";
+import i18n from "../i18n";
+import { useAppStore, type RepeatMode } from "../store/appStore";
+import { useAddonStore } from "./addonStore";
+import { sanitizeAddonCss } from "./cssSanitizer";
+import { buildSandboxedSrcdoc } from "./sdkBootstrap";
+import type {
+  AddonBundle,
+  AddonNetFetchRequest,
+  AddonPermission,
+  InstalledAddon,
+} from "./types";
+
+interface ViewRegistration {
+  viewId: string;
+  iframe: HTMLIFrameElement;
+  token: string;
+  visualizerSubscribed: boolean;
+}
+
+interface RunningAddon {
+  id: string;
+  bundle: AddonBundle;
+  token: string;
+  iframe: HTMLIFrameElement;
+  styleEl: HTMLStyleElement | null;
+  storageData: Record<string, unknown>;
+  views: Map<string, ViewRegistration>;
+  visualizerSubscribed: boolean;
+}
+
+const THEME_CSS_VAR_KEYS = [
+  "--bg",
+  "--surface",
+  "--surface-2",
+  "--hover",
+  "--active",
+  "--border",
+  "--border-strong",
+  "--fg",
+  "--muted",
+  "--subtle",
+  "--accent",
+  "--accent-rgb",
+  "--accent-fg",
+  "--cover-rgb",
+  "--cover-rgb-2",
+  "--hifi",
+  "--danger",
+];
+
+function generateSessionToken(): string {
+  const arr = new Uint8Array(16);
+  crypto.getRandomValues(arr);
+  return Array.from(arr, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function getThemeVars(): Record<string, string> {
+  if (typeof document === "undefined") return {};
+  const cs = getComputedStyle(document.documentElement);
+  const out: Record<string, string> = {};
+  for (const key of THEME_CSS_VAR_KEYS) {
+    const val = cs.getPropertyValue(key).trim();
+    if (val) out[key] = val;
+  }
+  const scheme = cs.colorScheme?.trim();
+  if (scheme) out["color-scheme"] = scheme;
+  return out;
+}
+
+function trackItemFromCurrent(s: ReturnType<typeof useAppStore.getState>): TrackItem | null {
+  if (s.currentTrackRaw) return s.currentTrackRaw;
+  if (!s.hasPlayedTrack || s.currentTrack.id === "idle") return null;
+  return {
+    id: s.currentTrack.id,
+    albumId: s.currentAlbumId,
+    title: s.currentTrack.title,
+    artist: s.currentTrack.artist,
+    album: s.currentTrack.album,
+    durationMs: Math.round(s.currentTrack.durationSec * 1000),
+    coverUrl: s.currentCoverUrl,
+    available: true,
+    accentColor: null,
+  };
+}
+
+class AddonRuntimeManager {
+  private hostContainer: HTMLDivElement | null = null;
+  private running = new Map<string, RunningAddon>();
+  private initialized = false;
+  private initPromise: Promise<void> | null = null;
+  private unsubStore: (() => void) | null = null;
+  private themeObserver: MutationObserver | null = null;
+  private visualizerRaf: number | null = null;
+  private lastPositionEmitMs = 0;
+  private lastVisualizerEmitMs = 0;
+  private authPaused = false;
+
+  private ensureHostContainer(): HTMLDivElement {
+    if (this.hostContainer && document.body.contains(this.hostContainer)) {
+      return this.hostContainer;
+    }
+    const el = document.createElement("div");
+    el.setAttribute("data-genesis-addons-host", "true");
+    el.style.cssText =
+      "position:fixed;width:0;height:0;overflow:hidden;opacity:0;pointer-events:none;";
+    document.body.appendChild(el);
+    this.hostContainer = el;
+    return el;
+  }
+
+  private onWindowMessage = (ev: MessageEvent) => {
+    const msg = ev.data;
+    if (!msg || typeof msg !== "object" || msg.__genesis !== true) return;
+    if (!ev.source) return;
+
+    // Locate target addon + source (either background iframe or registered view iframe)
+    let matchedAddon: RunningAddon | null = null;
+    let sourceIframe: HTMLIFrameElement | null = null;
+    let sourceLabel = "background";
+    let viewId: string | undefined;
+
+    for (const inst of this.running.values()) {
+      if (ev.source === inst.iframe.contentWindow && msg.token === inst.token) {
+        matchedAddon = inst;
+        sourceIframe = inst.iframe;
+        sourceLabel = "background";
+        break;
+      }
+      for (const view of inst.views.values()) {
+        if (ev.source === view.iframe.contentWindow && msg.token === view.token) {
+          matchedAddon = inst;
+          sourceIframe = view.iframe;
+          sourceLabel = `view:${view.viewId}`;
+          viewId = view.viewId;
+          break;
+        }
+      }
+      if (matchedAddon) break;
+    }
+
+    if (!matchedAddon || !sourceIframe) return;
+
+    if (msg.type === "log") {
+      const lvl =
+        msg.level === "warn" || msg.level === "error" || msg.level === "info"
+          ? msg.level
+          : "log";
+      useAddonStore
+        .getState()
+        .pushLog(
+          matchedAddon.id,
+          lvl,
+          typeof msg.source === "string" ? msg.source : sourceLabel,
+          String(msg.message ?? ""),
+        );
+      return;
+    }
+
+    if (msg.type === "rpc") {
+      const id = msg.id;
+      const method = String(msg.method ?? "");
+      const params = (msg.params && typeof msg.params === "object"
+        ? msg.params
+        : {}) as Record<string, unknown>;
+
+      void this.handleRpc(matchedAddon, sourceLabel, viewId, method, params)
+        .then((result) => {
+          sourceIframe?.contentWindow?.postMessage(
+            {
+              __genesis: true,
+              token: msg.token,
+              type: "rpc-res",
+              id,
+              ok: true,
+              result,
+            },
+            "*",
+          );
+        })
+        .catch((err) => {
+          const errMsg = err instanceof Error ? err.message : String(err);
+          sourceIframe?.contentWindow?.postMessage(
+            {
+              __genesis: true,
+              token: msg.token,
+              type: "rpc-res",
+              id,
+              ok: false,
+              error: errMsg,
+            },
+            "*",
+          );
+        });
+    }
+  };
+
+  private requirePerm(inst: RunningAddon, perm: AddonPermission) {
+    if (!inst.bundle.approvedPermissions.includes(perm)) {
+      throw new Error(`Permission denied: "${perm}" is required`);
+    }
+  }
+
+  private async saveAddonStorage(inst: RunningAddon): Promise<void> {
+    const json = JSON.stringify(inst.storageData);
+    await tauriApi.addonStorageSet(inst.id, json);
+  }
+
+  private async handleRpc(
+    inst: RunningAddon,
+    sourceLabel: string,
+    viewId: string | undefined,
+    method: string,
+    params: Record<string, unknown>,
+  ): Promise<unknown> {
+    const app = useAppStore.getState();
+
+    switch (method) {
+      // ---- Player ----
+      case "player.getState": {
+        this.requirePerm(inst, "player.read");
+        return {
+          hasTrack: app.hasPlayedTrack,
+          isPlaying: app.isPlaying,
+          positionSec: app.positionSec,
+          durationSec: app.currentTrack.durationSec,
+          volume: app.volume,
+          repeatMode: app.repeat,
+          shuffle: app.shuffle,
+          coverUrl: app.currentCoverUrl,
+          track: trackItemFromCurrent(app),
+          summary: app.currentTrack,
+        };
+      }
+      case "player.play": {
+        this.requirePerm(inst, "player.control");
+        if (!app.isPlaying) app.togglePlay();
+        return true;
+      }
+      case "player.pause": {
+        this.requirePerm(inst, "player.control");
+        if (app.isPlaying) app.togglePlay();
+        return true;
+      }
+      case "player.togglePlay": {
+        this.requirePerm(inst, "player.control");
+        app.togglePlay();
+        return !app.isPlaying;
+      }
+      case "player.next": {
+        this.requirePerm(inst, "player.control");
+        await app.playNext();
+        return true;
+      }
+      case "player.prev": {
+        this.requirePerm(inst, "player.control");
+        await app.playPrev();
+        return true;
+      }
+      case "player.seek": {
+        this.requirePerm(inst, "player.control");
+        const sec = Number(params.sec ?? 0);
+        if (!Number.isFinite(sec) || sec < 0) {
+          throw new Error("Invalid seek position");
+        }
+        app.seekTo(sec, { userInitiated: true });
+        return true;
+      }
+      case "player.setVolume": {
+        this.requirePerm(inst, "player.control");
+        const vol = Number(params.volume);
+        if (!Number.isFinite(vol)) throw new Error("Invalid volume");
+        app.setVolume(Math.max(0, Math.min(1, vol)));
+        return true;
+      }
+      case "player.setRepeat": {
+        this.requirePerm(inst, "player.control");
+        const mode = String(params.mode ?? "off") as RepeatMode;
+        if (mode !== "off" && mode !== "all" && mode !== "one") {
+          throw new Error("Repeat mode must be 'off', 'all', or 'one'");
+        }
+        useAppStore.setState({ repeat: mode });
+        return mode;
+      }
+      case "player.setShuffle": {
+        this.requirePerm(inst, "player.control");
+        const enabled = Boolean(params.enabled);
+        useAppStore.setState({ shuffle: enabled });
+        return enabled;
+      }
+
+      // ---- Queue ----
+      case "queue.get": {
+        this.requirePerm(inst, "queue.read");
+        return {
+          queue: app.queue,
+          index: app.queueIndex,
+          history: app.playHistory,
+        };
+      }
+      case "queue.playTrack": {
+        this.requirePerm(inst, "queue.write");
+        const track = params.track as TrackItem | undefined;
+        if (!track || !track.id) throw new Error("track object with id is required");
+        const list = Array.isArray(params.queue)
+          ? (params.queue as TrackItem[])
+          : undefined;
+        await app.playTrack(track, list);
+        return true;
+      }
+      case "queue.playNext": {
+        this.requirePerm(inst, "queue.write");
+        const track = params.track as TrackItem | undefined;
+        if (!track || !track.id) throw new Error("track object with id is required");
+        app.playNextInQueue(track);
+        return true;
+      }
+      case "queue.addToEnd": {
+        this.requirePerm(inst, "queue.write");
+        const track = params.track as TrackItem | undefined;
+        if (!track || !track.id) throw new Error("track object with id is required");
+        app.addToQueueEnd(track);
+        return true;
+      }
+
+      // ---- Wave ----
+      case "wave.getSettings": {
+        this.requirePerm(inst, "player.read");
+        return {
+          active: app.waveActive,
+          stationId: app.waveStationId,
+          settings: app.waveSettings,
+        };
+      }
+      case "wave.start": {
+        this.requirePerm(inst, "wave.control");
+        const stationId =
+          typeof params.stationId === "string" && params.stationId.trim()
+            ? params.stationId.trim()
+            : "user:onyourwave";
+        const label =
+          typeof params.label === "string" ? params.label : undefined;
+        await app.startStationWave(stationId, label);
+        return true;
+      }
+      case "wave.updateSettings": {
+        this.requirePerm(inst, "wave.control");
+        const settings = (params.settings ?? {}) as Parameters<
+          typeof app.applyWaveSettings
+        >[0];
+        await app.applyWaveSettings(settings);
+        return true;
+      }
+
+      // ---- Library ----
+      case "library.getLikedIds": {
+        this.requirePerm(inst, "library.read");
+        return Array.from(app.likedIds);
+      }
+      case "library.getDislikedIds": {
+        this.requirePerm(inst, "library.read");
+        return Array.from(app.dislikedIds);
+      }
+      case "library.getLikedTracks": {
+        this.requirePerm(inst, "library.read");
+        return app.likedTracks;
+      }
+      case "library.getPlaylists": {
+        this.requirePerm(inst, "library.read");
+        return app.playlists;
+      }
+      case "library.getPlaylistTracks": {
+        this.requirePerm(inst, "library.read");
+        const uid = Number(params.ownerUid);
+        const kind = Number(params.kind);
+        if (!Number.isFinite(uid) || !Number.isFinite(kind)) {
+          throw new Error("ownerUid and kind are required");
+        }
+        return await tauriApi.getPlaylistTracks(uid, kind);
+      }
+      case "library.toggleLike": {
+        this.requirePerm(inst, "library.write");
+        const trackId = String(params.trackId ?? "");
+        if (!trackId) throw new Error("trackId is required");
+        const targetLiked =
+          typeof params.liked === "boolean"
+            ? params.liked
+            : !app.likedIds.has(trackId);
+        if (isTauriRuntime() && app.account) {
+          await tauriApi.toggleTrackLike(trackId, targetLiked);
+        }
+        app.markTrackLiked(trackId, targetLiked);
+        return targetLiked;
+      }
+      case "library.setDislike": {
+        this.requirePerm(inst, "library.write");
+        const trackId = String(params.trackId ?? "");
+        if (!trackId) throw new Error("trackId is required");
+        const disliked = Boolean(params.disliked);
+        await tauriApi.setTrackDislike(trackId, disliked);
+        const next = new Set(useAppStore.getState().dislikedIds);
+        if (disliked) next.add(trackId);
+        else next.delete(trackId);
+        useAppStore.setState({ dislikedIds: next });
+        return disliked;
+      }
+      case "library.createPlaylist": {
+        this.requirePerm(inst, "library.write");
+        const title = String(params.title ?? "").trim();
+        if (!title) throw new Error("Playlist title is required");
+        const vis = params.visibility === "public" ? "public" : "private";
+        return await app.createPlaylist(title, vis);
+      }
+      case "library.renamePlaylist": {
+        this.requirePerm(inst, "library.write");
+        const kind = Number(params.kind);
+        const title = String(params.title ?? "").trim();
+        if (!Number.isFinite(kind) || !title) {
+          throw new Error("kind and title are required");
+        }
+        const pl = app.playlists.find((p) => p.kind === kind);
+        if (!pl) throw new Error(`Playlist kind ${kind} not found`);
+        return await app.renamePlaylist(pl, title);
+      }
+      case "library.deletePlaylist": {
+        this.requirePerm(inst, "library.delete");
+        const kind = Number(params.kind);
+        const pl = app.playlists.find((p) => p.kind === kind);
+        if (!pl) throw new Error(`Playlist kind ${kind} not found`);
+        await app.deletePlaylist(pl);
+        return true;
+      }
+      case "library.addTrackToPlaylist": {
+        this.requirePerm(inst, "library.write");
+        const kind = Number(params.kind);
+        const trackId = String(params.trackId ?? "");
+        const albumId =
+          params.albumId !== undefined && params.albumId !== null
+            ? Number(params.albumId)
+            : null;
+        if (!Number.isFinite(kind) || !trackId) {
+          throw new Error("kind and trackId are required");
+        }
+        const updated = await tauriApi.addTrackToPlaylist(kind, trackId, albumId);
+        useAppStore.setState((s) => ({
+          playlists: s.playlists.map((p) => (p.kind === updated.kind ? updated : p)),
+          playlistVersion: s.playlistVersion + 1,
+        }));
+        return updated;
+      }
+      case "library.removeTrackFromPlaylist": {
+        this.requirePerm(inst, "library.write");
+        const kind = Number(params.kind);
+        const trackId = String(params.trackId ?? "");
+        const positionHint =
+          typeof params.positionHint === "number"
+            ? params.positionHint
+            : undefined;
+        if (!Number.isFinite(kind) || !trackId) {
+          throw new Error("kind and trackId are required");
+        }
+        const updated = await tauriApi.removeTrackFromPlaylist(
+          kind,
+          trackId,
+          positionHint,
+        );
+        useAppStore.setState((s) => ({
+          playlists: s.playlists.map((p) => (p.kind === updated.kind ? updated : p)),
+          playlistVersion: s.playlistVersion + 1,
+        }));
+        return updated;
+      }
+
+      // ---- Catalog ----
+      case "catalog.search": {
+        this.requirePerm(inst, "catalog.read");
+        return await tauriApi.searchCatalog(String(params.query ?? ""));
+      }
+      case "catalog.getTrack": {
+        this.requirePerm(inst, "catalog.read");
+        return await tauriApi.getTrackById(String(params.trackId ?? ""));
+      }
+      case "catalog.getAlbum": {
+        this.requirePerm(inst, "catalog.read");
+        return await tauriApi.getAlbumDetails(Number(params.albumId));
+      }
+      case "catalog.getArtist": {
+        this.requirePerm(inst, "catalog.read");
+        return await tauriApi.getArtistProfile(String(params.artistId ?? ""));
+      }
+      case "catalog.getForYou": {
+        this.requirePerm(inst, "catalog.read");
+        return await tauriApi.getForYouFeed();
+      }
+
+      // ---- Lyrics ----
+      case "lyrics.get": {
+        this.requirePerm(inst, "lyrics.read");
+        const trackId = String(params.trackId ?? "");
+        if (!trackId) throw new Error("trackId is required");
+        return await tauriApi.getTrackLyrics({
+          trackId,
+          title: typeof params.title === "string" ? params.title : undefined,
+          artist: typeof params.artist === "string" ? params.artist : undefined,
+          album: typeof params.album === "string" ? params.album : undefined,
+          durationSec:
+            typeof params.durationSec === "number" ? params.durationSec : undefined,
+          preferWordSync:
+            typeof params.preferWordSync === "boolean"
+              ? params.preferWordSync
+              : undefined,
+        });
+      }
+      case "lyrics.getOverrides": {
+        this.requirePerm(inst, "lyrics.read");
+        return app.trackLyricsOverrides;
+      }
+      case "lyrics.saveOverrides": {
+        this.requirePerm(inst, "lyrics.write");
+        const track = params.track as {
+          id: string;
+          title: string;
+          artist: string;
+          coverUrl?: string | null;
+        };
+        const patch = (params.patch ?? {}) as {
+          offsetSec?: number;
+          syncMode?: "default" | "word" | "line";
+        };
+        if (!track || !track.id) throw new Error("track object with id is required");
+        app.setTrackLyricsOverride(track, patch);
+        return true;
+      }
+
+      // ---- Stats ----
+      case "stats.get": {
+        this.requirePerm(inst, "stats.read");
+        const period = String(params.period ?? "month") as
+          | "today"
+          | "week"
+          | "month"
+          | "year"
+          | "all";
+        return await tauriApi.getListeningStats(period);
+      }
+      case "stats.getTopTracks": {
+        this.requirePerm(inst, "stats.read");
+        const period = String(params.period ?? "all") as
+          | "week"
+          | "month"
+          | "year"
+          | "all";
+        const limit = Number(params.limit ?? 50);
+        return await tauriApi.getTopPlayedTracks(period, limit);
+      }
+      case "stats.clear": {
+        this.requirePerm(inst, "stats.clear");
+        await tauriApi.clearListeningStats();
+        return true;
+      }
+
+      // ---- Account (safe public profile ONLY — NEVER token) ----
+      case "account.get": {
+        this.requirePerm(inst, "account.read");
+        const acc = app.account;
+        if (!acc) {
+          return {
+            authenticated: false,
+            uid: null,
+            login: null,
+            displayName: null,
+            avatarUrl: null,
+            hasPlus: false,
+          };
+        }
+        return {
+          authenticated: true,
+          uid: acc.account.uid,
+          login: acc.account.login,
+          displayName: acc.account.displayName || acc.account.fullName,
+          avatarUrl: acc.account.avatarUrl ?? null,
+          hasPlus: Boolean(acc.plus?.hasPlus),
+        };
+      }
+
+      // ---- Devices ----
+      case "devices.getState": {
+        this.requirePerm(inst, "devices.control");
+        return app.ynisonState ?? (await tauriApi.getYnisonState());
+      }
+      case "devices.setActive": {
+        this.requirePerm(inst, "devices.control");
+        const deviceId = String(params.deviceId ?? "");
+        if (!deviceId) throw new Error("deviceId is required");
+        await app.selectYnisonDevice(deviceId);
+        return true;
+      }
+      case "devices.remoteControl": {
+        this.requirePerm(inst, "devices.control");
+        const command = params.command as YnisonRemoteCommand;
+        if (!command || !command.type) throw new Error("command is required");
+        await tauriApi.ynisonRemoteControl(command);
+        return true;
+      }
+
+      // ---- Equalizer ----
+      case "eq.get": {
+        this.requirePerm(inst, "eq.control");
+        return {
+          enabled: app.eqEnabled,
+          bands: app.eqBands,
+          presets: Object.keys(EQ_PRESETS),
+        };
+      }
+      case "eq.setEnabled": {
+        this.requirePerm(inst, "eq.control");
+        app.setEqEnabled(Boolean(params.enabled));
+        return true;
+      }
+      case "eq.setBand": {
+        this.requirePerm(inst, "eq.control");
+        app.setEqBand(Number(params.index), Number(params.gainDb));
+        return true;
+      }
+      case "eq.setPreset": {
+        this.requirePerm(inst, "eq.control");
+        const p = params.preset;
+        if (typeof p === "string") {
+          const gains = EQ_PRESETS[p];
+          if (!gains) throw new Error(`Unknown EQ preset '${p}'`);
+          app.setEqPreset(gains);
+          return gains;
+        }
+        if (Array.isArray(p)) {
+          app.setEqPreset(p.map((n) => Number(n)));
+          return p;
+        }
+        throw new Error("preset must be a preset name or array of 10 numbers");
+      }
+
+      // ---- Offline ----
+      case "offline.getTracks": {
+        this.requirePerm(inst, "offline.manage");
+        return app.offlineTracks;
+      }
+      case "offline.download": {
+        this.requirePerm(inst, "offline.manage");
+        const track = params.track as TrackItem | undefined;
+        if (!track || !track.id) throw new Error("track object with id is required");
+        await app.downloadTrackOffline(track);
+        return true;
+      }
+      case "offline.remove": {
+        this.requirePerm(inst, "offline.manage");
+        const trackId = String(params.trackId ?? "");
+        if (!trackId) throw new Error("trackId is required");
+        await app.removeOfflineTrack(trackId);
+        return true;
+      }
+
+      // ---- Storage ----
+      case "storage.get": {
+        this.requirePerm(inst, "storage");
+        const key = String(params.key ?? "");
+        if (!key || key === "__settings__") {
+          throw new Error("Invalid storage key");
+        }
+        return key in inst.storageData
+          ? inst.storageData[key]
+          : params.defaultValue ?? null;
+      }
+      case "storage.set": {
+        this.requirePerm(inst, "storage");
+        const key = String(params.key ?? "");
+        if (!key || key === "__settings__") {
+          throw new Error("Invalid storage key");
+        }
+        inst.storageData[key] = params.value ?? null;
+        await this.saveAddonStorage(inst);
+        return true;
+      }
+      case "storage.remove": {
+        this.requirePerm(inst, "storage");
+        const key = String(params.key ?? "");
+        if (!key || key === "__settings__") {
+          throw new Error("Invalid storage key");
+        }
+        delete inst.storageData[key];
+        await this.saveAddonStorage(inst);
+        return true;
+      }
+      case "storage.getAll": {
+        this.requirePerm(inst, "storage");
+        const clone: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(inst.storageData)) {
+          if (k !== "__settings__") clone[k] = v;
+        }
+        return clone;
+      }
+      case "storage.clear": {
+        this.requirePerm(inst, "storage");
+        const keptSettings = inst.storageData.__settings__;
+        inst.storageData =
+          keptSettings !== undefined ? { __settings__: keptSettings } : {};
+        await this.saveAddonStorage(inst);
+        return true;
+      }
+
+      // ---- Settings ----
+      case "settings.getAll": {
+        this.requirePerm(inst, "ui.settings");
+        return this.getEffectiveSettings(inst);
+      }
+      case "settings.get": {
+        this.requirePerm(inst, "ui.settings");
+        const key = String(params.key ?? "");
+        const all = this.getEffectiveSettings(inst);
+        return key in all ? all[key] : params.defaultValue ?? null;
+      }
+      case "settings.set": {
+        this.requirePerm(inst, "ui.settings");
+        const key = String(params.key ?? "");
+        if (!key) throw new Error("Setting key is required");
+        await this.updateAddonSettings(inst.id, { [key]: params.value });
+        return true;
+      }
+
+      // ---- UI ----
+      case "ui.toast": {
+        this.requirePerm(inst, "ui.toast");
+        const message = String(params.message ?? "").trim();
+        if (!message) return null;
+        const kind =
+          params.kind === "success" ||
+          params.kind === "warning" ||
+          params.kind === "error"
+            ? params.kind
+            : "info";
+        const toastId = useAddonStore.getState().pushToast({
+          addonId: inst.id,
+          addonName: inst.bundle.manifest.name,
+          message,
+          kind,
+        });
+        window.setTimeout(() => {
+          useAddonStore.getState().dismissToast(toastId);
+        }, 4200);
+        return toastId;
+      }
+      case "ui.alert": {
+        this.requirePerm(inst, "ui.toast");
+        return await new Promise<void>((resolve) => {
+          useAddonStore.getState().setActiveModal({
+            kind: "alert",
+            requestId: `${Date.now()}`,
+            addonId: inst.id,
+            addonName: inst.bundle.manifest.name,
+            title: String(params.title ?? inst.bundle.manifest.name),
+            message: String(params.message ?? ""),
+            resolve: () => {
+              useAddonStore.getState().setActiveModal(null);
+              resolve();
+            },
+          });
+        });
+      }
+      case "ui.confirm": {
+        this.requirePerm(inst, "ui.toast");
+        return await new Promise<boolean>((resolve) => {
+          useAddonStore.getState().setActiveModal({
+            kind: "confirm",
+            requestId: `${Date.now()}`,
+            addonId: inst.id,
+            addonName: inst.bundle.manifest.name,
+            title: String(params.title ?? inst.bundle.manifest.name),
+            message: String(params.message ?? ""),
+            resolve: (ok: boolean) => {
+              useAddonStore.getState().setActiveModal(null);
+              resolve(ok);
+            },
+          });
+        });
+      }
+      case "ui.openModal": {
+        this.requirePerm(inst, "ui.slots");
+        const file = String(params.file ?? "");
+        if (!file) throw new Error("Modal file is required");
+        return await new Promise<void>((resolve) => {
+          useAddonStore.getState().setActiveModal({
+            kind: "iframe",
+            requestId: `${Date.now()}`,
+            addonId: inst.id,
+            addonName: inst.bundle.manifest.name,
+            title: String(params.title ?? inst.bundle.manifest.name),
+            file,
+            width: typeof params.width === "number" ? params.width : undefined,
+            height: typeof params.height === "number" ? params.height : undefined,
+            data: params.data,
+            resolve: () => {
+              useAddonStore.getState().setActiveModal(null);
+              resolve();
+            },
+          });
+        });
+      }
+      case "ui.closeModal": {
+        this.requirePerm(inst, "ui.slots");
+        const active = useAddonStore.getState().activeModal;
+        if (active && active.addonId === inst.id) {
+          if (active.kind === "confirm") active.resolve(false);
+          else active.resolve();
+        }
+        return true;
+      }
+      case "ui.registerPage": {
+        this.requirePerm(inst, "ui.slots");
+        const id = String(params.id ?? "").trim();
+        const title = String(params.title ?? "").trim();
+        const file = String(params.file ?? "").trim();
+        if (!id || !title || !file) {
+          throw new Error("registerPage requires id, title, and file");
+        }
+        useAddonStore.getState().registerPage({
+          addonId: inst.id,
+          id,
+          title,
+          icon: typeof params.icon === "string" ? params.icon : undefined,
+          file,
+        });
+        return true;
+      }
+      case "ui.unregisterPage": {
+        this.requirePerm(inst, "ui.slots");
+        useAddonStore.getState().unregisterPage(inst.id, String(params.id ?? ""));
+        return true;
+      }
+      case "ui.registerPlayerBarButton": {
+        this.requirePerm(inst, "ui.slots");
+        const id = String(params.id ?? "").trim();
+        const title = String(params.title ?? "").trim();
+        const icon = String(params.icon ?? "puzzle").trim();
+        if (!id || !title) {
+          throw new Error("registerPlayerBarButton requires id and title");
+        }
+        useAddonStore.getState().registerPlayerBarButton({
+          addonId: inst.id,
+          id,
+          title,
+          icon,
+          active: typeof params.active === "boolean" ? params.active : false,
+          badge: typeof params.badge === "string" ? params.badge : undefined,
+        });
+        return true;
+      }
+      case "ui.updatePlayerBarButton": {
+        this.requirePerm(inst, "ui.slots");
+        const id = String(params.id ?? "");
+        const patch = (params.patch ?? {}) as Record<string, unknown>;
+        useAddonStore.getState().updatePlayerBarButton(inst.id, id, {
+          ...(typeof patch.title === "string" ? { title: patch.title } : {}),
+          ...(typeof patch.icon === "string" ? { icon: patch.icon } : {}),
+          ...(typeof patch.active === "boolean" ? { active: patch.active } : {}),
+          ...(patch.badge === undefined
+            ? {}
+            : { badge: patch.badge ? String(patch.badge) : undefined }),
+        });
+        return true;
+      }
+      case "ui.unregisterPlayerBarButton": {
+        this.requirePerm(inst, "ui.slots");
+        useAddonStore
+          .getState()
+          .unregisterPlayerBarButton(inst.id, String(params.id ?? ""));
+        return true;
+      }
+      case "ui.registerContextMenuItem": {
+        this.requirePerm(inst, "ui.slots");
+        const id = String(params.id ?? "").trim();
+        const label = String(params.label ?? "").trim();
+        if (!id || !label) {
+          throw new Error("registerContextMenuItem requires id and label");
+        }
+        useAddonStore.getState().registerContextMenuItem({
+          addonId: inst.id,
+          id,
+          label,
+          icon: typeof params.icon === "string" ? params.icon : undefined,
+        });
+        return true;
+      }
+      case "ui.unregisterContextMenuItem": {
+        this.requirePerm(inst, "ui.slots");
+        useAddonStore
+          .getState()
+          .unregisterContextMenuItem(inst.id, String(params.id ?? ""));
+        return true;
+      }
+      case "ui.registerNowPlayingWidget": {
+        this.requirePerm(inst, "ui.slots");
+        const id = String(params.id ?? "").trim();
+        const title = String(params.title ?? "").trim();
+        const file = String(params.file ?? "").trim();
+        if (!id || !title || !file) {
+          throw new Error("registerNowPlayingWidget requires id, title, and file");
+        }
+        useAddonStore.getState().registerNowPlayingWidget({
+          addonId: inst.id,
+          id,
+          title,
+          icon: typeof params.icon === "string" ? params.icon : undefined,
+          file,
+          height: typeof params.height === "number" ? params.height : undefined,
+        });
+        return true;
+      }
+      case "ui.unregisterNowPlayingWidget": {
+        this.requirePerm(inst, "ui.slots");
+        useAddonStore
+          .getState()
+          .unregisterNowPlayingWidget(inst.id, String(params.id ?? ""));
+        return true;
+      }
+      case "ui.navigate": {
+        this.requirePerm(inst, "ui.slots");
+        const route = (params.route ?? {}) as Record<string, unknown>;
+        const view = String(route.view ?? "");
+        switch (view) {
+          case "wave":
+          case "foryou":
+          case "collection":
+          case "likes":
+          case "playlists":
+          case "stats":
+            app.navigate({ view });
+            break;
+          case "search":
+            app.navigate({
+              view: "search",
+              query: typeof route.query === "string" ? route.query : undefined,
+            });
+            break;
+          case "album":
+            app.navigate({ view: "album", albumId: Number(route.albumId) });
+            break;
+          case "artist":
+            app.navigate({ view: "artist", artistId: String(route.artistId ?? "") });
+            break;
+          case "addon":
+            app.navigate({
+              view: "addon",
+              addonId: String(route.addonId ?? inst.id),
+              pageId: String(route.pageId ?? ""),
+            });
+            break;
+          default:
+            throw new Error(`Unsupported navigation view '${view}'`);
+        }
+        return true;
+      }
+
+      // ---- Network ----
+      case "net.fetch": {
+        if (
+          !inst.bundle.approvedPermissions.includes("network.any") &&
+          !inst.bundle.approvedPermissions.includes("network")
+        ) {
+          throw new Error(
+            'Permission denied: "network" or "network.any" is required',
+          );
+        }
+        const req: AddonNetFetchRequest = {
+          url: String(params.url ?? ""),
+          method: typeof params.method === "string" ? params.method : "GET",
+          headers:
+            params.headers && typeof params.headers === "object"
+              ? (params.headers as Record<string, string>)
+              : {},
+          body: typeof params.body === "string" ? params.body : undefined,
+          responseType:
+            params.responseType === "base64" || params.responseType === "json"
+              ? params.responseType
+              : "text",
+        };
+        return await tauriApi.addonNetFetch(inst.id, req);
+      }
+
+      // ---- Clipboard & System ----
+      case "clipboard.writeText": {
+        this.requirePerm(inst, "clipboard.write");
+        const text = String(params.text ?? "");
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+      case "system.openUrl": {
+        this.requirePerm(inst, "system.openUrl");
+        const raw = String(params.url ?? "").trim();
+        let parsed: URL;
+        try {
+          parsed = new URL(raw);
+        } catch {
+          throw new Error("Invalid URL");
+        }
+        if (parsed.protocol !== "https:") {
+          throw new Error("Only https:// URLs can be opened externally");
+        }
+        await openUrl(parsed.toString());
+        return true;
+      }
+      case "system.getAppInfo": {
+        return {
+          version: app.bootstrap?.version ?? "0.0.0",
+          platform: app.bootstrap?.platform ?? "unknown",
+          language: i18n.language || "ru",
+        };
+      }
+
+      // ---- Internal addon messaging ----
+      case "messaging.send": {
+        const eventPayload = {
+          from: viewId ? "view" : "background",
+          viewId: viewId ?? null,
+          source: sourceLabel,
+          payload: params.payload ?? null,
+        };
+        if (viewId) {
+          this.postEventToIframe(
+            inst.iframe,
+            inst.token,
+            "message",
+            eventPayload,
+          );
+        }
+        for (const v of inst.views.values()) {
+          if (v.viewId !== viewId) {
+            this.postEventToIframe(v.iframe, v.token, "message", eventPayload);
+          }
+        }
+        return true;
+      }
+
+      // ---- Audio visualizer ----
+      case "audio.setVisualizerSubscribed": {
+        this.requirePerm(inst, "audio.visualizer");
+        const sub = Boolean(params.subscribed);
+        if (viewId) {
+          const v = inst.views.get(viewId);
+          if (v) v.visualizerSubscribed = sub;
+        } else {
+          inst.visualizerSubscribed = sub;
+        }
+        this.syncVisualizerLoop();
+        return sub;
+      }
+
+      default:
+        throw new Error(`Unknown addon RPC method '${method}'`);
+    }
+  }
+
+  private getEffectiveSettings(inst: RunningAddon): Record<string, unknown> {
+    const out: Record<string, unknown> = {};
+    for (const field of inst.bundle.manifest.settingsSchema ?? []) {
+      if (field.default !== undefined) out[field.key] = field.default;
+    }
+    const saved = inst.storageData.__settings__;
+    if (saved && typeof saved === "object" && !Array.isArray(saved)) {
+      Object.assign(out, saved as Record<string, unknown>);
+    }
+    return out;
+  }
+
+  async getAddonSettings(addonId: string): Promise<Record<string, unknown>> {
+    const running = this.running.get(addonId);
+    if (running) {
+      return this.getEffectiveSettings(running);
+    }
+    const raw = await tauriApi.addonStorageGet(addonId);
+    try {
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      const saved = parsed.__settings__;
+      return saved && typeof saved === "object" && !Array.isArray(saved)
+        ? (saved as Record<string, unknown>)
+        : {};
+    } catch {
+      return {};
+    }
+  }
+
+  async updateAddonSettings(
+    addonId: string,
+    patch: Record<string, unknown>,
+  ): Promise<void> {
+    const running = this.running.get(addonId);
+    if (running) {
+      const cur =
+        running.storageData.__settings__ &&
+        typeof running.storageData.__settings__ === "object"
+          ? (running.storageData.__settings__ as Record<string, unknown>)
+          : {};
+      running.storageData.__settings__ = { ...cur, ...patch };
+      await this.saveAddonStorage(running);
+      this.broadcastToAddon(
+        running,
+        "settings:change",
+        this.getEffectiveSettings(running),
+      );
+      return;
+    }
+
+    const raw = await tauriApi.addonStorageGet(addonId);
+    let parsed: Record<string, unknown> = {};
+    try {
+      const obj = JSON.parse(raw);
+      if (obj && typeof obj === "object" && !Array.isArray(obj)) {
+        parsed = obj as Record<string, unknown>;
+      }
+    } catch {
+      parsed = {};
+    }
+    const cur =
+      parsed.__settings__ && typeof parsed.__settings__ === "object"
+        ? (parsed.__settings__ as Record<string, unknown>)
+        : {};
+    parsed.__settings__ = { ...cur, ...patch };
+    await tauriApi.addonStorageSet(addonId, JSON.stringify(parsed));
+  }
+
+  private postEventToIframe(
+    iframe: HTMLIFrameElement,
+    token: string,
+    event: string,
+    payload: unknown,
+  ) {
+    iframe.contentWindow?.postMessage(
+      {
+        __genesis: true,
+        token,
+        type: "event",
+        event,
+        payload,
+      },
+      "*",
+    );
+  }
+
+  private broadcastToAddon(inst: RunningAddon, event: string, payload: unknown) {
+    this.postEventToIframe(inst.iframe, inst.token, event, payload);
+    for (const view of inst.views.values()) {
+      this.postEventToIframe(view.iframe, view.token, event, payload);
+    }
+  }
+
+  private broadcastPermissionedEvent(
+    perm: AddonPermission | null,
+    event: string,
+    payload: unknown,
+  ) {
+    for (const inst of this.running.values()) {
+      if (!perm || inst.bundle.approvedPermissions.includes(perm)) {
+        this.broadcastToAddon(inst, event, payload);
+      }
+    }
+  }
+
+  private setupHostWatchers() {
+    if (!this.unsubStore) {
+      let prevTrackId = useAppStore.getState().currentTrack.id;
+      let prevPlaying = useAppStore.getState().isPlaying;
+      let prevVolume = useAppStore.getState().volume;
+      let prevRepeat = useAppStore.getState().repeat;
+      let prevShuffle = useAppStore.getState().shuffle;
+      let prevQueueRef = useAppStore.getState().queue;
+      let prevQueueIdx = useAppStore.getState().queueIndex;
+
+      this.unsubStore = useAppStore.subscribe((state) => {
+        if (state.currentTrack.id !== prevTrackId) {
+          prevTrackId = state.currentTrack.id;
+          this.broadcastPermissionedEvent("player.read", "track:change", {
+            track: trackItemFromCurrent(state),
+            summary: state.currentTrack,
+            coverUrl: state.currentCoverUrl,
+          });
+        }
+
+        const now = Date.now();
+        const stateChanged =
+          state.isPlaying !== prevPlaying ||
+          state.volume !== prevVolume ||
+          state.repeat !== prevRepeat ||
+          state.shuffle !== prevShuffle;
+
+        if (stateChanged || now - this.lastPositionEmitMs >= 1000) {
+          prevPlaying = state.isPlaying;
+          prevVolume = state.volume;
+          prevRepeat = state.repeat;
+          prevShuffle = state.shuffle;
+          this.lastPositionEmitMs = now;
+          this.broadcastPermissionedEvent("player.read", "playback:state", {
+            isPlaying: state.isPlaying,
+            positionSec: state.positionSec,
+            durationSec: state.currentTrack.durationSec,
+            volume: state.volume,
+            repeatMode: state.repeat,
+            shuffle: state.shuffle,
+          });
+          this.syncVisualizerLoop();
+        }
+
+        if (state.queue !== prevQueueRef || state.queueIndex !== prevQueueIdx) {
+          prevQueueRef = state.queue;
+          prevQueueIdx = state.queueIndex;
+          this.broadcastPermissionedEvent("queue.read", "queue:change", {
+            queue: state.queue,
+            index: state.queueIndex,
+          });
+        }
+      });
+    }
+
+    if (!this.themeObserver && typeof document !== "undefined") {
+      this.themeObserver = new MutationObserver(() => {
+        const vars = getThemeVars();
+        this.broadcastPermissionedEvent(null, "theme:change", vars);
+      });
+      this.themeObserver.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ["data-theme", "style", "class"],
+      });
+    }
+  }
+
+  private syncVisualizerLoop() {
+    const anySubscribed = Array.from(this.running.values()).some(
+      (inst) =>
+        inst.bundle.approvedPermissions.includes("audio.visualizer") &&
+        (inst.visualizerSubscribed ||
+          Array.from(inst.views.values()).some((v) => v.visualizerSubscribed)),
+    );
+    const isPlaying = useAppStore.getState().isPlaying;
+
+    if (anySubscribed && isPlaying) {
+      if (this.visualizerRaf === null) {
+        const tick = (ts: number) => {
+          if (ts - this.lastVisualizerEmitMs >= 33) {
+            this.lastVisualizerEmitMs = ts;
+            const bins = audioEngine.getFrequencyData();
+            const energy = audioEngine.getAudioEnergy();
+            const payload = { bins, energy };
+            for (const inst of this.running.values()) {
+              if (!inst.bundle.approvedPermissions.includes("audio.visualizer")) {
+                continue;
+              }
+              if (inst.visualizerSubscribed) {
+                this.postEventToIframe(
+                  inst.iframe,
+                  inst.token,
+                  "audio:frame",
+                  payload,
+                );
+              }
+              for (const v of inst.views.values()) {
+                if (v.visualizerSubscribed) {
+                  this.postEventToIframe(v.iframe, v.token, "audio:frame", payload);
+                }
+              }
+            }
+          }
+          this.visualizerRaf = window.requestAnimationFrame(tick);
+        };
+        this.visualizerRaf = window.requestAnimationFrame(tick);
+      }
+    } else if (this.visualizerRaf !== null) {
+      window.cancelAnimationFrame(this.visualizerRaf);
+      this.visualizerRaf = null;
+    }
+  }
+
+  async init(): Promise<void> {
+    if (!isTauriRuntime()) return;
+    if (this.initPromise) return this.initPromise;
+
+    this.initPromise = (async () => {
+      if (!this.initialized) {
+        window.addEventListener("message", this.onWindowMessage);
+        this.setupHostWatchers();
+        this.initialized = true;
+      }
+      await this.refresh();
+    })();
+
+    return this.initPromise;
+  }
+
+  setAuthPaused(paused: boolean) {
+    if (this.authPaused === paused) return;
+    this.authPaused = paused;
+    if (paused) {
+      this.stopAll();
+    } else if (this.initialized) {
+      void this.reconcileRunningAddons();
+    }
+  }
+
+  async refresh(): Promise<void> {
+    if (!isTauriRuntime()) return;
+    useAddonStore.getState().setLoading(true);
+    try {
+      const list = await tauriApi.addonList();
+      useAddonStore.getState().setListData(list);
+      await this.reconcileRunningAddons();
+    } finally {
+      useAddonStore.getState().setLoading(false);
+    }
+  }
+
+  private async reconcileRunningAddons(): Promise<void> {
+    const { globalEnabled, addons } = useAddonStore.getState();
+    if (!globalEnabled || this.authPaused) {
+      this.stopAll();
+      return;
+    }
+
+    const shouldRunIds = new Set(
+      addons
+        .filter((a) => a.valid && a.enabled && !a.needsPermissionApproval)
+        .map((a) => a.id),
+    );
+
+    for (const id of Array.from(this.running.keys())) {
+      if (!shouldRunIds.has(id)) {
+        this.stopAddon(id);
+      }
+    }
+
+    for (const addon of addons) {
+      if (shouldRunIds.has(addon.id) && !this.running.has(addon.id)) {
+        await this.startAddon(addon.id);
+      }
+    }
+  }
+
+  async startAddon(addonId: string): Promise<void> {
+    if (!isTauriRuntime() || this.authPaused) return;
+    this.stopAddon(addonId);
+
+    try {
+      const bundle = await tauriApi.addonGetBundle(addonId);
+      const rawStorage = await tauriApi.addonStorageGet(addonId);
+      let storageData: Record<string, unknown> = {};
+      try {
+        const parsed = JSON.parse(rawStorage);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          storageData = parsed as Record<string, unknown>;
+        }
+      } catch {
+        storageData = {};
+      }
+
+      let styleEl: HTMLStyleElement | null = null;
+      if (
+        bundle.styles.length > 0 &&
+        bundle.approvedPermissions.includes("ui.css")
+      ) {
+        const combinedCss = bundle.styles
+          .map((s) =>
+            sanitizeAddonCss(
+              s.css,
+              bundle.approvedPermissions,
+              bundle.approvedNetworkDomains,
+            ),
+          )
+          .join("\n\n");
+        if (combinedCss.trim()) {
+          styleEl = document.createElement("style");
+          styleEl.setAttribute("data-genesis-addon-css", addonId);
+          styleEl.textContent = combinedCss;
+          document.head.appendChild(styleEl);
+        }
+      }
+
+      const token = generateSessionToken();
+      const iframe = document.createElement("iframe");
+      iframe.setAttribute("sandbox", "allow-scripts");
+      iframe.setAttribute("data-genesis-addon-bg", addonId);
+      iframe.srcdoc = buildSandboxedSrcdoc({
+        addonId,
+        addonName: bundle.manifest.name,
+        addonVersion: bundle.manifest.version,
+        sessionToken: token,
+        approvedPermissions: bundle.approvedPermissions,
+        approvedNetworkDomains: bundle.approvedNetworkDomains,
+        mode: "background",
+        initialThemeVars: getThemeVars(),
+        scriptCode: bundle.mainCode,
+      });
+
+      const container = this.ensureHostContainer();
+      container.appendChild(iframe);
+
+      this.running.set(addonId, {
+        id: addonId,
+        bundle,
+        token,
+        iframe,
+        styleEl,
+        storageData,
+        views: new Map(),
+        visualizerSubscribed: false,
+      });
+
+      useAddonStore.getState().setAddonStatus(addonId, "running");
+      useAddonStore
+        .getState()
+        .pushLog(
+          addonId,
+          "info",
+          "runtime",
+          `Started ${bundle.manifest.name} v${bundle.manifest.version}`,
+        );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      useAddonStore.getState().setAddonStatus(addonId, "error", msg);
+      useAddonStore.getState().pushLog(addonId, "error", "runtime", msg);
+    }
+  }
+
+  stopAddon(addonId: string): void {
+    const inst = this.running.get(addonId);
+    if (inst) {
+      inst.iframe.remove();
+      inst.styleEl?.remove();
+      inst.views.clear();
+      this.running.delete(addonId);
+    }
+    useAddonStore.getState().clearAddonSlots(addonId);
+    useAddonStore.getState().setAddonStatus(addonId, "stopped");
+    this.syncVisualizerLoop();
+  }
+
+  stopAll(): void {
+    for (const id of Array.from(this.running.keys())) {
+      this.stopAddon(id);
+    }
+  }
+
+  async reloadAddon(addonId: string): Promise<void> {
+    this.stopAddon(addonId);
+    await this.refresh();
+  }
+
+  async reloadAll(): Promise<void> {
+    this.stopAll();
+    await this.refresh();
+  }
+
+  async setGlobalEnabled(enabled: boolean): Promise<void> {
+    await tauriApi.addonSetGlobalEnabled(enabled);
+    await this.refresh();
+  }
+
+  async setAddonEnabled(
+    addonId: string,
+    enabled: boolean,
+    approvePermissions: boolean,
+  ): Promise<void> {
+    await tauriApi.addonSetEnabled(addonId, enabled, approvePermissions);
+    await this.refresh();
+  }
+
+  async installZip(base64Data: string): Promise<InstalledAddon> {
+    const installed = await tauriApi.addonInstallZip(base64Data);
+    await this.refresh();
+    return installed;
+  }
+
+  async uninstallAddon(addonId: string): Promise<void> {
+    this.stopAddon(addonId);
+    await tauriApi.addonUninstall(addonId);
+    await this.refresh();
+  }
+
+  getRunningBundle(addonId: string): AddonBundle | null {
+    return this.running.get(addonId)?.bundle ?? null;
+  }
+
+  buildViewSrcdoc(
+    addonId: string,
+    filePath: string,
+    viewId: string,
+    viewData?: unknown,
+  ): { srcdoc: string; token: string } | null {
+    const inst = this.running.get(addonId);
+    if (!inst) return null;
+    const cleanPath = filePath.replace(/^\.\//, "").replace(/^\/+/, "");
+    const html = inst.bundle.files[cleanPath];
+    if (html === undefined) return null;
+    const token = generateSessionToken();
+    const srcdoc = buildSandboxedSrcdoc(
+      {
+        addonId,
+        addonName: inst.bundle.manifest.name,
+        addonVersion: inst.bundle.manifest.version,
+        sessionToken: token,
+        approvedPermissions: inst.bundle.approvedPermissions,
+        approvedNetworkDomains: inst.bundle.approvedNetworkDomains,
+        mode: "view",
+        viewId,
+        viewData,
+        initialThemeVars: getThemeVars(),
+        bodyHtml: html,
+      },
+      inst.bundle.files,
+      cleanPath,
+    );
+    return { srcdoc, token };
+  }
+
+  registerViewIframe(
+    addonId: string,
+    viewId: string,
+    iframe: HTMLIFrameElement,
+    token: string,
+  ): () => void {
+    const inst = this.running.get(addonId);
+    if (!inst) return () => {};
+    inst.views.set(viewId, {
+      viewId,
+      iframe,
+      token,
+      visualizerSubscribed: false,
+    });
+    return () => {
+      const cur = this.running.get(addonId);
+      if (cur && cur.views.get(viewId)?.iframe === iframe) {
+        cur.views.delete(viewId);
+        this.syncVisualizerLoop();
+      }
+    };
+  }
+
+  dispatchUiAction(
+    addonId: string,
+    payload: { kind: "playerBar" | "contextMenu"; id: string; track?: TrackItem },
+  ) {
+    const inst = this.running.get(addonId);
+    if (!inst || !inst.bundle.approvedPermissions.includes("ui.slots")) return;
+    this.broadcastToAddon(inst, "ui:action", payload);
+  }
+}
+
+export const addonRuntime = new AddonRuntimeManager();

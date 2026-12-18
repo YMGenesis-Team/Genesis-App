@@ -53,6 +53,7 @@ export function normalizeLegacyTab(tab?: SettingsTabId): SettingsSectionId {
     case "general":
       return "app";
     case "addons":
+      return "addons";
     case "all":
     default:
       return "playback";
@@ -108,7 +109,6 @@ export function getSettingsNavItems(t: TFunction): SettingsNavItem[] {
       id: "addons",
       label: t("settings.nav_addons", { defaultValue: "Аддоны" }),
       group: "main",
-      disabled: true,
       Icon: PuzzlePiece,
     },
     {
@@ -152,6 +152,7 @@ export function getSettingsSearchIndex(t: TFunction): SettingsSearchEntry[] {
   const secPlayer = t("settings.nav_player", { defaultValue: "Плеер и «Сейчас играет»" });
   const secLyrics = t("settings.teksty_pesen");
   const secData = t("settings.nav_data", { defaultValue: "Синхронизация и данные" });
+  const secAddons = t("settings.nav_addons", { defaultValue: "Аддоны" });
   const secHotkeys = t("settings.goryachie_klavishi");
   const secSystem = t("settings.sistema");
   const secApp = t("settings.prilozhenie");
@@ -538,6 +539,18 @@ export function getSettingsSearchIndex(t: TFunction): SettingsSearchEntry[] {
       title: t("settings.rezervnaya_kopiya_nastroek"),
       description: t("settings.avtosokhranenie_v_documents_genesis_i"),
       keywords: t("settings.rezervnaya_kopiya_bekap_eksport_import"),
+    },
+    // Addons
+    {
+      id: "setting-addons",
+      section: "addons",
+      sectionLabel: secAddons,
+      title: t("addons.title", { defaultValue: "Аддоны" }),
+      description: t("addons.subtitle", {
+        defaultValue:
+          "Установка, права доступа, логи и управление расширениями Genesis",
+      }),
+      keywords: "addons plugins extensions аддоны плагины расширения zip gaddon",
     },
     // Hotkeys (Desktop only)
     {

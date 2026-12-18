@@ -38,6 +38,7 @@ import {
 } from "../features/catalog/ArtistAllViews";
 import { ArtistView } from "../features/catalog/ArtistView";
 import { MobileCollectionView } from "../features/collection/MobileCollectionView";
+import { AddonPageView } from "../addons/components/AddonPageView";
 import { BatchDownloadButton } from "../features/common/BatchDownloadButton";
 import { AlbumCard } from "../features/common/Cards";
 import { DevicesDrawer } from "../features/devices/DevicesDrawer";
@@ -1332,6 +1333,9 @@ export function MobileShell() {
         {route.view === "stats" && <StatsView />}
         {route.view === "local" && <LocalFilesView scrollContainerRef={scrollRef} />}
         {route.view === "settings" && <SettingsView />}
+        {route.view === "addon" && (
+          <AddonPageView addonId={route.addonId} pageId={route.pageId} />
+        )}
           </div>
         )}
       </main>
