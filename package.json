@@ -1,7 +1,7 @@
 {
   "name": "yandex-music-genesis",
   "private": true,
-  "version": "1.15.0-alpha.2",
+  "version": "1.15.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
