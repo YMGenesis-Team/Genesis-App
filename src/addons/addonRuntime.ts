@@ -1,3 +1,4 @@
+import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   isTauriRuntime,
@@ -25,6 +26,13 @@ interface ViewRegistration {
   visualizerSubscribed: boolean;
 }
 
+interface HudRegistration {
+  hudId: string;
+  label: string;
+  token: string;
+  visualizerSubscribed: boolean;
+}
+
 interface RunningAddon {
   id: string;
   bundle: AddonBundle;
@@ -33,6 +41,7 @@ interface RunningAddon {
   styleEl: HTMLStyleElement | null;
   storageData: Record<string, unknown>;
   views: Map<string, ViewRegistration>;
+  hudViews: Map<string, HudRegistration>;
   visualizerSubscribed: boolean;
 }
 
@@ -1042,6 +1051,11 @@ class AddonRuntimeManager {
             this.postEventToIframe(v.iframe, v.token, "message", eventPayload);
           }
         }
+        for (const hv of inst.hudViews.values()) {
+          if (`hud:${hv.hudId}` !== viewId) {
+            this.postEventToHud(hv, "message", eventPayload);
+          }
+        }
         return true;
       }
 
@@ -1052,11 +1066,179 @@ class AddonRuntimeManager {
         if (viewId) {
           const v = inst.views.get(viewId);
           if (v) v.visualizerSubscribed = sub;
+          else if (viewId.startsWith("hud:")) {
+            const hv = inst.hudViews.get(viewId.slice(4));
+            if (hv) hv.visualizerSubscribed = sub;
+          }
         } else {
           inst.visualizerSubscribed = sub;
         }
         this.syncVisualizerLoop();
         return sub;
+      }
+
+      // ---- Local HTTP server ----
+      case "server.start": {
+        this.requirePerm(inst, "server.local");
+        const serverId = String(params.id ?? params.serverId ?? "default").trim();
+        const info = await tauriApi.addonServerStart(inst.id, {
+          serverId,
+          port: typeof params.port === "number" ? params.port : undefined,
+          staticDir:
+            typeof params.staticDir === "string" ? params.staticDir : undefined,
+          enableRequestHandler: Boolean(params.enableRequestHandler),
+        });
+        useAddonStore.getState().addServerInfo(inst.id, info);
+        return info;
+      }
+      case "server.stop": {
+        this.requirePerm(inst, "server.local");
+        const serverId = String(params.id ?? "default").trim();
+        await tauriApi.addonServerStop(inst.id, serverId);
+        useAddonStore.getState().removeServerInfo(inst.id, serverId);
+        return true;
+      }
+      case "server.setState": {
+        this.requirePerm(inst, "server.local");
+        const serverId = String(params.id ?? "default").trim();
+        const path = String(params.path ?? "/state");
+        await tauriApi.addonServerSetState(
+          inst.id,
+          serverId,
+          path,
+          params.data ?? null,
+        );
+        return true;
+      }
+      case "server.publish": {
+        this.requirePerm(inst, "server.local");
+        const serverId = String(params.id ?? "default").trim();
+        const event = String(params.event ?? "message");
+        const dataJson =
+          typeof params.data === "string"
+            ? params.data
+            : JSON.stringify(params.data ?? null);
+        await tauriApi.addonServerPublish(inst.id, serverId, event, dataJson);
+        return true;
+      }
+      case "server.respond": {
+        this.requirePerm(inst, "server.local");
+        const serverId = String(params.id ?? "default").trim();
+        const requestId = String(params.requestId ?? "");
+        const response = (params.response ?? {}) as {
+          status?: number;
+          headers?: Record<string, string>;
+          body?: string;
+        };
+        if (!requestId) throw new Error("requestId is required");
+        await tauriApi.addonServerRespond(inst.id, serverId, requestId, {
+          status: typeof response.status === "number" ? response.status : 200,
+          headers: response.headers,
+          body:
+            typeof response.body === "string"
+              ? response.body
+              : JSON.stringify(response.body ?? ""),
+        });
+        return true;
+      }
+
+      // ---- External Desktop HUD window ----
+      case "hud.open": {
+        this.requirePerm(inst, "hud.window");
+        const hudId = String(params.id ?? "default").trim();
+        const file = String(params.file ?? "").trim();
+        if (!hudId || !file) {
+          throw new Error("hud.open requires id and file");
+        }
+        const cleanPath = file.replace(/^\.\//, "").replace(/^\/+/, "");
+        const html = inst.bundle.files[cleanPath];
+        if (html === undefined) {
+          throw new Error(`HUD HTML file '${file}' not found in addon bundle`);
+        }
+        const token = generateSessionToken();
+        const srcdoc = buildSandboxedSrcdoc(
+          {
+            addonId: inst.id,
+            addonName: inst.bundle.manifest.name,
+            addonVersion: inst.bundle.manifest.version,
+            sessionToken: token,
+            approvedPermissions: inst.bundle.approvedPermissions,
+            approvedNetworkDomains: inst.bundle.approvedNetworkDomains,
+            mode: "hud",
+            viewId: `hud:${hudId}`,
+            viewData: params.data,
+            initialThemeVars: getThemeVars(),
+            bodyHtml: html,
+          },
+          inst.bundle.files,
+          cleanPath,
+        );
+        const label = await tauriApi.addonHudOpen(inst.id, {
+          hudId,
+          srcdoc,
+          token,
+          width: typeof params.width === "number" ? params.width : 340,
+          height: typeof params.height === "number" ? params.height : 120,
+          x: typeof params.x === "number" ? params.x : undefined,
+          y: typeof params.y === "number" ? params.y : undefined,
+          position:
+            typeof params.position === "string"
+              ? (params.position as
+                  | "top-left"
+                  | "top-center"
+                  | "top-right"
+                  | "bottom-left"
+                  | "bottom-center"
+                  | "bottom-right"
+                  | "center")
+              : undefined,
+          interactive: Boolean(params.interactive),
+          alwaysOnTop:
+            typeof params.alwaysOnTop === "boolean" ? params.alwaysOnTop : true,
+          skipTaskbar:
+            typeof params.skipTaskbar === "boolean" ? params.skipTaskbar : true,
+          resizable: Boolean(params.resizable),
+          autoHideMs:
+            typeof params.autoHideMs === "number" ? params.autoHideMs : undefined,
+        });
+        inst.hudViews.set(hudId, {
+          hudId,
+          label,
+          token,
+          visualizerSubscribed: false,
+        });
+        return { id: hudId, label };
+      }
+      case "hud.update": {
+        this.requirePerm(inst, "hud.window");
+        const hudId = String(params.id ?? "default").trim();
+        const patch = (params.patch ?? {}) as Record<string, unknown>;
+        await tauriApi.addonHudUpdate(inst.id, hudId, {
+          visible: typeof patch.visible === "boolean" ? patch.visible : undefined,
+          width: typeof patch.width === "number" ? patch.width : undefined,
+          height: typeof patch.height === "number" ? patch.height : undefined,
+          x: typeof patch.x === "number" ? patch.x : undefined,
+          y: typeof patch.y === "number" ? patch.y : undefined,
+          alwaysOnTop:
+            typeof patch.alwaysOnTop === "boolean"
+              ? patch.alwaysOnTop
+              : undefined,
+          interactive:
+            typeof patch.interactive === "boolean"
+              ? patch.interactive
+              : undefined,
+          autoHideMs:
+            typeof patch.autoHideMs === "number" ? patch.autoHideMs : undefined,
+        });
+        return true;
+      }
+      case "hud.close": {
+        this.requirePerm(inst, "hud.window");
+        const hudId = String(params.id ?? "default").trim();
+        inst.hudViews.delete(hudId);
+        await tauriApi.addonHudClose(inst.id, hudId);
+        this.syncVisualizerLoop();
+        return true;
       }
 
       default:
@@ -1150,10 +1332,29 @@ class AddonRuntimeManager {
     );
   }
 
+  private postEventToHud(
+    hv: HudRegistration,
+    event: string,
+    payload: unknown,
+  ) {
+    void tauriApi
+      .addonHudSendToHud(hv.label, {
+        __genesis: true,
+        token: hv.token,
+        type: "event",
+        event,
+        payload,
+      })
+      .catch(() => {});
+  }
+
   private broadcastToAddon(inst: RunningAddon, event: string, payload: unknown) {
     this.postEventToIframe(inst.iframe, inst.token, event, payload);
     for (const view of inst.views.values()) {
       this.postEventToIframe(view.iframe, view.token, event, payload);
+    }
+    for (const hv of inst.hudViews.values()) {
+      this.postEventToHud(hv, event, payload);
     }
   }
 
@@ -1241,7 +1442,8 @@ class AddonRuntimeManager {
       (inst) =>
         inst.bundle.approvedPermissions.includes("audio.visualizer") &&
         (inst.visualizerSubscribed ||
-          Array.from(inst.views.values()).some((v) => v.visualizerSubscribed)),
+          Array.from(inst.views.values()).some((v) => v.visualizerSubscribed) ||
+          Array.from(inst.hudViews.values()).some((hv) => hv.visualizerSubscribed)),
     );
     const isPlaying = useAppStore.getState().isPlaying;
 
@@ -1270,6 +1472,11 @@ class AddonRuntimeManager {
                   this.postEventToIframe(v.iframe, v.token, "audio:frame", payload);
                 }
               }
+              for (const hv of inst.hudViews.values()) {
+                if (hv.visualizerSubscribed) {
+                  this.postEventToHud(hv, "audio:frame", payload);
+                }
+              }
             }
           }
           this.visualizerRaf = window.requestAnimationFrame(tick);
@@ -1290,6 +1497,94 @@ class AddonRuntimeManager {
       if (!this.initialized) {
         window.addEventListener("message", this.onWindowMessage);
         this.setupHostWatchers();
+        void listen<{
+          addonId: string;
+          serverId: string;
+          requestId: string;
+          method: string;
+          path: string;
+          query: string;
+          headers: Record<string, string>;
+          body: string;
+        }>("addon-server:request", (ev) => {
+          const p = ev.payload;
+          if (!p) return;
+          const inst = this.running.get(p.addonId);
+          if (!inst || !inst.bundle.approvedPermissions.includes("server.local")) {
+            return;
+          }
+          this.broadcastToAddon(inst, "server:request", {
+            serverId: p.serverId,
+            requestId: p.requestId,
+            method: p.method,
+            path: p.path,
+            query: p.query,
+            headers: p.headers,
+            body: p.body,
+          });
+        });
+
+        void listen<{
+          addonId: string;
+          hudId: string;
+          label: string;
+          token: string;
+          msg: Record<string, unknown>;
+        }>("addon-hud:from-hud", (ev) => {
+          const p = ev.payload;
+          if (!p || !p.msg) return;
+          const inst = this.running.get(p.addonId);
+          const hv = inst?.hudViews.get(p.hudId);
+          if (!inst || !hv || hv.token !== p.token) return;
+          const msg = p.msg;
+          if (msg.type === "log") {
+            const lvl =
+              msg.level === "warn" || msg.level === "error" || msg.level === "info"
+                ? msg.level
+                : "log";
+            useAddonStore
+              .getState()
+              .pushLog(
+                inst.id,
+                lvl,
+                `hud:${p.hudId}`,
+                String(msg.message ?? ""),
+              );
+          } else if (msg.type === "rpc") {
+            const id = msg.id;
+            const method = String(msg.method ?? "");
+            const params = (msg.params && typeof msg.params === "object"
+              ? msg.params
+              : {}) as Record<string, unknown>;
+            void this.handleRpc(
+              inst,
+              `hud:${p.hudId}`,
+              `hud:${p.hudId}`,
+              method,
+              params,
+            )
+              .then((result) => {
+                void tauriApi.addonHudSendToHud(hv.label, {
+                  __genesis: true,
+                  token: hv.token,
+                  type: "rpc-res",
+                  id,
+                  ok: true,
+                  result,
+                });
+              })
+              .catch((err) => {
+                void tauriApi.addonHudSendToHud(hv.label, {
+                  __genesis: true,
+                  token: hv.token,
+                  type: "rpc-res",
+                  id,
+                  ok: false,
+                  error: err instanceof Error ? err.message : String(err),
+                });
+              });
+          }
+        });
         this.initialized = true;
       }
       await this.refresh();
@@ -1329,7 +1624,10 @@ class AddonRuntimeManager {
 
     const shouldRunIds = new Set(
       addons
-        .filter((a) => a.valid && a.enabled && !a.needsPermissionApproval)
+        .filter(
+          (a) =>
+            a.valid && a.compatible && a.enabled && !a.needsPermissionApproval,
+        )
         .map((a) => a.id),
     );
 
@@ -1412,6 +1710,7 @@ class AddonRuntimeManager {
         styleEl,
         storageData,
         views: new Map(),
+        hudViews: new Map(),
         visualizerSubscribed: false,
       });
 
@@ -1437,7 +1736,12 @@ class AddonRuntimeManager {
       inst.iframe.remove();
       inst.styleEl?.remove();
       inst.views.clear();
+      inst.hudViews.clear();
       this.running.delete(addonId);
+    }
+    if (isTauriRuntime()) {
+      void tauriApi.addonServerStopAll(addonId).catch(() => {});
+      void tauriApi.addonHudCloseAll(addonId).catch(() => {});
     }
     useAddonStore.getState().clearAddonSlots(addonId);
     useAddonStore.getState().setAddonStatus(addonId, "stopped");

@@ -2272,6 +2272,7 @@ pub fn run() {
                         {
                             let _ = hud_win.destroy();
                         }
+                        addons::shutdown_all_runtime(window.app_handle());
                     }
                     _ => {}
                 }
@@ -2393,6 +2394,19 @@ pub fn run() {
             addons::addon_storage_get,
             addons::addon_storage_set,
             addons::addon_net_fetch,
+            addons::addon_server_start,
+            addons::addon_server_stop,
+            addons::addon_server_stop_all,
+            addons::addon_server_set_state,
+            addons::addon_server_publish,
+            addons::addon_server_respond,
+            addons::addon_hud_open,
+            addons::addon_hud_get_init,
+            addons::addon_hud_update,
+            addons::addon_hud_close,
+            addons::addon_hud_close_all,
+            addons::addon_hud_relay_to_main,
+            addons::addon_hud_send_to_hud,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Genesis");

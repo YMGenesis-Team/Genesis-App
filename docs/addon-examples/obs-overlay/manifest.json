@@ -1,0 +1,18 @@
+{
+  "id": "obs-overlay",
+  "name": "OBS Overlay & Track HUD",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "platform": "windows",
+  "main": "index.js",
+  "description": "Starts a localhost HTTP/SSE overlay server for OBS Studio and shows a desktop HUD notification.",
+  "author": "Genesis Team",
+  "permissions": [
+    "player.read",
+    "server.local",
+    "hud.window",
+    "ui.slots",
+    "ui.toast",
+    "clipboard.write"
+  ]
+}

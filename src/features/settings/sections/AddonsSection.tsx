@@ -1,8 +1,11 @@
 import { useRef, useState } from "react";
 import {
   ArrowsClockwise,
+  Check,
+  Copy,
   FolderOpen,
   GearSix,
+  Globe,
   PuzzlePiece,
   ShieldWarning,
   TerminalWindow,
@@ -63,6 +66,7 @@ export function AddonsSection() {
   const runtimeStatus = useAddonStore((s) => s.runtimeStatus);
   const runtimeErrors = useAddonStore((s) => s.runtimeErrors);
   const logs = useAddonStore((s) => s.logs);
+  const servers = useAddonStore((s) => s.servers);
   const clearLogs = useAddonStore((s) => s.clearLogs);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -77,6 +81,7 @@ export function AddonsSection() {
   const [confirmUninstallId, setConfirmUninstallId] = useState<string | null>(
     null,
   );
+  const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
 
   async function handleFileSelected(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -96,7 +101,7 @@ export function AddonsSection() {
       const buf = await file.arrayBuffer();
       const b64 = arrayBufferToBase64(buf);
       const installed = await addonRuntime.installZip(b64);
-      if (installed.valid && !installed.enabled) {
+      if (installed.valid && installed.compatible && !installed.enabled) {
         setPendingApproveAddon(installed);
       }
     } catch (err) {
@@ -287,12 +292,21 @@ export function AddonsSection() {
             const status = runtimeStatus[addon.id] ?? "stopped";
             const rtErr = runtimeErrors[addon.id];
             const addonLogs = logs[addon.id] ?? [];
+            const addonServers = servers[addon.id] ?? [];
             const highestRisk = m ? getHighestRisk(m.permissions) : "safe";
             const hasSettings = Boolean(
               m && (m.settingsSchema.length > 0 || m.settingsPage),
             );
             const logsOpen = openLogsId === addon.id;
             const confirmingUninstall = confirmUninstallId === addon.id;
+            const platformLabel =
+              m?.platform === "windows"
+                ? t("addons.platform_windows", { defaultValue: "Windows" })
+                : m?.platform === "android"
+                  ? t("addons.platform_android", { defaultValue: "Android" })
+                  : t("addons.platform_both", {
+                      defaultValue: "Windows & Android",
+                    });
 
             return (
               <div
@@ -327,6 +341,12 @@ export function AddonsSection() {
                           <span className="rounded-full bg-danger/15 px-2 py-0.5 text-[10px] font-semibold text-danger ring-1 ring-danger/30">
                             {t("addons.status_invalid", {
                               defaultValue: "Invalid",
+                            })}
+                          </span>
+                        ) : !addon.compatible ? (
+                          <span className="rounded-full bg-danger/15 px-2 py-0.5 text-[10px] font-semibold text-danger ring-1 ring-danger/30">
+                            {t("addons.status_incompatible", {
+                              defaultValue: "Incompatible platform",
                             })}
                           </span>
                         ) : addon.needsPermissionApproval ? (
@@ -364,6 +384,12 @@ export function AddonsSection() {
                             {highestRisk}
                           </span>
                         )}
+
+                        {m && (
+                          <span className="rounded-full bg-bg/70 px-2 py-0.5 text-[10px] font-medium text-fg/75 ring-1 ring-border/45">
+                            {platformLabel}
+                          </span>
+                        )}
                       </div>
 
                       {m?.description && (
@@ -390,15 +416,56 @@ export function AddonsSection() {
                           {addon.error ?? rtErr}
                         </div>
                       )}
+
+                      {addonServers.length > 0 && (
+                        <div className="mt-2 flex flex-wrap gap-1.5">
+                          {addonServers.map((srv) => {
+                            const isCopied = copiedUrl === srv.url;
+                            return (
+                              <button
+                                key={srv.serverId}
+                                type="button"
+                                onClick={() => {
+                                  void navigator.clipboard.writeText(srv.url);
+                                  setCopiedUrl(srv.url);
+                                  window.setTimeout(
+                                    () =>
+                                      setCopiedUrl((cur) =>
+                                        cur === srv.url ? null : cur,
+                                      ),
+                                    1800,
+                                  );
+                                }}
+                                title={t("addons.copy_server_url", {
+                                  defaultValue: "Copy local server URL",
+                                })}
+                                className="inline-flex items-center gap-1.5 rounded-lg bg-bg/80 px-2.5 py-1 font-mono text-[11px] text-accent ring-1 ring-border/60 transition-colors hover:bg-hover"
+                              >
+                                <Globe size={12} weight="bold" />
+                                <span>{srv.url}</span>
+                                {isCopied ? (
+                                  <Check size={12} weight="bold" />
+                                ) : (
+                                  <Copy size={12} />
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
                   </div>
 
                   <div className="flex shrink-0 items-center gap-2">
                     {addon.valid && (
                       <SettingsSwitch
-                        checked={addon.enabled && !addon.needsPermissionApproval}
+                        checked={
+                          addon.enabled &&
+                          addon.compatible &&
+                          !addon.needsPermissionApproval
+                        }
                         label={m?.name ?? addon.id}
-                        disabled={!globalEnabled}
+                        disabled={!globalEnabled || !addon.compatible}
                         onChange={(checked) =>
                           void handleToggleAddon(addon, checked)
                         }
@@ -409,7 +476,9 @@ export function AddonsSection() {
 
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/35 bg-bg/25 px-4 py-2 sm:px-5">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    {addon.valid && addon.needsPermissionApproval && (
+                    {addon.valid &&
+                      addon.compatible &&
+                      addon.needsPermissionApproval && (
                       <button
                         type="button"
                         onClick={() => setPendingApproveAddon(addon)}

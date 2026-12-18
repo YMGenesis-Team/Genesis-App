@@ -1,9 +1,15 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   AddonBundle,
+  AddonHttpResponse,
+  AddonHudInit,
+  AddonHudOpenOptions,
+  AddonHudUpdatePatch,
   AddonListResponse,
   AddonNetFetchRequest,
   AddonNetFetchResponse,
+  AddonServerInfo,
+  AddonServerStartOptions,
   InstalledAddon,
 } from "../addons/types";
 
@@ -637,6 +643,44 @@ export const tauriApi = {
     invoke<void>("addon_storage_set", { id, dataJson }),
   addonNetFetch: (id: string, req: AddonNetFetchRequest) =>
     invoke<AddonNetFetchResponse>("addon_net_fetch", { id, req }),
+  addonServerStart: (id: string, opts: AddonServerStartOptions) =>
+    invoke<AddonServerInfo>("addon_server_start", { id, opts }),
+  addonServerStop: (id: string, serverId: string) =>
+    invoke<void>("addon_server_stop", { id, serverId }),
+  addonServerStopAll: (id: string) =>
+    invoke<void>("addon_server_stop_all", { id }),
+  addonServerSetState: (
+    id: string,
+    serverId: string,
+    path: string,
+    valueJson: unknown,
+  ) => invoke<void>("addon_server_set_state", { id, serverId, path, valueJson }),
+  addonServerPublish: (
+    id: string,
+    serverId: string,
+    event: string,
+    dataJson: string,
+  ) => invoke<void>("addon_server_publish", { id, serverId, event, dataJson }),
+  addonServerRespond: (
+    id: string,
+    serverId: string,
+    requestId: string,
+    response: AddonHttpResponse,
+  ) => invoke<void>("addon_server_respond", { id, serverId, requestId, response }),
+  addonHudOpen: (id: string, opts: AddonHudOpenOptions) =>
+    invoke<string>("addon_hud_open", { id, opts }),
+  addonHudGetInit: (label: string) =>
+    invoke<AddonHudInit | null>("addon_hud_get_init", { label }),
+  addonHudUpdate: (id: string, hudId: string, patch: AddonHudUpdatePatch) =>
+    invoke<void>("addon_hud_update", { id, hudId, patch }),
+  addonHudClose: (id: string, hudId: string) =>
+    invoke<void>("addon_hud_close", { id, hudId }),
+  addonHudCloseAll: (id: string) =>
+    invoke<void>("addon_hud_close_all", { id }),
+  addonHudRelayToMain: (payload: unknown) =>
+    invoke<void>("addon_hud_relay_to_main", { payload }),
+  addonHudSendToHud: (label: string, payload: unknown) =>
+    invoke<void>("addon_hud_send_to_hud", { label, payload }),
 };
 
 export type HotkeyDisplayMode = "app" | "global" | "none";

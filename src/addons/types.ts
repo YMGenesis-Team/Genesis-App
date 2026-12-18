@@ -25,11 +25,15 @@ export type AddonPermission =
   | "devices.control"
   | "lyrics.write"
   | "system.openUrl"
+  | "server.local"
+  | "hud.window"
   // Dangerous
   | "library.delete"
   | "stats.clear"
   | "network.any"
   | "offline.manage";
+
+export type AddonPlatform = "both" | "android" | "windows";
 
 export type PermissionRisk = "safe" | "standard" | "elevated" | "dangerous";
 
@@ -67,6 +71,7 @@ export interface AddonManifest {
   name: string;
   version: string;
   apiVersion: number;
+  platform: AddonPlatform;
   main: string;
   description: string;
   author: string;
@@ -84,6 +89,7 @@ export interface InstalledAddon {
   id: string;
   folderName: string;
   valid: boolean;
+  compatible: boolean;
   error?: string | null;
   manifest?: AddonManifest | null;
   enabled: boolean;
@@ -214,4 +220,69 @@ export interface AddonNetFetchResponse {
   headers: Record<string, string>;
   body: string;
   isBase64: boolean;
+}
+
+export interface AddonServerInfo {
+  serverId: string;
+  host: string;
+  port: number;
+  url: string;
+}
+
+export interface AddonServerStartOptions {
+  serverId?: string;
+  port?: number;
+  staticDir?: string;
+  enableRequestHandler?: boolean;
+}
+
+export interface AddonHttpResponse {
+  status?: number;
+  headers?: Record<string, string>;
+  body?: string;
+}
+
+export interface AddonHudInit {
+  addonId: string;
+  hudId: string;
+  label: string;
+  srcdoc: string;
+  token: string;
+  interactive: boolean;
+}
+
+export interface AddonHudOpenOptions {
+  hudId: string;
+  srcdoc: string;
+  token: string;
+  width: number;
+  height: number;
+  x?: number;
+  y?: number;
+  position?:
+    | "top-left"
+    | "top-center"
+    | "top-right"
+    | "bottom-left"
+    | "bottom-center"
+    | "bottom-right"
+    | "center";
+  interactive?: boolean;
+  alwaysOnTop?: boolean;
+  skipTaskbar?: boolean;
+  resizable?: boolean;
+  autoHideMs?: number;
+}
+
+export interface AddonHudUpdatePatch {
+  visible?: boolean;
+  width?: number;
+  height?: number;
+  x?: number;
+  y?: number;
+  alwaysOnTop?: boolean;
+  interactive?: boolean;
+  autoHideMs?: number;
+  srcdoc?: string;
+  token?: string;
 }

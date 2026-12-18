@@ -175,6 +175,20 @@ export const PERMISSION_META: Record<AddonPermission, PermissionMeta> = {
     defaultLabel: "Open external HTTPS links",
     defaultDesc: "Open external https:// URLs in the system web browser.",
   },
+  "server.local": {
+    risk: "elevated",
+    labelKey: "addons.perm.server_local.label",
+    descKey: "addons.perm.server_local.desc",
+    defaultLabel: "Local HTTP server (127.0.0.1)",
+    defaultDesc: "Run local localhost HTTP/SSE servers (up to 3) for OBS overlays or local tools.",
+  },
+  "hud.window": {
+    risk: "elevated",
+    labelKey: "addons.perm.hud_window.label",
+    descKey: "addons.perm.hud_window.desc",
+    defaultLabel: "External desktop HUD windows",
+    defaultDesc: "Create floating overlay notifications or draggable HUD windows outside the main app window.",
+  },
 
   // Dangerous
   "library.delete": {

@@ -29,6 +29,8 @@ export type AddonPermission =
   | "devices.control"
   | "lyrics.write"
   | "system.openUrl"
+  | "server.local"
+  | "hud.window"
   // Dangerous
   | "library.delete"
   | "stats.clear"
@@ -166,6 +168,16 @@ export interface AddonMessageEvent<T = unknown> {
   payload: T;
 }
 
+export interface AddonServerRequestEvent {
+  serverId: string;
+  requestId: string;
+  method: string;
+  path: string;
+  query: string;
+  headers: Record<string, string>;
+  body: string;
+}
+
 export interface AddonEventMap {
   "track:change": {
     track: AddonTrackItem | null;
@@ -188,6 +200,7 @@ export interface AddonEventMap {
   "settings:change": Record<string, unknown>;
   "ui:action": AddonUiActionEvent;
   "audio:frame": AddonAudioFrameEvent;
+  "server:request": AddonServerRequestEvent;
   message: AddonMessageEvent;
 }
 
@@ -216,12 +229,28 @@ export type AddonNavigationRoute =
   | { view: "artist"; artistId: string }
   | { view: "addon"; addonId?: string; pageId: string };
 
+export interface AddonServerInfo {
+  serverId: string;
+  host: string;
+  port: number;
+  url: string;
+}
+
+export type AddonHudPosition =
+  | "top-left"
+  | "top-center"
+  | "top-right"
+  | "bottom-left"
+  | "bottom-center"
+  | "bottom-right"
+  | "center";
+
 export interface GenesisAddonApi {
   readonly meta: {
     readonly id: string;
     readonly name: string;
     readonly version: string;
-    readonly mode: "background" | "view";
+    readonly mode: "background" | "view" | "hud";
     readonly viewId: string | null;
     readonly data: unknown;
   };
@@ -468,6 +497,62 @@ export interface GenesisAddonApi {
   readonly audio: {
     subscribeVisualizer(): Promise<boolean>;
     unsubscribeVisualizer(): Promise<boolean>;
+  };
+
+  readonly server: {
+    start(opts?: {
+      id?: string;
+      port?: number;
+      staticDir?: string;
+      enableRequestHandler?: boolean;
+    }): Promise<AddonServerInfo>;
+    stop(id?: string): Promise<boolean>;
+    setState(id: string, path: string, data: unknown): Promise<boolean>;
+    publish(id: string, event: string, data: unknown): Promise<boolean>;
+    respond(
+      id: string,
+      requestId: string,
+      response: {
+        status?: number;
+        headers?: Record<string, string>;
+        body?: string;
+      },
+    ): Promise<boolean>;
+  };
+
+  readonly hud: {
+    open(opts: {
+      id: string;
+      file: string;
+      width?: number;
+      height?: number;
+      x?: number;
+      y?: number;
+      position?: AddonHudPosition;
+      interactive?: boolean;
+      alwaysOnTop?: boolean;
+      skipTaskbar?: boolean;
+      resizable?: boolean;
+      autoHideMs?: number;
+      data?: unknown;
+    }): Promise<{ id: string; label: string }>;
+    update(
+      id: string,
+      patch: {
+        visible?: boolean;
+        width?: number;
+        height?: number;
+        x?: number;
+        y?: number;
+        alwaysOnTop?: boolean;
+        interactive?: boolean;
+        autoHideMs?: number;
+      },
+    ): Promise<boolean>;
+    close(id: string): Promise<boolean>;
+    show(id: string, autoHideMs?: number): Promise<boolean>;
+    hide(id: string): Promise<boolean>;
+    startDragging(): Promise<boolean>;
   };
 }
 

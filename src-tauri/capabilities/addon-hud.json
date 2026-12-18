@@ -1,0 +1,10 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "addon-hud",
+  "description": "Minimal capability for sandboxed addon HUD host windows",
+  "windows": ["addon-hud-*"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-start-dragging"
+  ]
+}

@@ -8,7 +8,7 @@ export interface SandboxDocOptions {
   sessionToken: string;
   approvedPermissions: AddonPermission[];
   approvedNetworkDomains: string[];
-  mode: "background" | "view";
+  mode: "background" | "view" | "hud";
   viewId?: string;
   viewData?: unknown;
   initialThemeVars: Record<string, string>;
@@ -319,6 +319,21 @@ function buildSdkBootstrapScript(opts: SandboxDocOptions): string {
     audio: Object.freeze({
       subscribeVisualizer: function() { return rpc("audio.setVisualizerSubscribed", { subscribed: true }); },
       unsubscribeVisualizer: function() { return rpc("audio.setVisualizerSubscribed", { subscribed: false }); }
+    }),
+    server: Object.freeze({
+      start: function(opts) { return rpc("server.start", opts || {}); },
+      stop: function(id) { return rpc("server.stop", { id: id || "default" }); },
+      setState: function(id, path, data) { return rpc("server.setState", { id: id, path: path, data: data }); },
+      publish: function(id, event, data) { return rpc("server.publish", { id: id, event: event, data: data }); },
+      respond: function(id, requestId, response) { return rpc("server.respond", { id: id, requestId: requestId, response: response }); }
+    }),
+    hud: Object.freeze({
+      open: function(opts) { return rpc("hud.open", opts || {}); },
+      update: function(id, patch) { return rpc("hud.update", { id: id, patch: patch || {} }); },
+      close: function(id) { return rpc("hud.close", { id: id }); },
+      show: function(id, autoHideMs) { return rpc("hud.update", { id: id, patch: { visible: true, autoHideMs: autoHideMs } }); },
+      hide: function(id) { return rpc("hud.update", { id: id, patch: { visible: false } }); },
+      startDragging: function() { return rpc("hud.startDragging"); }
     })
   });
 })();

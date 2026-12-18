@@ -17,9 +17,10 @@ When generating a YandexMusicGenesis addon, follow **every** rule below strictly
    - **Never** use browser `fetch()`, `XMLHttpRequest`, or `WebSocket` directly inside an addon — CSP sets `connect-src 'none'`. Always use `await genesis.net.fetch(url, init)` (requires `"network"` + `networkDomains`, or `"network.any"`).
    - **Never** try to read or request an account OAuth token. Account tokens live strictly in Rust and are never exposed to addons or the webview.
 4. **Declare Exact Permissions**: Every `genesis.*` call checks the approved `permissions` array in `manifest.json`. Request the **minimum** permissions needed. If using `genesis.net.fetch`, list every domain in `networkDomains` (or request `"network.any"` only if truly arbitrary).
-5. **Valid ID & Relative Paths**:
+5. **Valid ID, Required `platform` & Relative Paths**:
    - `manifest.json` `"id"` must match `^[a-z0-9][a-z0-9_-]{1,47}$` and must match the addon folder name.
-   - All paths (`main`, `styles`, `icon`, `settingsPage`, and `file` in `registerPage` / `registerNowPlayingWidget` / `openModal`) must be relative (e.g., `"index.js"`, `"ui/page.html"`), with no `..`, no backslashes `\`, and no leading `/`.
+   - `manifest.json` `"platform"` is **required** and must be `"both"`, `"windows"`, or `"android"`. Use `"windows"` for addons using `hud.window` or desktop-only features; incompatible addons stay visible in Settings with an incompatible badge and cannot be enabled.
+   - All paths (`main`, `styles`, `icon`, `settingsPage`, `staticDir`, and `file` in `registerPage` / `registerNowPlayingWidget` / `openModal` / `hud.open`) must be relative (e.g., `"index.js"`, `"ui/page.html"`, `"public"`), with no `..`, no backslashes `\`, and no leading `/`.
 6. **Use Genesis Theme CSS Variables**: View iframes automatically receive `--bg`, `--surface`, `--surface-2`, `--fg`, `--muted`, `--subtle`, `--accent`, `--accent-rgb`, `--accent-fg`, `--border`, `--border-strong`, `--danger`, `--hifi`, and live `theme:change` updates. Style your HTML views with these variables so your addon seamlessly matches Obsidian, Midnight, Crimson, and Light themes.
 7. **HTML View Assets**: Inside HTML views (`page.html`, `panel.html`, `modal.html`, `settings.html`), local `<link rel="stylesheet" href="...">` and `<script src="..."></script>` referencing files inside the addon folder are automatically inlined by the runtime. External `<script src="https://...">` is blocked by CSP.
 8. **Deliverable Format**: Provide all files (`manifest.json`, `index.js`, HTML/CSS files) clearly, and remind the user how to place the folder in `<app_data_dir>/addons/<id>/` or zip them into `<id>.zip` / `<id>.gaddon` to install via **Settings → Addons**.
@@ -68,6 +69,7 @@ Create a folder named `hello-genesis` containing two files:
   "name": "Hello Genesis",
   "version": "1.0.0",
   "apiVersion": 1,
+  "platform": "both",
   "main": "index.js",
   "description": "Shows a toast when a new track starts playing.",
   "author": "You",
@@ -130,6 +132,7 @@ genesis.on("track:change", function (ev) {
   "name": "My Addon",
   "version": "1.0.0",
   "apiVersion": 1,
+  "platform": "both",
   "main": "index.js",
   "description": "Short description of what this addon does.",
   "author": "Author Name",
@@ -160,6 +163,7 @@ genesis.on("track:change", function (ev) {
 | `name` | Yes | `string` | 1–80 characters. |
 | `version` | Yes | `string` | 1–32 characters (SemVer recommended, e.g. `"1.0.0"`). |
 | `apiVersion` | Yes | `number` | Must be `1`. (Also accepts snake_case `api_version`). |
+| `platform` | Yes | `"both" \| "windows" \| "android"` | Target platform. Incompatible addons cannot be enabled. |
 | `main` | Yes | `string` | Relative path to background entry JS file (e.g. `"index.js"`). |
 | `description` | No | `string` | Displayed in Settings → Addons. |
 | `author` | No | `string` | Author name. |
@@ -224,6 +228,8 @@ Addons are gated by 4 risk tiers shown to the user before enabling:
 | `devices.control` | `genesis.devices.getState()`, `setActive()`, `remoteControl()` |
 | `lyrics.write` | `genesis.lyrics.saveOverrides()` |
 | `system.openUrl` | `genesis.system.openUrl()` (`https://` URLs only) |
+| `server.local` | `genesis.server.*` — localhost (`127.0.0.1`) HTTP/SSE servers (max 3 per addon, ports `1024..65535` or `0`) |
+| `hud.window` | `genesis.hud.*` — external desktop overlay/floating HUD windows (Windows/Desktop only, max 3 per addon) |
 
 ### `dangerous` (High Risk)
 | Permission | Grants access to |
@@ -240,7 +246,7 @@ Addons are gated by 4 risk tiers shown to the user before enabling:
 ### `genesis.meta` (No permission required)
 Read-only metadata about the current execution context:
 ```js
-genesis.meta // { id, name, version, mode: "background" | "view", viewId: string | null, data: unknown }
+genesis.meta // { id, name, version, mode: "background" | "view" | "hud", viewId: string | null, data: unknown }
 ```
 When opened via `genesis.ui.openModal({ ..., data })`, `genesis.meta.data` inside the modal iframe contains `data`.
 
@@ -260,6 +266,7 @@ genesis.once("playback:state", (ev) => { ... });
 | `settings:change` | *(none)* | `Record<string, unknown>` (effective addon settings) |
 | `ui:action` | `ui.slots` | `{ kind: "playerBar" \| "contextMenu", id: string, track?: TrackItem }` |
 | `audio:frame` | `audio.visualizer` | `{ bins: number[], energy: { bass, mid, treble, level } }` (~30 fps while playing & subscribed) |
+| `server:request` | `server.local` | `{ serverId, requestId, method, path, query, headers, body }` (when `enableRequestHandler: true`) |
 | `message` | *(none)* | `{ from: "background" \| "view", viewId: string \| null, source: string, payload: unknown }` |
 
 ### `genesis.player`
@@ -377,8 +384,35 @@ All methods require `ui.settings`:
 - `genesis.clipboard.writeText(text)` *(perm: `clipboard.write`)*
 - `genesis.system.openUrl(url)` *(perm: `system.openUrl`, `https://` only)*
 - `genesis.system.getAppInfo()` *(no permission)* → `Promise<{ version, platform, language }>`
-- `genesis.messaging.send(payload)` *(no permission)* — sends a `"message"` event between the addon's background script and its open view iframes
+- `genesis.messaging.send(payload)` *(no permission)* — sends a `"message"` event between the addon's background script, its open view iframes, and its active HUD windows
 - `genesis.audio.subscribeVisualizer()` / `unsubscribeVisualizer()` *(perm: `audio.visualizer`)* — automatically managed if you use `genesis.on("audio:frame", ...)`
+
+### `genesis.server` (Localhost HTTP + SSE, perm: `server.local`)
+Run up to 3 local HTTP/SSE servers bound strictly to `127.0.0.1` (ideal for OBS Browser Sources, Stream Deck, or local widgets). Servers keep running when Genesis is minimized to tray and automatically stop when the addon is disabled/reloaded/uninstalled or Genesis exits.
+
+- `genesis.server.start({ id?, port?, staticDir?, enableRequestHandler? })` → `Promise<{ serverId, host: "127.0.0.1", port, url }>`
+  - `id`: optional server ID (`[a-z0-9_-]{1,32}`, default `"default"`).
+  - `port`: `0` (OS auto-picks a free port) or `1024..65535`.
+  - `staticDir`: optional relative folder inside the addon (e.g. `"public"`), served on `GET` (`/` maps to `index.html`).
+  - `enableRequestHandler`: if `true`, unmatched `GET`/`POST` routes emit `"server:request"` to your addon JS.
+- `genesis.server.setState(id, path, data)` — registers/updates a JSON snapshot served on `GET <path>` (e.g. `"/state"`).
+- `genesis.server.publish(id, event, data)` — pushes a Server-Sent Event (`GET /events`) directly from Rust to all connected `EventSource` clients.
+- `genesis.server.respond(id, requestId, { status?, headers?, body? })` — responds to a `"server:request"` event (10s timeout).
+- `genesis.server.stop(id?)` — stops a server.
+
+### `genesis.hud` (External Desktop HUD Windows, perm: `hud.window`)
+Create up to 3 transparent, frameless windows outside the main Genesis window (Windows/Desktop only; returns an error on Android). Runs inside `<iframe sandbox="allow-scripts">` with full `window.genesis` access.
+
+- **Click-through overlay notification** (`interactive: false`, default): ignores mouse clicks and never steals focus (`WS_EX_NOACTIVATE | WS_EX_TRANSPARENT` on Windows), great for custom hotkey/track notifications with `autoHideMs`.
+- **Interactive floating widget** (`interactive: true`): accepts clicks/buttons/inputs; call `genesis.hud.startDragging()` on `mousedown` of your drag handle to move the window.
+
+Methods:
+- `genesis.hud.open({ id, file, width?, height?, x?, y?, position?, interactive?, alwaysOnTop?, skipTaskbar?, resizable?, autoHideMs?, data? })` → `Promise<{ id, label }>`
+  - `position`: `"top-left" | "top-center" | "top-right" | "bottom-left" | "bottom-center" | "bottom-right" | "center"` (default `"top-right"`, ignored if `x` and `y` are given).
+- `genesis.hud.update(id, { visible?, width?, height?, x?, y?, alwaysOnTop?, interactive?, autoHideMs? })`
+- `genesis.hud.show(id, autoHideMs?)` / `genesis.hud.hide(id)`
+- `genesis.hud.close(id)`
+- `genesis.hud.startDragging()` — call inside an interactive HUD iframe on `mousedown` to drag the window.
 
 ---
 
@@ -427,3 +461,4 @@ Example usage in a view HTML/CSS file:
 - [`docs/genesis-addon.d.ts`](./genesis-addon.d.ts) — Full TypeScript definitions for `window.genesis`
 - [`docs/addon-examples/now-playing-card/`](./addon-examples/now-playing-card/manifest.json) — Complete example using a sidebar page, PlayerBar button, TrackContextMenu item, Now Playing widget, `settingsSchema`, `storage`, `ui.toast`, and `ui.css`
 - [`docs/addon-examples/mini-visualizer/`](./addon-examples/mini-visualizer/manifest.json) — Real-time audio spectrum canvas widget using `audio.visualizer`
+- [`docs/addon-examples/obs-overlay/`](./addon-examples/obs-overlay/manifest.json) — Windows addon combining a localhost OBS Browser Source server (`genesis.server` + SSE) with a click-through external HUD notification (`genesis.hud`)

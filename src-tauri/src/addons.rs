@@ -1,15 +1,26 @@
 use std::collections::{HashMap, HashSet};
+use std::convert::Infallible;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, RwLock as StdRwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use axum::body::Bytes;
+use axum::extract::{OriginalUri, State as AxumState};
+use axum::http::{HeaderMap as AxumHeaderMap, Method as AxumMethod, StatusCode};
+use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
+use axum::response::{IntoResponse, Response as AxumResponse};
+use axum::routing::get;
+use axum::Router;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
+use futures_util::stream;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::redirect::Policy;
 use serde::{Deserialize, Serialize};
-use tokio::sync::Mutex;
+use tauri::{Emitter, Manager};
+use tokio::sync::{broadcast, oneshot, Mutex};
 use url::Url;
 
 use crate::AppState;
@@ -53,6 +64,8 @@ const KNOWN_PERMISSIONS: &[&str] = &[
     "devices.control",
     "lyrics.write",
     "system.openUrl",
+    "server.local",
+    "hud.window",
     // Dangerous
     "library.delete",
     "stats.clear",
@@ -162,6 +175,21 @@ pub fn domain_matches(host: &str, pattern: &str) -> bool {
     }
 }
 
+pub fn current_addon_platform() -> &'static str {
+    #[cfg(target_os = "android")]
+    {
+        "android"
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        "windows"
+    }
+}
+
+pub fn is_platform_compatible(platform: &str) -> bool {
+    platform == "both" || platform == current_addon_platform()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AddonManifest {
@@ -170,6 +198,7 @@ pub struct AddonManifest {
     pub version: String,
     #[serde(alias = "api_version")]
     pub api_version: u32,
+    pub platform: String,
     pub main: String,
     #[serde(default)]
     pub description: String,
@@ -218,6 +247,12 @@ fn validate_manifest(manifest: &AddonManifest, expected_dir_name: Option<&str>) 
         return Err(format!(
             "Unsupported apiVersion {}: only apiVersion 1 is supported",
             manifest.api_version
+        ));
+    }
+    if !matches!(manifest.platform.as_str(), "both" | "android" | "windows") {
+        return Err(format!(
+            "Invalid manifest.platform '{}': must be 'both', 'android', or 'windows'",
+            manifest.platform
         ));
     }
     validate_rel_path(&manifest.main)?;
@@ -369,6 +404,7 @@ pub struct InstalledAddonDto {
     pub id: String,
     pub folder_name: String,
     pub valid: bool,
+    pub compatible: bool,
     pub error: Option<String>,
     pub manifest: Option<AddonManifest>,
     pub enabled: bool,
@@ -454,9 +490,10 @@ pub async fn addon_list(state: tauri::State<'_, AppState>) -> Result<AddonListRe
                         installed_at: now_unix_u64(),
                     }
                 });
+                let compatible = is_platform_compatible(&manifest.platform);
                 let needs_approval = permissions_need_approval(&manifest, entry);
-                let effective_enabled = entry.enabled && !needs_approval;
-                if entry.enabled && needs_approval {
+                let effective_enabled = entry.enabled && compatible && !needs_approval;
+                if entry.enabled && (!compatible || needs_approval) {
                     entry.enabled = false;
                     reg_dirty = true;
                 }
@@ -465,6 +502,7 @@ pub async fn addon_list(state: tauri::State<'_, AppState>) -> Result<AddonListRe
                     id: manifest.id.clone(),
                     folder_name,
                     valid: true,
+                    compatible,
                     error: None,
                     approved_permissions: entry.approved_permissions.clone(),
                     approved_network_domains: entry.approved_network_domains.clone(),
@@ -480,6 +518,7 @@ pub async fn addon_list(state: tauri::State<'_, AppState>) -> Result<AddonListRe
                     id: folder_name.clone(),
                     folder_name,
                     valid: false,
+                    compatible: false,
                     error: Some(err),
                     manifest: None,
                     enabled: false,
@@ -578,6 +617,14 @@ pub async fn addon_get_bundle(
 
     let addon_dir = addons_root(&state)?.join(&id);
     let manifest = read_manifest_from_dir(&addon_dir, Some(&id))?;
+    if !is_platform_compatible(&manifest.platform) {
+        return Err(format!(
+            "Addon '{}' requires platform '{}', current platform is '{}'",
+            id,
+            manifest.platform,
+            current_addon_platform()
+        ));
+    }
     if permissions_need_approval(&manifest, entry) {
         return Err(format!("Addon '{id}' requires permission approval"));
     }
@@ -652,6 +699,14 @@ pub async fn addon_set_enabled(
     });
 
     if enabled {
+        if !is_platform_compatible(&manifest.platform) {
+            return Err(format!(
+                "Addon '{}' requires platform '{}', current platform is '{}'",
+                id,
+                manifest.platform,
+                current_addon_platform()
+            ));
+        }
         if approve_permissions {
             entry.approved_permissions = manifest.permissions.clone();
             entry.approved_network_domains = manifest.network_domains.clone();
@@ -731,16 +786,18 @@ pub async fn addon_install_zip(
     if entry.installed_at == 0 {
         entry.installed_at = now_unix_u64();
     }
+    let compatible = is_platform_compatible(&manifest.platform);
     let needs_approval = permissions_need_approval(&manifest, entry);
-    if needs_approval {
+    if needs_approval || !compatible {
         entry.enabled = false;
     }
     let dto = InstalledAddonDto {
         id: manifest.id.clone(),
         folder_name: manifest.id.clone(),
         valid: true,
+        compatible,
         error: None,
-        enabled: entry.enabled && !needs_approval,
+        enabled: entry.enabled && compatible && !needs_approval,
         approved_permissions: entry.approved_permissions.clone(),
         approved_network_domains: entry.approved_network_domains.clone(),
         needs_permission_approval: needs_approval,
@@ -868,12 +925,15 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
 
 #[tauri::command]
 pub async fn addon_uninstall(
+    app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
     id: String,
 ) -> Result<(), String> {
     if !is_valid_addon_id(&id) {
         return Err("Invalid addon id".to_string());
     }
+    stop_all_servers_for_addon(&id).await;
+    close_all_huds_for_addon_internal(&app, &id);
     let _guard = registry_lock().lock().await;
     let target_dir = addons_root(&state)?.join(&id);
     if target_dir.exists() {
@@ -1137,6 +1197,992 @@ pub async fn addon_net_fetch(
     })
 }
 
+// ============================================================================
+// Local HTTP Server Runtime (127.0.0.1 only, max 3 per addon)
+// ============================================================================
+
+const MAX_SERVERS_PER_ADDON: usize = 3;
+const MAX_SERVER_REQ_BODY: usize = 1024 * 1024;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddonHttpResponsePayload {
+    #[serde(default = "default_http_ok")]
+    pub status: u16,
+    #[serde(default)]
+    pub headers: HashMap<String, String>,
+    #[serde(default)]
+    pub body: String,
+}
+
+fn default_http_ok() -> u16 {
+    200
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddonServerInfoDto {
+    pub server_id: String,
+    pub host: String,
+    pub port: u16,
+    pub url: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddonServerStartOptions {
+    #[serde(default = "default_server_id")]
+    pub server_id: String,
+    #[serde(default)]
+    pub port: Option<u16>,
+    #[serde(default)]
+    pub static_dir: Option<String>,
+    #[serde(default)]
+    pub enable_request_handler: bool,
+}
+
+fn default_server_id() -> String {
+    "default".to_string()
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AddonServerIncomingRequestEvent {
+    addon_id: String,
+    server_id: String,
+    request_id: String,
+    method: String,
+    path: String,
+    query: String,
+    headers: HashMap<String, String>,
+    body: String,
+}
+
+#[derive(Clone)]
+struct ServerRouterState {
+    app: tauri::AppHandle,
+    addon_id: String,
+    server_id: String,
+    static_dir: Option<PathBuf>,
+    state_map: Arc<StdRwLock<HashMap<String, serde_json::Value>>>,
+    sse_tx: broadcast::Sender<(String, String)>,
+    enable_request_handler: bool,
+    pending_requests: Arc<Mutex<HashMap<String, oneshot::Sender<AddonHttpResponsePayload>>>>,
+}
+
+struct RunningAddonServer {
+    addon_id: String,
+    state_map: Arc<StdRwLock<HashMap<String, serde_json::Value>>>,
+    sse_tx: broadcast::Sender<(String, String)>,
+    shutdown_tx: Option<oneshot::Sender<()>>,
+    pending_requests: Arc<Mutex<HashMap<String, oneshot::Sender<AddonHttpResponsePayload>>>>,
+}
+
+static ADDON_SERVERS: std::sync::OnceLock<Mutex<HashMap<String, RunningAddonServer>>> =
+    std::sync::OnceLock::new();
+
+fn server_registry() -> &'static Mutex<HashMap<String, RunningAddonServer>> {
+    ADDON_SERVERS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn is_valid_sub_id(id: &str) -> bool {
+    let bytes = id.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= 32
+        && bytes
+            .iter()
+            .all(|&b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+}
+
+fn normalize_route_path(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok("/".to_string());
+    }
+    let with_slash = if trimmed.starts_with('/') {
+        trimmed.to_string()
+    } else {
+        format!("/{trimmed}")
+    };
+    if with_slash == "/events" {
+        return Err("Path '/events' is reserved for SSE stream".to_string());
+    }
+    Ok(with_slash)
+}
+
+fn mime_type_for_path(path: &Path) -> &'static str {
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    match ext.as_str() {
+        "html" | "htm" => "text/html; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "js" | "mjs" => "application/javascript; charset=utf-8",
+        "json" => "application/json; charset=utf-8",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        "woff2" => "font/woff2",
+        "txt" | "md" => "text/plain; charset=utf-8",
+        _ => "application/octet-stream",
+    }
+}
+
+fn with_cors(mut resp: AxumResponse) -> AxumResponse {
+    let h = resp.headers_mut();
+    h.insert(
+        axum::http::header::ACCESS_CONTROL_ALLOW_ORIGIN,
+        axum::http::HeaderValue::from_static("*"),
+    );
+    h.insert(
+        axum::http::header::ACCESS_CONTROL_ALLOW_METHODS,
+        axum::http::HeaderValue::from_static("GET, POST, OPTIONS"),
+    );
+    h.insert(
+        axum::http::header::ACCESS_CONTROL_ALLOW_HEADERS,
+        axum::http::HeaderValue::from_static("Content-Type"),
+    );
+    resp
+}
+
+async fn handle_sse_events(
+    AxumState(st): AxumState<ServerRouterState>,
+) -> AxumResponse {
+    let rx = st.sse_tx.subscribe();
+    let stream = stream::unfold(rx, |mut rx| async move {
+        loop {
+            match rx.recv().await {
+                Ok((event_name, data)) => {
+                    let ev = SseEvent::default().event(event_name).data(data);
+                    return Some((Ok::<SseEvent, Infallible>(ev), rx));
+                }
+                Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(broadcast::error::RecvError::Closed) => return None,
+            }
+        }
+    });
+    let sse = Sse::new(stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(15)));
+    with_cors(sse.into_response())
+}
+
+async fn handle_server_fallback(
+    AxumState(st): AxumState<ServerRouterState>,
+    method: AxumMethod,
+    OriginalUri(uri): OriginalUri,
+    headers: AxumHeaderMap,
+    body_bytes: Bytes,
+) -> AxumResponse {
+    if method == AxumMethod::OPTIONS {
+        return with_cors(StatusCode::NO_CONTENT.into_response());
+    }
+
+    let path = uri.path().to_string();
+    let query = uri.query().unwrap_or("").to_string();
+
+    if method == AxumMethod::GET {
+        if let Ok(guard) = st.state_map.read() {
+            if let Some(val) = guard.get(&path) {
+                let json = serde_json::to_string(val).unwrap_or_else(|_| "null".to_string());
+                return with_cors((
+                    StatusCode::OK,
+                    [(axum::http::header::CONTENT_TYPE, "application/json; charset=utf-8")],
+                    json,
+                )
+                    .into_response());
+            }
+        }
+
+        if let Some(ref base_dir) = st.static_dir {
+            let trimmed = path.trim_start_matches('/');
+            let rel = if trimmed.is_empty() {
+                "index.html"
+            } else {
+                trimmed
+            };
+            if let Ok(full_path) = resolve_inside_dir(base_dir, rel) {
+                let target = if full_path.is_dir() {
+                    full_path.join("index.html")
+                } else {
+                    full_path
+                };
+                if target.is_file() {
+                    if let (Ok(canon_base), Ok(canon_target)) =
+                        (base_dir.canonicalize(), target.canonicalize())
+                    {
+                        if canon_target.starts_with(&canon_base) {
+                            if let Ok(bytes) = tokio::fs::read(&canon_target).await {
+                                let mime = mime_type_for_path(&canon_target);
+                                return with_cors((
+                                    StatusCode::OK,
+                                    [(axum::http::header::CONTENT_TYPE, mime)],
+                                    bytes,
+                                )
+                                    .into_response());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if st.enable_request_handler && (method == AxumMethod::GET || method == AxumMethod::POST) {
+        if body_bytes.len() > MAX_SERVER_REQ_BODY {
+            return with_cors((StatusCode::PAYLOAD_TOO_LARGE, "Request body too large").into_response());
+        }
+        let req_id = uuid::Uuid::new_v4().to_string();
+        let (tx, rx) = oneshot::channel();
+        {
+            let mut map = st.pending_requests.lock().await;
+            map.insert(req_id.clone(), tx);
+        }
+        let mut hdr_map = HashMap::new();
+        for (k, v) in &headers {
+            if let Ok(vs) = v.to_str() {
+                hdr_map.insert(k.as_str().to_ascii_lowercase(), vs.to_string());
+            }
+        }
+        let ev = AddonServerIncomingRequestEvent {
+            addon_id: st.addon_id.clone(),
+            server_id: st.server_id.clone(),
+            request_id: req_id.clone(),
+            method: method.as_str().to_string(),
+            path,
+            query,
+            headers: hdr_map,
+            body: String::from_utf8_lossy(&body_bytes).into_owned(),
+        };
+        let _ = st.app.emit("addon-server:request", ev);
+
+        match tokio::time::timeout(Duration::from_secs(10), rx).await {
+            Ok(Ok(res)) => {
+                let status = StatusCode::from_u16(res.status).unwrap_or(StatusCode::OK);
+                let mut builder = axum::http::Response::builder().status(status);
+                for (k, v) in res.headers {
+                    if let (Ok(hn), Ok(hv)) = (
+                        axum::http::header::HeaderName::from_bytes(k.as_bytes()),
+                        axum::http::header::HeaderValue::from_str(&v),
+                    ) {
+                        builder = builder.header(hn, hv);
+                    }
+                }
+                let resp = builder
+                    .body(axum::body::Body::from(res.body))
+                    .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+                return with_cors(resp);
+            }
+            _ => {
+                st.pending_requests.lock().await.remove(&req_id);
+                return with_cors((StatusCode::GATEWAY_TIMEOUT, "Addon request handler timed out").into_response());
+            }
+        }
+    }
+
+    with_cors((StatusCode::NOT_FOUND, "Not Found").into_response())
+}
+
+async fn verify_addon_permission(
+    state: &AppState,
+    id: &str,
+    perm: &str,
+) -> Result<(), String> {
+    if !is_valid_addon_id(id) {
+        return Err("Invalid addon id".to_string());
+    }
+    let _guard = registry_lock().lock().await;
+    let reg = load_registry(state)?;
+    let entry = reg
+        .entries
+        .get(id)
+        .ok_or_else(|| format!("Addon '{id}' is not registered"))?;
+    if !reg.global_enabled || !entry.enabled {
+        return Err(format!("Addon '{id}' is disabled"));
+    }
+    if !entry.approved_permissions.iter().any(|p| p == perm) {
+        return Err(format!("Permission denied: '{perm}' is required"));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn addon_server_start(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    id: String,
+    opts: AddonServerStartOptions,
+) -> Result<AddonServerInfoDto, String> {
+    verify_addon_permission(&state, &id, "server.local").await?;
+    if !is_valid_sub_id(&opts.server_id) {
+        return Err("Invalid serverId: use 1..32 chars [a-z0-9_-]".to_string());
+    }
+    let requested_port = opts.port.unwrap_or(0);
+    if requested_port != 0 && requested_port < 1024 {
+        return Err("Server port must be 0 (auto) or 1024..65535".to_string());
+    }
+    if requested_port != 0 && requested_port == state.stream_proxy.port {
+        return Err("Port conflicts with Genesis internal stream proxy".to_string());
+    }
+
+    let addon_dir = addons_root(&state)?.join(&id);
+    let static_dir = match opts.static_dir {
+        Some(ref rel) if !rel.trim().is_empty() => {
+            let p = resolve_inside_dir(&addon_dir, rel)?;
+            if !p.is_dir() {
+                return Err(format!("staticDir '{}' is not a directory", rel));
+            }
+            Some(p)
+        }
+        _ => None,
+    };
+
+    let key = format!("{id}:{}", opts.server_id);
+    {
+        let mut reg = server_registry().lock().await;
+        if let Some(mut old) = reg.remove(&key) {
+            if let Some(tx) = old.shutdown_tx.take() {
+                let _ = tx.send(());
+            }
+        }
+        let active_for_addon = reg.values().filter(|s| s.addon_id == id).count();
+        if active_for_addon >= MAX_SERVERS_PER_ADDON {
+            return Err(format!(
+                "Maximum {MAX_SERVERS_PER_ADDON} active local servers per addon reached"
+            ));
+        }
+    }
+
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", requested_port))
+        .await
+        .map_err(|e| format!("Failed to bind 127.0.0.1:{requested_port}: {e}"))?;
+    let bound_port = listener
+        .local_addr()
+        .map_err(|e| format!("Failed to read bound port: {e}"))?
+        .port();
+
+    let state_map = Arc::new(StdRwLock::new(HashMap::new()));
+    let (sse_tx, _) = broadcast::channel::<(String, String)>(128);
+    let pending_requests = Arc::new(Mutex::new(HashMap::new()));
+    let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
+
+    let router_state = ServerRouterState {
+        app,
+        addon_id: id.clone(),
+        server_id: opts.server_id.clone(),
+        static_dir,
+        state_map: Arc::clone(&state_map),
+        sse_tx: sse_tx.clone(),
+        enable_request_handler: opts.enable_request_handler,
+        pending_requests: Arc::clone(&pending_requests),
+    };
+
+    let router = Router::new()
+        .route("/events", get(handle_sse_events))
+        .fallback(handle_server_fallback)
+        .with_state(router_state);
+
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, router)
+            .with_graceful_shutdown(async {
+                let _ = shutdown_rx.await;
+            })
+            .await;
+    });
+
+    {
+        let mut reg = server_registry().lock().await;
+        reg.insert(
+            key,
+            RunningAddonServer {
+                addon_id: id,
+                state_map,
+                sse_tx,
+                shutdown_tx: Some(shutdown_tx),
+                pending_requests,
+            },
+        );
+    }
+
+    Ok(AddonServerInfoDto {
+        server_id: opts.server_id,
+        host: "127.0.0.1".to_string(),
+        port: bound_port,
+        url: format!("http://127.0.0.1:{bound_port}"),
+    })
+}
+
+#[tauri::command]
+pub async fn addon_server_stop(id: String, server_id: String) -> Result<(), String> {
+    let key = format!("{id}:{server_id}");
+    let mut reg = server_registry().lock().await;
+    if let Some(mut srv) = reg.remove(&key) {
+        if let Some(tx) = srv.shutdown_tx.take() {
+            let _ = tx.send(());
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn addon_server_stop_all(id: String) -> Result<(), String> {
+    stop_all_servers_for_addon(&id).await;
+    Ok(())
+}
+
+pub async fn stop_all_servers_for_addon(id: &str) {
+    let mut reg = server_registry().lock().await;
+    let keys: Vec<String> = reg
+        .iter()
+        .filter(|(_, v)| v.addon_id == id)
+        .map(|(k, _)| k.clone())
+        .collect();
+    for k in keys {
+        if let Some(mut srv) = reg.remove(&k) {
+            if let Some(tx) = srv.shutdown_tx.take() {
+                let _ = tx.send(());
+            }
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn addon_server_set_state(
+    id: String,
+    server_id: String,
+    path: String,
+    value_json: serde_json::Value,
+) -> Result<(), String> {
+    let norm = normalize_route_path(&path)?;
+    let key = format!("{id}:{server_id}");
+    let reg = server_registry().lock().await;
+    let srv = reg
+        .get(&key)
+        .ok_or_else(|| format!("Server '{server_id}' is not running"))?;
+    let mut map = srv
+        .state_map
+        .write()
+        .map_err(|_| "State lock poisoned".to_string())?;
+    map.insert(norm, value_json);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn addon_server_publish(
+    id: String,
+    server_id: String,
+    event: String,
+    data_json: String,
+) -> Result<(), String> {
+    let key = format!("{id}:{server_id}");
+    let reg = server_registry().lock().await;
+    let srv = reg
+        .get(&key)
+        .ok_or_else(|| format!("Server '{server_id}' is not running"))?;
+    let ev_name = if event.trim().is_empty() {
+        "message".to_string()
+    } else {
+        event.trim().to_string()
+    };
+    let _ = srv.sse_tx.send((ev_name, data_json));
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn addon_server_respond(
+    id: String,
+    server_id: String,
+    request_id: String,
+    response: AddonHttpResponsePayload,
+) -> Result<(), String> {
+    let key = format!("{id}:{server_id}");
+    let pending = {
+        let reg = server_registry().lock().await;
+        reg.get(&key).map(|s| Arc::clone(&s.pending_requests))
+    };
+    if let Some(map_arc) = pending {
+        if let Some(tx) = map_arc.lock().await.remove(&request_id) {
+            let _ = tx.send(response);
+        }
+    }
+    Ok(())
+}
+
+// ============================================================================
+// External Desktop HUD Window Runtime (max 3 per addon)
+// ============================================================================
+
+const MAX_HUDS_PER_ADDON: usize = 3;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddonHudInitDto {
+    pub addon_id: String,
+    pub hud_id: String,
+    pub label: String,
+    pub srcdoc: String,
+    pub token: String,
+    pub interactive: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddonHudOpenOptions {
+    pub hud_id: String,
+    pub srcdoc: String,
+    pub token: String,
+    pub width: f64,
+    pub height: f64,
+    #[serde(default)]
+    pub x: Option<i32>,
+    #[serde(default)]
+    pub y: Option<i32>,
+    #[serde(default)]
+    pub position: Option<String>,
+    #[serde(default)]
+    pub interactive: bool,
+    #[serde(default = "default_true")]
+    pub always_on_top: bool,
+    #[serde(default = "default_true")]
+    pub skip_taskbar: bool,
+    #[serde(default)]
+    pub resizable: bool,
+    #[serde(default)]
+    pub auto_hide_ms: Option<u64>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddonHudUpdatePatch {
+    #[serde(default)]
+    pub visible: Option<bool>,
+    #[serde(default)]
+    pub width: Option<f64>,
+    #[serde(default)]
+    pub height: Option<f64>,
+    #[serde(default)]
+    pub x: Option<i32>,
+    #[serde(default)]
+    pub y: Option<i32>,
+    #[serde(default)]
+    pub always_on_top: Option<bool>,
+    #[serde(default)]
+    pub interactive: Option<bool>,
+    #[serde(default)]
+    pub auto_hide_ms: Option<u64>,
+    #[serde(default)]
+    pub srcdoc: Option<String>,
+    #[serde(default)]
+    pub token: Option<String>,
+}
+
+struct HudEntry {
+    init: AddonHudInitDto,
+    gen: Arc<AtomicU64>,
+}
+
+static ADDON_HUDS: std::sync::OnceLock<std::sync::Mutex<HashMap<String, HudEntry>>> =
+    std::sync::OnceLock::new();
+
+fn hud_registry() -> &'static std::sync::Mutex<HashMap<String, HudEntry>> {
+    ADDON_HUDS.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
+fn sanitize_label_part(s: &str) -> String {
+    s.chars()
+        .map(|c| {
+            if c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect()
+}
+
+fn addon_hud_label(addon_id: &str, hud_id: &str) -> String {
+    format!(
+        "addon-hud-{}-{}",
+        sanitize_label_part(addon_id),
+        sanitize_label_part(hud_id)
+    )
+}
+
+#[cfg(target_os = "windows")]
+fn apply_hud_win32_style(win: &tauri::WebviewWindow, interactive: bool, skip_taskbar: bool) {
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongW, SetWindowLongW, SetWindowPos, GWL_EXSTYLE, HWND_TOPMOST,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_SHOWWINDOW,
+        WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+    };
+    if let Ok(raw) = win.hwnd() {
+        let hwnd = raw.0 as HWND;
+        unsafe {
+            let mut ex = GetWindowLongW(hwnd, GWL_EXSTYLE);
+            if skip_taskbar {
+                ex |= WS_EX_TOOLWINDOW as i32;
+            }
+            if !interactive {
+                ex |= (WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE) as i32;
+            } else {
+                ex &= !((WS_EX_TRANSPARENT | WS_EX_NOACTIVATE) as i32);
+            }
+            SetWindowLongW(hwnd, GWL_EXSTYLE, ex);
+            if !interactive {
+                SetWindowPos(
+                    hwnd,
+                    HWND_TOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW,
+                );
+            }
+        }
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn resolve_hud_position(
+    app: &tauri::AppHandle,
+    width: f64,
+    height: f64,
+    x: Option<i32>,
+    y: Option<i32>,
+    position: Option<&str>,
+) -> (f64, f64) {
+    if let (Some(px), Some(py)) = (x, y) {
+        return (px as f64, py as f64);
+    }
+    let margin = 20.0;
+    if let Ok(Some(mon)) = app.primary_monitor() {
+        let scale = mon.scale_factor();
+        let pos = mon.position();
+        let size = mon.size();
+        let mx = pos.x as f64 / scale;
+        let my = pos.y as f64 / scale;
+        let mw = size.width as f64 / scale;
+        let mh = size.height as f64 / scale;
+
+        return match position.unwrap_or("top-right") {
+            "top-left" => (mx + margin, my + margin),
+            "top-center" => (mx + (mw - width) / 2.0, my + margin),
+            "bottom-left" => (mx + margin, my + mh - height - margin - 48.0),
+            "bottom-center" => (mx + (mw - width) / 2.0, my + mh - height - margin - 48.0),
+            "bottom-right" => (mx + mw - width - margin, my + mh - height - margin - 48.0),
+            "center" => (mx + (mw - width) / 2.0, my + (mh - height) / 2.0),
+            _ => (mx + mw - width - margin, my + margin),
+        };
+    }
+    (40.0, 40.0)
+}
+
+#[cfg(not(target_os = "android"))]
+fn schedule_hud_autohide(
+    app: tauri::AppHandle,
+    label: String,
+    gen_arc: Arc<AtomicU64>,
+    expected_gen: u64,
+    auto_hide_ms: Option<u64>,
+) {
+    let Some(ms) = auto_hide_ms.filter(|&v| v > 0) else {
+        return;
+    };
+    let clamped = ms.min(600_000);
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(clamped)).await;
+        if gen_arc.load(Ordering::SeqCst) == expected_gen {
+            if let Some(win) = app.get_webview_window(&label) {
+                let _ = win.hide();
+            }
+        }
+    });
+}
+
+#[tauri::command]
+pub async fn addon_hud_open(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    id: String,
+    opts: AddonHudOpenOptions,
+) -> Result<String, String> {
+    #[cfg(target_os = "android")]
+    {
+        let _ = (app, state, id, opts);
+        return Err("HUD windows are only supported on desktop".to_string());
+    }
+
+    #[cfg(not(target_os = "android"))]
+    {
+        verify_addon_permission(&state, &id, "hud.window").await?;
+        if !is_valid_sub_id(&opts.hud_id) {
+            return Err("Invalid hudId: use 1..32 chars [a-z0-9_-]".to_string());
+        }
+        let label = addon_hud_label(&id, &opts.hud_id);
+        let width = opts.width.clamp(100.0, 1920.0);
+        let height = opts.height.clamp(40.0, 1200.0);
+        let (px, py) = resolve_hud_position(
+            &app,
+            width,
+            height,
+            opts.x,
+            opts.y,
+            opts.position.as_deref(),
+        );
+
+        let gen_arc = {
+            let mut reg = hud_registry().lock().expect("hud registry poisoned");
+            let count_for_addon = reg
+                .values()
+                .filter(|e| e.init.addon_id == id && e.init.label != label)
+                .count();
+            if count_for_addon >= MAX_HUDS_PER_ADDON {
+                return Err(format!(
+                    "Maximum {MAX_HUDS_PER_ADDON} HUD windows per addon reached"
+                ));
+            }
+            let entry = reg.entry(label.clone()).or_insert_with(|| HudEntry {
+                init: AddonHudInitDto {
+                    addon_id: id.clone(),
+                    hud_id: opts.hud_id.clone(),
+                    label: label.clone(),
+                    srcdoc: opts.srcdoc.clone(),
+                    token: opts.token.clone(),
+                    interactive: opts.interactive,
+                },
+                gen: Arc::new(AtomicU64::new(0)),
+            });
+            entry.init.srcdoc = opts.srcdoc.clone();
+            entry.init.token = opts.token.clone();
+            entry.init.interactive = opts.interactive;
+            Arc::clone(&entry.gen)
+        };
+        let next_gen = gen_arc.fetch_add(1, Ordering::SeqCst) + 1;
+
+        if let Some(win) = app.get_webview_window(&label) {
+            let _ = win.set_size(tauri::LogicalSize::new(width, height));
+            let _ = win.set_position(tauri::LogicalPosition::new(px, py));
+            let _ = win.set_always_on_top(opts.always_on_top);
+            let _ = win.set_ignore_cursor_events(!opts.interactive);
+            let _ = win.emit(
+                "addon-hud:reload",
+                AddonHudInitDto {
+                    addon_id: id,
+                    hud_id: opts.hud_id,
+                    label: label.clone(),
+                    srcdoc: opts.srcdoc,
+                    token: opts.token,
+                    interactive: opts.interactive,
+                },
+            );
+            #[cfg(target_os = "windows")]
+            apply_hud_win32_style(&win, opts.interactive, opts.skip_taskbar);
+            if opts.interactive {
+                let _ = win.show();
+            }
+            schedule_hud_autohide(app, label.clone(), gen_arc, next_gen, opts.auto_hide_ms);
+            return Ok(label);
+        }
+
+        let url = format!("index.html?window=addon-hud&label={label}");
+        let win = tauri::WebviewWindowBuilder::new(
+            &app,
+            &label,
+            tauri::WebviewUrl::App(url.into()),
+        )
+        .title("Genesis Addon HUD")
+        .inner_size(width, height)
+        .position(px, py)
+        .transparent(true)
+        .decorations(false)
+        .shadow(false)
+        .always_on_top(opts.always_on_top)
+        .skip_taskbar(opts.skip_taskbar)
+        .resizable(opts.resizable)
+        .focused(false)
+        .visible(opts.interactive)
+        .build()
+        .map_err(|e| format!("Failed to create HUD window: {e}"))?;
+
+        let _ = win.set_ignore_cursor_events(!opts.interactive);
+        #[cfg(target_os = "windows")]
+        apply_hud_win32_style(&win, opts.interactive, opts.skip_taskbar);
+
+        schedule_hud_autohide(app, label.clone(), gen_arc, next_gen, opts.auto_hide_ms);
+        Ok(label)
+    }
+}
+
+#[tauri::command]
+pub async fn addon_hud_get_init(label: String) -> Result<Option<AddonHudInitDto>, String> {
+    let reg = hud_registry().lock().expect("hud registry poisoned");
+    Ok(reg.get(&label).map(|e| e.init.clone()))
+}
+
+#[tauri::command]
+pub async fn addon_hud_update(
+    app: tauri::AppHandle,
+    id: String,
+    hud_id: String,
+    patch: AddonHudUpdatePatch,
+) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        let _ = (app, id, hud_id, patch);
+        return Err("HUD windows are only supported on desktop".to_string());
+    }
+
+    #[cfg(not(target_os = "android"))]
+    {
+        let label = addon_hud_label(&id, &hud_id);
+        let gen_arc = {
+            let mut reg = hud_registry().lock().expect("hud registry poisoned");
+            let entry = reg
+                .get_mut(&label)
+                .ok_or_else(|| format!("HUD '{hud_id}' is not open"))?;
+            if let Some(inter) = patch.interactive {
+                entry.init.interactive = inter;
+            }
+            if let Some(ref sd) = patch.srcdoc {
+                entry.init.srcdoc = sd.clone();
+            }
+            if let Some(ref tok) = patch.token {
+                entry.init.token = tok.clone();
+            }
+            Arc::clone(&entry.gen)
+        };
+
+        let win = app
+            .get_webview_window(&label)
+            .ok_or_else(|| format!("HUD window '{hud_id}' not found"))?;
+
+        if let (Some(w), Some(h)) = (patch.width, patch.height) {
+            let _ = win.set_size(tauri::LogicalSize::new(
+                w.clamp(100.0, 1920.0),
+                h.clamp(40.0, 1200.0),
+            ));
+        }
+        if let (Some(x), Some(y)) = (patch.x, patch.y) {
+            let _ = win.set_position(tauri::LogicalPosition::new(x as f64, y as f64));
+        }
+        if let Some(aot) = patch.always_on_top {
+            let _ = win.set_always_on_top(aot);
+        }
+        if let Some(inter) = patch.interactive {
+            let _ = win.set_ignore_cursor_events(!inter);
+            #[cfg(target_os = "windows")]
+            apply_hud_win32_style(&win, inter, true);
+        }
+        if let Some(vis) = patch.visible {
+            if vis {
+                let next_gen = gen_arc.fetch_add(1, Ordering::SeqCst) + 1;
+                let interactive = {
+                    let reg = hud_registry().lock().expect("hud registry poisoned");
+                    reg.get(&label).map(|e| e.init.interactive).unwrap_or(false)
+                };
+                if interactive {
+                    let _ = win.show();
+                } else {
+                    #[cfg(target_os = "windows")]
+                    apply_hud_win32_style(&win, false, true);
+                    #[cfg(not(target_os = "windows"))]
+                    let _ = win.show();
+                }
+                schedule_hud_autohide(app, label, gen_arc, next_gen, patch.auto_hide_ms);
+            } else {
+                gen_arc.fetch_add(1, Ordering::SeqCst);
+                let _ = win.hide();
+            }
+        }
+        Ok(())
+    }
+}
+
+#[tauri::command]
+pub async fn addon_hud_close(
+    app: tauri::AppHandle,
+    id: String,
+    hud_id: String,
+) -> Result<(), String> {
+    let label = addon_hud_label(&id, &hud_id);
+    hud_registry().lock().expect("hud registry poisoned").remove(&label);
+    if let Some(win) = app.get_webview_window(&label) {
+        let _ = win.destroy();
+    }
+    Ok(())
+}
+
+pub fn close_all_huds_for_addon_internal(app: &tauri::AppHandle, id: &str) {
+    let labels: Vec<String> = {
+        let mut reg = hud_registry().lock().expect("hud registry poisoned");
+        let keys: Vec<String> = reg
+            .iter()
+            .filter(|(_, e)| e.init.addon_id == id)
+            .map(|(k, _)| k.clone())
+            .collect();
+        for k in &keys {
+            reg.remove(k);
+        }
+        keys
+    };
+    for label in labels {
+        if let Some(win) = app.get_webview_window(&label) {
+            let _ = win.destroy();
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn addon_hud_close_all(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    close_all_huds_for_addon_internal(&app, &id);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn addon_hud_relay_to_main(
+    app: tauri::AppHandle,
+    payload: serde_json::Value,
+) -> Result<(), String> {
+    let _ = app.emit_to("main", "addon-hud:from-hud", payload);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn addon_hud_send_to_hud(
+    app: tauri::AppHandle,
+    label: String,
+    payload: serde_json::Value,
+) -> Result<(), String> {
+    let _ = app.emit_to(&label, "addon-hud:to-hud", payload);
+    Ok(())
+}
+
+pub fn shutdown_all_runtime(app: &tauri::AppHandle) {
+    let labels: Vec<String> = {
+        let mut reg = hud_registry().lock().expect("hud registry poisoned");
+        let keys: Vec<String> = reg.keys().cloned().collect();
+        reg.clear();
+        keys
+    };
+    for label in labels {
+        if let Some(win) = app.get_webview_window(&label) {
+            let _ = win.destroy();
+        }
+    }
+
+    if let Ok(mut reg) = server_registry().try_lock() {
+        for (_, mut srv) in reg.drain() {
+            if let Some(tx) = srv.shutdown_tx.take() {
+                let _ = tx.send(());
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1188,5 +2234,35 @@ mod tests {
         let res = extract_zip_to_temp(&buf, &tmp);
         let _ = std::fs::remove_dir_all(&tmp);
         assert!(res.is_err());
+    }
+
+    #[test]
+    fn platform_validation_and_compatibility() {
+        let base = AddonManifest {
+            id: "test-addon".to_string(),
+            name: "Test".to_string(),
+            version: "1.0.0".to_string(),
+            api_version: 1,
+            platform: "both".to_string(),
+            main: "index.js".to_string(),
+            description: String::new(),
+            author: String::new(),
+            homepage: None,
+            icon: None,
+            permissions: vec!["server.local".to_string(), "hud.window".to_string()],
+            network_domains: vec![],
+            styles: vec![],
+            settings_schema: vec![],
+            settings_page: None,
+            min_app_version: None,
+        };
+        assert!(validate_manifest(&base, None).is_ok());
+
+        let mut bad = base.clone();
+        bad.platform = "macos".to_string();
+        assert!(validate_manifest(&bad, None).is_err());
+
+        assert!(is_platform_compatible("both"));
+        assert!(is_platform_compatible(current_addon_platform()));
     }
 }

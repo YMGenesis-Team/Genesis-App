@@ -4,13 +4,21 @@ import "./i18n";
 import "./index.css";
 import { App } from "./App";
 import { HotkeyOverlayWindow } from "./features/player/HotkeyOverlayWindow";
+import { AddonHudWindow } from "./addons/components/AddonHudWindow";
 
-const isHotkeyOverlayWindow =
-  typeof window !== "undefined" &&
-  new URLSearchParams(window.location.search).get("window") === "hotkey-hud";
+const windowParam =
+  typeof window !== "undefined"
+    ? new URLSearchParams(window.location.search).get("window")
+    : null;
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    {isHotkeyOverlayWindow ? <HotkeyOverlayWindow /> : <App />}
+    {windowParam === "hotkey-hud" ? (
+      <HotkeyOverlayWindow />
+    ) : windowParam === "addon-hud" ? (
+      <AddonHudWindow />
+    ) : (
+      <App />
+    )}
   </StrictMode>,
 );

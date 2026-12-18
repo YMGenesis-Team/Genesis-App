@@ -7,6 +7,7 @@ import type {
   AddonPageRegistration,
   AddonPlayerBarButton,
   AddonRuntimeStatus,
+  AddonServerInfo,
   AddonToastItem,
   InstalledAddon,
 } from "./types";
@@ -22,6 +23,7 @@ interface AddonStoreState {
   runtimeStatus: Record<string, AddonRuntimeStatus>;
   runtimeErrors: Record<string, string | undefined>;
   logs: Record<string, AddonLogEntry[]>;
+  servers: Record<string, AddonServerInfo[]>;
   pages: AddonPageRegistration[];
   playerBarButtons: AddonPlayerBarButton[];
   contextMenuItems: AddonContextMenuItem[];
@@ -66,6 +68,8 @@ interface AddonStoreState {
   pushToast: (toast: Omit<AddonToastItem, "id" | "createdAt">) => string;
   dismissToast: (id: string) => void;
   setActiveModal: (modal: AddonModalRequest | null) => void;
+  addServerInfo: (addonId: string, info: AddonServerInfo) => void;
+  removeServerInfo: (addonId: string, serverId: string) => void;
 }
 
 export const useAddonStore = create<AddonStoreState>((set) => ({
@@ -76,6 +80,7 @@ export const useAddonStore = create<AddonStoreState>((set) => ({
   runtimeStatus: {},
   runtimeErrors: {},
   logs: {},
+  servers: {},
   pages: [],
   playerBarButtons: [],
   contextMenuItems: [],
@@ -192,14 +197,41 @@ export const useAddonStore = create<AddonStoreState>((set) => ({
     })),
 
   clearAddonSlots: (addonId) =>
-    set((s) => ({
-      pages: s.pages.filter((p) => p.addonId !== addonId),
-      playerBarButtons: s.playerBarButtons.filter((b) => b.addonId !== addonId),
-      contextMenuItems: s.contextMenuItems.filter((c) => c.addonId !== addonId),
-      nowPlayingWidgets: s.nowPlayingWidgets.filter((w) => w.addonId !== addonId),
-      activeModal:
-        s.activeModal && s.activeModal.addonId === addonId ? null : s.activeModal,
-    })),
+    set((s) => {
+      const nextServers = { ...s.servers };
+      delete nextServers[addonId];
+      return {
+        servers: nextServers,
+        pages: s.pages.filter((p) => p.addonId !== addonId),
+        playerBarButtons: s.playerBarButtons.filter((b) => b.addonId !== addonId),
+        contextMenuItems: s.contextMenuItems.filter((c) => c.addonId !== addonId),
+        nowPlayingWidgets: s.nowPlayingWidgets.filter((w) => w.addonId !== addonId),
+        activeModal:
+          s.activeModal && s.activeModal.addonId === addonId ? null : s.activeModal,
+      };
+    }),
+
+  addServerInfo: (addonId, info) =>
+    set((s) => {
+      const prev = s.servers[addonId] ?? [];
+      return {
+        servers: {
+          ...s.servers,
+          [addonId]: [...prev.filter((x) => x.serverId !== info.serverId), info],
+        },
+      };
+    }),
+
+  removeServerInfo: (addonId, serverId) =>
+    set((s) => {
+      const prev = s.servers[addonId] ?? [];
+      return {
+        servers: {
+          ...s.servers,
+          [addonId]: prev.filter((x) => x.serverId !== serverId),
+        },
+      };
+    }),
 
   pushToast: (toast) => {
     const id = `addon-toast-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;

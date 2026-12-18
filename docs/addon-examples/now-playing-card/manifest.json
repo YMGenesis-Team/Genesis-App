@@ -3,6 +3,7 @@
   "name": "Now Playing Card",
   "version": "1.0.0",
   "apiVersion": 1,
+  "platform": "both",
   "main": "index.js",
   "description": "Adds a Now Playing summary page, widget, PlayerBar shortcut, and track menu action.",
   "author": "Genesis Team",
