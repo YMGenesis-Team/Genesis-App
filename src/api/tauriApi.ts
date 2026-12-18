@@ -795,6 +795,19 @@ export interface StatHourBucket {
   seconds: number;
 }
 
+export interface StatDeviceSummary {
+  deviceId: string;
+  deviceName: string;
+  platform: string;
+  isCurrent: boolean;
+  seconds: number;
+  plays: number;
+  uniqueTracks: number;
+  activeDays: number;
+  topArtist: string | null;
+  peakHour: number | null;
+}
+
 export interface ListeningStats {
   totalSeconds: number;
   previousSeconds: number | null;
@@ -813,6 +826,7 @@ export interface ListeningStats {
   hourlyActivity: StatHourBucket[];
   heatmapActivity: StatDayBucket[];
   recentPlays: StatRecentPlay[];
+  deviceStats: StatDeviceSummary[];
 }
 
 export interface SyncPreferences {

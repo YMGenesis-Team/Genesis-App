@@ -867,10 +867,18 @@ async fn get_listening_stats(
     sort: Option<String>,
     today_start_unix: Option<i64>,
 ) -> Result<ListeningStatsDto, String> {
-    state
+    let mut stats = state
         .db
         .get_listening_stats(&period, sort.as_deref(), today_start_unix)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    let (local_name, local_platform) = state.stats_sync.local_device_info();
+    for dev in &mut stats.device_stats {
+        if dev.is_current {
+            dev.device_name = local_name.to_string();
+            dev.platform = local_platform.to_string();
+        }
+    }
+    Ok(stats)
 }
 
 #[tauri::command]

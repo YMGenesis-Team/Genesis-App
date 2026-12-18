@@ -28,6 +28,7 @@ import {
 import { useAppStore } from "../../store/appStore";
 import { formatLocaleTime } from "../../utils/formatLocale";
 import { StatsCharts } from "./StatsCharts";
+import { StatsDevicesSection } from "./StatsDevicesSection";
 import { StatsRecentSection } from "./StatsRecentSection";
 import { StatsSyncDialog } from "./StatsSyncDialog";
 import { StatsTopSection } from "./StatsTopSection";
@@ -524,6 +525,12 @@ export function StatsView() {
 
         {/* Charts: Activity, Hourly Rhythm, Calendar Heatmap */}
         <StatsCharts period={period} stats={stats} />
+
+        {/* Cross-Device Comparison */}
+        <StatsDevicesSection
+          deviceStats={stats?.deviceStats ?? []}
+          onOpenSync={() => setSyncDialogOpen(true)}
+        />
 
         {/* Top Lists: Tracks / Artists / Albums */}
         <StatsTopSection

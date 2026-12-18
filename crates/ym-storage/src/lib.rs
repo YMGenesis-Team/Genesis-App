@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -314,6 +315,7 @@ impl StorageDb {
             "ORDER BY secs DESC, plays DESC"
         };
 
+        let local_device_id = self.get_or_create_device_id()?;
         let conn = self.conn.lock().expect("sqlite lock poisoned");
 
         let (total_seconds, total_plays, unique_tracks, unique_artists, unique_albums, active_days): (
@@ -579,6 +581,102 @@ impl StorageDb {
             prev_day = Some(d);
         }
 
+        // Cross-device breakdown (local device + synced peers)
+        let mut peer_meta: HashMap<String, (String, String)> = HashMap::new();
+        {
+            let mut stmt = conn.prepare(
+                "SELECT peer_device_id, peer_name, peer_platform FROM sync_peers",
+            )?;
+            let rows = stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })?;
+            for (id, name, plat) in rows.flatten() {
+                peer_meta.insert(id, (name, plat));
+            }
+        }
+
+        let mut device_stats = Vec::new();
+        {
+            let mut stmt = conn.prepare(
+                "SELECT COALESCE(NULLIF(origin_device_id, ''), ?1) as dev_id,
+                        COALESCE(SUM(played_sec), 0) as secs,
+                        COUNT(*) as plays,
+                        COUNT(DISTINCT track_id) as unique_tracks,
+                        COUNT(DISTINCT day_key) as active_days
+                 FROM play_events
+                 WHERE played_at >= ?2
+                 GROUP BY dev_id
+                 ORDER BY secs DESC, plays DESC",
+            )?;
+            let rows = stmt.query_map(params![&local_device_id, since], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, i64>(3)?,
+                    r.get::<_, i64>(4)?,
+                ))
+            })?;
+
+            for (dev_id, secs, plays, u_tracks, a_days) in rows.flatten() {
+                let top_artist: Option<String> = conn
+                    .query_row(
+                        "SELECT artist
+                         FROM play_events
+                         WHERE played_at >= ?1
+                           AND COALESCE(NULLIF(origin_device_id, ''), ?2) = ?3
+                           AND artist != ''
+                         GROUP BY artist
+                         ORDER BY SUM(played_sec) DESC, COUNT(*) DESC
+                         LIMIT 1",
+                        params![since, &local_device_id, &dev_id],
+                        |r| r.get(0),
+                    )
+                    .ok();
+
+                let peak_hour: Option<i64> = conn
+                    .query_row(
+                        "SELECT hour
+                         FROM play_events
+                         WHERE played_at >= ?1
+                           AND COALESCE(NULLIF(origin_device_id, ''), ?2) = ?3
+                         GROUP BY hour
+                         ORDER BY SUM(played_sec) DESC
+                         LIMIT 1",
+                        params![since, &local_device_id, &dev_id],
+                        |r| r.get(0),
+                    )
+                    .ok();
+
+                let is_current = dev_id == local_device_id;
+                let (device_name, platform) = if is_current {
+                    (String::new(), String::new())
+                } else if let Some((name, plat)) = peer_meta.get(&dev_id) {
+                    (name.clone(), plat.clone())
+                } else {
+                    let short: String = dev_id.chars().take(6).collect();
+                    (format!("Device {short}"), "unknown".to_string())
+                };
+
+                device_stats.push(StatDeviceSummary {
+                    device_id: dev_id,
+                    device_name,
+                    platform,
+                    is_current,
+                    seconds: secs,
+                    plays,
+                    unique_tracks: u_tracks,
+                    active_days: a_days,
+                    top_artist,
+                    peak_hour,
+                });
+            }
+        }
+
         Ok(ListeningStatsDto {
             total_seconds,
             previous_seconds,
@@ -597,6 +695,7 @@ impl StorageDb {
             hourly_activity,
             heatmap_activity,
             recent_plays,
+            device_stats,
         })
     }
 
@@ -957,6 +1056,21 @@ pub struct StatHourBucket {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct StatDeviceSummary {
+    pub device_id: String,
+    pub device_name: String,
+    pub platform: String,
+    pub is_current: bool,
+    pub seconds: i64,
+    pub plays: i64,
+    pub unique_tracks: i64,
+    pub active_days: i64,
+    pub top_artist: Option<String>,
+    pub peak_hour: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ListeningStatsDto {
     pub total_seconds: i64,
     pub previous_seconds: Option<i64>,
@@ -975,6 +1089,7 @@ pub struct ListeningStatsDto {
     pub hourly_activity: Vec<StatHourBucket>,
     pub heatmap_activity: Vec<StatDayBucket>,
     pub recent_plays: Vec<StatRecentPlay>,
+    pub device_stats: Vec<StatDeviceSummary>,
 }
 
 #[cfg_attr(not(any(target_os = "android", test)), allow(dead_code))]
@@ -1169,6 +1284,10 @@ mod tests {
         assert_eq!(by_sec.top_albums.len(), 2);
         assert_eq!(by_sec.recent_plays.len(), 3);
         assert!(!by_sec.heatmap_activity.is_empty());
+        assert_eq!(by_sec.device_stats.len(), 1);
+        assert!(by_sec.device_stats[0].is_current);
+        assert_eq!(by_sec.device_stats[0].seconds, 200);
+        assert_eq!(by_sec.device_stats[0].peak_hour, Some(14));
 
         let by_plays = db
             .get_listening_stats("month", Some("plays"), None)

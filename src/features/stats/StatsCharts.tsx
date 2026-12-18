@@ -306,33 +306,33 @@ export function StatsCharts({ period, stats }: StatsChartsProps) {
           </div>
         </div>
 
-        <div className="flex gap-2">
+        <div className="flex gap-2.5">
           {/* Weekday labels column */}
-          <div className="grid shrink-0 grid-rows-7 gap-[3px] pt-5 text-[9px] font-medium text-subtle">
-            <span className="flex h-[11px] items-center">{t("stats.pn")}</span>
-            <span className="h-[11px]" />
-            <span className="flex h-[11px] items-center">{t("stats.sr")}</span>
-            <span className="h-[11px]" />
-            <span className="flex h-[11px] items-center">{t("stats.pt")}</span>
-            <span className="h-[11px]" />
-            <span className="h-[11px]" />
+          <div className="grid shrink-0 grid-rows-7 gap-1 pt-[22px] text-[10px] font-medium text-subtle">
+            <span className="flex h-4 items-center">{t("stats.pn")}</span>
+            <span className="h-4" />
+            <span className="flex h-4 items-center">{t("stats.sr")}</span>
+            <span className="h-4" />
+            <span className="flex h-4 items-center">{t("stats.pt")}</span>
+            <span className="h-4" />
+            <span className="h-4" />
           </div>
 
           <div
             ref={heatmapScrollRef}
-            className="min-w-0 flex-1 overflow-x-auto pb-1"
+            className="min-w-0 flex-1 overflow-x-auto pb-1.5"
             onMouseLeave={() => setActiveCell(null)}
           >
             <div className="inline-block min-w-max">
               {/* Month labels row */}
               <div
-                className="relative mb-1.5 h-3.5 text-[10px] text-subtle"
-                style={{ width: `${heatmap.weeks.length * 14 - 3}px` }}
+                className="relative mb-1.5 h-4 text-[11px] text-subtle"
+                style={{ width: `${heatmap.weeks.length * 20 - 4}px` }}
               >
                 {heatmap.monthLabels.map((m) => (
                   <span
                     key={`${m.weekIndex}-${m.label}`}
-                    style={{ left: `${m.weekIndex * 14}px` }}
+                    style={{ left: `${m.weekIndex * 20}px` }}
                     className="absolute top-0 capitalize leading-none"
                   >
                     {m.label}
@@ -341,15 +341,15 @@ export function StatsCharts({ period, stats }: StatsChartsProps) {
               </div>
 
               {/* 52x7 cell grid */}
-              <div className="flex gap-[3px]">
+              <div className="flex gap-1">
                 {heatmap.weeks.map((week, wIdx) => (
-                  <div key={wIdx} className="grid grid-rows-7 gap-[3px]">
+                  <div key={wIdx} className="grid grid-rows-7 gap-1">
                     {week.map((cell) => {
                       if (cell.isFuture) {
                         return (
                           <div
                             key={cell.dayKey}
-                            className="h-[11px] w-[11px]"
+                            className="h-4 w-4"
                             aria-hidden="true"
                           />
                         );
@@ -367,7 +367,7 @@ export function StatsCharts({ period, stats }: StatsChartsProps) {
                               cur?.dayKey === cell.dayKey ? null : cell,
                             )
                           }
-                          className={`h-[11px] w-[11px] rounded-[2.5px] transition-transform focus:outline-none ${
+                          className={`h-4 w-4 rounded-[4px] transition-transform focus:outline-none ${
                             HEATMAP_LEVEL_CLASSES[cell.level]
                           } ${
                             isSelected
@@ -384,12 +384,12 @@ export function StatsCharts({ period, stats }: StatsChartsProps) {
           </div>
         </div>
 
-        <div className="flex items-center justify-end gap-1.5 text-[10px] text-subtle">
+        <div className="flex items-center justify-end gap-1.5 text-[11px] text-subtle">
           <span>{t("stats.menshe")}</span>
           {([0, 1, 2, 3, 4] as const).map((lvl) => (
             <span
               key={lvl}
-              className={`h-2.5 w-2.5 rounded-[2px] ${HEATMAP_LEVEL_CLASSES[lvl]}`}
+              className={`h-3.5 w-3.5 rounded-[3px] ${HEATMAP_LEVEL_CLASSES[lvl]}`}
             />
           ))}
           <span>{t("stats.bolshe")}</span>
