@@ -8,6 +8,7 @@ import {
   MusicNotes,
   Palette,
   PlayCircle,
+  PuzzlePiece,
   SpeakerHigh,
 } from "@phosphor-icons/react";
 import type { SettingsTabId } from "../../store/appStore";
@@ -18,6 +19,7 @@ export type SettingsSectionId =
   | "player"
   | "lyrics"
   | "data"
+  | "addons"
   | "hotkeys"
   | "system"
   | "app";
@@ -50,6 +52,7 @@ export function normalizeLegacyTab(tab?: SettingsTabId): SettingsSectionId {
     case "optimization":
     case "general":
       return "app";
+    case "addons":
     case "all":
     default:
       return "playback";
@@ -61,12 +64,12 @@ export interface SettingsNavItem {
   label: string;
   group: "main" | "desktop" | "app";
   desktopOnly?: boolean;
+  disabled?: boolean;
   Icon: ComponentType<{
     size?: number;
     weight?: "regular" | "fill" | "duotone" | "bold";
     className?: string;
   }>;
-  iconClassName: string;
 }
 
 export function getSettingsNavItems(t: TFunction): SettingsNavItem[] {
@@ -76,35 +79,37 @@ export function getSettingsNavItems(t: TFunction): SettingsNavItem[] {
       label: t("settings.nav_playback", { defaultValue: "Воспроизведение и звук" }),
       group: "main",
       Icon: SpeakerHigh,
-      iconClassName: "bg-sky-500/15 text-sky-400",
     },
     {
       id: "appearance",
       label: t("settings.nav_appearance", { defaultValue: "Оформление" }),
       group: "main",
       Icon: Palette,
-      iconClassName: "bg-violet-500/15 text-violet-400",
     },
     {
       id: "player",
       label: t("settings.nav_player", { defaultValue: "Плеер и «Сейчас играет»" }),
       group: "main",
       Icon: PlayCircle,
-      iconClassName: "bg-amber-500/15 text-amber-400",
     },
     {
       id: "lyrics",
       label: t("settings.teksty_pesen"),
       group: "main",
       Icon: MusicNotes,
-      iconClassName: "bg-emerald-500/15 text-emerald-400",
     },
     {
       id: "data",
       label: t("settings.nav_data", { defaultValue: "Синхронизация и данные" }),
       group: "main",
       Icon: CloudArrowUp,
-      iconClassName: "bg-cyan-500/15 text-cyan-400",
+    },
+    {
+      id: "addons",
+      label: t("settings.nav_addons", { defaultValue: "Аддоны" }),
+      group: "main",
+      disabled: true,
+      Icon: PuzzlePiece,
     },
     {
       id: "hotkeys",
@@ -112,7 +117,6 @@ export function getSettingsNavItems(t: TFunction): SettingsNavItem[] {
       group: "desktop",
       desktopOnly: true,
       Icon: Keyboard,
-      iconClassName: "bg-indigo-500/15 text-indigo-400",
     },
     {
       id: "system",
@@ -120,14 +124,12 @@ export function getSettingsNavItems(t: TFunction): SettingsNavItem[] {
       group: "desktop",
       desktopOnly: true,
       Icon: Desktop,
-      iconClassName: "bg-slate-400/15 text-slate-300",
     },
     {
       id: "app",
       label: t("settings.prilozhenie"),
       group: "app",
       Icon: GearSix,
-      iconClassName: "bg-accent/15 text-accent",
     },
   ];
 }

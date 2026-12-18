@@ -221,7 +221,6 @@ export function DataSyncSection({
           id="setting-dislikes"
           highlighted={highlightedId === "setting-dislikes"}
           icon={<HeartBreak size={18} weight="fill" />}
-          iconClassName="bg-danger/15 text-danger"
           title={t("settings.ne_nravitsya")}
           description={t("settings.treki_s_dizlaykom_propuskayutsya_pri")}
           value={dislikedIds.size > 0 ? String(dislikedIds.size) : undefined}

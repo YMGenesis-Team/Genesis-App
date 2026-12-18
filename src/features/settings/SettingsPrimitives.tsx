@@ -181,6 +181,7 @@ export function SettingsNavRow({
   onClick,
   highlighted = false,
   chevron = true,
+  disabled = false,
 }: {
   id?: string;
   icon?: ReactNode;
@@ -192,20 +193,29 @@ export function SettingsNavRow({
   onClick: () => void;
   highlighted?: boolean;
   chevron?: boolean;
+  disabled?: boolean;
 }) {
   return (
     <button
       id={id}
       type="button"
-      onClick={onClick}
-      className={`scroll-mt-20 flex min-h-[54px] w-full items-center gap-3.5 px-4 py-3 text-left transition-colors first:rounded-t-2xl last:rounded-b-2xl hover:bg-hover active:bg-active focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent sm:px-5 sm:py-3.5 ${
+      disabled={disabled}
+      aria-disabled={disabled || undefined}
+      onClick={() => {
+        if (!disabled) onClick();
+      }}
+      className={`scroll-mt-20 flex min-h-[54px] w-full items-center gap-3.5 px-4 py-3 text-left transition-colors first:rounded-t-2xl last:rounded-b-2xl focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent sm:px-5 sm:py-3.5 ${
+        disabled
+          ? "cursor-not-allowed opacity-50"
+          : "hover:bg-hover active:bg-active"
+      } ${
         highlighted ? "bg-accent/[0.09] ring-1 ring-inset ring-accent/35" : ""
       }`}
     >
       {icon && (
         <span
           className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
-            iconClassName ?? "bg-surface-2 text-fg/85 ring-1 ring-border/45"
+            iconClassName ?? "bg-accent/12 text-accent/70 ring-1 ring-accent/15"
           }`}
           aria-hidden="true"
         >
@@ -585,107 +595,6 @@ export function SettingsPickerRow<T extends string>({
         />
       }
     />
-  );
-}
-
-export function SettingsVisualGrid<T extends string>({
-  id,
-  title,
-  description,
-  options,
-  value,
-  onChange,
-  columns = 3,
-  highlighted = false,
-  ariaLabel,
-  footer,
-}: {
-  id?: string;
-  title?: string;
-  description?: string;
-  options: readonly {
-    id: T;
-    label: string;
-    hint?: string;
-    preview: ReactNode;
-  }[];
-  value: T;
-  onChange: (next: T) => void;
-  columns?: 2 | 3 | 4;
-  highlighted?: boolean;
-  ariaLabel?: string;
-  footer?: ReactNode;
-}) {
-  const gridCols =
-    columns === 4
-      ? "grid-cols-2 sm:grid-cols-4"
-      : columns === 2
-        ? "grid-cols-2"
-        : "grid-cols-2 sm:grid-cols-3";
-
-  return (
-    <div
-      id={id}
-      className={`scroll-mt-20 space-y-3 px-4 py-3.5 transition-colors first:rounded-t-2xl last:rounded-b-2xl sm:px-5 ${
-        highlighted ? "bg-accent/[0.09] ring-1 ring-inset ring-accent/35" : ""
-      }`}
-    >
-      {(title || description) && (
-        <div>
-          {title && <div className="text-sm font-semibold text-fg">{title}</div>}
-          {description && (
-            <div className="mt-0.5 text-xs leading-relaxed text-fg/68 [text-wrap:pretty]">
-              {description}
-            </div>
-          )}
-        </div>
-      )}
-      <div
-        role="radiogroup"
-        aria-label={ariaLabel ?? title}
-        className={`grid gap-2.5 ${gridCols}`}
-      >
-        {options.map((opt) => {
-          const active = opt.id === value;
-          return (
-            <button
-              key={opt.id}
-              type="button"
-              role="radio"
-              aria-checked={active}
-              onClick={() => {
-                triggerHaptic("light");
-                onChange(opt.id);
-              }}
-              className={`group relative flex flex-col overflow-hidden rounded-2xl p-2 text-left transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
-                active
-                  ? "bg-accent/14 ring-2 ring-accent"
-                  : "bg-bg/45 ring-1 ring-border/45 hover:bg-hover hover:ring-border-strong/75"
-              }`}
-            >
-              <div className="relative mb-2 w-full overflow-hidden rounded-xl">
-                {opt.preview}
-                {active && (
-                  <span
-                    className="absolute right-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-accent text-accent-fg shadow-sm"
-                    aria-hidden="true"
-                  >
-                    <Check size={11} weight="bold" />
-                  </span>
-                )}
-              </div>
-              <span className="text-xs font-semibold text-fg">{opt.label}</span>
-              {opt.hint && (
-                <span className="mt-0.5 text-[11px] leading-snug text-fg/60">
-                  {opt.hint}
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </div>
-      {footer}
-    </div>
   );
 }
 

@@ -569,7 +569,6 @@ export function LyricsSection({
           id="setting-lyrics-overrides"
           highlighted={highlightedId === "setting-lyrics-overrides"}
           icon={<SlidersHorizontal size={18} weight="duotone" />}
-          iconClassName="bg-emerald-500/15 text-emerald-400"
           title={t("settings.individualnye_nastroyki_subtitrov")}
           description={t("settings.treki_so_svoim_sdvigom_ili")}
           value={String(overridesCount)}

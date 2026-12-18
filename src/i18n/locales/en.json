@@ -1184,7 +1184,16 @@
     "np_focus_short_desc": "Auto-hide delay, focus mode, and scale",
     "np_cover_short_desc": "Dissolve, pulse aura, and beat reactivity",
     "data_section_desc": "Ynison, cross-device sync, offline cache, and backups",
-    "app_section_desc": "Language, graphics performance, updates, and diagnostics"
+    "app_section_desc": "Language, graphics performance, updates, and diagnostics",
+    "nav_addons": "Addons",
+    "soon": "Soon",
+    "hotkey_field_shortcut": "Shortcut",
+    "hotkey_field_action": "Action",
+    "hotkey_field_step": "Step",
+    "hotkey_field_level": "Volume level",
+    "hotkey_field_hud": "Notification",
+    "hotkey_enabled": "On",
+    "hotkey_disabled": "Off"
   },
   "stats": {
     "adres": "Address:",

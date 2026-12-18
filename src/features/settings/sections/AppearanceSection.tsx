@@ -12,7 +12,6 @@ import {
   SettingsSectionHeader,
   SettingsSliderRow,
   SettingsSwitch,
-  SettingsVisualGrid,
 } from "../SettingsPrimitives";
 
 function getAccentPresets(t: TFunction) {
@@ -232,58 +231,20 @@ export function AppearanceSection({
       </SettingsGroup>
 
       <SettingsGroup title={t("settings.zhivoy_fon")}>
-        <SettingsVisualGrid
+        <SettingsPickerRow
           id="setting-backdrop"
           highlighted={highlightedId === "setting-backdrop"}
+          title={t("settings.zhivoy_fon")}
           description={t("settings.tsveta_sheydera_berutsya_napryamuyu_iz")}
-          columns={3}
+          desktopMode="select"
           value={backdropStyle}
           onChange={setBackdropStyle}
           options={[
-            {
-              id: "gradient",
-              label: t("settings.lyogkiy_gradient"),
-              preview: (
-                <div className="h-12 w-full bg-gradient-to-br from-indigo-500/45 via-purple-500/25 to-bg" />
-              ),
-            },
-            {
-              id: "shader",
-              label: t("settings.sheyder_pod_oblozhku"),
-              preview: (
-                <div className="relative h-12 w-full overflow-hidden bg-bg">
-                  <div className="absolute -left-2 -top-2 h-10 w-10 rounded-full bg-accent/60 blur-md" />
-                  <div className="absolute -bottom-2 right-1 h-9 w-12 rounded-full bg-pink-500/45 blur-md" />
-                </div>
-              ),
-            },
-            {
-              id: "cover_float",
-              label: t("settings.plavayushchaya_oblozhka"),
-              preview: (
-                <div className="relative flex h-12 w-full items-center justify-center overflow-hidden bg-surface-2">
-                  <div className="h-8 w-8 rotate-6 rounded-lg bg-gradient-to-tr from-sky-400/65 to-violet-500/65 blur-[1px]" />
-                </div>
-              ),
-            },
-            {
-              id: "cover_static",
-              label: t("settings.statichnaya_oblozhka"),
-              preview: (
-                <div className="relative flex h-12 w-full items-center justify-center overflow-hidden bg-surface-2">
-                  <div className="h-7 w-7 rounded-md bg-gradient-to-tr from-amber-400/55 to-rose-500/55 opacity-80" />
-                </div>
-              ),
-            },
-            {
-              id: "off",
-              label: t("settings.vyklyuchen"),
-              preview: (
-                <div className="flex h-12 w-full items-center justify-center bg-bg/90 text-[10px] font-semibold uppercase tracking-wider text-fg/40">
-                  Off
-                </div>
-              ),
-            },
+            { id: "gradient", label: t("settings.lyogkiy_gradient") },
+            { id: "shader", label: t("settings.sheyder_pod_oblozhku") },
+            { id: "cover_float", label: t("settings.plavayushchaya_oblozhka") },
+            { id: "cover_static", label: t("settings.statichnaya_oblozhka") },
+            { id: "off", label: t("settings.vyklyuchen") },
           ]}
         />
 
@@ -305,57 +266,19 @@ export function AppearanceSection({
       </SettingsGroup>
 
       <SettingsGroup title={t("settings.moya_volna_vizual", { defaultValue: "Моя волна" })}>
-        <SettingsVisualGrid
+        <SettingsPickerRow
           id="setting-wave-style"
           highlighted={highlightedId === "setting-wave-style"}
           title={t("settings.stil_moey_volny")}
           description={t("settings.vizualizatsiya_v_tsentre_ekrana_moya")}
-          columns={4}
+          desktopMode="select"
           value={waveVisualStyle}
           onChange={setWaveVisualStyle}
           options={[
-            {
-              id: "orb",
-              label: t("settings.3d_sfera"),
-              preview: (
-                <div className="flex h-12 w-full items-center justify-center bg-bg/85">
-                  <div className="h-7 w-7 rounded-full bg-gradient-to-tr from-accent via-sky-400/70 to-fuchsia-400/70 shadow-md" />
-                </div>
-              ),
-            },
-            {
-              id: "original",
-              label: t("settings.volny"),
-              preview: (
-                <div className="flex h-12 w-full items-end justify-center gap-1 bg-bg/85 px-2 pb-2">
-                  <span className="h-3 w-1.5 rounded-full bg-accent/60" />
-                  <span className="h-6 w-1.5 rounded-full bg-accent/80" />
-                  <span className="h-4 w-1.5 rounded-full bg-accent/70" />
-                  <span className="h-7 w-1.5 rounded-full bg-accent" />
-                  <span className="h-4 w-1.5 rounded-full bg-accent/65" />
-                </div>
-              ),
-            },
-            {
-              id: "rings",
-              label: t("settings.audio_koltsa"),
-              preview: (
-                <div className="flex h-12 w-full items-center justify-center bg-bg/85">
-                  <div className="flex h-8 w-8 items-center justify-center rounded-full ring-2 ring-accent/45">
-                    <div className="h-4 w-4 rounded-full ring-2 ring-accent/85" />
-                  </div>
-                </div>
-              ),
-            },
-            {
-              id: "none",
-              label: t("settings.bez_vizualizatsii"),
-              preview: (
-                <div className="flex h-12 w-full items-center justify-center bg-bg/85 text-[10px] font-semibold uppercase tracking-wider text-fg/40">
-                  Off
-                </div>
-              ),
-            },
+            { id: "orb", label: t("settings.3d_sfera") },
+            { id: "original", label: t("settings.volny") },
+            { id: "rings", label: t("settings.audio_koltsa") },
+            { id: "none", label: t("settings.bez_vizualizatsii") },
           ]}
         />
 

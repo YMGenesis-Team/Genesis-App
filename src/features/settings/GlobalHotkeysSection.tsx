@@ -359,17 +359,19 @@ export function GlobalHotkeysSection() {
       />
 
       {globalHotkeys.length === 0 ? (
-        <div className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-border/60 bg-surface/40 px-5 py-9 text-center">
-          <Keyboard size={26} weight="duotone" className="text-fg/65" />
+        <div className="flex flex-col items-center justify-center gap-2.5 rounded-2xl border border-dashed border-border/60 bg-surface/40 px-5 py-10 text-center">
+          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-accent/12 text-accent/70 ring-1 ring-accent/15">
+            <Keyboard size={24} weight="duotone" />
+          </div>
           <div className="text-sm font-semibold text-fg">
             {t("settings.globalnykh_bindov_poka_net")}
           </div>
-          <p className="max-w-md text-xs leading-relaxed text-fg/75 [text-wrap:pretty]">
+          <p className="max-w-md text-xs leading-relaxed text-fg/70 [text-wrap:pretty]">
             {t("settings.nazhmi_dobavit_bind_vyberi_deystvie")}
           </p>
         </div>
       ) : (
-        <div className="divide-y divide-border/40 rounded-2xl bg-surface/55 ring-1 ring-border/45">
+        <div className="space-y-3">
           {globalHotkeys.map((bind) => {
             const isRecording = recordingId === bind.id;
             const actionMeta =
@@ -383,120 +385,42 @@ export function GlobalHotkeysSection() {
             const displayMeta =
               DISPLAY_MODE_OPTIONS.find((d) => d.id === currentDisplayMode) ??
               DISPLAY_MODE_OPTIONS[0];
+            const percentFieldLabel =
+              bind.action === "volume_set"
+                ? t("settings.hotkey_field_level", {
+                    defaultValue: "Уровень громкости",
+                  })
+                : t("settings.hotkey_field_step", {
+                    defaultValue: "Шаг изменения",
+                  });
 
             return (
               <div
                 key={bind.id}
-                className="space-y-2 px-4 py-3.5 first:rounded-t-2xl last:rounded-b-2xl"
+                className={`rounded-2xl bg-surface/55 p-4 ring-1 ring-border/45 transition-opacity sm:p-5 ${
+                  bind.enabled ? "" : "opacity-65"
+                }`}
               >
-                <div className="grid grid-cols-1 gap-2.5 lg:grid-cols-[minmax(150px,1.05fr)_minmax(150px,1fr)_124px_156px_auto] lg:items-center">
-                  {/* Col 1: Key combination recorder with keycap <kbd> badges */}
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setRecordingId(isRecording ? null : bind.id)
-                    }
-                    className={`flex min-h-[38px] items-center gap-1 rounded-xl border px-2.5 py-1.5 text-left text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
-                      isRecording
-                        ? "border-accent bg-accent/15 text-accent"
-                        : keyParts.length > 0
-                          ? "border-border/60 bg-bg/60 text-fg hover:border-accent/60"
-                          : "border-dashed border-border/70 bg-bg/35 text-fg/65 hover:text-fg"
-                    }`}
-                  >
-                    {isRecording ? (
-                      <span className="font-mono">{t("settings.nazhmite_klavishi_esc")}</span>
-                    ) : keyParts.length > 0 ? (
-                      <span className="flex flex-wrap items-center gap-1">
-                        {keyParts.map((part, i) => {
-                          const isPunctuation =
-                            SINGLE_PUNCTUATION_KEYS.has(part);
-                          return (
-                            <Fragment key={`${part}-${i}`}>
-                              {i > 0 && (
-                                <span className="text-[11px] font-medium text-fg/45">
-                                  +
-                                </span>
-                              )}
-                              <kbd
-                                title={KEY_TOOLTIP_KEYS[part] ? t(KEY_TOOLTIP_KEYS[part]) : undefined}
-                                className={`inline-flex items-center justify-center rounded-md bg-surface-2 py-0.5 font-mono ring-1 shadow-[0_1px_0_rgba(255,255,255,0.1)] ${
-                                  isPunctuation
-                                    ? "min-w-[30px] px-2 text-sm font-extrabold leading-none text-white ring-border-strong"
-                                    : "min-w-[26px] px-1.5 text-[11px] font-bold text-fg ring-border-strong/80"
-                                }`}
-                              >
-                                {part}
-                              </kbd>
-                            </Fragment>
-                          );
-                        })}
-                      </span>
-                    ) : (
-                      <span>{t("settings.nazhat_sochetanie")}</span>
-                    )}
-                  </button>
+                {/* Card Header: Action summary + enable/delete controls */}
+                <div className="flex items-center justify-between gap-3 border-b border-border/35 pb-3">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <span className="truncate text-sm font-bold text-fg">
+                      {t(actionMeta.labelKey)}
+                    </span>
+                    <span
+                      className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider ${
+                        bind.enabled
+                          ? "bg-accent/15 text-accent"
+                          : "bg-surface-2 text-fg/55"
+                      }`}
+                    >
+                      {bind.enabled
+                        ? t("settings.hotkey_enabled", { defaultValue: "Вкл" })
+                        : t("settings.hotkey_disabled", { defaultValue: "Выкл" })}
+                    </span>
+                  </div>
 
-                  {/* Col 2: Action selector */}
-                  <select
-                    aria-label={t("settings.deystvie_binda")}
-                    title={t(actionMeta.labelKey)}
-                    value={bind.action}
-                    onChange={(e) => {
-                      const nextAction = e.target.value as GlobalHotkeyAction;
-                      const meta = ACTION_OPTIONS.find(
-                        (a) => a.id === nextAction,
-                      );
-                      updateGlobalHotkey(bind.id, {
-                        action: nextAction,
-                        value: meta?.hasPercent
-                          ? bind.value ?? meta.defaultPercent ?? 5
-                          : undefined,
-                      });
-                    }}
-                    className="genesis-select w-full"
-                  >
-                    {ACTION_OPTIONS.map((opt) => (
-                      <option key={opt.id} value={opt.id}>
-                        {t(opt.labelKey)}
-                      </option>
-                    ))}
-                  </select>
-
-                  {/* Col 3: Roomy stepper (− 1% +) with direct input or empty alignment placeholder */}
-                  {actionMeta.hasPercent ? (
-                    <PercentStepper
-                      value={currentPct}
-                      min={minPct}
-                      onChange={(nextVal) =>
-                        updateGlobalHotkey(bind.id, { value: nextVal })
-                      }
-                    />
-                  ) : (
-                    <div className="hidden lg:block" aria-hidden="true" />
-                  )}
-
-                  {/* Col 4: Display mode selector */}
-                  <select
-                    value={currentDisplayMode}
-                    title={t(displayMeta.hintKey)}
-                    onChange={(e) =>
-                      updateGlobalHotkey(bind.id, {
-                        displayMode: e.target.value as HotkeyDisplayMode,
-                      })
-                    }
-                    aria-label={t("settings.gde_pokazyvat_uvedomlenie")}
-                    className="genesis-select w-full"
-                  >
-                    {DISPLAY_MODE_OPTIONS.map((opt) => (
-                      <option key={opt.id} value={opt.id} title={t(opt.hintKey)}>
-                        {t(opt.labelKey)}
-                      </option>
-                    ))}
-                  </select>
-
-                  {/* Col 5: Enable switch + larger destructive Trash button */}
-                  <div className="flex items-center justify-end gap-2">
+                  <div className="flex shrink-0 items-center gap-2">
                     <SettingsSwitch
                       checked={bind.enabled}
                       label={t("settings.vklyuchit_bind")}
@@ -519,8 +443,149 @@ export function GlobalHotkeysSection() {
                   </div>
                 </div>
 
+                {/* Labeled Fields Grid */}
+                <div className="mt-3.5 grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+                  {/* Field 1: Key combination */}
+                  <div>
+                    <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-fg/55">
+                      {t("settings.hotkey_field_shortcut", {
+                        defaultValue: "Сочетание клавиш",
+                      })}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setRecordingId(isRecording ? null : bind.id)
+                      }
+                      className={`flex min-h-[38px] w-full items-center gap-1 rounded-xl border px-3 py-1.5 text-left text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
+                        isRecording
+                          ? "border-accent bg-accent/15 text-accent"
+                          : keyParts.length > 0
+                            ? "border-border/60 bg-bg/60 text-fg hover:border-accent/60"
+                            : "border-dashed border-border/70 bg-bg/35 text-fg/65 hover:text-fg"
+                      }`}
+                    >
+                      {isRecording ? (
+                        <span className="font-mono">
+                          {t("settings.nazhmite_klavishi_esc")}
+                        </span>
+                      ) : keyParts.length > 0 ? (
+                        <span className="flex flex-wrap items-center gap-1">
+                          {keyParts.map((part, i) => {
+                            const isPunctuation =
+                              SINGLE_PUNCTUATION_KEYS.has(part);
+                            return (
+                              <Fragment key={`${part}-${i}`}>
+                                {i > 0 && (
+                                  <span className="text-[11px] font-medium text-fg/45">
+                                    +
+                                  </span>
+                                )}
+                                <kbd
+                                  title={
+                                    KEY_TOOLTIP_KEYS[part]
+                                      ? t(KEY_TOOLTIP_KEYS[part])
+                                      : undefined
+                                  }
+                                  className={`inline-flex items-center justify-center rounded-md bg-surface-2 py-0.5 font-mono ring-1 shadow-[0_1px_0_rgba(255,255,255,0.1)] ${
+                                    isPunctuation
+                                      ? "min-w-[30px] px-2 text-sm font-extrabold leading-none text-fg ring-border-strong"
+                                      : "min-w-[26px] px-1.5 text-[11px] font-bold text-fg ring-border-strong/80"
+                                  }`}
+                                >
+                                  {part}
+                                </kbd>
+                              </Fragment>
+                            );
+                          })}
+                        </span>
+                      ) : (
+                        <span>{t("settings.nazhat_sochetanie")}</span>
+                      )}
+                    </button>
+                  </div>
+
+                  {/* Field 2: Action */}
+                  <div>
+                    <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-fg/55">
+                      {t("settings.hotkey_field_action", {
+                        defaultValue: "Действие",
+                      })}
+                    </div>
+                    <select
+                      aria-label={t("settings.deystvie_binda")}
+                      title={t(actionMeta.labelKey)}
+                      value={bind.action}
+                      onChange={(e) => {
+                        const nextAction = e.target.value as GlobalHotkeyAction;
+                        const meta = ACTION_OPTIONS.find(
+                          (a) => a.id === nextAction,
+                        );
+                        updateGlobalHotkey(bind.id, {
+                          action: nextAction,
+                          value: meta?.hasPercent
+                            ? bind.value ?? meta.defaultPercent ?? 5
+                            : undefined,
+                        });
+                      }}
+                      className="genesis-select w-full"
+                    >
+                      {ACTION_OPTIONS.map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {t(opt.labelKey)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {/* Field 3 (conditional): Volume step or level */}
+                  {actionMeta.hasPercent && (
+                    <div>
+                      <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-fg/55">
+                        {percentFieldLabel}
+                      </div>
+                      <PercentStepper
+                        value={currentPct}
+                        min={minPct}
+                        onChange={(nextVal) =>
+                          updateGlobalHotkey(bind.id, { value: nextVal })
+                        }
+                      />
+                    </div>
+                  )}
+
+                  {/* Field 4: Notification HUD mode */}
+                  <div className={actionMeta.hasPercent ? "" : "sm:col-span-2"}>
+                    <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-fg/55">
+                      {t("settings.hotkey_field_hud", {
+                        defaultValue: "Всплывающее уведомление",
+                      })}
+                    </div>
+                    <select
+                      value={currentDisplayMode}
+                      title={t(displayMeta.hintKey)}
+                      onChange={(e) =>
+                        updateGlobalHotkey(bind.id, {
+                          displayMode: e.target.value as HotkeyDisplayMode,
+                        })
+                      }
+                      aria-label={t("settings.gde_pokazyvat_uvedomlenie")}
+                      className="genesis-select w-full"
+                    >
+                      {DISPLAY_MODE_OPTIONS.map((opt) => (
+                        <option key={opt.id} value={opt.id} title={t(opt.hintKey)}>
+                          {t(opt.labelKey)}
+                        </option>
+                      ))}
+                    </select>
+                    <div className="mt-1 text-[11px] text-fg/55">
+                      {t(displayMeta.hintKey)}
+                    </div>
+                  </div>
+                </div>
+
                 {errorMsg && (
-                  <div className="flex items-center gap-1.5 text-xs text-danger">
+                  <div className="mt-3 flex items-center gap-1.5 rounded-xl bg-danger/12 px-3 py-2 text-xs text-danger ring-1 ring-danger/25">
                     <WarningCircle size={14} weight="fill" className="shrink-0" />
                     <span>{errorMsg}</span>
                   </div>

@@ -207,6 +207,7 @@ export function SettingsView() {
   }, [searchQuery, isMobile, SETTINGS_SEARCH_INDEX]);
 
   function openSection(section: SettingsSectionId) {
+    if (NAV_ITEMS.find((i) => i.id === section)?.disabled) return;
     if (isMobile) {
       triggerHaptic("light");
       setMobileSection(section);
@@ -304,6 +305,7 @@ export function SettingsView() {
       player: focusLabel,
       lyrics: lyricsSummary,
       data: `${enabledSyncCount}/3`,
+      addons: "",
       hotkeys: t("settings.hotkeys_count_short", {
         count: enabledHotkeysCount,
         defaultValue: `${enabledHotkeysCount} активн.`,
@@ -566,9 +568,17 @@ export function SettingsView() {
                   <SettingsNavRow
                     key={item.id}
                     icon={<Icon size={18} weight="duotone" />}
-                    iconClassName={item.iconClassName}
                     title={item.label}
-                    value={sectionSummaries[item.id]}
+                    value={item.disabled ? undefined : sectionSummaries[item.id]}
+                    disabled={item.disabled}
+                    chevron={!item.disabled}
+                    badge={
+                      item.disabled ? (
+                        <span className="rounded-full bg-surface-2 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-fg/55 ring-1 ring-border/45">
+                          {t("settings.soon", { defaultValue: "Скоро" })}
+                        </span>
+                      ) : undefined
+                    }
                     onClick={() => openSection(item.id)}
                   />
                 );
@@ -582,7 +592,6 @@ export function SettingsView() {
                   <SettingsNavRow
                     key={item.id}
                     icon={<Icon size={18} weight="duotone" />}
-                    iconClassName={item.iconClassName}
                     title={item.label}
                     value={sectionSummaries[item.id]}
                     badge={
@@ -630,17 +639,25 @@ export function SettingsView() {
             <button
               key={item.id}
               type="button"
+              disabled={item.disabled}
+              aria-disabled={item.disabled || undefined}
               aria-current={active ? "page" : undefined}
               onClick={() => openSection(item.id)}
               className={`group flex min-h-[44px] w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
-                active
-                  ? "bg-accent/14 text-fg ring-1 ring-accent/30"
-                  : "text-fg/75 hover:bg-surface/80 hover:text-fg"
+                item.disabled
+                  ? "cursor-not-allowed text-fg/50 opacity-55"
+                  : active
+                    ? "bg-accent/14 text-fg ring-1 ring-accent/30"
+                    : "text-fg/75 hover:bg-surface/80 hover:text-fg"
               }`}
             >
               <span
-                className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
-                  active ? "bg-accent text-accent-fg" : item.iconClassName
+                className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                  active
+                    ? "bg-accent text-accent-fg"
+                    : item.disabled
+                      ? "bg-accent/10 text-accent/55 ring-1 ring-accent/10"
+                      : "bg-accent/12 text-accent/70 ring-1 ring-accent/15 group-hover:bg-accent/20 group-hover:text-accent/90"
                 }`}
                 aria-hidden="true"
               >
@@ -650,19 +667,26 @@ export function SettingsView() {
                 <span className="block truncate text-[13px] font-semibold leading-tight">
                   {item.label}
                 </span>
-                {summary && (
+                {summary && !item.disabled && (
                   <span className="mt-0.5 block truncate text-[11px] leading-tight text-fg/55">
                     {summary}
                   </span>
                 )}
               </span>
-              {item.id === "app" && updateAvailable && (
-                <span
-                  className="h-2 w-2 shrink-0 rounded-full bg-accent"
-                  aria-label={t("settings.update_available_badge", {
-                    defaultValue: "Доступно обновление",
-                  })}
-                />
+              {item.disabled ? (
+                <span className="shrink-0 rounded-full bg-surface-2 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-fg/55 ring-1 ring-border/45">
+                  {t("settings.soon", { defaultValue: "Скоро" })}
+                </span>
+              ) : (
+                item.id === "app" &&
+                updateAvailable && (
+                  <span
+                    className="h-2 w-2 shrink-0 rounded-full bg-accent"
+                    aria-label={t("settings.update_available_badge", {
+                      defaultValue: "Доступно обновление",
+                    })}
+                  />
+                )
               )}
             </button>
           );

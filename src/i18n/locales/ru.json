@@ -1186,7 +1186,16 @@
     "np_focus_short_desc": "Задержка скрытия кнопок, режим и масштаб",
     "np_cover_short_desc": "Dissolve, пульс-аура и реакция на ритм",
     "data_section_desc": "Ynison, обмен данными между устройствами, офлайн и резервные копии",
-    "app_section_desc": "Язык интерфейса, оптимизация графики, обновления и сведения"
+    "app_section_desc": "Язык интерфейса, оптимизация графики, обновления и сведения",
+    "nav_addons": "Аддоны",
+    "soon": "Скоро",
+    "hotkey_field_shortcut": "Сочетание клавиш",
+    "hotkey_field_action": "Действие",
+    "hotkey_field_step": "Шаг изменения",
+    "hotkey_field_level": "Уровень громкости",
+    "hotkey_field_hud": "Всплывающее уведомление",
+    "hotkey_enabled": "Вкл",
+    "hotkey_disabled": "Выкл"
   },
   "stats": {
     "adres": "Адрес:",

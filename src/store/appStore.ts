@@ -88,6 +88,7 @@ export type SettingsTabId =
   | "player"
   | "lyrics"
   | "data"
+  | "addons"
   | "hotkeys"
   | "system"
   | "app"

@@ -359,7 +359,6 @@ export function AppPerformanceSection({
           id="setting-diagnostics"
           highlighted={highlightedId === "setting-diagnostics"}
           icon={<Info size={18} weight="duotone" />}
-          iconClassName="bg-accent/15 text-accent"
           title={t("settings.o_prilozhenii_i_diagnostika")}
           description={t("settings.versiya_genesis_port_proksi_device")}
           value={`v${appVersion}`}

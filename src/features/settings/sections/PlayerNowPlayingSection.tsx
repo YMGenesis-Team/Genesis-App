@@ -15,7 +15,6 @@ import {
   SettingsSliderRow,
   SettingsSubpageHeader,
   SettingsSwitch,
-  SettingsVisualGrid,
 } from "../SettingsPrimitives";
 import type { SettingsSubpageId } from "../settingsNavigation";
 
@@ -406,7 +405,7 @@ export function PlayerNowPlayingSection({
 
       <SettingsGroup title={t("settings.nizhniy_pleer_i_taymlayn", { defaultValue: "Нижний плеер и таймлайн" })}>
         {!isMobile && (
-          <SettingsVisualGrid
+          <SettingsPickerRow
             id="setting-player-style"
             highlighted={highlightedId === "setting-player-style"}
             title={t("settings.stil_nizhnego_pleera")}
@@ -415,34 +414,8 @@ export function PlayerNowPlayingSection({
             value={playerBarStyle}
             onChange={setPlayerBarStyle}
             options={[
-              {
-                id: "classic",
-                label: t("settings.klassicheskiy"),
-                preview: (
-                  <div className="flex h-12 w-full flex-col justify-between bg-bg/85 p-2">
-                    <div className="h-1 w-full overflow-hidden rounded-full bg-fg/15">
-                      <div className="h-full w-3/5 rounded-full bg-accent" />
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <div className="h-4 w-4 rounded bg-surface-2" />
-                      <div className="h-2 w-16 rounded bg-fg/25" />
-                    </div>
-                  </div>
-                ),
-              },
-              {
-                id: "fill",
-                label: t("settings.zapolnyayushchiy"),
-                preview: (
-                  <div className="relative flex h-12 w-full items-center overflow-hidden bg-bg/85 p-2">
-                    <div className="absolute inset-y-0 left-0 w-3/5 bg-accent/25" />
-                    <div className="relative flex items-center gap-2">
-                      <div className="h-4 w-4 rounded bg-surface-2" />
-                      <div className="h-2 w-16 rounded bg-fg/35" />
-                    </div>
-                  </div>
-                ),
-              },
+              { id: "classic", label: t("settings.klassicheskiy") },
+              { id: "fill", label: t("settings.zapolnyayushchiy") },
             ]}
           />
         )}
@@ -564,7 +537,6 @@ export function PlayerNowPlayingSection({
             highlightedId === "setting-np-focus-gesture"
           }
           icon={<Stack size={18} weight="duotone" />}
-          iconClassName="bg-amber-500/15 text-amber-400"
           title={t("settings.vid_fokusirovki")}
           description={t("settings.np_focus_short_desc", {
             defaultValue: "Задержка скрытия кнопок, режим и масштаб",
@@ -577,7 +549,6 @@ export function PlayerNowPlayingSection({
           id="setting-np-cover-effect"
           highlighted={highlightedId === "setting-np-cover-effect"}
           icon={<Sparkle size={18} weight="duotone" />}
-          iconClassName="bg-fuchsia-500/15 text-fuchsia-400"
           title={t("settings.effekt_oblozhki")}
           description={t("settings.np_cover_short_desc", {
             defaultValue: "Dissolve, пульс-аура и реакция на ритм",
