@@ -68,6 +68,15 @@ class MainActivity : TauriActivity() {
         )
       }
     }
+
+    fun pauseWebViewIfBackground() {
+      val act = instanceRef?.get() ?: return
+      act.runOnUiThread {
+        if (!isActivityVisible) {
+          act.mainWebView?.onPause()
+        }
+      }
+    }
   }
 
   private var mainWebView: WebView? = null
@@ -190,6 +199,7 @@ class MainActivity : TauriActivity() {
   override fun onStart() {
     super.onStart()
     isActivityVisible = true
+    MediaPlaybackService.setActivityVisible(true)
     mainWebView?.evaluateJavascript(
       "window.__genesisSetBackground && window.__genesisSetBackground(false)",
       null
@@ -210,18 +220,22 @@ class MainActivity : TauriActivity() {
 
   override fun onPause() {
     super.onPause()
-    // Keep JS microtasks alive when audio playback service is active so queue auto-advance works screen-off
-    if (MediaPlaybackService.isServiceAlive()) {
+    // Keep JS microtasks alive when audio playback is actively playing so queue auto-advance works screen-off
+    if (MediaPlaybackService.isCurrentlyPlaying()) {
       mainWebView?.onResume()
     }
   }
 
   override fun onStop() {
     isActivityVisible = false
+    MediaPlaybackService.setActivityVisible(false)
     mainWebView?.evaluateJavascript(
       "window.__genesisSetBackground && window.__genesisSetBackground(true)",
       null
     )
+    if (!MediaPlaybackService.isCurrentlyPlaying()) {
+      mainWebView?.onPause()
+    }
     super.onStop()
   }
 

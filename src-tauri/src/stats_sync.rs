@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::net::{SocketAddr, UdpSocket};
-use std::sync::atomic::{AtomicI64, AtomicU16, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU16, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -11,7 +11,7 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Emitter};
-use tokio::sync::{Mutex, RwLock};
+use tokio::sync::{Mutex, Notify, RwLock};
 use ym_storage::{PlayEventRecord, StorageDb, SyncPeerRecord};
 
 const DISCOVERY_PORT: u16 = 47821;
@@ -286,6 +286,8 @@ pub struct StatsSyncService {
     discovered_peers: Arc<RwLock<HashMap<String, DiscoveredPeerDto>>>,
     in_flight_addrs: Arc<Mutex<HashSet<String>>>,
     last_aux_change_at: AtomicI64,
+    in_background: AtomicBool,
+    bg_notify: Arc<Notify>,
     http: reqwest::Client,
 }
 
@@ -306,8 +308,21 @@ impl StatsSyncService {
             discovered_peers: Arc::new(RwLock::new(HashMap::new())),
             in_flight_addrs: Arc::new(Mutex::new(HashSet::new())),
             last_aux_change_at: AtomicI64::new(0),
+            in_background: AtomicBool::new(false),
+            bg_notify: Arc::new(Notify::new()),
             http,
         })
+    }
+
+    pub fn set_in_background(&self, bg: bool) {
+        let was = self.in_background.swap(bg, Ordering::Relaxed);
+        if was && !bg {
+            self.bg_notify.notify_waiters();
+        }
+    }
+
+    pub fn is_in_background(&self) -> bool {
+        self.in_background.load(Ordering::Relaxed)
     }
 
     pub fn get_sync_preferences(&self) -> SyncPreferencesDto {
@@ -460,7 +475,14 @@ impl StatsSyncService {
                         );
                     }
 
+                    if is_mobile_platform(&svc_recv.platform) && svc_recv.is_in_background() {
+                        continue;
+                    }
+
                     // Auto-sync when newly connected or new local plays / aux data exist
+                    let is_mobile = is_mobile_platform(&svc_recv.platform);
+                    let idle_cooldown = if is_mobile { 180 } else { 30 };
+                    let active_cooldown = if is_mobile { 10 } else { 5 };
                     let should_sync = {
                         let existing = svc_recv.storage.get_sync_peer(&beacon.device_id).ok().flatten();
                         let max_local = svc_recv.storage.get_max_play_event_id().unwrap_or(0);
@@ -468,9 +490,9 @@ impl StatsSyncService {
                         match existing {
                             None => true,
                             Some(p) => {
-                                (now - p.last_sync_at >= 30)
+                                (now - p.last_sync_at >= idle_cooldown)
                                     || ((max_local > p.last_sent_local_id || last_aux > p.last_sync_at)
-                                        && now - p.last_sync_at >= 5)
+                                        && now - p.last_sync_at >= active_cooldown)
                             }
                         }
                     };
@@ -493,6 +515,10 @@ impl StatsSyncService {
             .expect("valid broadcast addr");
 
         loop {
+            if is_mobile_platform(&self.platform) && self.is_in_background() {
+                self.bg_notify.notified().await;
+                continue;
+            }
             let port = self.local_port.load(Ordering::SeqCst);
             let hash_opt = self.account_hash.read().await.clone();
             *self.local_ip.write().await = detect_local_ipv4();
@@ -512,7 +538,15 @@ impl StatsSyncService {
                     }
                 }
             }
-            tokio::time::sleep(Duration::from_secs(6)).await;
+            let wait_secs = if is_mobile_platform(&self.platform) {
+                30
+            } else {
+                10
+            };
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs(wait_secs)) => {}
+                _ = self.bg_notify.notified() => {}
+            }
         }
     }
 

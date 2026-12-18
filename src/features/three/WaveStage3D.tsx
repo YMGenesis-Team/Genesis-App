@@ -122,7 +122,9 @@ const FRAGMENT_SHADER = /* glsl */ `
 export function WaveStage3D({ active, coverRgb }: WaveStage3DProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const paused = useAppStore((s) => s.appInBackground || s.nowPlayingOpen);
+  const paused = useAppStore(
+    (s) => s.appInBackground || s.nowPlayingOpen || s.route.view !== "wave",
+  );
   const animationFps = useAppStore((s) => s.animationFps);
   const renderQuality = useAppStore((s) => s.renderQuality);
   const reducedMotionSetting = useAppStore((s) => s.reducedMotion);
@@ -131,11 +133,13 @@ export function WaveStage3D({ active, coverRgb }: WaveStage3DProps) {
   const fpsRef = useRef(animationFps);
   const activeRef = useRef(active);
   const targetColorARef = useRef(parseCoverColor(coverRgb));
+  const syncLoopRef = useRef<(() => void) | null>(null);
 
   fpsRef.current = animationFps;
 
   useEffect(() => {
     pausedRef.current = paused;
+    syncLoopRef.current?.();
   }, [paused]);
 
   useEffect(() => {
@@ -165,7 +169,7 @@ export function WaveStage3D({ active, coverRgb }: WaveStage3DProps) {
       return;
     }
 
-    renderer.setPixelRatio(getScaledDpr(renderQuality, 2, 1.25));
+    renderer.setPixelRatio(getScaledDpr(renderQuality, 2, 1.0));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
 
     const scene = new THREE.Scene();
@@ -223,72 +227,91 @@ export function WaveStage3D({ active, coverRgb }: WaveStage3DProps) {
     };
     window.addEventListener("pointermove", onPointerMove, { passive: true });
 
-    let hidden = document.hidden;
-    const onVis = () => {
-      hidden = document.hidden;
-    };
-    document.addEventListener("visibilitychange", onVis);
-
     let smoothBass = 0;
     let smoothMid = 0;
     let smoothTreble = 0;
     const clock = new THREE.Clock();
     let lastDrawMs = 0;
+    let loopRunning = false;
+
+    const tick = () => {
+      if (document.hidden || pausedRef.current) {
+        syncLoop();
+        return;
+      }
+      const now = performance.now();
+      const minInterval = getTargetFrameIntervalMs(fpsRef.current);
+      if (minInterval > 0 && lastDrawMs > 0 && now - lastDrawMs < minInterval * 0.9) {
+        return;
+      }
+      lastDrawMs = now;
+      const dt = Math.min(clock.getDelta(), 0.05);
+      const energy = audioEngine.getAudioEnergy();
+      const live = activeRef.current;
+
+      const tBass = live ? Math.max(0.16, energy.bass) : 0.05;
+      const tMid = live ? Math.max(0.1, energy.mid) : 0.04;
+      const tTreble = live ? energy.treble : 0.03;
+
+      smoothBass += (tBass - smoothBass) * 0.1;
+      smoothMid += (tMid - smoothMid) * 0.1;
+      smoothTreble += (tTreble - smoothTreble) * 0.1;
+
+      uniforms.uTime.value += dt * (live ? 1.35 + smoothBass * 0.8 : 0.55);
+      uniforms.uBass.value = smoothBass;
+      uniforms.uMid.value = smoothMid;
+      uniforms.uTreble.value = smoothTreble;
+
+      // Smoothly transition orb color toward target color, keeping grays/whites achromatic
+      uniforms.uColorA.value.lerp(targetColorARef.current, 0.04);
+      const hsl = { h: 0, s: 0, l: 0 };
+      uniforms.uColorA.value.getHSL(hsl);
+      if (hsl.s < 0.08) {
+        const lightB =
+          hsl.l > 0.55
+            ? Math.max(0.32, hsl.l - 0.2)
+            : Math.min(0.82, hsl.l + 0.22);
+        uniforms.uColorB.value.setHSL(hsl.h, hsl.s, lightB);
+      } else {
+        uniforms.uColorB.value.setHSL(
+          (hsl.h + 0.1) % 1,
+          Math.min(0.95, hsl.s * 1.05),
+          Math.max(0.3, Math.min(0.75, hsl.l + 0.08)),
+        );
+      }
+
+      orbMesh.rotation.y += (targetRotY - orbMesh.rotation.y) * 0.05 + dt * 0.12;
+      orbMesh.rotation.x += (targetRotX - orbMesh.rotation.x) * 0.05;
+
+      renderer.render(scene, camera);
+    };
+
+    const syncLoop = () => {
+      const shouldRun = !reducedMotion && !document.hidden && !pausedRef.current;
+      if (shouldRun && !loopRunning) {
+        loopRunning = true;
+        clock.getDelta();
+        renderer.setAnimationLoop(tick);
+      } else if (!shouldRun && loopRunning) {
+        loopRunning = false;
+        renderer.setAnimationLoop(null);
+      }
+    };
+
+    syncLoopRef.current = syncLoop;
+    const onVis = () => {
+      syncLoop();
+    };
+    document.addEventListener("visibilitychange", onVis);
 
     if (reducedMotion) {
       renderer.render(scene, camera);
     } else {
-      renderer.setAnimationLoop(() => {
-        if (hidden || pausedRef.current) return;
-        const now = performance.now();
-        const minInterval = getTargetFrameIntervalMs(fpsRef.current);
-        if (minInterval > 0 && lastDrawMs > 0 && now - lastDrawMs < minInterval * 0.9) {
-          return;
-        }
-        lastDrawMs = now;
-        const dt = Math.min(clock.getDelta(), 0.05);
-        const energy = audioEngine.getAudioEnergy();
-        const live = activeRef.current;
-
-        const tBass = live ? Math.max(0.16, energy.bass) : 0.05;
-        const tMid = live ? Math.max(0.1, energy.mid) : 0.04;
-        const tTreble = live ? energy.treble : 0.03;
-
-        smoothBass += (tBass - smoothBass) * 0.1;
-        smoothMid += (tMid - smoothMid) * 0.1;
-        smoothTreble += (tTreble - smoothTreble) * 0.1;
-
-        uniforms.uTime.value += dt * (live ? 1.35 + smoothBass * 0.8 : 0.55);
-        uniforms.uBass.value = smoothBass;
-        uniforms.uMid.value = smoothMid;
-        uniforms.uTreble.value = smoothTreble;
-
-        // Smoothly transition orb color toward target color, keeping grays/whites achromatic
-        uniforms.uColorA.value.lerp(targetColorARef.current, 0.04);
-        const hsl = { h: 0, s: 0, l: 0 };
-        uniforms.uColorA.value.getHSL(hsl);
-        if (hsl.s < 0.08) {
-          const lightB =
-            hsl.l > 0.55
-              ? Math.max(0.32, hsl.l - 0.2)
-              : Math.min(0.82, hsl.l + 0.22);
-          uniforms.uColorB.value.setHSL(hsl.h, hsl.s, lightB);
-        } else {
-          uniforms.uColorB.value.setHSL(
-            (hsl.h + 0.1) % 1,
-            Math.min(0.95, hsl.s * 1.05),
-            Math.max(0.3, Math.min(0.75, hsl.l + 0.08)),
-          );
-        }
-
-        orbMesh.rotation.y += (targetRotY - orbMesh.rotation.y) * 0.05 + dt * 0.12;
-        orbMesh.rotation.x += (targetRotX - orbMesh.rotation.x) * 0.05;
-
-        renderer.render(scene, camera);
-      });
+      syncLoop();
     }
 
     return () => {
+      syncLoopRef.current = null;
       renderer.setAnimationLoop(null);
       ro.disconnect();
       window.removeEventListener("pointermove", onPointerMove);

@@ -1633,6 +1633,11 @@ async fn get_stats_sync_status(
 }
 
 #[tauri::command]
+fn set_app_background_state(state: tauri::State<'_, AppState>, in_background: bool) {
+    state.stats_sync.set_in_background(in_background);
+}
+
+#[tauri::command]
 async fn sync_stats_now(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
@@ -2106,22 +2111,33 @@ pub fn run() {
 
             let app_cast_poll = app.handle().clone();
             tauri::async_runtime::spawn(async move {
-                let mut interval = tokio::time::interval(std::time::Duration::from_secs(2));
+                let is_mobile = cfg!(target_os = "android");
                 loop {
-                    interval.tick().await;
+                    let mut sleep_secs = if is_mobile { 10 } else { 2 };
                     if let Some(st) = app_cast_poll.try_state::<AppState>() {
-                        if st.cast.active_device_id().await.is_some()
-                            && st.cast.poll_active(&st.stream_proxy, &st.client).await
-                        {
-                            st.emit_merged_ynison_snapshot(&app_cast_poll).await;
+                        if st.cast.active_device_id().await.is_some() {
+                            if st.cast.poll_active(&st.stream_proxy, &st.client).await {
+                                st.emit_merged_ynison_snapshot(&app_cast_poll).await;
+                            }
+                            sleep_secs = if is_mobile && st.stats_sync.is_in_background() {
+                                5
+                            } else {
+                                2
+                            };
                         } else if st.glagol.active_station_id().await.is_some() {
                             if let Some(tok) = st.oauth_token().await {
                                 if st.glagol.poll_active(&tok).await {
                                     st.emit_merged_ynison_snapshot(&app_cast_poll).await;
                                 }
                             }
+                            sleep_secs = if is_mobile && st.stats_sync.is_in_background() {
+                                5
+                            } else {
+                                2
+                            };
                         }
                     }
+                    tokio::time::sleep(std::time::Duration::from_secs(sleep_secs)).await;
                 }
             });
             app.manage(hotkey_hud::HotkeyHudState::default());
@@ -2283,6 +2299,7 @@ pub fn run() {
             ynison_set_volume,
             ynison_report_local_state,
             get_stats_sync_status,
+            set_app_background_state,
             sync_stats_now,
             sync_stats_with_address,
             remove_stats_sync_peer,

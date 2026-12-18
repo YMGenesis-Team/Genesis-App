@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import {
   Check,
   Disc,
   DotsSixVertical,
+  Eye,
+  EyeSlash,
   GearSix,
   Playlist,
   PushPin,
@@ -54,39 +56,7 @@ export function Sidebar() {
     startStationWave,
   } = useAppStore();
 
-  const [tabsMenuOpen, setTabsMenuOpen] = useState(false);
-  const [tabsMenuPos, setTabsMenuPos] = useState<{ top: number; left: number } | null>(
-    null,
-  );
-  const tabsBtnRef = useRef<HTMLButtonElement>(null);
-  const tabsPopoverRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (sidebarCollapsed) setTabsMenuOpen(false);
-  }, [sidebarCollapsed]);
-
-  useEffect(() => {
-    if (!tabsMenuOpen) return;
-    const onDown = (e: MouseEvent) => {
-      const target = e.target as Node;
-      if (
-        tabsPopoverRef.current?.contains(target) ||
-        tabsBtnRef.current?.contains(target)
-      ) {
-        return;
-      }
-      setTabsMenuOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setTabsMenuOpen(false);
-    };
-    window.addEventListener("mousedown", onDown);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("mousedown", onDown);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [tabsMenuOpen]);
+  const [editingTabs, setEditingTabs] = useState(false);
 
   const pinnedSectionSet = new Set<CollectionSectionId>(
     pinnedItems
@@ -224,121 +194,106 @@ export function Sidebar() {
 
               {isCollection && !sidebarCollapsed && (
                 <button
-                  ref={tabsBtnRef}
                   type="button"
-                  aria-label={t("app.nastroit_vkladki")}
-                  title={t("app.nastroit_vkladki")}
-                  aria-expanded={tabsMenuOpen}
+                  aria-label={editingTabs ? t("app.gotovo") : t("app.nastroit_vkladki")}
+                  title={editingTabs ? t("app.gotovo") : t("app.nastroit_vkladki")}
+                  aria-pressed={editingTabs}
                   onClick={(e) => {
                     e.stopPropagation();
-                    if (tabsMenuOpen) {
-                      setTabsMenuOpen(false);
-                    } else {
-                      const rect = tabsBtnRef.current?.getBoundingClientRect();
-                      if (rect) {
-                        setTabsMenuPos({
-                          top: Math.max(
-                            8,
-                            Math.min(window.innerHeight - 300, rect.top - 4),
-                          ),
-                          left: rect.right + 10,
-                        });
-                      }
-                      setTabsMenuOpen(true);
-                    }
+                    setEditingTabs((v) => !v);
                   }}
                   className={`mr-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-all ${
-                    tabsMenuOpen
+                    editingTabs
                       ? "bg-fg/10 text-accent opacity-100"
                       : "text-subtle opacity-0 hover:bg-fg/10 hover:text-fg group-hover/col:opacity-100 focus-visible:opacity-100"
                   }`}
                 >
-                  <SlidersHorizontal size={14} weight="bold" />
+                  {editingTabs ? (
+                    <Check size={14} weight="bold" />
+                  ) : (
+                    <SlidersHorizontal size={14} weight="bold" />
+                  )}
                 </button>
               )}
             </div>
           );
         })}
 
-        {visibleSectionTabs.length > 0 && (
+        {(editingTabs && !sidebarCollapsed) || visibleSectionTabs.length > 0 ? (
           <>
             <div className="mx-2 my-1.5 border-t border-border/35" />
-            {visibleSectionTabs.map((sec) => {
-              const title = getCollectionSectionTitle(sec);
-              const active =
-                sec === "playlists"
-                  ? route.view === "playlists" ||
-                    route.view === "collectionPlaylists"
-                  : route.view === sec;
-              return (
-                <button
-                  key={sec}
-                  type="button"
-                  title={sidebarCollapsed ? title : t("app.skryt_vkladku")}
-                  onClick={() => navigate({ view: sec })}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    togglePinItem(sectionToQuickAccess(sec));
-                  }}
-                  className={`flex w-full items-center rounded-xl px-2.5 py-2 text-sm font-medium transition-colors ${
-                    sidebarCollapsed ? "justify-center" : "gap-3"
-                  } ${
-                    active
-                      ? "bg-fg/10 text-fg"
-                      : "text-fg/65 hover:bg-fg/6 hover:text-fg"
-                  }`}
-                >
-                  <SectionIcon
-                    section={sec}
-                    size={18}
-                    weight={active ? "fill" : "regular"}
-                    className={`shrink-0 ${active ? "text-accent" : ""}`}
-                  />
-                  {!sidebarCollapsed && <span className="truncate">{title}</span>}
-                </button>
-              );
-            })}
-          </>
-        )}
-      </nav>
-
-      {tabsMenuOpen && !sidebarCollapsed && tabsMenuPos && (
-        <div
-          ref={tabsPopoverRef}
-          style={{ top: tabsMenuPos.top, left: tabsMenuPos.left }}
-          className="animate-page-enter fixed z-50 w-56 rounded-2xl bg-bg/92 p-1.5 shadow-2xl ring-1 ring-border-strong backdrop-blur-xl"
-        >
-          <div className="px-2.5 pb-1.5 pt-1 text-[11px] font-semibold text-subtle">
-            {t("app.nastroit_vkladki")}
-          </div>
-          <div className="space-y-0.5">
-            {ALL_COLLECTION_SECTIONS.map((sec) => {
-              const enabled = pinnedSectionSet.has(sec);
-              return (
-                <button
-                  key={sec}
-                  type="button"
-                  onClick={() => togglePinItem(sectionToQuickAccess(sec))}
-                  className="flex w-full items-center justify-between gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-fg/85 transition-colors hover:bg-hover hover:text-fg"
-                >
-                  <span className="flex min-w-0 items-center gap-2.5">
+            {editingTabs && !sidebarCollapsed ? (
+              <div className="space-y-0.5 rounded-xl bg-fg/[0.03] p-1">
+                {ALL_COLLECTION_SECTIONS.map((sec) => {
+                  const title = getCollectionSectionTitle(sec);
+                  const enabled = pinnedSectionSet.has(sec);
+                  return (
+                    <button
+                      key={sec}
+                      type="button"
+                      onClick={() => togglePinItem(sectionToQuickAccess(sec))}
+                      className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-sm font-medium transition-colors hover:bg-fg/6 ${
+                        enabled ? "text-fg/85" : "text-fg/40 hover:text-fg/70"
+                      }`}
+                    >
+                      <span className="flex min-w-0 items-center gap-3">
+                        <SectionIcon
+                          section={sec}
+                          size={18}
+                          weight={enabled ? "regular" : "regular"}
+                          className="shrink-0"
+                        />
+                        <span className="truncate">{title}</span>
+                      </span>
+                      {enabled ? (
+                        <Eye size={16} weight="regular" className="shrink-0 text-fg/75" />
+                      ) : (
+                        <EyeSlash size={16} weight="regular" className="shrink-0 text-subtle/60" />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              visibleSectionTabs.map((sec) => {
+                const title = getCollectionSectionTitle(sec);
+                const active =
+                  sec === "playlists"
+                    ? route.view === "playlists" ||
+                      route.view === "collectionPlaylists"
+                    : route.view === sec;
+                return (
+                  <button
+                    key={sec}
+                    type="button"
+                    title={sidebarCollapsed ? title : t("app.skryt_vkladku")}
+                    onClick={() => navigate({ view: sec })}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      togglePinItem(sectionToQuickAccess(sec));
+                    }}
+                    className={`flex w-full items-center rounded-xl px-2.5 py-2 text-sm font-medium transition-colors ${
+                      sidebarCollapsed ? "justify-center" : "gap-3"
+                    } ${
+                      active
+                        ? "bg-fg/10 text-fg"
+                        : "text-fg/65 hover:bg-fg/6 hover:text-fg"
+                    }`}
+                  >
                     <SectionIcon
                       section={sec}
-                      size={16}
-                      weight={enabled ? "fill" : "regular"}
-                      className={enabled ? "text-accent" : "text-muted"}
+                      size={18}
+                      weight={active ? "fill" : "regular"}
+                      className={`shrink-0 ${active ? "text-accent" : ""}`}
                     />
-                    <span className="truncate">{getCollectionSectionTitle(sec)}</span>
-                  </span>
-                  {enabled && (
-                    <Check size={14} weight="bold" className="shrink-0 text-accent" />
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
+                    {!sidebarCollapsed && <span className="truncate">{title}</span>}
+                  </button>
+                );
+              })
+            )}
+          </>
+        ) : null}
+      </nav>
 
       {!sidebarCollapsed && mediaPins.length > 0 && (
         <div className="flex items-center justify-between px-4 pb-2 pt-4 text-xs font-semibold text-subtle">

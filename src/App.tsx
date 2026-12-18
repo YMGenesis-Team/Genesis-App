@@ -55,6 +55,7 @@ export function App() {
     sleepTimerMode,
     sleepTimerEndsAt,
     reducedMotion,
+    appInBackground,
     setBootstrap,
     setAccount,
     setAuthModalOpen,
@@ -80,6 +81,7 @@ export function App() {
       sleepTimerMode: s.sleepTimerMode,
       sleepTimerEndsAt: s.sleepTimerEndsAt,
       reducedMotion: s.reducedMotion,
+      appInBackground: s.appInBackground,
       setBootstrap: s.setBootstrap,
       setAccount: s.setAccount,
       setAuthModalOpen: s.setAuthModalOpen,
@@ -101,6 +103,11 @@ export function App() {
   useEffect(() => {
     document.documentElement.toggleAttribute("data-reduced-motion", reducedMotion);
   }, [reducedMotion]);
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    void tauriApi.setAppBackgroundState(appInBackground).catch(() => {});
+  }, [appInBackground]);
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", "obsidian");
@@ -517,7 +524,7 @@ export function App() {
   }, [isRemoteControlling]);
 
   useEffect(() => {
-    if (!isRemoteControlling || !isPlaying) return;
+    if (!isRemoteControlling || !isPlaying || appInBackground) return;
     const id = window.setInterval(() => {
       useAppStore.setState((s) => {
         const next = Math.min(s.currentTrack.durationSec, s.positionSec + 1);
@@ -525,9 +532,9 @@ export function App() {
       });
     }, 1000);
     return () => window.clearInterval(id);
-  }, [isRemoteControlling, isPlaying]);
+  }, [isRemoteControlling, isPlaying, appInBackground]);
 
-  // 5-second Ynison reconciliation loop to prevent drift between primary and connected devices
+  // Ynison reconciliation loop to prevent drift between primary and connected devices
   const ynisonConnected = ynisonState?.connectionState === "connected";
   const glagolRemoteActive = Boolean(
     isRemoteControlling && ynisonControlTargetId?.startsWith("glagol:"),
@@ -536,11 +543,22 @@ export function App() {
     if (!isTauriRuntime() || !account || (!ynisonConnected && !glagolRemoteActive)) {
       return;
     }
+    const isAndroidBg = bootstrap?.platform === "android" && appInBackground;
+    if (bootstrap?.platform === "android" && !appInBackground) {
+      void useAppStore.getState().reconcileYnisonSync();
+    }
+    const intervalMs = isAndroidBg ? 45_000 : 5000;
     const id = window.setInterval(() => {
       void useAppStore.getState().reconcileYnisonSync();
-    }, 5000);
+    }, intervalMs);
     return () => window.clearInterval(id);
-  }, [account, ynisonConnected, glagolRemoteActive]);
+  }, [
+    account,
+    ynisonConnected,
+    glagolRemoteActive,
+    bootstrap?.platform,
+    appInBackground,
+  ]);
 
   // Keep Android system media notification active & interactive while controlling another device
   useEffect(() => {
@@ -567,12 +585,13 @@ export function App() {
       });
     };
     syncRemoteNotif();
-    if (!isPlaying) return;
+    if (!isPlaying || appInBackground) return;
     const id = window.setInterval(syncRemoteNotif, 2500);
     return () => window.clearInterval(id);
   }, [
     bootstrap?.platform,
     isRemoteControlling,
+    appInBackground,
     currentTrack.id,
     currentTrack.title,
     currentTrack.artist,

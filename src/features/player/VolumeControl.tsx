@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { DynamicSpeakerIcon } from "../../components/SpeakerIcon";
 import { useAppStore } from "../../store/appStore";
 import { useTranslation } from "react-i18next";
@@ -19,14 +20,40 @@ export function VolumeControl({
     volumeDisplayMode,
     beginVolumeGesture,
     endVolumeGesture,
-  } = useAppStore();
+    bootstrap,
+    ynisonState,
+    ynisonControlTargetId,
+  } = useAppStore(
+    useShallow((s) => ({
+      volume: s.volume,
+      setVolume: s.setVolume,
+      volumeDisplayMode: s.volumeDisplayMode,
+      beginVolumeGesture: s.beginVolumeGesture,
+      endVolumeGesture: s.endVolumeGesture,
+      bootstrap: s.bootstrap,
+      ynisonState: s.ynisonState,
+      ynisonControlTargetId: s.ynisonControlTargetId,
+    })),
+  );
   const [open, setOpen] = useState(false);
   const [dragging, setDragging] = useState(false);
   const trackRef = useRef<HTMLDivElement>(null);
   const lastNonZeroRef = useRef(0.78);
   const closeTimerRef = useRef<number | null>(null);
 
-  const pct = Math.round(volume * 100);
+  const ourId = bootstrap?.deviceId;
+  const isRemote = Boolean(
+    ynisonControlTargetId && ourId && ynisonControlTargetId !== ourId,
+  );
+  const remoteDevice = isRemote
+    ? ynisonState?.devices.find((d) => d.deviceId === ynisonControlTargetId) ??
+      null
+    : null;
+  const effectiveVolume = remoteDevice
+    ? Math.max(0, Math.min(1, remoteDevice.volume))
+    : volume;
+
+  const pct = Math.round(effectiveVolume * 100);
   const expanded = open || dragging;
 
   function clearCloseTimer() {
@@ -50,8 +77,8 @@ export function VolumeControl({
   }
 
   function toggleMute() {
-    if (volume > 0) {
-      lastNonZeroRef.current = volume;
+    if (effectiveVolume > 0) {
+      lastNonZeroRef.current = effectiveVolume;
       setVolume(0);
     } else {
       setVolume(lastNonZeroRef.current || 0.78);
@@ -71,7 +98,7 @@ export function VolumeControl({
   function handleWheel(e: React.WheelEvent) {
     e.preventDefault();
     const delta = e.deltaY < 0 ? 0.05 : -0.05;
-    const next = Math.max(0, Math.min(1, volume + delta));
+    const next = Math.max(0, Math.min(1, effectiveVolume + delta));
     if (next > 0) lastNonZeroRef.current = next;
     setVolume(next);
     handleEnter();
@@ -95,10 +122,10 @@ export function VolumeControl({
       onKeyDown={(e) => {
         if (e.key === "ArrowRight" || e.key === "ArrowUp") {
           e.preventDefault();
-          setVolume(Math.min(1, volume + 0.05));
+          setVolume(Math.min(1, effectiveVolume + 0.05));
         } else if (e.key === "ArrowLeft" || e.key === "ArrowDown") {
           e.preventDefault();
-          setVolume(Math.max(0, volume - 0.05));
+          setVolume(Math.max(0, effectiveVolume - 0.05));
         }
       }}
       onPointerDown={(e) => {
@@ -144,7 +171,11 @@ export function VolumeControl({
     <button
       type="button"
       aria-label={pct === 0 ? t("player.vklyuchit_zvuk") : t("player.gromkost_arg0", { arg0: pct })}
-      title={t("player.gromkost_arg0", { arg0: pct })}
+      title={
+        remoteDevice
+          ? `${remoteDevice.title}: ${pct}%`
+          : t("player.gromkost_arg0", { arg0: pct })
+      }
       onClick={toggleMute}
       onWheel={handleWheel}
       className={`flex h-9 shrink-0 items-center justify-center ${buttonRadius} text-muted transition-colors hover:bg-hover hover:text-fg ${
@@ -160,7 +191,7 @@ export function VolumeControl({
           {pct}%
         </span>
       ) : (
-        <DynamicSpeakerIcon volume={volume} />
+        <DynamicSpeakerIcon volume={effectiveVolume} />
       )}
 
       {showPercentBesideIcon && (

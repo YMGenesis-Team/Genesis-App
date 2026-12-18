@@ -781,14 +781,20 @@ function clampWaveTitleInvertStrength(val: unknown): number {
   return Math.round(Math.max(0.5, Math.min(1, n)) * 100) / 100;
 }
 
-function normalizeAnimationFps(val: unknown): AnimationFpsMode {
-  if (val === "60" || val === "30" || val === "15") return val;
-  return "max";
+function normalizeAnimationFps(
+  val: unknown,
+  fallback: AnimationFpsMode = "max",
+): AnimationFpsMode {
+  if (val === "max" || val === "60" || val === "30" || val === "15") return val;
+  return fallback;
 }
 
-function normalizeRenderQuality(val: unknown): RenderQuality {
-  if (val === "medium" || val === "low") return val;
-  return "high";
+function normalizeRenderQuality(
+  val: unknown,
+  fallback: RenderQuality = "high",
+): RenderQuality {
+  if (val === "high" || val === "medium" || val === "low") return val;
+  return fallback;
 }
 
 function normalizeYnisonStartupMode(val: unknown): YnisonStartupMode {
@@ -847,8 +853,8 @@ function loadSettings(): PersistedSettings {
     playerBarStyle: "classic",
     playerFillEdgeEffect: "off",
     playerBarInset: false,
-    animationFps: "max",
-    renderQuality: "high",
+    animationFps: mobile ? "60" : "max",
+    renderQuality: mobile ? "medium" : "high",
     reducedMotion: false,
     volumeDisplayMode: "hover_beside_slider",
     volumeCurve: "logarithmic",
@@ -946,8 +952,8 @@ function loadSettings(): PersistedSettings {
       playerFillEdgeEffect: normalizePlayerFillEdgeEffect(
         parsed.playerFillEdgeEffect,
       ),
-      animationFps: normalizeAnimationFps(parsed.animationFps),
-      renderQuality: normalizeRenderQuality(parsed.renderQuality),
+      animationFps: normalizeAnimationFps(parsed.animationFps, defaults.animationFps),
+      renderQuality: normalizeRenderQuality(parsed.renderQuality, defaults.renderQuality),
       reducedMotion: Boolean(parsed.reducedMotion),
       skipDislikedTracks:
         parsed.skipDislikedTracks !== undefined
@@ -4210,12 +4216,26 @@ export const useAppStore = create<AppStore>((set, get) => {
       switch (action) {
         case "volume_up": {
           const step = clampStep(value, 5) / 100;
-          applyHotkeyVolume(state.volume + step);
+          const remoteDev =
+            isRemoteControlActive(state) && state.ynisonControlTargetId
+              ? state.ynisonState?.devices.find(
+                  (d) => d.deviceId === state.ynisonControlTargetId,
+                )
+              : null;
+          const baseVol = remoteDev ? remoteDev.volume : state.volume;
+          applyHotkeyVolume(baseVol + step);
           break;
         }
         case "volume_down": {
           const step = clampStep(value, 5) / 100;
-          applyHotkeyVolume(state.volume - step);
+          const remoteDev =
+            isRemoteControlActive(state) && state.ynisonControlTargetId
+              ? state.ynisonState?.devices.find(
+                  (d) => d.deviceId === state.ynisonControlTargetId,
+                )
+              : null;
+          const baseVol = remoteDev ? remoteDev.volume : state.volume;
+          applyHotkeyVolume(baseVol - step);
           break;
         }
         case "volume_set": {

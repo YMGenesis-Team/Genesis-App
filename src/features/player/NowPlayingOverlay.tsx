@@ -36,6 +36,7 @@ import {
   isInteractiveSliderTarget,
   releaseGestureDeferred,
 } from "../../utils/gestureLock";
+import { getTargetFrameIntervalMs } from "../../utils/animationPerf";
 import { createThresholdHaptic, triggerHaptic } from "../../utils/haptics";
 import { useIsMobile } from "../../utils/isMobile";
 import { LyricsView, type LyricsAvailability } from "../lyrics/LyricsView";
@@ -61,16 +62,25 @@ function formatTime(sec: number): string {
 }
 
 function useLiveProgressRatio(active: boolean): number {
-  const { positionSec, durationSec, isPlaying, bootstrap, ynisonControlTargetId } =
-    useAppStore(
-      useShallow((s) => ({
-        positionSec: s.positionSec,
-        durationSec: s.currentTrack.durationSec,
-        isPlaying: s.isPlaying,
-        bootstrap: s.bootstrap,
-        ynisonControlTargetId: s.ynisonControlTargetId,
-      })),
-    );
+  const {
+    positionSec,
+    durationSec,
+    isPlaying,
+    bootstrap,
+    ynisonControlTargetId,
+    appInBackground,
+    animationFps,
+  } = useAppStore(
+    useShallow((s) => ({
+      positionSec: s.positionSec,
+      durationSec: s.currentTrack.durationSec,
+      isPlaying: s.isPlaying,
+      bootstrap: s.bootstrap,
+      ynisonControlTargetId: s.ynisonControlTargetId,
+      appInBackground: s.appInBackground,
+      animationFps: s.animationFps,
+    })),
+  );
 
   const isRemote = Boolean(
     ynisonControlTargetId &&
@@ -80,27 +90,55 @@ function useLiveProgressRatio(active: boolean): number {
   const [ratio, setRatio] = useState(() =>
     durationSec > 0 ? Math.max(0, Math.min(1, positionSec / durationSec)) : 0,
   );
+  const lastRatioRef = useRef(ratio);
 
   useEffect(() => {
-    if (!active || durationSec <= 0) {
-      setRatio(
-        durationSec > 0 ? Math.max(0, Math.min(1, positionSec / durationSec)) : 0,
-      );
-      return;
+    if (!active || !isPlaying || isRemote || appInBackground || durationSec <= 0) {
+      const next =
+        durationSec > 0 ? Math.max(0, Math.min(1, positionSec / durationSec)) : 0;
+      lastRatioRef.current = next;
+      setRatio(next);
     }
-    if (!isPlaying || isRemote) {
-      setRatio(Math.max(0, Math.min(1, positionSec / durationSec)));
+  }, [active, isPlaying, isRemote, appInBackground, positionSec, durationSec]);
+
+  useEffect(() => {
+    if (!active || !isPlaying || isRemote || appInBackground || durationSec <= 0) {
       return;
     }
     let rafId = 0;
-    const tick = () => {
-      const r = Math.max(0, Math.min(1, audioEngine.currentTime() / durationSec));
-      setRatio(r);
+    let lastDrawMs = 0;
+    const tick = (now: number) => {
+      if (document.hidden) {
+        rafId = 0;
+        return;
+      }
       rafId = window.requestAnimationFrame(tick);
+      const minInterval = getTargetFrameIntervalMs(animationFps);
+      if (minInterval > 0 && lastDrawMs > 0 && now - lastDrawMs < minInterval * 0.9) {
+        return;
+      }
+      lastDrawMs = now;
+      const r = Math.max(0, Math.min(1, audioEngine.currentTime() / durationSec));
+      if (Math.abs(r - lastRatioRef.current) >= 0.0005) {
+        lastRatioRef.current = r;
+        setRatio(r);
+      }
     };
-    rafId = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(rafId);
-  }, [active, isPlaying, isRemote, positionSec, durationSec]);
+    const syncLoop = () => {
+      if (!document.hidden && rafId === 0) {
+        rafId = window.requestAnimationFrame(tick);
+      } else if (document.hidden && rafId !== 0) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    };
+    document.addEventListener("visibilitychange", syncLoop);
+    syncLoop();
+    return () => {
+      document.removeEventListener("visibilitychange", syncLoop);
+      if (rafId !== 0) window.cancelAnimationFrame(rafId);
+    };
+  }, [active, isPlaying, isRemote, appInBackground, durationSec, animationFps]);
 
   return ratio;
 }

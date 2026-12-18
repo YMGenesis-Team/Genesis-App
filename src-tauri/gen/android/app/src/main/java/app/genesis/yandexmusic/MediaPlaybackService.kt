@@ -153,6 +153,18 @@ class MediaPlaybackService : Service() {
         }
       }
     }
+
+    fun setActivityVisible(visible: Boolean) {
+      val svc = activeRef?.get() ?: return
+      svc.mainHandler.post {
+        if (svc.isDestroyed) return@post
+        svc.mainHandler.removeCallbacks(svc.progressTicker)
+        if (visible && svc.exoPlayer.isPlaying) {
+          svc.dispatchTimeUpdateToJs()
+          svc.mainHandler.postDelayed(svc.progressTicker, 500L)
+        }
+      }
+    }
   }
 
   private val mainHandler = Handler(Looper.getMainLooper())
@@ -180,13 +192,9 @@ class MediaPlaybackService : Service() {
 
   private val progressTicker = object : Runnable {
     override fun run() {
-      if (isDestroyed) return
-      if (exoPlayer.isPlaying && MainActivity.isActivityVisible) {
-        dispatchTimeUpdateToJs()
-      }
-      if (exoPlayer.isPlaying) {
-        mainHandler.postDelayed(this, 500L)
-      }
+      if (isDestroyed || !exoPlayer.isPlaying || !MainActivity.isActivityVisible) return
+      dispatchTimeUpdateToJs()
+      mainHandler.postDelayed(this, 500L)
     }
   }
 
@@ -205,7 +213,7 @@ class MediaPlaybackService : Service() {
     exoPlayer = ExoPlayer.Builder(this)
       .setAudioAttributes(audioAttrs, /* handleAudioFocus = */ true)
       .setHandleAudioBecomingNoisy(true)
-      .setWakeMode(C.WAKE_MODE_NETWORK)
+      .setWakeMode(C.WAKE_MODE_LOCAL)
       .build()
 
     val offloadPrefs = TrackSelectionParameters.AudioOffloadPreferences.Builder()
@@ -234,8 +242,10 @@ class MediaPlaybackService : Service() {
         dispatchTimeUpdateToJs()
 
         mainHandler.removeCallbacks(progressTicker)
-        if (isPlaying) {
+        if (isPlaying && MainActivity.isActivityVisible) {
           mainHandler.postDelayed(progressTicker, 500L)
+        } else if (!isPlaying && !MainActivity.isActivityVisible) {
+          MainActivity.pauseWebViewIfBackground()
         }
       }
 

@@ -93,6 +93,7 @@ export function FillProgressBackdrop({
     renderQuality,
     reducedMotion,
     appInBackground,
+    nowPlayingOpen,
   } = useAppStore(
     useShallow((s) => ({
       hasPlayedTrack: s.hasPlayedTrack,
@@ -105,6 +106,7 @@ export function FillProgressBackdrop({
       renderQuality: s.renderQuality,
       reducedMotion: s.reducedMotion,
       appInBackground: s.appInBackground,
+      nowPlayingOpen: s.nowPlayingOpen,
     })),
   );
 
@@ -387,7 +389,10 @@ export function FillProgressBackdrop({
 
   useEffect(() => {
     const shouldAnimate =
-      hasPlayedTrack && !appInBackground && (isPlaying || overrideRatio !== null);
+      hasPlayedTrack &&
+      !appInBackground &&
+      !(compact && nowPlayingOpen) &&
+      (isPlaying || overrideRatio !== null);
     if (!shouldAnimate) {
       drawRef.current?.(performance.now());
       return;
@@ -396,8 +401,11 @@ export function FillProgressBackdrop({
     let rafId = 0;
     let lastDrawMs = 0;
     const loop = (now: number) => {
+      if (document.hidden || stateRef.current.appInBackground) {
+        rafId = 0;
+        return;
+      }
       rafId = window.requestAnimationFrame(loop);
-      if (document.hidden || stateRef.current.appInBackground) return;
       const minInterval = getTargetFrameIntervalMs(stateRef.current.animationFps);
       if (minInterval > 0 && lastDrawMs > 0 && now - lastDrawMs < minInterval * 0.9) {
         return;
@@ -405,9 +413,29 @@ export function FillProgressBackdrop({
       lastDrawMs = now;
       drawRef.current?.(now);
     };
-    rafId = window.requestAnimationFrame(loop);
-    return () => window.cancelAnimationFrame(rafId);
-  }, [hasPlayedTrack, isPlaying, overrideRatio, appInBackground, animationFps]);
+    const syncLoop = () => {
+      if (!document.hidden && rafId === 0) {
+        rafId = window.requestAnimationFrame(loop);
+      } else if (document.hidden && rafId !== 0) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    };
+    document.addEventListener("visibilitychange", syncLoop);
+    syncLoop();
+    return () => {
+      document.removeEventListener("visibilitychange", syncLoop);
+      if (rafId !== 0) window.cancelAnimationFrame(rafId);
+    };
+  }, [
+    hasPlayedTrack,
+    isPlaying,
+    overrideRatio,
+    appInBackground,
+    compact,
+    nowPlayingOpen,
+    animationFps,
+  ]);
 
   useEffect(() => {
     drawRef.current?.(performance.now());

@@ -114,7 +114,9 @@ function YmOriginalWaveGL({
   coverRgb: string | null;
   secondaryRgb: string | null;
 }) {
-  const paused = useAppStore((s) => s.appInBackground || s.nowPlayingOpen);
+  const paused = useAppStore(
+    (s) => s.appInBackground || s.nowPlayingOpen || s.route.view !== "wave",
+  );
   const animationFps = useAppStore((s) => s.animationFps);
   const renderQuality = useAppStore((s) => s.renderQuality);
   const reducedMotionSetting = useAppStore((s) => s.reducedMotion);
@@ -126,11 +128,13 @@ function YmOriginalWaveGL({
   const playingRef = useRef(isPlaying);
   const targetA = useRef(new THREE.Color(0.44, 0.53, 0.84));
   const targetB = useRef(new THREE.Color(0.3, 0.37, 0.66));
+  const syncLoopRef = useRef<(() => void) | null>(null);
 
   fpsRef.current = animationFps;
 
   useEffect(() => {
     pausedRef.current = paused;
+    syncLoopRef.current?.();
   }, [paused]);
 
   useEffect(() => {
@@ -162,7 +166,7 @@ function YmOriginalWaveGL({
       return;
     }
 
-    renderer.setPixelRatio(getScaledDpr(renderQuality, 1.5, 1.25));
+    renderer.setPixelRatio(getScaledDpr(renderQuality, 1.5, 1.0));
     const scene = new THREE.Scene();
     const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
     const geo = new THREE.PlaneGeometry(2, 2);
@@ -195,36 +199,62 @@ function YmOriginalWaveGL({
 
     const clock = new THREE.Clock();
     let lastDrawMs = 0;
+    let loopRunning = false;
+
+    const tick = () => {
+      if (document.hidden || pausedRef.current) {
+        syncLoop();
+        return;
+      }
+      const now = performance.now();
+      const minInterval = getTargetFrameIntervalMs(fpsRef.current);
+      if (minInterval > 0 && lastDrawMs > 0 && now - lastDrawMs < minInterval * 0.9) {
+        return;
+      }
+      lastDrawMs = now;
+      const dt = Math.min(clock.getDelta(), 0.05);
+      const energy = playingRef.current
+        ? audioEngine.getAudioEnergy()
+        : { bass: 0, mid: 0, level: 0 };
+
+      uniforms.uTime.value += dt * (playingRef.current ? 1.0 + energy.bass * 1.1 : 0.35);
+      uniforms.uBass.value += (energy.bass - uniforms.uBass.value) * 0.08;
+      uniforms.uLevel.value += (energy.level - uniforms.uLevel.value) * 0.08;
+      uniforms.uColorA.value.lerp(targetA.current, 0.04);
+      uniforms.uColorB.value.lerp(targetB.current, 0.04);
+
+      renderer.render(scene, camera);
+    };
+
+    const syncLoop = () => {
+      const shouldRun = !reducedMotion && !document.hidden && !pausedRef.current;
+      if (shouldRun && !loopRunning) {
+        loopRunning = true;
+        clock.getDelta();
+        renderer.setAnimationLoop(tick);
+      } else if (!shouldRun && loopRunning) {
+        loopRunning = false;
+        renderer.setAnimationLoop(null);
+      }
+    };
+
+    syncLoopRef.current = syncLoop;
+    const onVis = () => {
+      syncLoop();
+    };
+    document.addEventListener("visibilitychange", onVis);
 
     if (reducedMotion) {
       renderer.render(scene, camera);
     } else {
-      renderer.setAnimationLoop(() => {
-        if (document.hidden || pausedRef.current) return;
-        const now = performance.now();
-        const minInterval = getTargetFrameIntervalMs(fpsRef.current);
-        if (minInterval > 0 && lastDrawMs > 0 && now - lastDrawMs < minInterval * 0.9) {
-          return;
-        }
-        lastDrawMs = now;
-        const dt = Math.min(clock.getDelta(), 0.05);
-        const energy = playingRef.current
-          ? audioEngine.getAudioEnergy()
-          : { bass: 0, mid: 0, level: 0 };
-
-        uniforms.uTime.value += dt * (playingRef.current ? 1.0 + energy.bass * 1.1 : 0.35);
-        uniforms.uBass.value += (energy.bass - uniforms.uBass.value) * 0.08;
-        uniforms.uLevel.value += (energy.level - uniforms.uLevel.value) * 0.08;
-        uniforms.uColorA.value.lerp(targetA.current, 0.04);
-        uniforms.uColorB.value.lerp(targetB.current, 0.04);
-
-        renderer.render(scene, camera);
-      });
+      syncLoop();
     }
 
     return () => {
+      syncLoopRef.current = null;
       renderer.setAnimationLoop(null);
       ro.disconnect();
+      document.removeEventListener("visibilitychange", onVis);
       geo.dispose();
       mat.dispose();
       renderer.dispose();
@@ -244,7 +274,9 @@ export function WaveVisualStage({
   coverRgb,
   secondaryRgb,
 }: WaveVisualStageProps) {
-  const paused = useAppStore((s) => s.appInBackground || s.nowPlayingOpen);
+  const paused = useAppStore(
+    (s) => s.appInBackground || s.nowPlayingOpen || s.route.view !== "wave",
+  );
   const animationFps = useAppStore((s) => s.animationFps);
   const renderQuality = useAppStore((s) => s.renderQuality);
   const reducedMotionSetting = useAppStore((s) => s.reducedMotion);
@@ -255,11 +287,13 @@ export function WaveVisualStage({
   const playingRef = useRef(isPlaying);
   const primaryRef = useRef(parseRgb(coverRgb, [112, 134, 214]));
   const secondaryRef = useRef(parseRgb(secondaryRgb ?? coverRgb, [76, 94, 168]));
+  const syncRingsLoopRef = useRef<(() => void) | null>(null);
 
   fpsRef.current = animationFps;
 
   useEffect(() => {
     pausedRef.current = paused;
+    syncRingsLoopRef.current?.();
   }, [paused]);
 
   useEffect(() => {
@@ -362,8 +396,11 @@ export function WaveVisualStage({
     }
 
     const render = (now: number) => {
+      if (document.hidden || pausedRef.current) {
+        raf = 0;
+        return;
+      }
       raf = requestAnimationFrame(render);
-      if (document.hidden || pausedRef.current) return;
       const minInterval = getTargetFrameIntervalMs(fpsRef.current);
       if (minInterval > 0 && lastDrawMs > 0 && now - lastDrawMs < minInterval * 0.9) {
         return;
@@ -372,10 +409,28 @@ export function WaveVisualStage({
       drawRings();
     };
 
-    raf = requestAnimationFrame(render);
+    const syncRingsLoop = () => {
+      const shouldRun = !document.hidden && !pausedRef.current;
+      if (shouldRun && raf === 0) {
+        raf = requestAnimationFrame(render);
+      } else if (!shouldRun && raf !== 0) {
+        cancelAnimationFrame(raf);
+        raf = 0;
+      }
+    };
+
+    syncRingsLoopRef.current = syncRingsLoop;
+    const onVis = () => {
+      syncRingsLoop();
+    };
+    document.addEventListener("visibilitychange", onVis);
+    syncRingsLoop();
+
     return () => {
-      cancelAnimationFrame(raf);
+      syncRingsLoopRef.current = null;
+      if (raf !== 0) cancelAnimationFrame(raf);
       ro.disconnect();
+      document.removeEventListener("visibilitychange", onVis);
     };
   }, [style, renderQuality, reducedMotion]);
 

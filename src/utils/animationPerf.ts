@@ -20,7 +20,7 @@ export function getTargetFrameIntervalMs(fps: AnimationFpsMode): number {
 export function getScaledDpr(
   quality: RenderQuality,
   maxDesktop = 2,
-  maxMobile = 1.25,
+  maxMobile = 1.0,
 ): number {
   const mobile = isMobilePlatform();
   const deviceDpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;

@@ -98,15 +98,18 @@ export function AudioBackdrop3D({
   const targetColorARef = useRef(parseColor(coverRgb, 0.7));
   const targetColorBRef = useRef(parseColor(secondaryRgb ?? coverRgb, 0.82));
   const intensityRef = useRef(intensity);
+  const syncLoopRef = useRef<(() => void) | null>(null);
 
   fpsRef.current = animationFps;
 
   useEffect(() => {
     playingRef.current = isPlaying;
+    syncLoopRef.current?.();
   }, [isPlaying]);
 
   useEffect(() => {
     pausedRef.current = paused || appInBackground;
+    syncLoopRef.current?.();
   }, [paused, appInBackground]);
 
   useEffect(() => {
@@ -140,7 +143,7 @@ export function AudioBackdrop3D({
       return;
     }
 
-    renderer.setPixelRatio(getScaledDpr(renderQuality, 1.5, 1.25));
+    renderer.setPixelRatio(getScaledDpr(renderQuality, 1.5, 1.0));
     const scene = new THREE.Scene();
     const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 
@@ -174,16 +177,15 @@ export function AudioBackdrop3D({
     const ro = new ResizeObserver(updateSize);
     ro.observe(container);
 
-    let hidden = document.hidden;
-    const onVis = () => {
-      hidden = document.hidden;
-    };
-    document.addEventListener("visibilitychange", onVis);
-
     const clock = new THREE.Clock();
     let lastDrawMs = 0;
-    renderer.setAnimationLoop(() => {
-      if (hidden || pausedRef.current) return;
+    let loopRunning = false;
+
+    const tick = () => {
+      if (document.hidden || pausedRef.current) {
+        syncLoop();
+        return;
+      }
       const now = performance.now();
       const minInterval = getTargetFrameIntervalMs(fpsRef.current);
       if (minInterval > 0 && lastDrawMs > 0 && now - lastDrawMs < minInterval * 0.9) {
@@ -197,6 +199,7 @@ export function AudioBackdrop3D({
       uniforms.uOpacity.value += (targetOp - uniforms.uOpacity.value) * 0.04;
       if (uniforms.uOpacity.value < 0.002 && !playingRef.current) {
         renderer.clear();
+        syncLoop();
         return;
       }
 
@@ -208,9 +211,32 @@ export function AudioBackdrop3D({
       uniforms.uColorB.value.lerp(targetColorBRef.current, 0.04);
 
       renderer.render(scene, camera);
-    });
+    };
+
+    const syncLoop = () => {
+      const shouldRun =
+        !document.hidden &&
+        !pausedRef.current &&
+        (playingRef.current || uniforms.uOpacity.value >= 0.002);
+      if (shouldRun && !loopRunning) {
+        loopRunning = true;
+        clock.getDelta();
+        renderer.setAnimationLoop(tick);
+      } else if (!shouldRun && loopRunning) {
+        loopRunning = false;
+        renderer.setAnimationLoop(null);
+      }
+    };
+
+    syncLoopRef.current = syncLoop;
+    const onVis = () => {
+      syncLoop();
+    };
+    document.addEventListener("visibilitychange", onVis);
+    syncLoop();
 
     return () => {
+      syncLoopRef.current = null;
       renderer.setAnimationLoop(null);
       ro.disconnect();
       document.removeEventListener("visibilitychange", onVis);

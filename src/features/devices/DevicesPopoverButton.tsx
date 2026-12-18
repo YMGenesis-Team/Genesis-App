@@ -1,4 +1,5 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useShallow } from "zustand/react/shallow";
 import { Desktop, Screencast, SpeakerHigh } from "@phosphor-icons/react";
 import { useAppStore } from "../../store/appStore";
@@ -23,7 +24,22 @@ export function DevicesPopoverButton() {
     })),
   );
 
-  const containerRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ bottom: number; right: number }>({
+    bottom: 72,
+    right: 16,
+  });
+
+  const updatePos = useCallback(() => {
+    const rect = buttonRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    setPos({
+      bottom: Math.max(8, window.innerHeight - rect.top + 10),
+      right: Math.max(8, window.innerWidth - rect.right),
+    });
+  }, []);
+
   const ourId = bootstrap?.deviceId;
   const isRemoteControlling = Boolean(
     ynisonControlTargetId && ourId && ynisonControlTargetId !== ourId,
@@ -35,28 +51,34 @@ export function DevicesPopoverButton() {
 
   useEffect(() => {
     if (!devicesPopoverOpen) return;
+    updatePos();
     const onDown = (e: MouseEvent) => {
+      const target = e.target as Node;
       if (
-        containerRef.current &&
-        !containerRef.current.contains(e.target as Node)
+        buttonRef.current?.contains(target) ||
+        popoverRef.current?.contains(target)
       ) {
-        setDevicesPopoverOpen(false);
+        return;
       }
+      setDevicesPopoverOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setDevicesPopoverOpen(false);
     };
     window.addEventListener("mousedown", onDown);
     window.addEventListener("keydown", onKey);
+    window.addEventListener("resize", updatePos);
     return () => {
       window.removeEventListener("mousedown", onDown);
       window.removeEventListener("keydown", onKey);
+      window.removeEventListener("resize", updatePos);
     };
-  }, [devicesPopoverOpen, setDevicesPopoverOpen]);
+  }, [devicesPopoverOpen, setDevicesPopoverOpen, updatePos]);
 
   return (
-    <div ref={containerRef} className="relative">
+    <div className="relative">
       <button
+        ref={buttonRef}
         type="button"
         aria-label={t("devices.ustroystva_ynison")}
         title={
@@ -102,11 +124,22 @@ export function DevicesPopoverButton() {
         )}
       </button>
 
-      {devicesPopoverOpen && (
-        <div className="animate-page-enter absolute bottom-10 right-0 z-50 w-[304px] rounded-2xl bg-bg/92 p-2.5 shadow-2xl ring-1 ring-border-strong backdrop-blur-xl">
-          <DevicesDrawer />
-        </div>
-      )}
+      {devicesPopoverOpen &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            ref={popoverRef}
+            style={{
+              bottom: pos.bottom,
+              right: pos.right,
+              backgroundColor: "color-mix(in oklch, var(--bg) 92%, var(--fg) 4%)",
+            }}
+            className="animate-page-enter fixed z-[90] w-[296px] rounded-2xl p-2 shadow-2xl ring-1 ring-border-strong backdrop-blur-xl"
+          >
+            <DevicesDrawer />
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }
