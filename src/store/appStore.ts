@@ -301,6 +301,16 @@ export function sectionToQuickAccess(section: CollectionSectionId): QuickAccessI
 
 export const DEFAULT_LIKED_PIN: QuickAccessItem = sectionToQuickAccess("likes");
 
+export const DEFAULT_SIDEBAR_SECTION_ORDER: CollectionSectionId[] = [
+  "likes",
+  "playlists",
+  "favorites",
+  "offline",
+  "local",
+  "stats",
+  "dislikes",
+];
+
 const SETTINGS_KEY = "genesis_settings_v1";
 const SESSION_KEY = "genesis_session_v1";
 const PINS_KEY = "genesis_pinned_playlists_v1";
@@ -569,6 +579,7 @@ interface PersistedSettings {
   smartPauseRestoreVolumeMode: SmartPauseRestoreVolumeMode;
   smartPauseResumeOnSeek: boolean;
   smartPausePreZeroVolume: number;
+  sidebarSectionOrder: CollectionSectionId[];
   showQuickAccessDock: boolean;
   highlightNewReleases: boolean;
   useNativeTitlebar: boolean;
@@ -811,6 +822,31 @@ function normalizeHiddenDeviceIds(val: unknown): string[] {
   );
 }
 
+function normalizeSidebarSectionOrder(val: unknown): CollectionSectionId[] {
+  const out: CollectionSectionId[] = [];
+  const seen = new Set<CollectionSectionId>();
+  if (Array.isArray(val)) {
+    for (const v of val) {
+      if (
+        typeof v === "string" &&
+        v in COLLECTION_SECTION_KEYS &&
+        !seen.has(v as CollectionSectionId)
+      ) {
+        const sec = v as CollectionSectionId;
+        seen.add(sec);
+        out.push(sec);
+      }
+    }
+  }
+  for (const sec of DEFAULT_SIDEBAR_SECTION_ORDER) {
+    if (!seen.has(sec)) {
+      seen.add(sec);
+      out.push(sec);
+    }
+  }
+  return out;
+}
+
 declare global {
   interface Window {
     AndroidSettingsBackup?: {
@@ -894,6 +930,7 @@ function loadSettings(): PersistedSettings {
     smartPauseRestoreVolumeMode: "previous",
     smartPauseResumeOnSeek: true,
     smartPausePreZeroVolume: 0.78,
+    sidebarSectionOrder: [...DEFAULT_SIDEBAR_SECTION_ORDER],
     showQuickAccessDock: true,
     highlightNewReleases: true,
     useNativeTitlebar: false,
@@ -977,6 +1014,7 @@ function loadSettings(): PersistedSettings {
           ? Boolean(parsed.smartPauseResumeOnSeek)
           : defaults.smartPauseResumeOnSeek,
       smartPausePreZeroVolume: clampPreZeroVolume(parsed.smartPausePreZeroVolume),
+      sidebarSectionOrder: normalizeSidebarSectionOrder(parsed.sidebarSectionOrder),
       showQuickAccessDock:
         parsed.showQuickAccessDock !== undefined
           ? Boolean(parsed.showQuickAccessDock)
@@ -1194,6 +1232,7 @@ interface AppStore {
   smartPauseRestoreVolumeMode: SmartPauseRestoreVolumeMode;
   smartPauseResumeOnSeek: boolean;
   smartPausePreZeroVolume: number;
+  sidebarSectionOrder: CollectionSectionId[];
   showQuickAccessDock: boolean;
   highlightNewReleases: boolean;
   useNativeTitlebar: boolean;
@@ -1560,6 +1599,7 @@ interface AppStore {
   togglePinPlaylist: (pl: PlaylistItem) => void;
   togglePinItem: (item: QuickAccessItem) => void;
   reorderPinnedItems: (fromId: string, toId: string) => void;
+  reorderSidebarSections: (from: CollectionSectionId, to: CollectionSectionId) => void;
   createPlaylist: (
     title: string,
     visibility?: "private" | "public",
@@ -2216,6 +2256,7 @@ export const useAppStore = create<AppStore>((set, get) => {
       smartPauseRestoreVolumeMode: s.smartPauseRestoreVolumeMode,
       smartPauseResumeOnSeek: s.smartPauseResumeOnSeek,
       smartPausePreZeroVolume: s.smartPausePreZeroVolume,
+      sidebarSectionOrder: s.sidebarSectionOrder,
       showQuickAccessDock: s.showQuickAccessDock,
       highlightNewReleases: s.highlightNewReleases,
       useNativeTitlebar: s.useNativeTitlebar,
@@ -2476,6 +2517,10 @@ export const useAppStore = create<AppStore>((set, get) => {
         saved.smartPausePreZeroVolume !== undefined
           ? clampPreZeroVolume(saved.smartPausePreZeroVolume)
           : cur.smartPausePreZeroVolume,
+      sidebarSectionOrder:
+        saved.sidebarSectionOrder !== undefined
+          ? normalizeSidebarSectionOrder(saved.sidebarSectionOrder)
+          : cur.sidebarSectionOrder,
       showQuickAccessDock:
         typeof saved.showQuickAccessDock === "boolean"
           ? saved.showQuickAccessDock
@@ -3287,6 +3332,9 @@ export const useAppStore = create<AppStore>((set, get) => {
       initialSettings.smartPauseRestoreVolumeMode ?? "previous",
     smartPauseResumeOnSeek: initialSettings.smartPauseResumeOnSeek ?? true,
     smartPausePreZeroVolume: initialSettings.smartPausePreZeroVolume ?? 0.78,
+    sidebarSectionOrder: normalizeSidebarSectionOrder(
+      initialSettings.sidebarSectionOrder,
+    ),
     showQuickAccessDock: initialSettings.showQuickAccessDock ?? true,
     highlightNewReleases: initialSettings.highlightNewReleases ?? true,
     useNativeTitlebar: initialSettings.useNativeTitlebar ?? false,
@@ -7090,6 +7138,19 @@ export const useAppStore = create<AppStore>((set, get) => {
       const ts = Date.now();
       syncPinnedItemsToDb(next, ts);
       set({ pinnedItems: next });
+    },
+
+    reorderSidebarSections: (from, to) => {
+      if (from === to) return;
+      const cur = get().sidebarSectionOrder;
+      const fromIdx = cur.indexOf(from);
+      const toIdx = cur.indexOf(to);
+      if (fromIdx === -1 || toIdx === -1) return;
+      const next = [...cur];
+      const [moved] = next.splice(fromIdx, 1);
+      next.splice(toIdx, 0, moved);
+      set({ sidebarSectionOrder: next });
+      persistCurrentSettings();
     },
 
     togglePinPlaylist: (pl) => {

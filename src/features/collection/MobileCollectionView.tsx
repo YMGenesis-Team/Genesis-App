@@ -209,6 +209,11 @@ export function MobileCollectionView() {
     onReorder: reorderPinnedItems,
   });
 
+  const mediaPins = useMemo(
+    () => pinnedItems.filter((i) => i.kind !== "section"),
+    [pinnedItems],
+  );
+
   function openPinnedItem(item: QuickAccessItem) {
     if (consumeClickIfDragged()) return;
     if (item.kind === "playlist") {
@@ -217,8 +222,6 @@ export function MobileCollectionView() {
       navigate({ view: "album", albumId: item.albumId });
     } else if (item.kind === "artist") {
       navigate({ view: "artist", artistId: item.artistId });
-    } else if (item.kind === "section") {
-      navigate({ view: item.section });
     } else if (item.kind === "wave") {
       if (
         item.waveSettings &&
@@ -402,7 +405,7 @@ export function MobileCollectionView() {
       </div>
 
       {/* 1b. "Закреплённые" horizontal shelf */}
-      {pinnedItems.length > 0 && (
+      {mediaPins.length > 0 && (
         <section className="space-y-3">
           <div className="flex items-center gap-2 px-4">
             <PushPin size={17} weight="fill" className="text-accent" />
@@ -410,12 +413,12 @@ export function MobileCollectionView() {
               {t("collection.zakreplyonnye")}
             </h2>
             <span className="rounded-full bg-surface-2 px-2 py-0.5 text-[11px] font-bold tabular-nums text-muted">
-              {pinnedItems.length}
+              {mediaPins.length}
             </span>
           </div>
 
           <div className="flex snap-x gap-3 overflow-x-auto px-4 pb-1 [scrollbar-width:none]">
-            {pinnedItems.map((item) => {
+            {mediaPins.map((item) => {
               const isDragged =
                 draggingId === item.id || touchDraggingId === item.id;
               const isTarget = dragOverId === item.id;
@@ -444,14 +447,6 @@ export function MobileCollectionView() {
                         }}
                       >
                         <WaveIcon size={28} weight="duotone" className="text-fg" />
-                      </div>
-                    ) : item.kind === "section" ? (
-                      <div className="flex h-full w-full items-center justify-center bg-surface-2 text-fg/85">
-                        <SectionIcon
-                          section={item.section}
-                          size={28}
-                          weight="duotone"
-                        />
                       </div>
                     ) : item.coverUrl ? (
                       <img

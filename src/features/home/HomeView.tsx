@@ -132,20 +132,23 @@ export function HomeView() {
   );
 
   // Merge pinned items + recent items + user playlists into a deduplicated compact Dock
-  const dockItems = useMemo<QuickAccessItem[]>(() => {
+  const dockItems = useMemo<Exclude<QuickAccessItem, { kind: "section" }>[]>(() => {
     const seen = new Set<string>();
-    const out: QuickAccessItem[] = [];
-    const push = (item: QuickAccessItem) => {
+    const out: Exclude<QuickAccessItem, { kind: "section" }>[] = [];
+    const push = (item: Exclude<QuickAccessItem, { kind: "section" }>) => {
       if (seen.has(item.id)) return;
       seen.add(item.id);
       out.push(item);
     };
 
     for (const item of pinnedItems) {
-      if (item.kind === "section" && item.section === "likes") continue;
+      if (item.kind === "section") continue;
       push(item);
     }
-    for (const r of recentItems) push(r);
+    for (const r of recentItems) {
+      if (r.kind === "section") continue;
+      push(r);
+    }
     for (const pl of playlists.slice(0, 12)) {
       push({
         kind: "playlist",
@@ -176,8 +179,6 @@ export function HomeView() {
       navigate({ view: "album", albumId: item.albumId });
     } else if (item.kind === "artist") {
       navigate({ view: "artist", artistId: item.artistId });
-    } else if (item.kind === "section") {
-      navigate({ view: item.section });
     } else if (item.kind === "wave") {
       if (
         item.waveSettings &&
@@ -196,6 +197,9 @@ export function HomeView() {
     }
   }
 
+  const hasQuickAccessDock =
+    showQuickAccessDock && (isMobile || dockItems.length > 0);
+
   return (
     <div className="relative flex h-full flex-col overflow-hidden">
       {/* Full-page "Волны" shader when selected */}
@@ -213,7 +217,7 @@ export function HomeView() {
       {/* Centered Full-Viewport My Wave Stage (no z-index/transform isolation so mix-blend-mode blends per-pixel) */}
       <section
         className={`relative flex flex-1 flex-col items-center justify-center px-4 sm:px-8 ${
-          !isMobile && !showQuickAccessDock ? "pb-20" : ""
+          !isMobile && !hasQuickAccessDock ? "pb-20" : ""
         }`}
       >
         {!isFullPageWave && (
@@ -393,7 +397,7 @@ export function HomeView() {
       </section>
 
       {/* Bottom Compact Quick Access Cover Dock */}
-      {showQuickAccessDock && (
+      {hasQuickAccessDock && (
       <section
         className={`relative z-10 shrink-0 px-4 pt-1 sm:px-8 lg:px-10 ${
           isMobile ? "pb-4" : "pb-24"
@@ -434,19 +438,21 @@ export function HomeView() {
           }}
           className="-mx-2 flex gap-4 overflow-x-auto px-3 py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
-          {/* Liked Tracks Dock Tile */}
-          <button
-            onClick={() => navigate({ view: "likes" })}
-            title={t("home.mne_nravitsya_arg0_trekov", { arg0: likedTracks.length })}
-            className="group flex w-20 shrink-0 flex-col items-center gap-2 text-center"
-          >
-            <div className="flex h-[70px] w-[70px] items-center justify-center rounded-2xl bg-surface-2/85 text-fg/85 shadow-lg ring-1 ring-fg/10 transition-transform duration-200 group-hover:scale-105">
-              <SectionIcon section="likes" size={24} weight="duotone" />
-            </div>
-            <span className="w-full truncate text-xs font-medium text-fg/75 transition-colors group-hover:text-fg">
-              {t("home.lyubimoe")}
-            </span>
-          </button>
+          {/* Liked Tracks Dock Tile (Mobile only; desktop has sidebar tabs) */}
+          {isMobile && (
+            <button
+              onClick={() => navigate({ view: "likes" })}
+              title={t("home.mne_nravitsya_arg0_trekov", { arg0: likedTracks.length })}
+              className="group flex w-20 shrink-0 flex-col items-center gap-2 text-center"
+            >
+              <div className="flex h-[70px] w-[70px] items-center justify-center rounded-2xl bg-surface-2/85 text-fg/85 shadow-lg ring-1 ring-fg/10 transition-transform duration-200 group-hover:scale-105">
+                <SectionIcon section="likes" size={24} weight="duotone" />
+              </div>
+              <span className="w-full truncate text-xs font-medium text-fg/75 transition-colors group-hover:text-fg">
+                {t("home.lyubimoe")}
+              </span>
+            </button>
+          )}
 
           {dockItems.map((item) => {
             const isRound = item.kind === "artist";
@@ -483,10 +489,6 @@ export function HomeView() {
                       }}
                     >
                       <WaveIcon size={24} weight="duotone" className="text-fg" />
-                    </div>
-                  ) : item.kind === "section" ? (
-                    <div className="flex h-full w-full items-center justify-center bg-surface-2/85 text-fg/85">
-                      <SectionIcon section={item.section} size={24} weight="duotone" />
                     </div>
                   ) : item.coverUrl ? (
                     <img

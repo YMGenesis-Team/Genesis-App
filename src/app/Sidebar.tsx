@@ -12,7 +12,6 @@ import {
   User,
 } from "@phosphor-icons/react";
 import {
-  ALL_COLLECTION_SECTIONS,
   SectionIcon,
   WaveIcon,
 } from "../components/GenesisIcons";
@@ -49,9 +48,11 @@ export function Sidebar() {
     sidebarCollapsed,
     playerBarInset,
     pinnedItems,
+    sidebarSectionOrder,
     navigate,
     togglePinItem,
     reorderPinnedItems,
+    reorderSidebarSections,
     applyWaveSettings,
     startStationWave,
   } = useAppStore();
@@ -63,10 +64,20 @@ export function Sidebar() {
       .filter((i): i is Extract<QuickAccessItem, { kind: "section" }> => i.kind === "section")
       .map((i) => i.section),
   );
-  const visibleSectionTabs = ALL_COLLECTION_SECTIONS.filter((sec) =>
+  const visibleSectionTabs = sidebarSectionOrder.filter((sec) =>
     pinnedSectionSet.has(sec),
   );
   const mediaPins = pinnedItems.filter((i) => i.kind !== "section");
+
+  const tabReorder = usePinnedReorder({
+    onReorder: (fromId, toId) => {
+      if (!fromId.startsWith("sec-tab:") || !toId.startsWith("sec-tab:")) return;
+      reorderSidebarSections(
+        fromId.slice(8) as CollectionSectionId,
+        toId.slice(8) as CollectionSectionId,
+      );
+    },
+  });
 
   const {
     draggingId,
@@ -75,7 +86,10 @@ export function Sidebar() {
     getItemProps,
     consumeClickIfDragged,
   } = usePinnedReorder({
-    onReorder: reorderPinnedItems,
+    onReorder: (fromId, toId) => {
+      if (fromId.startsWith("sec-tab:") || toId.startsWith("sec-tab:")) return;
+      reorderPinnedItems(fromId, toId);
+    },
   });
 
   function openPinnedItem(item: QuickAccessItem) {
@@ -224,33 +238,69 @@ export function Sidebar() {
             <div className="mx-2 my-1.5 border-t border-border/35" />
             {editingTabs && !sidebarCollapsed ? (
               <div className="space-y-0.5 rounded-xl bg-fg/[0.03] p-1">
-                {ALL_COLLECTION_SECTIONS.map((sec) => {
+                {sidebarSectionOrder.map((sec) => {
                   const title = getCollectionSectionTitle(sec);
                   const enabled = pinnedSectionSet.has(sec);
+                  const tabPinId = `sec-tab:${sec}`;
+                  const isDragged =
+                    tabReorder.draggingId === tabPinId ||
+                    tabReorder.touchDraggingId === tabPinId;
+                  const isTarget = tabReorder.dragOverId === tabPinId;
+                  const tabHandlers = tabReorder.getItemProps(tabPinId, true);
+
                   return (
-                    <button
+                    <div
                       key={sec}
-                      type="button"
-                      onClick={() => togglePinItem(sectionToQuickAccess(sec))}
-                      className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-sm font-medium transition-colors hover:bg-fg/6 ${
-                        enabled ? "text-fg/85" : "text-fg/40 hover:text-fg/70"
-                      }`}
+                      {...tabHandlers}
+                      className={`group flex items-center rounded-lg transition-all hover:bg-fg/6 ${
+                        isDragged
+                          ? "scale-[1.02] bg-accent/12 opacity-65 ring-1 ring-accent/50"
+                          : ""
+                      } ${isTarget ? "ring-1 ring-accent" : ""}`}
                     >
-                      <span className="flex min-w-0 items-center gap-3">
-                        <SectionIcon
-                          section={sec}
-                          size={18}
-                          weight={enabled ? "regular" : "regular"}
-                          className="shrink-0"
-                        />
-                        <span className="truncate">{title}</span>
+                      <span
+                        aria-hidden="true"
+                        title={t("app.peretashchite_dlya_izmeneniya_poryadka")}
+                        className="cursor-grab pl-1.5 text-subtle/50 transition-colors group-hover:text-subtle active:cursor-grabbing"
+                      >
+                        <DotsSixVertical size={13} weight="bold" />
                       </span>
-                      {enabled ? (
-                        <Eye size={16} weight="regular" className="shrink-0 text-fg/75" />
-                      ) : (
-                        <EyeSlash size={16} weight="regular" className="shrink-0 text-subtle/60" />
-                      )}
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (tabReorder.consumeClickIfDragged()) return;
+                          togglePinItem(sectionToQuickAccess(sec));
+                        }}
+                        className={`flex min-w-0 flex-1 items-center justify-between gap-2 px-2 py-1.5 text-left text-sm font-medium transition-colors ${
+                          enabled
+                            ? "text-fg/85"
+                            : "text-fg/40 hover:text-fg/70"
+                        }`}
+                      >
+                        <span className="flex min-w-0 items-center gap-3">
+                          <SectionIcon
+                            section={sec}
+                            size={18}
+                            weight="regular"
+                            className="shrink-0"
+                          />
+                          <span className="truncate">{title}</span>
+                        </span>
+                        {enabled ? (
+                          <Eye
+                            size={16}
+                            weight="regular"
+                            className="shrink-0 text-fg/75"
+                          />
+                        ) : (
+                          <EyeSlash
+                            size={16}
+                            weight="regular"
+                            className="shrink-0 text-subtle/60"
+                          />
+                        )}
+                      </button>
+                    </div>
                   );
                 })}
               </div>
