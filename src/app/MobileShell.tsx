@@ -74,6 +74,7 @@ import { useTranslation } from "react-i18next";
 declare global {
   interface Window {
     __genesisHandleBack?: () => boolean;
+    __genesisCloseSettingsLayer?: () => boolean;
   }
 }
 
@@ -302,6 +303,9 @@ export function MobileShell() {
           return true;
         }
         s.setNowPlayingOpen(false);
+        return true;
+      }
+      if (window.__genesisCloseSettingsLayer?.()) {
         return true;
       }
       if (s.historyIndex > 0) {

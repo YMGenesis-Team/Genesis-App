@@ -83,14 +83,18 @@ export type AppRoute =
   | { view: "settings"; tab?: SettingsTabId };
 
 export type SettingsTabId =
+  | "playback"
+  | "appearance"
+  | "player"
+  | "lyrics"
+  | "data"
+  | "hotkeys"
+  | "system"
+  | "app"
   | "all"
   | "general"
   | "audio"
-  | "appearance"
-  | "optimization"
-  | "lyrics"
-  | "hotkeys"
-  | "system";
+  | "optimization";
 
 export interface GenesisTrackSummary {
   id: string;
