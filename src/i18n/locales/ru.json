@@ -1460,7 +1460,19 @@
     "zagruzhaem_vsyu_mediateku": "Загружаем всю медиатеку...",
     "zagruzit_eshchyo": "Загрузить ещё",
     "zagruzit_v_pleylist": "Загрузить в плейлист",
-    "zakryt_menyu": "Закрыть меню"
+    "zakryt_menyu": "Закрыть меню",
+    "ispolniteli": "Исполнители",
+    "ispolnitel": "Исполнитель",
+    "vyberite_ispolnitelya": "Выберите исполнителя",
+    "poisk_pleylista": "Поиск плейлиста...",
+    "gotovo": "Готово",
+    "dobavleno": "Добавлено",
+    "layk": "Нравится",
+    "dizlayk": "Не нравится",
+    "skachat_korotko": "Скачать",
+    "skachano_korotko": "Скачано",
+    "ssylka_korotko": "Ссылка",
+    "ssylka_skopirovana": "Скопировано"
   },
   "updates": {
     "chto_novogo": "Что нового",

@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import {
-  ArrowCounterClockwise,
-  CaretDown,
   CaretRight,
+  CircleNotch,
   Disc,
   DownloadSimple,
   Heart,
@@ -13,48 +12,34 @@ import {
   ListPlus,
   Palette,
   Playlist,
-  Plus,
   Queue,
   Trash,
   UploadSimple,
   User,
 } from "@phosphor-icons/react";
-import { tauriApi, type PlaylistItem } from "../../api/tauriApi";
+import { useTranslation } from "react-i18next";
+import { tauriApi, type TrackItem } from "../../api/tauriApi";
 import { LyricsIcon, WaveIcon } from "../../components/GenesisIcons";
 import { MarqueeText } from "../../components/MarqueeText";
-import {
-  playlistKey,
-  useAppStore,
-  type LyricsProviderId,
-  type TrackLyricsSyncMode,
-} from "../../store/appStore";
+import { useAppStore } from "../../store/appStore";
 import { useIsMobile } from "../../utils/isMobile";
 import { useClampedMenuPosition } from "../../utils/useClampedMenuPosition";
-import { useTranslation } from "react-i18next";
-import i18n from "../../i18n";
+import { triggerHaptic } from "../../utils/haptics";
 import { addonRuntime } from "../../addons/addonRuntime";
 import { useAddonStore } from "../../addons/addonStore";
 import { AddonIcon } from "../../addons/icons";
+import {
+  ArtistPickerModal,
+  LyricsSettingsModal,
+  PlaylistPickerModal,
+  SwipeableBottomSheet,
+} from "./TrackContextMenuModals";
 
-const PROVIDER_OPTIONS: { id: LyricsProviderId | null; labelKey?: string; label?: string }[] = [
-  { id: null, labelKey: "tracks.avto" },
-  { id: "better_lyrics", label: "Better Lyrics" },
-  { id: "lrcmux", label: "LrcMux" },
-  { id: "lrclib", label: "LRCLIB" },
-  { id: "yandex", labelKey: "tracks.yandeks" },
-];
-
-const SYNC_MODE_OPTIONS: { id: TrackLyricsSyncMode; labelKey: string }[] = [
-  { id: "default", labelKey: "tracks.avto" },
-  { id: "word", labelKey: "tracks.poslovno" },
-  { id: "line", labelKey: "tracks.postrochno" },
-];
-
-function formatMenuOffset(sec: number): string {
-  const rounded = Math.round(sec * 100) / 100;
-  const v = Object.is(rounded, -0) ? 0 : rounded;
-  return i18n.t("tracks.arg0_arg1_s", { arg0: v > 0 ? "+" : "", arg1: v.toFixed(1) });
-}
+type ActiveModalState =
+  | { kind: "playlists"; track: TrackItem }
+  | { kind: "artists"; track: TrackItem }
+  | { kind: "lyrics"; track: TrackItem }
+  | null;
 
 export function TrackContextMenu() {
   const { t } = useTranslation();
@@ -121,30 +106,24 @@ export function TrackContextMenu() {
 
   const menuRef = useRef<HTMLDivElement>(null);
   const isMobile = useIsMobile();
-  const [playlistPickerOpen, setPlaylistPickerOpen] = useState(false);
-  const [lyricsSettingsOpen, setLyricsSettingsOpen] = useState(false);
-  const [busyPlaylistKey, setBusyPlaylistKey] = useState<string | null>(null);
-  const [quickCreateOpen, setQuickCreateOpen] = useState(false);
-  const [quickTitle, setQuickTitle] = useState("");
+  const [activeModal, setActiveModal] = useState<ActiveModalState>(null);
   const [menuError, setMenuError] = useState<string | null>(null);
 
-  const menuW = 264;
+  const menuW = 296;
   const menuPos = useClampedMenuPosition(
     menuRef,
     contextMenu?.x ?? 0,
     contextMenu?.y ?? 0,
     Boolean(contextMenu) && !isMobile,
     menuW,
-    460,
+    520,
   );
 
   useEffect(() => {
-    setPlaylistPickerOpen(false);
-    setLyricsSettingsOpen(false);
-    setBusyPlaylistKey(null);
-    setQuickCreateOpen(false);
-    setQuickTitle("");
     setMenuError(null);
+    if (contextMenu) {
+      setActiveModal(null);
+    }
   }, [contextMenu]);
 
   useEffect(() => {
@@ -175,15 +154,87 @@ export function TrackContextMenu() {
     };
     window.addEventListener("mousedown", onDown);
     window.addEventListener("keydown", onKey);
-    window.addEventListener("scroll", onScroll, true);
+    if (!isMobile) {
+      window.addEventListener("scroll", onScroll, true);
+    }
     return () => {
       window.removeEventListener("mousedown", onDown);
       window.removeEventListener("keydown", onKey);
-      window.removeEventListener("scroll", onScroll, true);
+      if (!isMobile) {
+        window.removeEventListener("scroll", onScroll, true);
+      }
     };
-  }, [contextMenu, closeTrackMenu]);
+  }, [contextMenu, closeTrackMenu, isMobile]);
 
-  if (!contextMenu) return null;
+  if (!contextMenu && !activeModal) return null;
+
+  const ownedPlaylists = account
+    ? playlists.filter((p) => p.uid === account.account.uid)
+    : [];
+
+  const renderModal = () => {
+    if (!activeModal) return null;
+    const modalTrack = activeModal.track;
+    const isLocalModalTrack = modalTrack.id.startsWith("local:");
+    const modalTrackMeta = {
+      id: modalTrack.id,
+      title: modalTrack.title,
+      artist: modalTrack.artist,
+      coverUrl: modalTrack.coverUrl ?? null,
+    };
+
+    if (activeModal.kind === "artists") {
+      return (
+        <ArtistPickerModal
+          track={modalTrack}
+          onClose={() => setActiveModal(null)}
+          onSelectArtist={(artistId) => {
+            setActiveModal(null);
+            setNowPlayingOpen(false);
+            navigate({ view: "artist", artistId });
+          }}
+        />
+      );
+    }
+
+    if (activeModal.kind === "playlists") {
+      return (
+        <PlaylistPickerModal
+          track={modalTrack}
+          isLocalTrack={isLocalModalTrack}
+          ownedPlaylists={ownedPlaylists}
+          onClose={() => setActiveModal(null)}
+          onAddToPlaylist={async (pl) => {
+            await addTrackToPlaylist(pl, modalTrack);
+          }}
+          onCreateAndAdd={async (title) => {
+            const created = await createPlaylist(title, "private");
+            if (created) {
+              await addTrackToPlaylist(created, modalTrack);
+            }
+            return created ?? null;
+          }}
+        />
+      );
+    }
+
+    return (
+      <LyricsSettingsModal
+        track={modalTrack}
+        lyricsOffsetSec={lyricsOffsetSec}
+        trackOverride={trackLyricsOverrides[modalTrack.id]}
+        onClose={() => setActiveModal(null)}
+        onUpdateOverride={(patch) =>
+          setTrackLyricsOverride(modalTrackMeta, patch)
+        }
+        onResetOverride={() => resetTrackLyricsOverride(modalTrack.id)}
+      />
+    );
+  };
+
+  if (!contextMenu) {
+    return renderModal();
+  }
 
   const { track } = contextMenu;
   const liked = likedIds.has(track.id);
@@ -193,57 +244,12 @@ export function TrackContextMenu() {
   const isLocalTrack = track.id.startsWith("local:");
   const artists = track.artists ?? [];
   const trackOverride = trackLyricsOverrides[track.id];
-  const trackOffsetSec = trackOverride?.offsetSec ?? 0;
-  const trackSyncMode: TrackLyricsSyncMode = trackOverride?.syncMode ?? "default";
-  const trackProviderId = trackOverride?.providerId ?? null;
-  const trackMeta = {
-    id: track.id,
-    title: track.title,
-    artist: track.artist,
-    coverUrl: track.coverUrl ?? null,
-  };
-  const ownedPlaylists = account
-    ? playlists.filter((p) => p.uid === account.account.uid)
-    : [];
   const activeOwnedPlaylist =
     route.view === "playlist" &&
     account &&
     route.playlist.uid === account.account.uid
       ? route.playlist
       : null;
-
-  async function handleAddToPlaylist(pl: PlaylistItem) {
-    const key = playlistKey(pl);
-    setBusyPlaylistKey(key);
-    setMenuError(null);
-    try {
-      await addTrackToPlaylist(pl, track);
-      closeTrackMenu();
-    } catch (err) {
-      setMenuError(String(err));
-    } finally {
-      setBusyPlaylistKey(null);
-    }
-  }
-
-  async function handleQuickCreateAndAdd(e: React.FormEvent) {
-    e.preventDefault();
-    const title = quickTitle.trim();
-    if (!title) return;
-    setBusyPlaylistKey("creating");
-    setMenuError(null);
-    try {
-      const created = await createPlaylist(title, "private");
-      if (created) {
-        await addTrackToPlaylist(created, track);
-      }
-      closeTrackMenu();
-    } catch (err) {
-      setMenuError(String(err));
-    } finally {
-      setBusyPlaylistKey(null);
-    }
-  }
 
   async function handleRemoveFromActivePlaylist() {
     if (!activeOwnedPlaylist) return;
@@ -258,6 +264,7 @@ export function TrackContextMenu() {
 
   async function handleToggleLike() {
     const next = !liked;
+    if (isMobile) triggerHaptic("light");
     markTrackLiked(track.id, next, track);
     closeTrackMenu();
     try {
@@ -272,477 +279,450 @@ export function TrackContextMenu() {
       ? `https://music.yandex.ru/album/${track.albumId}/track/${track.id}`
       : `https://music.yandex.ru/track/${track.id}`;
     void navigator.clipboard?.writeText(url);
+    if (isMobile) triggerHaptic("confirm");
     closeTrackMenu();
   }
 
-  const menuBody = (
-    <>
-      {/* Header track preview */}
-      <div className="mb-1 flex items-center gap-2.5 border-b border-border px-2.5 pb-2.5 pt-1">
-        <div className="h-10 w-10 shrink-0 overflow-hidden rounded-lg bg-surface">
-          {track.coverUrl ? (
-            <img
-              src={track.coverUrl}
-              alt={track.title}
-              className="h-full w-full object-cover"
-            />
-          ) : (
-            <div className="flex h-full w-full items-center justify-center text-subtle">
-              <Disc size={16} weight="duotone" />
-            </div>
-          )}
-        </div>
-        <div className="min-w-0 flex-1">
-          <MarqueeText className="text-sm font-semibold text-fg">
-            {track.title}
-          </MarqueeText>
-          <MarqueeText className="text-xs text-muted">
-            {track.artist}
-          </MarqueeText>
-        </div>
-      </div>
-
-      <MenuButton
-        icon={<Queue size={18} />}
-        label={t("tracks.slushat_dalee")}
-        onClick={() => {
-          playNextInQueue(track);
-          closeTrackMenu();
-        }}
-      />
-      <MenuButton
-        icon={<ListPlus size={18} />}
-        label={t("tracks.dobavit_v_ochered")}
-        onClick={() => {
-          addToQueueEnd(track);
-          closeTrackMenu();
-        }}
-      />
-      <MenuButton
-        icon={<ListDashes size={18} />}
-        label={t("tracks.ochered_otsyuda")}
-        onClick={() => {
-          queueFromHere(
-            track,
-            contextMenu.contextTracks ?? [track],
-            contextMenu.playbackSource,
-          );
-          closeTrackMenu();
-        }}
-      />
-      <MenuButton
-        icon={<WaveIcon size={18} />}
-        label={t("tracks.volna_po_treku")}
-        onClick={() => {
-          closeTrackMenu();
-          void startStationWave(`track:${track.id}`, t("tracks.po_treku_arg0", { arg0: track.title }));
-        }}
-      />
-      <MenuButton
-        icon={<Palette size={18} />}
-        label={t("tracks.sdelat_tsvetom_prilozheniya")}
-        onClick={() => {
-          closeTrackMenu();
-          void setAccentFromTrack(track);
-        }}
-      />
-
-      <div className="my-1 border-t border-border" />
-
-      <MenuButton
-        icon={<Heart size={18} weight={liked ? "fill" : "regular"} />}
-        label={liked ? t("tracks.ubrat_iz_lyubimykh") : t("tracks.mne_nravitsya")}
-        onClick={() => void handleToggleLike()}
-      />
-      <MenuButton
-        icon={<HeartBreak size={18} weight={disliked ? "fill" : "regular"} />}
-        label={disliked ? t("tracks.ubrat_dizlayk") : t("tracks.ne_nravitsya")}
-        danger
-        onClick={() => {
-          closeTrackMenu();
-          void dislikeTrack(track.id);
-        }}
-      />
-
-      {account && (
-        <>
-          <div className="my-1 border-t border-border" />
-          <button
-            onClick={() => setPlaylistPickerOpen((v) => !v)}
-            className="flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-fg transition-colors hover:bg-hover"
-          >
-            <span className="flex min-w-0 items-center gap-2.5">
-              <span className="shrink-0 text-muted">
-                {isLocalTrack ? (
-                  <UploadSimple size={18} />
-                ) : (
-                  <Playlist size={18} />
-                )}
-              </span>
-              <span className="truncate">
-                {isLocalTrack
-                  ? t("tracks.zagruzit_v_pleylist")
-                  : t("tracks.dobavit_v_pleylist")}
-              </span>
-            </span>
-            <span className="shrink-0 text-muted">
-              {playlistPickerOpen ? (
-                <CaretDown size={13} weight="bold" />
-              ) : (
-                <CaretRight size={13} weight="bold" />
-              )}
-            </span>
-          </button>
-
-          {playlistPickerOpen && (
-            <div className="mb-1 ml-2 max-h-44 space-y-0.5 overflow-y-auto border-l border-border pl-2">
-              {quickCreateOpen ? (
-                <form
-                  onSubmit={(e) => void handleQuickCreateAndAdd(e)}
-                  className="flex items-center gap-1 py-1"
-                >
-                  <input
-                    autoFocus
-                    value={quickTitle}
-                    onChange={(e) => setQuickTitle(e.target.value)}
-                    placeholder={t("tracks.nazvanie")}
-                    className="min-w-0 flex-1 rounded-lg bg-surface px-2 py-1 text-xs text-fg placeholder:text-subtle focus-visible:ring-1 focus-visible:ring-accent"
-                  />
-                  <button
-                    type="submit"
-                    disabled={!quickTitle.trim() || busyPlaylistKey !== null}
-                    className="rounded-lg bg-accent px-2 py-1 text-xs font-bold text-accent-fg disabled:opacity-40"
-                  >
-                    OK
-                  </button>
-                </form>
-              ) : (
-                <button
-                  onClick={() => setQuickCreateOpen(true)}
-                  className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs font-semibold text-accent transition-colors hover:bg-hover"
-                >
-                  <Plus size={13} weight="bold" />
-                  {t("tracks.novyy_pleylist")}
-                </button>
-              )}
-
-              {ownedPlaylists.length === 0 ? (
-                <div className="px-2 py-1.5 text-xs text-subtle">
-                  {t("tracks.net_svoikh_pleylistov")}
-                </div>
-              ) : (
-                ownedPlaylists.map((pl) => {
-                  const k = playlistKey(pl);
-                  const busy = busyPlaylistKey === k;
-                  return (
-                    <button
-                      key={k}
-                      disabled={busyPlaylistKey !== null}
-                      onClick={() => void handleAddToPlaylist(pl)}
-                      className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-fg transition-colors hover:bg-hover disabled:opacity-50"
-                    >
-                      <span className="truncate">{pl.title}</span>
-                      <span className="shrink-0 font-mono text-[10px] text-subtle">
-                        {busy ? "…" : pl.trackCount}
-                      </span>
-                    </button>
-                  );
-                })
-              )}
-            </div>
-          )}
-
-          {activeOwnedPlaylist && !isLocalTrack && (
-            <MenuButton
-              icon={<Trash size={18} />}
-              label={t("tracks.udalit_iz_etogo_pleylista")}
-              danger
-              onClick={() => void handleRemoveFromActivePlaylist()}
-            />
-          )}
-
-          {menuError && (
-            <div className="mx-2 my-1 rounded-lg bg-danger/15 px-2 py-1 text-[11px] text-danger">
-              {menuError}
-            </div>
-          )}
-        </>
-      )}
-
-      {(track.albumId || artists.length > 0) && (
-        <div className="my-1 border-t border-border" />
-      )}
-
-      {track.albumId && (
-        <MenuButton
-          icon={<Disc size={18} />}
-          label={t("tracks.pereyti_k_albomu")}
-          onClick={() => {
-            closeTrackMenu();
-            setNowPlayingOpen(false);
-            navigate({
-              view: "album",
-              albumId: track.albumId!,
-              highlightTrackId: track.id,
-            });
-          }}
-        />
-      )}
-
-      {artists.slice(0, 3).map((art) => (
-        <MenuButton
-          key={art.id}
-          icon={
-            art.coverUrl ? (
-              <img
-                src={art.coverUrl}
-                alt=""
-                className="h-[18px] w-[18px] rounded-full object-cover"
-              />
-            ) : (
-              <User size={18} />
-            )
-          }
-          label={art.name}
-          onClick={() => {
-            closeTrackMenu();
-            setNowPlayingOpen(false);
-            navigate({ view: "artist", artistId: art.id });
-          }}
-        />
-      ))}
-
-      <div className="my-1 border-t border-border" />
-
-      <MenuButton
-        icon={isOffline ? <Trash size={18} /> : <DownloadSimple size={18} />}
-        label={
-          isDownloading
-            ? t("tracks.skachivaetsya")
-            : isOffline
-              ? t("tracks.udalit_iz_skachannykh")
-              : t("tracks.skachat_offlayn")
-        }
-        onClick={() => {
-          closeTrackMenu();
-          if (isOffline) void removeOfflineTrack(track.id);
-          else void downloadTrackOffline(track);
-        }}
-      />
-
-      <MenuButton
-        icon={<Link size={18} />}
-        label={t("tracks.skopirovat_ssylku")}
-        onClick={handleCopyLink}
-      />
-
-      <div className="my-1 border-t border-border" />
-
-      <button
-        type="button"
-        onClick={() => setLyricsSettingsOpen((v) => !v)}
-        className="flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-fg transition-colors hover:bg-hover"
-      >
-        <span className="flex min-w-0 items-center gap-2.5">
-          <span className="shrink-0 text-muted">
-            <LyricsIcon size={18} />
-          </span>
-          <span className="truncate">{t("tracks.nastroyki_subtitrov")}</span>
-          {trackOverride && (
-            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />
-          )}
-        </span>
-        <span className="shrink-0 text-muted">
-          {lyricsSettingsOpen ? (
-            <CaretDown size={13} weight="bold" />
-          ) : (
-            <CaretRight size={13} weight="bold" />
-          )}
-        </span>
-      </button>
-
-      {lyricsSettingsOpen && (
-        <div className="mb-1 ml-2 space-y-2.5 border-l border-border py-1.5 pl-2.5 pr-1">
-          <div className="space-y-1">
-            <div className="flex items-center justify-between text-[11px] text-muted">
-              <span>{t("tracks.sdvig_offset")}</span>
-              {lyricsOffsetSec !== 0 && (
-                <span className="text-[10px] text-subtle">
-                  {t("tracks.itogo")}{" "}{formatMenuOffset(lyricsOffsetSec + trackOffsetSec)}
-                </span>
-              )}
-            </div>
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() =>
-                  setTrackLyricsOverride(trackMeta, {
-                    offsetSec: trackOffsetSec - 0.5,
-                  })
-                }
-                className="flex-1 rounded-lg bg-surface py-1 font-mono text-[11px] font-semibold text-muted transition-colors hover:bg-hover hover:text-fg"
-              >
-                -0.5
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  setTrackLyricsOverride(trackMeta, {
-                    offsetSec: trackOffsetSec - 0.1,
-                  })
-                }
-                className="flex-1 rounded-lg bg-surface py-1 font-mono text-[11px] font-semibold text-muted transition-colors hover:bg-hover hover:text-fg"
-              >
-                -0.1
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  setTrackLyricsOverride(trackMeta, { offsetSec: 0 })
-                }
-                title={t("tracks.sbrosit_sdvig_treka")}
-                className={`min-w-[48px] rounded-lg px-1.5 py-1 font-mono text-[11px] font-bold tabular-nums transition-colors ${
-                  trackOffsetSec !== 0
-                    ? "bg-accent/20 text-accent"
-                    : "bg-surface/60 text-fg/80 hover:bg-hover"
-                }`}
-              >
-                {formatMenuOffset(trackOffsetSec)}
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  setTrackLyricsOverride(trackMeta, {
-                    offsetSec: trackOffsetSec + 0.1,
-                  })
-                }
-                className="flex-1 rounded-lg bg-surface py-1 font-mono text-[11px] font-semibold text-muted transition-colors hover:bg-hover hover:text-fg"
-              >
-                +0.1
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  setTrackLyricsOverride(trackMeta, {
-                    offsetSec: trackOffsetSec + 0.5,
-                  })
-                }
-                className="flex-1 rounded-lg bg-surface py-1 font-mono text-[11px] font-semibold text-muted transition-colors hover:bg-hover hover:text-fg"
-              >
-                +0.5
-              </button>
-            </div>
-          </div>
-
-          <div className="space-y-1">
-            <div className="text-[11px] text-muted">{t("tracks.rezhim")}</div>
-            <div className="grid grid-cols-3 gap-1">
-              {SYNC_MODE_OPTIONS.map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() =>
-                    setTrackLyricsOverride(trackMeta, { syncMode: opt.id })
-                  }
-                  className={`rounded-lg px-1.5 py-1 text-[11px] font-medium transition-colors ${
-                    trackSyncMode === opt.id
-                      ? "bg-accent/20 text-accent"
-                      : "bg-surface text-muted hover:bg-hover hover:text-fg"
-                  }`}
-                >
-                  {t(opt.labelKey)}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="space-y-1">
-            <div className="text-[11px] text-muted">{t("tracks.istochnik")}</div>
-            <div className="flex flex-wrap gap-1">
-              {PROVIDER_OPTIONS.map((opt) => (
-                <button
-                  key={opt.id ?? "auto"}
-                  type="button"
-                  onClick={() =>
-                    setTrackLyricsOverride(trackMeta, { providerId: opt.id })
-                  }
-                  className={`rounded-lg px-2 py-1 text-[11px] font-medium transition-colors ${
-                    trackProviderId === opt.id
-                      ? "bg-accent/20 text-accent"
-                      : "bg-surface text-muted hover:bg-hover hover:text-fg"
-                  }`}
-                >
-                  {opt.labelKey ? t(opt.labelKey) : opt.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {trackOverride && (
-            <button
-              type="button"
-              onClick={() => resetTrackLyricsOverride(track.id)}
-              className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-surface px-2 py-1 text-[11px] font-medium text-muted transition-colors hover:bg-danger/15 hover:text-danger"
-            >
-              <ArrowCounterClockwise size={12} weight="bold" />
-              {t("tracks.sbrosit_dlya_treka")}
-            </button>
-          )}
-        </div>
-      )}
-
-      {addonContextItems.length > 0 && (
-        <>
-          <div className="my-1 border-t border-border/50" />
-          {addonContextItems.map((item) => (
-            <MenuButton
-              key={`${item.addonId}:${item.id}`}
-              icon={<AddonIcon addonId={item.addonId} name={item.icon} size={15} />}
-              label={item.label}
-              onClick={() => {
-                addonRuntime.dispatchUiAction(item.addonId, {
-                  kind: "contextMenu",
-                  id: item.id,
-                  track,
-                });
-                closeTrackMenu();
-              }}
-            />
-          ))}
-        </>
-      )}
-    </>
-  );
-
-  if (isMobile) {
-    return (
-      <div className="fixed inset-0 z-50 flex flex-col justify-end">
-        <button
-          type="button"
-          aria-label={t("tracks.zakryt_menyu")}
-          onClick={closeTrackMenu}
-          className="absolute inset-0 bg-bg/65 backdrop-blur-xs"
-        />
-        <div
-          ref={menuRef}
-          style={{ paddingBottom: "max(16px, env(safe-area-inset-bottom))" }}
-          className="animate-overlay-enter relative z-10 max-h-[82vh] overflow-y-auto rounded-t-3xl bg-bg/92 px-4 pt-3 shadow-2xl ring-1 ring-border-strong backdrop-blur-xl"
-        >
-          <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-border-strong" />
-          {menuBody}
-        </div>
-      </div>
-    );
+  function openModalFromMenu(kind: "playlists" | "artists" | "lyrics") {
+    const targetTrack = track;
+    setActiveModal({ kind, track: targetTrack });
+    closeTrackMenu();
   }
 
-  return (
+  function handleArtistsCardClick() {
+    if (artists.length === 1) {
+      closeTrackMenu();
+      setNowPlayingOpen(false);
+      navigate({ view: "artist", artistId: artists[0].id });
+      return;
+    }
+    openModalFromMenu("artists");
+  }
+
+  const iconSize = isMobile ? 20 : 17;
+
+  const headerPreview = (
     <div
-      ref={menuRef}
-      style={{ left: `${menuPos.left}px`, top: `${menuPos.top}px`, width: `${menuW}px` }}
-      className="fixed z-50 max-h-[calc(100vh-24px)] max-w-[calc(100vw-24px)] overflow-y-auto rounded-2xl bg-bg/92 p-1.5 shadow-2xl ring-1 ring-border-strong backdrop-blur-xl"
+      className={`flex items-center gap-3 ${
+        isMobile ? "pb-3" : "border-b border-border px-2 pb-2.5 pt-1"
+      }`}
     >
-      {menuBody}
+      <div
+        className={`shrink-0 overflow-hidden rounded-xl bg-surface ring-1 ring-border/60 ${
+          isMobile ? "h-12 w-12" : "h-10 w-10"
+        }`}
+      >
+        {track.coverUrl ? (
+          <img
+            src={track.coverUrl}
+            alt={track.title}
+            className="h-full w-full object-cover"
+          />
+        ) : (
+          <div className="flex h-full w-full items-center justify-center text-subtle">
+            <Disc size={isMobile ? 20 : 16} weight="duotone" />
+          </div>
+        )}
+      </div>
+      <div className="min-w-0 flex-1">
+        <MarqueeText
+          className={`font-semibold text-fg ${isMobile ? "text-base" : "text-sm"}`}
+        >
+          {track.title}
+        </MarqueeText>
+        <MarqueeText className={`text-muted ${isMobile ? "text-xs" : "text-xs"}`}>
+          {track.artist}
+        </MarqueeText>
+      </div>
     </div>
+  );
+
+  const menuBody = (
+    <div className={isMobile ? "space-y-3 pb-1" : "space-y-2"}>
+      {/* Block 1: Featured cards (Wave, Album, Artists) */}
+      <div className={isMobile ? "space-y-2" : "space-y-1.5 pt-1.5"}>
+        {/* Wave by track */}
+        <button
+          type="button"
+          onClick={() => {
+            closeTrackMenu();
+            void startStationWave(
+              `track:${track.id}`,
+              t("tracks.po_treku_arg0", { arg0: track.title }),
+            );
+          }}
+          className={`flex w-full items-center gap-3 rounded-2xl bg-gradient-to-r from-accent/20 via-accent/10 to-surface/60 text-left ring-1 ring-accent/25 transition-colors hover:from-accent/28 ${
+            isMobile ? "px-3 py-2.5" : "px-2.5 py-2"
+          }`}
+        >
+          <span
+            className={`flex shrink-0 items-center justify-center rounded-xl bg-accent/20 text-accent ${
+              isMobile ? "h-10 w-10" : "h-9 w-9"
+            }`}
+          >
+            <WaveIcon size={isMobile ? 20 : 18} />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span
+              className={`block truncate font-semibold text-fg ${
+                isMobile ? "text-sm" : "text-xs"
+              }`}
+            >
+              {t("tracks.volna_po_treku")}
+            </span>
+            <span className="block truncate text-[11px] text-muted">
+              {track.title}
+            </span>
+          </span>
+          <CaretRight size={15} weight="bold" className="shrink-0 text-accent/80" />
+        </button>
+
+        {/* Album */}
+        {track.albumId && (
+          <button
+            type="button"
+            onClick={() => {
+              closeTrackMenu();
+              setNowPlayingOpen(false);
+              navigate({
+                view: "album",
+                albumId: track.albumId!,
+                highlightTrackId: track.id,
+              });
+            }}
+            className={`flex w-full items-center gap-3 rounded-2xl bg-surface/75 text-left ring-1 ring-border/60 transition-colors hover:bg-hover ${
+              isMobile ? "px-3 py-2.5" : "px-2.5 py-2"
+            }`}
+          >
+            <div
+              className={`shrink-0 overflow-hidden rounded-xl bg-surface ring-1 ring-border/60 ${
+                isMobile ? "h-10 w-10" : "h-9 w-9"
+              }`}
+            >
+              {track.coverUrl ? (
+                <img
+                  src={track.coverUrl}
+                  alt=""
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <div className="flex h-full w-full items-center justify-center text-muted">
+                  <Disc size={18} />
+                </div>
+              )}
+            </div>
+            <span className="min-w-0 flex-1">
+              <span className="block text-[10px] font-medium uppercase tracking-wider text-subtle">
+                {t("tracks.albom")}
+              </span>
+              <span
+                className={`block truncate font-semibold text-fg ${
+                  isMobile ? "text-sm" : "text-xs"
+                }`}
+              >
+                {track.album || t("tracks.pereyti_k_albomu")}
+              </span>
+            </span>
+            <CaretRight size={15} weight="bold" className="shrink-0 text-subtle" />
+          </button>
+        )}
+
+        {/* Artists */}
+        {artists.length > 0 && (
+          <button
+            type="button"
+            onClick={handleArtistsCardClick}
+            className={`flex w-full items-center gap-3 rounded-2xl bg-surface/75 text-left ring-1 ring-border/60 transition-colors hover:bg-hover ${
+              isMobile ? "px-3 py-2.5" : "px-2.5 py-2"
+            }`}
+          >
+            <div className="flex shrink-0 items-center -space-x-2.5">
+              {artists.slice(0, 4).map((art) =>
+                art.coverUrl ? (
+                  <img
+                    key={art.id}
+                    src={art.coverUrl}
+                    alt=""
+                    className={`rounded-full object-cover ring-2 ring-bg ${
+                      isMobile ? "h-9 w-9" : "h-8 w-8"
+                    }`}
+                  />
+                ) : (
+                  <div
+                    key={art.id}
+                    className={`flex items-center justify-center rounded-full bg-surface text-muted ring-2 ring-bg ${
+                      isMobile ? "h-9 w-9" : "h-8 w-8"
+                    }`}
+                  >
+                    <User size={isMobile ? 16 : 14} />
+                  </div>
+                ),
+              )}
+            </div>
+            <span className="min-w-0 flex-1">
+              <span className="block text-[10px] font-medium uppercase tracking-wider text-subtle">
+                {artists.length > 1
+                  ? t("tracks.ispolniteli")
+                  : t("tracks.ispolnitel")}
+              </span>
+              <span
+                className={`block truncate font-semibold text-fg ${
+                  isMobile ? "text-sm" : "text-xs"
+                }`}
+              >
+                {artists.map((a) => a.name).join(", ")}
+              </span>
+            </span>
+            <CaretRight size={15} weight="bold" className="shrink-0 text-subtle" />
+          </button>
+        )}
+      </div>
+
+      {/* Block 2: Quick actions horizontal grid */}
+      <div className="grid grid-cols-4 gap-1.5">
+        <QuickActionTile
+          isMobile={isMobile}
+          active={liked}
+          activeClass="bg-accent/15 text-accent ring-accent/30"
+          icon={<Heart size={isMobile ? 20 : 18} weight={liked ? "fill" : "regular"} />}
+          label={t("tracks.layk")}
+          onClick={() => void handleToggleLike()}
+        />
+        <QuickActionTile
+          isMobile={isMobile}
+          active={disliked}
+          activeClass="bg-danger/15 text-danger ring-danger/30"
+          icon={
+            <HeartBreak
+              size={isMobile ? 20 : 18}
+              weight={disliked ? "fill" : "regular"}
+            />
+          }
+          label={t("tracks.dizlayk")}
+          onClick={() => {
+            if (isMobile) triggerHaptic("light");
+            closeTrackMenu();
+            void dislikeTrack(track.id);
+          }}
+        />
+        <QuickActionTile
+          isMobile={isMobile}
+          active={isOffline}
+          activeClass="bg-accent/15 text-accent ring-accent/30"
+          icon={
+            isDownloading ? (
+              <CircleNotch size={isMobile ? 20 : 18} className="animate-spin" />
+            ) : isOffline ? (
+              <Trash size={isMobile ? 20 : 18} />
+            ) : (
+              <DownloadSimple size={isMobile ? 20 : 18} />
+            )
+          }
+          label={
+            isDownloading
+              ? "…"
+              : isOffline
+                ? t("tracks.skachano_korotko")
+                : t("tracks.skachat_korotko")
+          }
+          onClick={() => {
+            closeTrackMenu();
+            if (isOffline) void removeOfflineTrack(track.id);
+            else void downloadTrackOffline(track);
+          }}
+        />
+        <QuickActionTile
+          isMobile={isMobile}
+          icon={<Link size={isMobile ? 20 : 18} />}
+          label={t("tracks.ssylka_korotko")}
+          onClick={handleCopyLink}
+        />
+      </div>
+
+      {/* Block 3: Main actions list */}
+      <div className="space-y-0.5">
+        <MenuButton
+          isMobile={isMobile}
+          icon={<Queue size={iconSize} />}
+          label={t("tracks.slushat_dalee")}
+          onClick={() => {
+            playNextInQueue(track);
+            closeTrackMenu();
+          }}
+        />
+        <MenuButton
+          isMobile={isMobile}
+          icon={<ListPlus size={iconSize} />}
+          label={t("tracks.dobavit_v_ochered")}
+          onClick={() => {
+            addToQueueEnd(track);
+            closeTrackMenu();
+          }}
+        />
+        <MenuButton
+          isMobile={isMobile}
+          icon={<ListDashes size={iconSize} />}
+          label={t("tracks.ochered_otsyuda")}
+          onClick={() => {
+            queueFromHere(
+              track,
+              contextMenu.contextTracks ?? [track],
+              contextMenu.playbackSource,
+            );
+            closeTrackMenu();
+          }}
+        />
+
+        {account && (
+          <>
+            <div className="my-1 border-t border-border" />
+            <MenuButton
+              isMobile={isMobile}
+              icon={
+                isLocalTrack ? (
+                  <UploadSimple size={iconSize} />
+                ) : (
+                  <Playlist size={iconSize} />
+                )
+              }
+              label={
+                isLocalTrack
+                  ? t("tracks.zagruzit_v_pleylist")
+                  : t("tracks.dobavit_v_pleylist")
+              }
+              trailing={<CaretRight size={14} weight="bold" className="text-subtle" />}
+              onClick={() => openModalFromMenu("playlists")}
+            />
+            {activeOwnedPlaylist && !isLocalTrack && (
+              <MenuButton
+                isMobile={isMobile}
+                icon={<Trash size={iconSize} />}
+                label={t("tracks.udalit_iz_etogo_pleylista")}
+                danger
+                onClick={() => void handleRemoveFromActivePlaylist()}
+              />
+            )}
+            {menuError && (
+              <div className="mx-2 my-1 rounded-lg bg-danger/15 px-2.5 py-1.5 text-xs text-danger">
+                {menuError}
+              </div>
+            )}
+          </>
+        )}
+
+        <div className="my-1 border-t border-border" />
+
+        <MenuButton
+          isMobile={isMobile}
+          icon={<Palette size={iconSize} />}
+          label={t("tracks.sdelat_tsvetom_prilozheniya")}
+          onClick={() => {
+            closeTrackMenu();
+            void setAccentFromTrack(track);
+          }}
+        />
+        <MenuButton
+          isMobile={isMobile}
+          icon={<LyricsIcon size={iconSize} />}
+          label={t("tracks.nastroyki_subtitrov")}
+          badge={Boolean(trackOverride)}
+          trailing={<CaretRight size={14} weight="bold" className="text-subtle" />}
+          onClick={() => openModalFromMenu("lyrics")}
+        />
+
+        {addonContextItems.length > 0 && (
+          <>
+            <div className="my-1 border-t border-border/50" />
+            {addonContextItems.map((item) => (
+              <MenuButton
+                key={`${item.addonId}:${item.id}`}
+                isMobile={isMobile}
+                icon={
+                  <AddonIcon
+                    addonId={item.addonId}
+                    name={item.icon}
+                    size={isMobile ? 18 : 15}
+                  />
+                }
+                label={item.label}
+                onClick={() => {
+                  addonRuntime.dispatchUiAction(item.addonId, {
+                    kind: "contextMenu",
+                    id: item.id,
+                    track,
+                  });
+                  closeTrackMenu();
+                }}
+              />
+            ))}
+          </>
+        )}
+      </div>
+    </div>
+  );
+
+  return (
+    <>
+      {isMobile ? (
+        <SwipeableBottomSheet
+          open
+          onClose={closeTrackMenu}
+          ariaLabel={t("tracks.deystviya_s_trekom")}
+          sheetRef={menuRef}
+          header={headerPreview}
+          maxHeightClass="max-h-[86vh]"
+        >
+          {menuBody}
+        </SwipeableBottomSheet>
+      ) : (
+        <div
+          ref={menuRef}
+          style={{
+            left: `${menuPos.left}px`,
+            top: `${menuPos.top}px`,
+            width: `${menuW}px`,
+          }}
+          className="fixed z-50 max-h-[calc(100vh-24px)] max-w-[calc(100vw-24px)] overflow-y-auto rounded-2xl bg-bg/92 p-2 shadow-2xl ring-1 ring-border-strong backdrop-blur-xl"
+        >
+          {headerPreview}
+          {menuBody}
+        </div>
+      )}
+      {renderModal()}
+    </>
+  );
+}
+
+function QuickActionTile({
+  icon,
+  label,
+  active,
+  activeClass,
+  isMobile,
+  onClick,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  active?: boolean;
+  activeClass?: string;
+  isMobile: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`flex flex-col items-center justify-center gap-1 rounded-2xl px-1 ring-1 transition-colors ${
+        active && activeClass
+          ? activeClass
+          : "bg-surface/65 text-fg ring-border/50 hover:bg-hover"
+      } ${isMobile ? "py-2.5" : "py-2"}`}
+    >
+      <span className={active ? "" : "text-muted"}>{icon}</span>
+      <span className="max-w-full truncate text-[10px] font-medium leading-tight">
+        {label}
+      </span>
+    </button>
   );
 }
 
@@ -750,22 +730,33 @@ function MenuButton({
   icon,
   label,
   danger,
+  badge,
+  trailing,
+  isMobile,
   onClick,
 }: {
   icon: React.ReactNode;
   label: string;
   danger?: boolean;
+  badge?: boolean;
+  trailing?: React.ReactNode;
+  isMobile: boolean;
   onClick: () => void;
 }) {
   return (
     <button
+      type="button"
       onClick={onClick}
-      className={`flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-medium transition-colors hover:bg-hover ${
-        danger ? "text-muted hover:text-danger" : "text-fg"
-      }`}
+      className={`flex w-full items-center justify-between rounded-xl text-left font-medium transition-colors hover:bg-hover ${
+        isMobile ? "gap-3 px-3 py-3 text-sm" : "gap-2.5 px-2.5 py-2 text-xs"
+      } ${danger ? "text-muted hover:text-danger" : "text-fg"}`}
     >
-      <span className="shrink-0 text-muted">{icon}</span>
-      <span className="truncate">{label}</span>
+      <span className={`flex min-w-0 items-center ${isMobile ? "gap-3" : "gap-2.5"}`}>
+        <span className="shrink-0 text-muted">{icon}</span>
+        <span className="truncate">{label}</span>
+        {badge && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />}
+      </span>
+      {trailing && <span className="shrink-0">{trailing}</span>}
     </button>
   );
 }

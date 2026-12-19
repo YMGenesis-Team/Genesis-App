@@ -1458,7 +1458,19 @@
     "zagruzhaem_vsyu_mediateku": "Loading entire library...",
     "zagruzit_eshchyo": "Load more",
     "zagruzit_v_pleylist": "Add to playlist",
-    "zakryt_menyu": "Close menu"
+    "zakryt_menyu": "Close menu",
+    "ispolniteli": "Artists",
+    "ispolnitel": "Artist",
+    "vyberite_ispolnitelya": "Choose an artist",
+    "poisk_pleylista": "Search playlists...",
+    "gotovo": "Done",
+    "dobavleno": "Added",
+    "layk": "Like",
+    "dizlayk": "Dislike",
+    "skachat_korotko": "Download",
+    "skachano_korotko": "Saved",
+    "ssylka_korotko": "Link",
+    "ssylka_skopirovana": "Copied"
   },
   "updates": {
     "chto_novogo": "What's New",
