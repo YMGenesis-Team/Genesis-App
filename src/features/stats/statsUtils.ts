@@ -114,6 +114,49 @@ export function formatCustomRangeLabel(range: CustomDateRange): string {
   return `${formatLocaleDate(s, opts)} — ${formatLocaleDate(e, opts)}`;
 }
 
+export function getShiftedPeriodRange(
+  period: StatsPeriod,
+  offset: number,
+  customRange: CustomDateRange,
+): CustomDateRange | null {
+  if (period === "all") return null;
+  const safeOffset = Math.max(0, Math.floor(offset));
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+
+  if (period === "custom") {
+    const startDate = parseDayKeyToDate(customRange.start);
+    const endDate = parseDayKeyToDate(customRange.end);
+    if (!startDate || !endDate || startDate.getTime() > endDate.getTime()) {
+      return null;
+    }
+    const span = Math.max(
+      1,
+      Math.round((endDate.getTime() - startDate.getTime()) / 86_400_000) + 1,
+    );
+    const shift = safeOffset * span;
+    const shiftedStart = new Date(startDate);
+    shiftedStart.setDate(startDate.getDate() - shift);
+    const shiftedEnd = new Date(endDate);
+    shiftedEnd.setDate(endDate.getDate() - shift);
+    return {
+      start: toLocalDayKey(shiftedStart),
+      end: toLocalDayKey(shiftedEnd),
+    };
+  }
+
+  const span =
+    period === "today" ? 1 : period === "week" ? 7 : period === "month" ? 30 : 365;
+  const endDate = new Date(today);
+  endDate.setDate(today.getDate() - safeOffset * span);
+  const startDate = new Date(endDate);
+  startDate.setDate(endDate.getDate() - (span - 1));
+  return {
+    start: toLocalDayKey(startDate),
+    end: toLocalDayKey(endDate),
+  };
+}
+
 export function getLocalTodayStartUnix(): number {
   const now = new Date();
   const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
@@ -301,6 +344,8 @@ export function buildActivitySeries(
 ): ActivityBarPoint[] {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
+  const parsedEnd = customRange ? parseDayKeyToDate(customRange.end) : null;
+  const anchorEnd = parsedEnd ?? today;
 
   if (period === "today") {
     const hourMap = new Map<number, number>();
@@ -398,8 +443,8 @@ export function buildActivitySeries(
     const count = period === "week" ? 7 : 30;
     const points: ActivityBarPoint[] = [];
     for (let i = count - 1; i >= 0; i--) {
-      const d = new Date(today);
-      d.setDate(today.getDate() - i);
+      const d = new Date(anchorEnd);
+      d.setDate(anchorEnd.getDate() - i);
       const key = toLocalDayKey(d);
       const hit = dayMap.get(key);
       const idx = count - 1 - i;
@@ -433,8 +478,8 @@ export function buildActivitySeries(
     }
   }
 
-  const curYear = today.getFullYear();
-  const curMonth = today.getMonth();
+  const curYear = period === "all" ? today.getFullYear() : anchorEnd.getFullYear();
+  const curMonth = period === "all" ? today.getMonth() : anchorEnd.getMonth();
 
   let totalMonths = 12;
   if (period === "all") {
@@ -492,7 +537,7 @@ export function buildHeatmapGrid(
   today.setHours(0, 0, 0, 0);
 
   let endDate = new Date(today);
-  if (period === "custom" && customRange) {
+  if (period !== "all" && customRange) {
     const parsedEnd = parseDayKeyToDate(customRange.end);
     if (parsedEnd && parsedEnd.getTime() < today.getTime()) {
       endDate = parsedEnd;

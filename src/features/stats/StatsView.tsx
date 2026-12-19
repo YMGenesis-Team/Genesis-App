@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
+  ArrowCounterClockwise,
   ArrowsLeftRight,
+  CaretLeft,
+  CaretRight,
   ChartBar,
   Clock,
   Disc,
@@ -38,6 +41,7 @@ import {
   formatDelta,
   formatDurationLong,
   getLocalTodayStartUnix,
+  getShiftedPeriodRange,
   loadSavedCustomRange,
   loadSavedStatsPeriod,
   saveCustomRange,
@@ -84,6 +88,7 @@ export function StatsView() {
   );
 
   const [period, setPeriod] = useState<StatsPeriod>(loadSavedStatsPeriod);
+  const [periodOffset, setPeriodOffset] = useState(0);
   const [customRange, setCustomRange] = useState<CustomDateRange>(
     loadSavedCustomRange,
   );
@@ -98,20 +103,30 @@ export function StatsView() {
   const menuRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(
-    async (p: StatsPeriod, sort: StatsSortBy, range: CustomDateRange) => {
+    async (
+      p: StatsPeriod,
+      sort: StatsSortBy,
+      range: CustomDateRange,
+      offset: number,
+    ) => {
       if (!isTauriRuntime()) return;
       setLoading(true);
       try {
-        const data = await tauriApi.getListeningStats(p, {
-          sort,
-          todayStartUnix: getLocalTodayStartUnix(),
-          startUnix:
-            p === "custom" ? dayKeyToLocalStartUnix(range.start) : undefined,
-          endUnix:
-            p === "custom"
-              ? dayKeyToLocalStartUnix(range.end) + 86_400
+        const shiftedRange = getShiftedPeriodRange(p, offset, range);
+        const useRange = (p === "custom" || offset > 0) && shiftedRange;
+        const data = await tauriApi.getListeningStats(
+          useRange ? "custom" : p,
+          {
+            sort,
+            todayStartUnix: getLocalTodayStartUnix(),
+            startUnix: useRange
+              ? dayKeyToLocalStartUnix(shiftedRange.start)
               : undefined,
-        });
+            endUnix: useRange
+              ? dayKeyToLocalStartUnix(shiftedRange.end) + 86_400
+              : undefined,
+          },
+        );
         setStats(data);
       } catch {
         // ignore transient IPC failures
@@ -123,8 +138,8 @@ export function StatsView() {
   );
 
   useEffect(() => {
-    void load(period, sortBy, customRange);
-  }, [period, sortBy, customRange, load, statsSyncStatus?.lastSyncAt]);
+    void load(period, sortBy, customRange, periodOffset);
+  }, [period, sortBy, customRange, periodOffset, load, statsSyncStatus?.lastSyncAt]);
 
   useEffect(() => {
     void refreshStatsSyncStatus();
@@ -159,6 +174,7 @@ export function StatsView() {
 
   const handlePeriodChange = (next: StatsPeriod) => {
     setPeriod(next);
+    setPeriodOffset(0);
     saveStatsPeriod(next);
   };
 
@@ -169,6 +185,7 @@ export function StatsView() {
         ? { start: nextStart, end: nextStart }
         : { start: nextStart, end: customRange.end };
     setCustomRange(next);
+    setPeriodOffset(0);
     saveCustomRange(next);
   };
 
@@ -179,6 +196,7 @@ export function StatsView() {
         ? { start: nextEnd, end: nextEnd }
         : { start: customRange.start, end: nextEnd };
     setCustomRange(next);
+    setPeriodOffset(0);
     saveCustomRange(next);
   };
 
@@ -188,7 +206,7 @@ export function StatsView() {
     setSyncMessage(null);
     try {
       await syncStatsNow();
-      await load(period, sortBy, customRange);
+      await load(period, sortBy, customRange, periodOffset);
       setSyncMessage(t("stats.sinkhronizatsiya_zavershena"));
     } catch (err) {
       setSyncMessage(String(err));
@@ -203,7 +221,7 @@ export function StatsView() {
     setSyncMessage(null);
     try {
       await syncStatsWithAddress(addr);
-      await load(period, sortBy, customRange);
+      await load(period, sortBy, customRange, periodOffset);
       setSyncMessage(
         t("stats.sinkhronizatsiya_s_arg0_vypolnena", { arg0: addr }),
       );
@@ -218,7 +236,8 @@ export function StatsView() {
     setResetDialogOpen(false);
     if (!isTauriRuntime()) return;
     await tauriApi.clearListeningStats();
-    void load(period, sortBy, customRange);
+    setPeriodOffset(0);
+    void load(period, sortBy, customRange, 0);
   }
 
   const knownTrackMap = useMemo(() => {
@@ -247,15 +266,32 @@ export function StatsView() {
         ? Math.round(totalSec / activeDays)
         : 0;
 
+  const effectiveRange = useMemo(
+    () => getShiftedPeriodRange(period, periodOffset, customRange),
+    [period, periodOffset, customRange],
+  );
+  const windowStartUnix = effectiveRange
+    ? dayKeyToLocalStartUnix(effectiveRange.start)
+    : null;
+  const earliestPlayedAt = stats?.earliestPlayedAt ?? null;
+  const canGoPrev =
+    period !== "all" &&
+    windowStartUnix !== null &&
+    earliestPlayedAt !== null &&
+    earliestPlayedAt < windowStartUnix;
+  const canGoNext = period !== "all" && periodOffset > 0;
+
   const hasPeers = (statsSyncStatus?.discoveredPeers.length ?? 0) > 0;
   const hasLastSync = Boolean(statsSyncStatus?.lastSyncAt);
   const activePeriodLabel =
-    period === "custom"
-      ? formatCustomRangeLabel(customRange)
-      : t(
-          STATS_PERIODS.find((p) => p.id === period)?.labelKey ??
-            "stats.mesyats",
-        );
+    period === "all"
+      ? t("stats.vsyo_vremya")
+      : (period === "custom" || periodOffset > 0) && effectiveRange
+        ? formatCustomRangeLabel(effectiveRange)
+        : t(
+            STATS_PERIODS.find((p) => p.id === period)?.labelKey ??
+              "stats.mesyats",
+          );
   const maxSelectableDate = toLocalDayKey(new Date());
 
   return (
@@ -375,6 +411,53 @@ export function StatsView() {
               })}
             </div>
           </div>
+
+          {period !== "all" && effectiveRange && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-surface/65 px-2.5 py-2 ring-1 ring-border/45">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={!canGoPrev}
+                  aria-label={t("stats.proshlyy_period")}
+                  title={t("stats.proshlyy_period")}
+                  onClick={() => setPeriodOffset((v) => v + 1)}
+                  className="flex h-8 w-8 items-center justify-center rounded-full bg-bg/70 text-fg ring-1 ring-border/45 transition-colors hover:bg-hover hover:text-accent disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-bg/70 disabled:hover:text-fg"
+                >
+                  <CaretLeft size={15} weight="bold" />
+                </button>
+                <span className="min-w-[132px] px-1.5 text-center font-mono text-xs font-semibold tabular-nums text-fg sm:min-w-[170px]">
+                  {formatCustomRangeLabel(effectiveRange)}
+                </span>
+                <button
+                  type="button"
+                  disabled={!canGoNext}
+                  aria-label={t("stats.sleduyushchiy_period")}
+                  title={t("stats.sleduyushchiy_period")}
+                  onClick={() => setPeriodOffset((v) => Math.max(0, v - 1))}
+                  className="flex h-8 w-8 items-center justify-center rounded-full bg-bg/70 text-fg ring-1 ring-border/45 transition-colors hover:bg-hover hover:text-accent disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-bg/70 disabled:hover:text-fg"
+                >
+                  <CaretRight size={15} weight="bold" />
+                </button>
+              </div>
+
+              <button
+                type="button"
+                disabled={periodOffset === 0}
+                onClick={() => setPeriodOffset(0)}
+                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  periodOffset > 0
+                    ? "bg-accent/15 text-accent ring-1 ring-accent/30 hover:bg-accent/25"
+                    : "cursor-default bg-bg/40 text-subtle ring-1 ring-border/30"
+                }`}
+              >
+                <ArrowCounterClockwise size={13} weight="bold" />
+                <span className="hidden sm:inline">
+                  {t("stats.tekushchiy_period")}
+                </span>
+                <span className="sm:hidden">{t("stats.tekushchiy")}</span>
+              </button>
+            </div>
+          )}
 
           {period === "custom" && (
             <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-surface/65 px-3.5 py-2.5 ring-1 ring-border/45">
@@ -508,7 +591,9 @@ export function StatsView() {
                 </div>
                 <div className="truncate text-[10px] text-subtle">
                   {period === "today"
-                    ? t("stats.segodnya")
+                    ? periodOffset > 0
+                      ? activePeriodLabel
+                      : t("stats.segodnya")
                     : `${t("stats.v_den")} · ${activeDays} ${t("stats.dn_n")}`}
                 </div>
               </div>
@@ -600,7 +685,7 @@ export function StatsView() {
         <StatsCharts
           period={period}
           periodLabel={activePeriodLabel}
-          customRange={period === "custom" ? customRange : null}
+          customRange={effectiveRange}
           stats={stats}
         />
 

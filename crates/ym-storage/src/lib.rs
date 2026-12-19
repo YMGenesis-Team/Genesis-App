@@ -576,6 +576,11 @@ impl StorageDb {
             prev_day = Some(d);
         }
 
+        let earliest_played_at: Option<i64> = conn
+            .query_row("SELECT MIN(played_at) FROM play_events", [], |r| r.get(0))
+            .ok()
+            .flatten();
+
         Ok(ListeningStatsDto {
             total_seconds,
             previous_seconds,
@@ -587,6 +592,7 @@ impl StorageDb {
             streak_days,
             best_streak_days,
             active_days,
+            earliest_played_at,
             top_tracks,
             top_artists,
             top_albums,
@@ -965,6 +971,7 @@ pub struct ListeningStatsDto {
     pub streak_days: i64,
     pub best_streak_days: i64,
     pub active_days: i64,
+    pub earliest_played_at: Option<i64>,
     pub top_tracks: Vec<StatTopTrack>,
     pub top_artists: Vec<StatTopArtist>,
     pub top_albums: Vec<StatTopAlbum>,

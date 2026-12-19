@@ -927,6 +927,7 @@ export interface ListeningStats {
   streakDays: number;
   bestStreakDays: number;
   activeDays: number;
+  earliestPlayedAt?: number | null;
   topTracks: StatTopTrack[];
   topArtists: StatTopArtist[];
   topAlbums: StatTopAlbum[];
