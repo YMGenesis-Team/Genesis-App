@@ -1,0 +1,1 @@
+- Добавлен скрипт `npm run design:export` для автоматического экспорта всех Desktop (1440×900) и Mobile (390×844) экранов и оверлеев в редактируемые SVG-макеты, сводные атласы (`desktop-all.svg`, `mobile-all.svg`) и дизайн-токены (`tokens.json`) темы Obsidian для Penpot.

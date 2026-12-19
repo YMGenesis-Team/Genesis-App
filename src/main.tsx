@@ -11,14 +11,28 @@ const windowParam =
     ? new URLSearchParams(window.location.search).get("window")
     : null;
 
-createRoot(document.getElementById("root")!).render(
-  <StrictMode>
-    {windowParam === "hotkey-hud" ? (
-      <HotkeyOverlayWindow />
-    ) : windowParam === "addon-hud" ? (
-      <AddonHudWindow />
-    ) : (
-      <App />
-    )}
-  </StrictMode>,
-);
+const isDesignExport =
+  import.meta.env.DEV &&
+  typeof window !== "undefined" &&
+  new URLSearchParams(window.location.search).has("designExport");
+
+async function bootstrap() {
+  if (isDesignExport) {
+    const { initDesignExportHarness } = await import("./designExport/mockHarness");
+    await initDesignExportHarness();
+  }
+
+  createRoot(document.getElementById("root")!).render(
+    <StrictMode>
+      {windowParam === "hotkey-hud" ? (
+        <HotkeyOverlayWindow />
+      ) : windowParam === "addon-hud" ? (
+        <AddonHudWindow />
+      ) : (
+        <App />
+      )}
+    </StrictMode>,
+  );
+}
+
+void bootstrap();
