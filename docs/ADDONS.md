@@ -54,7 +54,16 @@ Genesis runs every addon inside an isolated sandboxed iframe:
   - Raw Tauri `invoke()`
   - Arbitrary filesystem read/write or local folder scanning (`scan_local_folder`, `remove_local_folder`)
   - App updater/relaunch/autostart controls (`install_downloaded_update`, `set_update_channel`, `relaunch_app`, `set_autostart_status`)
-- **Approval on Enable & Upgrade**: Newly installed or discovered addons always start **disabled**. Enabling an addon (or updating it with new permissions or new `networkDomains`) opens a permission review modal showing each permission and its risk tier.
+- **Approval on Enable & Upgrade**: Newly installed or discovered addons always start **disabled**. Enabling an addon (or updating it with new permissions or new `networkDomains`) opens a permission review modal showing each permission, its risk tier, and highlights newly requested items. You can also inspect any addon's permissions at any time from its card in Settings → Addons.
+- **Safe Mode & Startup Crash Guard**:
+  - Press **`Ctrl+Shift+Alt+A`** anywhere in Genesis to immediately disable all addons and remove injected CSS.
+  - Launch with `--safe-mode` (or `--addons-safe-mode`) to start Genesis without loading addons for the current session.
+  - If Genesis crashes twice in a row before addons finish initializing (~5 s after launch), addon Safe Mode activates automatically.
+- **RPC Rate Limits (per addon)**:
+  - General RPC: 120 req/s (burst 200), excluding `audio.setVisualizerSubscribed`.
+  - `ui.toast`: max 3 toasts per 5 seconds.
+  - `storage.set` / `remove` / `clear` & `settings.set`: max 20 writes/s.
+  - `net.fetch`: max 15 req/s and max 6 concurrent requests.
 
 ---
 
@@ -174,19 +183,24 @@ genesis.on("track:change", function (ev) {
 | `styles` | No | `string[]` | Relative paths to CSS files injected into the host app (requires `"ui.css"`). |
 | `settingsSchema` | No | `SettingsField[]` | Declarative settings rendered natively in Genesis (see below). |
 | `settingsPage` | No | `string` | Relative path to a custom HTML settings view (overrides `settingsSchema` modal). |
-| `minAppVersion` | No | `string` | Informational minimum Genesis version. |
+| `minAppVersion` | No | `string` | Minimum required Genesis SemVer version (e.g. `"1.16.0"`). Incompatible addons cannot be enabled. |
 
 ### `settingsSchema` Field Types
 
 Each item in `settingsSchema` has:
 - `key` (`string`, required)
-- `type` (`"toggle"` | `"boolean"` | `"text"` | `"string"` | `"password"` | `"number"` | `"select"` | `"textarea"` | `"color"`, required)
+- `type` (`"toggle"` | `"boolean"` | `"text"` | `"string"` | `"password"` | `"number"` | `"range"` | `"select"` | `"textarea"` | `"color"` | `"section"` | `"button"`, required)
 - `label` (`string`, required)
 - `description` (`string`, optional)
 - `default` (`boolean | string | number`, optional)
 - `placeholder` (`string`, optional)
-- `min`, `max`, `step` (`number`, optional — for `"number"`)
+- `min`, `max`, `step` (`number`, optional — for `"number"` and `"range"`)
+- `unit` (`string`, optional — unit suffix displayed on `"range"`, e.g. `"px"`, `"%"`, `"ms"`)
+- `buttonLabel` (`string`, optional — label for `"button"`; clicking emits `"settings:action"` with `{ key }`)
+- `visibleIf` (`{ key: string; equals?: boolean | string | number; notEquals?: boolean | string | number }`, optional — conditionally show field)
 - `options` (`Array<{ value: string; label: string }>`, required for `"select"`)
+
+Users can also reset `settingsSchema` values to their defaults directly in the settings modal.
 
 ---
 
@@ -264,6 +278,7 @@ genesis.once("playback:state", (ev) => { ... });
 | `queue:change` | `queue.read` | `{ queue: TrackItem[], index: number }` |
 | `theme:change` | *(none)* | `Record<string, string>` (CSS variables map) |
 | `settings:change` | *(none)* | `Record<string, unknown>` (effective addon settings) |
+| `settings:action` | *(none)* | `{ key: string }` (fired when user clicks a `"button"` field in `settingsSchema`) |
 | `ui:action` | `ui.slots` | `{ kind: "playerBar" \| "contextMenu", id: string, track?: TrackItem }` |
 | `audio:frame` | `audio.visualizer` | `{ bins: number[], energy: { bass, mid, treble, level } }` (~30 fps while playing & subscribed) |
 | `server:request` | `server.local` | `{ serverId, requestId, method, path, query, headers, body }` (when `enableRequestHandler: true`) |

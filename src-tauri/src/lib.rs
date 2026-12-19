@@ -2387,6 +2387,8 @@ pub fn run() {
             addons::addon_list,
             addons::addon_get_bundle,
             addons::addon_set_global_enabled,
+            addons::addon_mark_boot_start,
+            addons::addon_mark_boot_healthy,
             addons::addon_set_enabled,
             addons::addon_install_zip,
             addons::addon_uninstall,

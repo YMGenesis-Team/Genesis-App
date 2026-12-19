@@ -60,6 +60,8 @@ export function AddonsSection() {
   const isAndroid = bootstrap?.platform === "android";
 
   const globalEnabled = useAddonStore((s) => s.globalEnabled);
+  const safeMode = useAddonStore((s) => s.safeMode);
+  const safeModeReason = useAddonStore((s) => s.safeModeReason);
   const addonsDir = useAddonStore((s) => s.addonsDir);
   const addons = useAddonStore((s) => s.addons);
   const loading = useAddonStore((s) => s.loading);
@@ -73,6 +75,8 @@ export function AddonsSection() {
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [pendingApproveAddon, setPendingApproveAddon] =
+    useState<InstalledAddon | null>(null);
+  const [inspectPermissionsAddon, setInspectPermissionsAddon] =
     useState<InstalledAddon | null>(null);
   const [settingsAddon, setSettingsAddon] = useState<InstalledAddon | null>(
     null,
@@ -261,6 +265,55 @@ export function AddonsSection() {
         />
       </SettingsGroup>
 
+      {safeMode && (
+        <div className="flex flex-wrap items-start justify-between gap-3 rounded-2xl bg-amber-500/12 px-4 py-3 text-xs text-amber-200 ring-1 ring-amber-500/35">
+          <div className="flex min-w-0 flex-1 items-start gap-2.5">
+            <ShieldWarning
+              size={18}
+              weight="fill"
+              className="mt-0.5 shrink-0 text-amber-300"
+            />
+            <div className="min-w-0 space-y-0.5">
+              <div className="font-bold text-amber-200">
+                {t("addons.safe_mode_title", {
+                  defaultValue: "Addon Safe Mode is active",
+                })}
+              </div>
+              <div className="text-[11px] leading-relaxed text-amber-100/85">
+                {safeModeReason === "cli"
+                  ? t("addons.safe_mode_cli_desc", {
+                      defaultValue:
+                        "Genesis was started with --safe-mode, so addons and injected CSS are temporarily disabled.",
+                    })
+                  : t("addons.safe_mode_crash_desc", {
+                      defaultValue:
+                        "Addons were automatically disabled after repeated startup crashes. Disable any problematic addon before re-enabling.",
+                    })}{" "}
+                {t("addons.safe_mode_shortcut_hint", {
+                  defaultValue:
+                    "Tip: press Ctrl+Shift+Alt+A anytime to immediately disable all addons.",
+                })}
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={!isTauriRuntime()}
+            onClick={() => {
+              setActionError(null);
+              void addonRuntime.setGlobalEnabled(true).catch((err) => {
+                setActionError(
+                  err instanceof Error ? err.message : String(err),
+                );
+              });
+            }}
+            className="shrink-0 rounded-xl bg-amber-500/20 px-3 py-1.5 text-[11px] font-semibold text-amber-200 ring-1 ring-amber-500/40 transition-colors hover:bg-amber-500/30 disabled:opacity-50"
+          >
+            {t("addons.reenable_addons", { defaultValue: "Re-enable addons" })}
+          </button>
+        </div>
+      )}
+
       {actionError && (
         <div className="flex items-start gap-2.5 rounded-2xl bg-danger/12 px-4 py-3 text-xs text-danger ring-1 ring-danger/30">
           <WarningCircle size={16} weight="fill" className="mt-0.5 shrink-0" />
@@ -295,7 +348,9 @@ export function AddonsSection() {
             const addonServers = servers[addon.id] ?? [];
             const highestRisk = m ? getHighestRisk(m.permissions) : "safe";
             const hasSettings = Boolean(
-              m && (m.settingsSchema.length > 0 || m.settingsPage),
+              m &&
+                (m.settingsSchema.length > 0 ||
+                  (m.settingsPage && addon.enabled)),
             );
             const logsOpen = openLogsId === addon.id;
             const confirmingUninstall = confirmUninstallId === addon.id;
@@ -346,7 +401,7 @@ export function AddonsSection() {
                         ) : !addon.compatible ? (
                           <span className="rounded-full bg-danger/15 px-2 py-0.5 text-[10px] font-semibold text-danger ring-1 ring-danger/30">
                             {t("addons.status_incompatible", {
-                              defaultValue: "Incompatible platform",
+                              defaultValue: "Incompatible",
                             })}
                           </span>
                         ) : addon.needsPermissionApproval ? (
@@ -402,18 +457,25 @@ export function AddonsSection() {
                         <span className="font-mono">{addon.id}</span>
                         {m?.author && <span>by {m.author}</span>}
                         {m && m.permissions.length > 0 && (
-                          <span>
-                            {m.permissions.length}{" "}
-                            {t("addons.perms_count", {
-                              defaultValue: "permissions",
-                            })}
-                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setInspectPermissionsAddon(addon)}
+                            className="inline-flex items-center gap-1 rounded-md bg-bg/60 px-1.5 py-0.5 text-[11px] text-fg/80 ring-1 ring-border/45 transition-colors hover:bg-hover hover:text-fg"
+                          >
+                            <ShieldWarning size={11} weight="bold" />
+                            <span>
+                              {m.permissions.length}{" "}
+                              {t("addons.perms_count", {
+                                defaultValue: "permissions",
+                              })}
+                            </span>
+                          </button>
                         )}
                       </div>
 
-                      {(addon.error || rtErr) && (
+                      {(addon.error || addon.incompatibleReason || rtErr) && (
                         <div className="mt-2 rounded-xl bg-danger/10 px-3 py-2 text-[11px] text-danger ring-1 ring-danger/25">
-                          {addon.error ?? rtErr}
+                          {addon.error ?? addon.incompatibleReason ?? rtErr}
                         </div>
                       )}
 
@@ -493,7 +555,7 @@ export function AddonsSection() {
                       </button>
                     )}
 
-                    {hasSettings && addon.enabled && (
+                    {hasSettings && addon.valid && (
                       <button
                         type="button"
                         onClick={() => setSettingsAddon(addon)}
@@ -636,8 +698,26 @@ export function AddonsSection() {
       {pendingApproveAddon && (
         <AddonPermissionModal
           addon={pendingApproveAddon}
+          mode="approve"
           onCancel={() => setPendingApproveAddon(null)}
           onApprove={() => void handleApproveAndEnable()}
+        />
+      )}
+
+      {inspectPermissionsAddon && (
+        <AddonPermissionModal
+          addon={inspectPermissionsAddon}
+          mode="inspect"
+          onCancel={() => setInspectPermissionsAddon(null)}
+          onDisable={
+            inspectPermissionsAddon.enabled
+              ? () => {
+                  const target = inspectPermissionsAddon;
+                  setInspectPermissionsAddon(null);
+                  void handleToggleAddon(target, false);
+                }
+              : undefined
+          }
         />
       )}
 

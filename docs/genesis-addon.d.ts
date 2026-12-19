@@ -198,6 +198,7 @@ export interface AddonEventMap {
   };
   "theme:change": Record<string, string>;
   "settings:change": Record<string, unknown>;
+  "settings:action": { key: string };
   "ui:action": AddonUiActionEvent;
   "audio:frame": AddonAudioFrameEvent;
   "server:request": AddonServerRequestEvent;

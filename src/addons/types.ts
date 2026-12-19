@@ -44,13 +44,22 @@ export type SettingsSchemaFieldType =
   | "string"
   | "password"
   | "number"
+  | "range"
   | "select"
   | "textarea"
-  | "color";
+  | "color"
+  | "section"
+  | "button";
 
 export interface SettingsSchemaOption {
   value: string;
   label: string;
+}
+
+export interface SettingsVisibleIf {
+  key: string;
+  equals?: string | number | boolean;
+  notEquals?: string | number | boolean;
 }
 
 export interface SettingsSchemaField {
@@ -63,6 +72,9 @@ export interface SettingsSchemaField {
   min?: number;
   max?: number;
   step?: number;
+  unit?: string;
+  buttonLabel?: string;
+  visibleIf?: SettingsVisibleIf;
   options?: SettingsSchemaOption[];
 }
 
@@ -90,6 +102,7 @@ export interface InstalledAddon {
   folderName: string;
   valid: boolean;
   compatible: boolean;
+  incompatibleReason?: string | null;
   error?: string | null;
   manifest?: AddonManifest | null;
   enabled: boolean;
@@ -100,8 +113,17 @@ export interface InstalledAddon {
   iconDataUrl?: string | null;
 }
 
+export type AddonSafeModeReason = "cli" | "crash-guard";
+
+export interface AddonBootStartResponse {
+  safeMode: boolean;
+  reason: AddonSafeModeReason | null;
+}
+
 export interface AddonListResponse {
   globalEnabled: boolean;
+  safeMode?: boolean;
+  safeModeReason?: AddonSafeModeReason | null;
   addonsDir: string;
   addons: InstalledAddon[];
 }

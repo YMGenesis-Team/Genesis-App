@@ -11,6 +11,7 @@ import i18n from "../i18n";
 import { useAppStore, type RepeatMode } from "../store/appStore";
 import { useAddonStore } from "./addonStore";
 import { sanitizeAddonCss } from "./cssSanitizer";
+import { AddonRateLimiter, type RateLimitCheckResult } from "./rateLimiter";
 import { buildSandboxedSrcdoc } from "./sdkBootstrap";
 import type {
   AddonBundle,
@@ -111,6 +112,8 @@ class AddonRuntimeManager {
   private lastPositionEmitMs = 0;
   private lastVisualizerEmitMs = 0;
   private authPaused = false;
+  private rateLimiter = new AddonRateLimiter();
+  private bootHealthyTimer: number | null = null;
 
   private ensureHostContainer(): HTMLDivElement {
     if (this.hostContainer && document.body.contains(this.hostContainer)) {
@@ -222,6 +225,16 @@ class AddonRuntimeManager {
     await tauriApi.addonStorageSet(inst.id, json);
   }
 
+  private enforceRateLimit(inst: RunningAddon, res: RateLimitCheckResult) {
+    if (res.allowed) return;
+    if (this.rateLimiter.shouldLogWarning(inst.id, res.bucket)) {
+      useAddonStore
+        .getState()
+        .pushLog(inst.id, "warn", "runtime", res.message);
+    }
+    throw new Error(res.message);
+  }
+
   private async handleRpc(
     inst: RunningAddon,
     sourceLabel: string,
@@ -229,6 +242,8 @@ class AddonRuntimeManager {
     method: string,
     params: Record<string, unknown>,
   ): Promise<unknown> {
+    this.enforceRateLimit(inst, this.rateLimiter.checkGeneral(inst.id, method));
+
     const app = useAppStore.getState();
 
     switch (method) {
@@ -687,6 +702,7 @@ class AddonRuntimeManager {
       }
       case "storage.set": {
         this.requirePerm(inst, "storage");
+        this.enforceRateLimit(inst, this.rateLimiter.checkStorageWrite(inst.id));
         const key = String(params.key ?? "");
         if (!key || key === "__settings__") {
           throw new Error("Invalid storage key");
@@ -697,6 +713,7 @@ class AddonRuntimeManager {
       }
       case "storage.remove": {
         this.requirePerm(inst, "storage");
+        this.enforceRateLimit(inst, this.rateLimiter.checkStorageWrite(inst.id));
         const key = String(params.key ?? "");
         if (!key || key === "__settings__") {
           throw new Error("Invalid storage key");
@@ -715,6 +732,7 @@ class AddonRuntimeManager {
       }
       case "storage.clear": {
         this.requirePerm(inst, "storage");
+        this.enforceRateLimit(inst, this.rateLimiter.checkStorageWrite(inst.id));
         const keptSettings = inst.storageData.__settings__;
         inst.storageData =
           keptSettings !== undefined ? { __settings__: keptSettings } : {};
@@ -735,6 +753,7 @@ class AddonRuntimeManager {
       }
       case "settings.set": {
         this.requirePerm(inst, "ui.settings");
+        this.enforceRateLimit(inst, this.rateLimiter.checkStorageWrite(inst.id));
         const key = String(params.key ?? "");
         if (!key) throw new Error("Setting key is required");
         await this.updateAddonSettings(inst.id, { [key]: params.value });
@@ -744,6 +763,7 @@ class AddonRuntimeManager {
       // ---- UI ----
       case "ui.toast": {
         this.requirePerm(inst, "ui.toast");
+        this.enforceRateLimit(inst, this.rateLimiter.checkToast(inst.id));
         const message = String(params.message ?? "").trim();
         if (!message) return null;
         const kind =
@@ -984,20 +1004,25 @@ class AddonRuntimeManager {
             'Permission denied: "network" or "network.any" is required',
           );
         }
-        const req: AddonNetFetchRequest = {
-          url: String(params.url ?? ""),
-          method: typeof params.method === "string" ? params.method : "GET",
-          headers:
-            params.headers && typeof params.headers === "object"
-              ? (params.headers as Record<string, string>)
-              : {},
-          body: typeof params.body === "string" ? params.body : undefined,
-          responseType:
-            params.responseType === "base64" || params.responseType === "json"
-              ? params.responseType
-              : "text",
-        };
-        return await tauriApi.addonNetFetch(inst.id, req);
+        this.enforceRateLimit(inst, this.rateLimiter.acquireNetFetch(inst.id));
+        try {
+          const req: AddonNetFetchRequest = {
+            url: String(params.url ?? ""),
+            method: typeof params.method === "string" ? params.method : "GET",
+            headers:
+              params.headers && typeof params.headers === "object"
+                ? (params.headers as Record<string, string>)
+                : {},
+            body: typeof params.body === "string" ? params.body : undefined,
+            responseType:
+              params.responseType === "base64" || params.responseType === "json"
+                ? params.responseType
+                : "text",
+          };
+          return await tauriApi.addonNetFetch(inst.id, req);
+        } finally {
+          this.rateLimiter.releaseNetFetch(inst.id);
+        }
       }
 
       // ---- Clipboard & System ----
@@ -1314,6 +1339,37 @@ class AddonRuntimeManager {
     await tauriApi.addonStorageSet(addonId, JSON.stringify(parsed));
   }
 
+  async resetAddonSettings(addonId: string): Promise<Record<string, unknown>> {
+    const running = this.running.get(addonId);
+    if (running) {
+      delete running.storageData.__settings__;
+      await this.saveAddonStorage(running);
+      const effective = this.getEffectiveSettings(running);
+      this.broadcastToAddon(running, "settings:change", effective);
+      return effective;
+    }
+
+    const raw = await tauriApi.addonStorageGet(addonId);
+    let parsed: Record<string, unknown> = {};
+    try {
+      const obj = JSON.parse(raw);
+      if (obj && typeof obj === "object" && !Array.isArray(obj)) {
+        parsed = obj as Record<string, unknown>;
+      }
+    } catch {
+      parsed = {};
+    }
+    delete parsed.__settings__;
+    await tauriApi.addonStorageSet(addonId, JSON.stringify(parsed));
+    return {};
+  }
+
+  dispatchSettingsAction(addonId: string, key: string): void {
+    const running = this.running.get(addonId);
+    if (!running) return;
+    this.broadcastToAddon(running, "settings:action", { key });
+  }
+
   private postEventToIframe(
     iframe: HTMLIFrameElement,
     token: string,
@@ -1587,7 +1643,26 @@ class AddonRuntimeManager {
         });
         this.initialized = true;
       }
+      let bootSafeMode = false;
+      try {
+        const boot = await tauriApi.addonMarkBootStart();
+        bootSafeMode = boot.safeMode;
+        if (boot.safeMode) {
+          useAddonStore.getState().setSafeMode(true, boot.reason);
+        }
+      } catch {
+        // Proceed without blocking startup if boot guard call fails
+      }
       await this.refresh();
+      if (!bootSafeMode) {
+        if (this.bootHealthyTimer !== null) {
+          window.clearTimeout(this.bootHealthyTimer);
+        }
+        this.bootHealthyTimer = window.setTimeout(() => {
+          this.bootHealthyTimer = null;
+          void tauriApi.addonMarkBootHealthy().catch(() => {});
+        }, 5000);
+      }
     })();
 
     return this.initPromise;
@@ -1739,6 +1814,7 @@ class AddonRuntimeManager {
       inst.hudViews.clear();
       this.running.delete(addonId);
     }
+    this.rateLimiter.reset(addonId);
     if (isTauriRuntime()) {
       void tauriApi.addonServerStopAll(addonId).catch(() => {});
       void tauriApi.addonHudCloseAll(addonId).catch(() => {});
@@ -1767,6 +1843,34 @@ class AddonRuntimeManager {
   async setGlobalEnabled(enabled: boolean): Promise<void> {
     await tauriApi.addonSetGlobalEnabled(enabled);
     await this.refresh();
+  }
+
+  async triggerEmergencySafeMode(): Promise<void> {
+    if (this.bootHealthyTimer !== null) {
+      window.clearTimeout(this.bootHealthyTimer);
+      this.bootHealthyTimer = null;
+    }
+    if (isTauriRuntime()) {
+      try {
+        await this.setGlobalEnabled(false);
+      } catch {
+        this.stopAll();
+      }
+    } else {
+      this.stopAll();
+    }
+    const toastId = useAddonStore.getState().pushToast({
+      addonId: "__system__",
+      addonName: "Safe Mode",
+      message: i18n.t("addons.safe_mode_hotkey_toast", {
+        defaultValue:
+          "All addons disabled (Safe Mode). Re-enable in Settings → Addons.",
+      }),
+      kind: "warning",
+    });
+    window.setTimeout(() => {
+      useAddonStore.getState().dismissToast(toastId);
+    }, 6000);
   }
 
   async setAddonEnabled(

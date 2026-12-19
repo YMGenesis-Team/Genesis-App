@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, RwLock as StdRwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -308,6 +308,84 @@ pub struct AddonRegistryEntry {
     pub installed_at: u64,
 }
 
+static CLI_SAFE_MODE_OVERRIDDEN: AtomicBool = AtomicBool::new(false);
+
+fn is_cli_safe_mode() -> bool {
+    static CLI_FLAG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *CLI_FLAG.get_or_init(|| {
+        std::env::args().any(|a| a == "--safe-mode" || a == "--addons-safe-mode")
+    })
+}
+
+fn is_cli_safe_mode_active() -> bool {
+    is_cli_safe_mode() && !CLI_SAFE_MODE_OVERRIDDEN.load(Ordering::Relaxed)
+}
+
+pub fn parse_semver_core(raw: &str) -> Option<(u64, u64, u64)> {
+    let trimmed = raw.trim();
+    let stripped = trimmed
+        .strip_prefix('v')
+        .or_else(|| trimmed.strip_prefix('V'))
+        .unwrap_or(trimmed);
+    let core = stripped
+        .split(['-', '+'])
+        .next()
+        .unwrap_or("")
+        .trim();
+    if core.is_empty() {
+        return None;
+    }
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse::<u64>().ok()?;
+    let minor = parts.next()?.parse::<u64>().ok()?;
+    let patch = match parts.next() {
+        Some(p) => p.parse::<u64>().ok()?,
+        None => 0,
+    };
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((major, minor, patch))
+}
+
+pub fn is_min_app_version_satisfied(min_app_version: Option<&str>) -> Result<(), String> {
+    let Some(raw) = min_app_version else {
+        return Ok(());
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(());
+    }
+    let req = parse_semver_core(trimmed)
+        .ok_or_else(|| format!("Invalid minAppVersion '{trimmed}'"))?;
+    let cur_str = env!("CARGO_PKG_VERSION");
+    let cur = parse_semver_core(cur_str).unwrap_or((0, 0, 0));
+    if cur < req {
+        return Err(format!(
+            "Requires Genesis v{}.{}.{} or newer (current v{cur_str})",
+            req.0, req.1, req.2
+        ));
+    }
+    Ok(())
+}
+
+pub fn check_addon_compatibility(manifest: &AddonManifest) -> (bool, Option<String>) {
+    if !is_platform_compatible(&manifest.platform) {
+        return (
+            false,
+            Some(format!(
+                "Requires platform '{}', current platform is '{}'",
+                manifest.platform,
+                current_addon_platform()
+            )),
+        );
+    }
+    if let Err(err) = is_min_app_version_satisfied(manifest.min_app_version.as_deref()) {
+        return (false, Some(err));
+    }
+    (true, None)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AddonRegistryState {
@@ -315,6 +393,12 @@ pub struct AddonRegistryState {
     pub global_enabled: bool,
     #[serde(default)]
     pub entries: HashMap<String, AddonRegistryEntry>,
+    #[serde(default)]
+    pub booting_in_progress: bool,
+    #[serde(default)]
+    pub boot_crash_streak: u8,
+    #[serde(default)]
+    pub safe_mode_triggered: bool,
 }
 
 fn default_true() -> bool {
@@ -326,6 +410,9 @@ impl Default for AddonRegistryState {
         Self {
             global_enabled: true,
             entries: HashMap::new(),
+            booting_in_progress: false,
+            boot_crash_streak: 0,
+            safe_mode_triggered: false,
         }
     }
 }
@@ -405,6 +492,7 @@ pub struct InstalledAddonDto {
     pub folder_name: String,
     pub valid: bool,
     pub compatible: bool,
+    pub incompatible_reason: Option<String>,
     pub error: Option<String>,
     pub manifest: Option<AddonManifest>,
     pub enabled: bool,
@@ -419,8 +507,17 @@ pub struct InstalledAddonDto {
 #[serde(rename_all = "camelCase")]
 pub struct AddonListResponse {
     pub global_enabled: bool,
+    pub safe_mode: bool,
+    pub safe_mode_reason: Option<String>,
     pub addons_dir: String,
     pub addons: Vec<InstalledAddonDto>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddonBootStartDto {
+    pub safe_mode: bool,
+    pub reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -490,7 +587,7 @@ pub async fn addon_list(state: tauri::State<'_, AppState>) -> Result<AddonListRe
                         installed_at: now_unix_u64(),
                     }
                 });
-                let compatible = is_platform_compatible(&manifest.platform);
+                let (compatible, incompatible_reason) = check_addon_compatibility(&manifest);
                 let needs_approval = permissions_need_approval(&manifest, entry);
                 let effective_enabled = entry.enabled && compatible && !needs_approval;
                 if entry.enabled && (!compatible || needs_approval) {
@@ -503,6 +600,7 @@ pub async fn addon_list(state: tauri::State<'_, AppState>) -> Result<AddonListRe
                     folder_name,
                     valid: true,
                     compatible,
+                    incompatible_reason,
                     error: None,
                     approved_permissions: entry.approved_permissions.clone(),
                     approved_network_domains: entry.approved_network_domains.clone(),
@@ -519,6 +617,7 @@ pub async fn addon_list(state: tauri::State<'_, AppState>) -> Result<AddonListRe
                     folder_name,
                     valid: false,
                     compatible: false,
+                    incompatible_reason: None,
                     error: Some(err),
                     manifest: None,
                     enabled: false,
@@ -538,8 +637,18 @@ pub async fn addon_list(state: tauri::State<'_, AppState>) -> Result<AddonListRe
 
     addons.sort_by(|a, b| a.id.cmp(&b.id));
 
+    let (safe_mode, safe_mode_reason, effective_global_enabled) = if is_cli_safe_mode_active() {
+        (true, Some("cli".to_string()), false)
+    } else if reg.safe_mode_triggered && !reg.global_enabled {
+        (true, Some("crash-guard".to_string()), false)
+    } else {
+        (false, None, reg.global_enabled)
+    };
+
     Ok(AddonListResponse {
-        global_enabled: reg.global_enabled,
+        global_enabled: effective_global_enabled,
+        safe_mode,
+        safe_mode_reason,
         addons_dir: root.display().to_string(),
         addons,
     })
@@ -611,19 +720,15 @@ pub async fn addon_get_bundle(
         .entries
         .get(&id)
         .ok_or_else(|| format!("Addon '{id}' is not registered"))?;
-    if !reg.global_enabled || !entry.enabled {
+    if is_cli_safe_mode_active() || !reg.global_enabled || !entry.enabled {
         return Err(format!("Addon '{id}' is disabled"));
     }
 
     let addon_dir = addons_root(&state)?.join(&id);
     let manifest = read_manifest_from_dir(&addon_dir, Some(&id))?;
-    if !is_platform_compatible(&manifest.platform) {
-        return Err(format!(
-            "Addon '{}' requires platform '{}', current platform is '{}'",
-            id,
-            manifest.platform,
-            current_addon_platform()
-        ));
+    let (compatible, incompatible_reason) = check_addon_compatibility(&manifest);
+    if !compatible {
+        return Err(incompatible_reason.unwrap_or_else(|| format!("Addon '{id}' is incompatible")));
     }
     if permissions_need_approval(&manifest, entry) {
         return Err(format!("Addon '{id}' requires permission approval"));
@@ -673,7 +778,70 @@ pub async fn addon_set_global_enabled(
     let _guard = registry_lock().lock().await;
     let mut reg = load_registry(&state)?;
     reg.global_enabled = enabled;
+    if enabled {
+        CLI_SAFE_MODE_OVERRIDDEN.store(true, Ordering::Relaxed);
+        reg.safe_mode_triggered = false;
+        reg.boot_crash_streak = 0;
+        reg.booting_in_progress = false;
+    }
     save_registry(&state, &reg)
+}
+
+#[tauri::command]
+pub async fn addon_mark_boot_start(
+    state: tauri::State<'_, AppState>,
+) -> Result<AddonBootStartDto, String> {
+    let _guard = registry_lock().lock().await;
+    if is_cli_safe_mode_active() {
+        return Ok(AddonBootStartDto {
+            safe_mode: true,
+            reason: Some("cli".to_string()),
+        });
+    }
+    let mut reg = load_registry(&state)?;
+    if reg.safe_mode_triggered && !reg.global_enabled {
+        return Ok(AddonBootStartDto {
+            safe_mode: true,
+            reason: Some("crash-guard".to_string()),
+        });
+    }
+    if !reg.global_enabled {
+        return Ok(AddonBootStartDto {
+            safe_mode: false,
+            reason: None,
+        });
+    }
+    if reg.booting_in_progress {
+        reg.boot_crash_streak = reg.boot_crash_streak.saturating_add(1);
+    }
+    if reg.boot_crash_streak >= 2 {
+        reg.safe_mode_triggered = true;
+        reg.global_enabled = false;
+        reg.booting_in_progress = false;
+        save_registry(&state, &reg)?;
+        return Ok(AddonBootStartDto {
+            safe_mode: true,
+            reason: Some("crash-guard".to_string()),
+        });
+    }
+    reg.booting_in_progress = true;
+    save_registry(&state, &reg)?;
+    Ok(AddonBootStartDto {
+        safe_mode: false,
+        reason: None,
+    })
+}
+
+#[tauri::command]
+pub async fn addon_mark_boot_healthy(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    let _guard = registry_lock().lock().await;
+    let mut reg = load_registry(&state)?;
+    if reg.booting_in_progress || reg.boot_crash_streak > 0 {
+        reg.booting_in_progress = false;
+        reg.boot_crash_streak = 0;
+        save_registry(&state, &reg)?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -699,13 +867,11 @@ pub async fn addon_set_enabled(
     });
 
     if enabled {
-        if !is_platform_compatible(&manifest.platform) {
-            return Err(format!(
-                "Addon '{}' requires platform '{}', current platform is '{}'",
-                id,
-                manifest.platform,
-                current_addon_platform()
-            ));
+        let (compatible, incompatible_reason) = check_addon_compatibility(&manifest);
+        if !compatible {
+            return Err(
+                incompatible_reason.unwrap_or_else(|| format!("Addon '{id}' is incompatible"))
+            );
         }
         if approve_permissions {
             entry.approved_permissions = manifest.permissions.clone();
@@ -786,7 +952,7 @@ pub async fn addon_install_zip(
     if entry.installed_at == 0 {
         entry.installed_at = now_unix_u64();
     }
-    let compatible = is_platform_compatible(&manifest.platform);
+    let (compatible, incompatible_reason) = check_addon_compatibility(&manifest);
     let needs_approval = permissions_need_approval(&manifest, entry);
     if needs_approval || !compatible {
         entry.enabled = false;
@@ -796,6 +962,7 @@ pub async fn addon_install_zip(
         folder_name: manifest.id.clone(),
         valid: true,
         compatible,
+        incompatible_reason,
         error: None,
         enabled: entry.enabled && compatible && !needs_approval,
         approved_permissions: entry.approved_permissions.clone(),
@@ -2264,5 +2431,23 @@ mod tests {
 
         assert!(is_platform_compatible("both"));
         assert!(is_platform_compatible(current_addon_platform()));
+    }
+
+    #[test]
+    fn min_app_version_parsing_and_enforcement() {
+        assert_eq!(parse_semver_core("1.0.0"), Some((1, 0, 0)));
+        assert_eq!(parse_semver_core("v1.16"), Some((1, 16, 0)));
+        assert_eq!(parse_semver_core("1.16.0-alpha.1"), Some((1, 16, 0)));
+        assert_eq!(parse_semver_core("2.3.4+build.5"), Some((2, 3, 4)));
+        assert_eq!(parse_semver_core("invalid"), None);
+        assert_eq!(parse_semver_core("1.2.3.4"), None);
+
+        assert!(is_min_app_version_satisfied(None).is_ok());
+        assert!(is_min_app_version_satisfied(Some("")).is_ok());
+        assert!(is_min_app_version_satisfied(Some("1.0.0")).is_ok());
+        assert!(is_min_app_version_satisfied(Some("v1.0")).is_ok());
+        assert!(is_min_app_version_satisfied(Some("99.0.0")).is_err());
+        assert!(is_min_app_version_satisfied(Some("1.16.0-alpha.1")).is_ok());
+        assert!(is_min_app_version_satisfied(Some("not-a-version")).is_err());
     }
 }

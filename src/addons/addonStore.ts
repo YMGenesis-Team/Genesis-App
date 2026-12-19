@@ -7,6 +7,7 @@ import type {
   AddonPageRegistration,
   AddonPlayerBarButton,
   AddonRuntimeStatus,
+  AddonSafeModeReason,
   AddonServerInfo,
   AddonToastItem,
   InstalledAddon,
@@ -17,6 +18,8 @@ let nextLogId = 1;
 
 interface AddonStoreState {
   globalEnabled: boolean;
+  safeMode: boolean;
+  safeModeReason: AddonSafeModeReason | null;
   addonsDir: string;
   addons: InstalledAddon[];
   loading: boolean;
@@ -33,9 +36,12 @@ interface AddonStoreState {
 
   setListData: (data: {
     globalEnabled: boolean;
+    safeMode?: boolean;
+    safeModeReason?: AddonSafeModeReason | null;
     addonsDir: string;
     addons: InstalledAddon[];
   }) => void;
+  setSafeMode: (safeMode: boolean, reason: AddonSafeModeReason | null) => void;
   setLoading: (loading: boolean) => void;
   setAddonStatus: (
     addonId: string,
@@ -74,6 +80,8 @@ interface AddonStoreState {
 
 export const useAddonStore = create<AddonStoreState>((set) => ({
   globalEnabled: true,
+  safeMode: false,
+  safeModeReason: null,
   addonsDir: "",
   addons: [],
   loading: false,
@@ -91,9 +99,13 @@ export const useAddonStore = create<AddonStoreState>((set) => ({
   setListData: (data) =>
     set({
       globalEnabled: data.globalEnabled,
+      safeMode: Boolean(data.safeMode),
+      safeModeReason: data.safeModeReason ?? null,
       addonsDir: data.addonsDir,
       addons: data.addons,
     }),
+
+  setSafeMode: (safeMode, safeModeReason) => set({ safeMode, safeModeReason }),
 
   setLoading: (loading) => set({ loading }),
 

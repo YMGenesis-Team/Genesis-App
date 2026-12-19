@@ -140,6 +140,12 @@ export function App() {
     const onKeyDown = (e: KeyboardEvent) => {
       const key = e.key.toLowerCase();
       const ctrl = e.ctrlKey || e.metaKey;
+      // Emergency Safe Mode shortcut: Ctrl+Shift+Alt+A disables all addons immediately
+      if (ctrl && e.shiftKey && e.altKey && key === "a") {
+        e.preventDefault();
+        void addonRuntime.triggerEmergencySafeMode();
+        return;
+      }
       // Block browser DevTools, reload, view-source, print, and save shortcuts
       if (
         e.key === "F12" ||

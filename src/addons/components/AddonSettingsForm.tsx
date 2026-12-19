@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { X } from "@phosphor-icons/react";
+import { ArrowCounterClockwise, X } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { addonRuntime } from "../addonRuntime";
 import { SettingsSwitch } from "../../features/settings/SettingsPrimitives";
@@ -13,8 +13,31 @@ function fieldInitialValue(
   if (field.key in stored) return stored[field.key];
   if (field.default !== undefined) return field.default;
   if (field.type === "toggle" || field.type === "boolean") return false;
-  if (field.type === "number") return field.min ?? 0;
+  if (field.type === "number" || field.type === "range") return field.min ?? 0;
   return "";
+}
+
+function getEffectiveValueByKey(
+  key: string,
+  stored: Record<string, unknown>,
+  schema: SettingsSchemaField[],
+): unknown {
+  if (key in stored) return stored[key];
+  const ref = schema.find((f) => f.key === key);
+  return ref ? fieldInitialValue(ref, stored) : undefined;
+}
+
+function isFieldVisible(
+  field: SettingsSchemaField,
+  stored: Record<string, unknown>,
+  schema: SettingsSchemaField[],
+): boolean {
+  const cond = field.visibleIf;
+  if (!cond) return true;
+  const actual = getEffectiveValueByKey(cond.key, stored, schema);
+  if (cond.equals !== undefined && actual !== cond.equals) return false;
+  if (cond.notEquals !== undefined && actual === cond.notEquals) return false;
+  return true;
 }
 
 export function AddonSettingsModal({
@@ -53,6 +76,16 @@ export function AddonSettingsModal({
     setValues((prev) => ({ ...prev, [key]: val }));
     void addonRuntime.updateAddonSettings(addon.id, { [key]: val });
   };
+
+  const handleResetDefaults = () => {
+    void addonRuntime.resetAddonSettings(addon.id).then((effective) => {
+      setValues(effective);
+    });
+  };
+
+  const visibleFields = manifest.settingsSchema.filter((field) =>
+    isFieldVisible(field, values, manifest.settingsSchema),
+  );
 
   return (
     <div className="fixed inset-0 z-[85] flex items-center justify-center p-4">
@@ -93,8 +126,97 @@ export function AddonSettingsModal({
             <div className="py-8 text-center text-xs text-muted">...</div>
           ) : (
             <div className="space-y-4">
-              {manifest.settingsSchema.map((field) => {
+              {visibleFields.map((field) => {
+                if (field.type === "section") {
+                  return (
+                    <div
+                      key={field.key}
+                      className="border-b border-border/40 pb-1.5 pt-2 first:pt-0"
+                    >
+                      <div className="text-[11px] font-bold uppercase tracking-wider text-accent">
+                        {field.label}
+                      </div>
+                      {field.description && (
+                        <div className="mt-0.5 text-[11px] text-muted">
+                          {field.description}
+                        </div>
+                      )}
+                    </div>
+                  );
+                }
+
+                if (field.type === "button") {
+                  return (
+                    <div
+                      key={field.key}
+                      className="flex items-center justify-between gap-4 rounded-xl bg-surface/60 px-3.5 py-3 ring-1 ring-border/40"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-fg">
+                          {field.label}
+                        </div>
+                        {field.description && (
+                          <div className="mt-0.5 text-[11px] text-muted">
+                            {field.description}
+                          </div>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        disabled={!addon.enabled}
+                        onClick={() =>
+                          addonRuntime.dispatchSettingsAction(addon.id, field.key)
+                        }
+                        className="shrink-0 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-accent-fg transition-opacity hover:opacity-90 disabled:opacity-45"
+                      >
+                        {field.buttonLabel || field.label}
+                      </button>
+                    </div>
+                  );
+                }
+
                 const val = fieldInitialValue(field, values);
+                if (field.type === "range") {
+                  const min = field.min ?? 0;
+                  const max = field.max ?? 100;
+                  const step = field.step ?? 1;
+                  const numVal = Number.isFinite(Number(val)) ? Number(val) : min;
+                  return (
+                    <label
+                      key={field.key}
+                      className="block rounded-xl bg-surface/60 px-3.5 py-3 ring-1 ring-border/40"
+                    >
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-fg">
+                            {field.label}
+                          </div>
+                          {field.description && (
+                            <div className="mt-0.5 text-[11px] text-muted">
+                              {field.description}
+                            </div>
+                          )}
+                        </div>
+                        <span className="shrink-0 rounded-md bg-bg/75 px-2 py-0.5 font-mono text-[11px] font-semibold text-accent ring-1 ring-border/45">
+                          {numVal}
+                          {field.unit ? ` ${field.unit}` : ""}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={min}
+                        max={max}
+                        step={step}
+                        value={numVal}
+                        onChange={(e) =>
+                          updateKey(field.key, Number(e.target.value))
+                        }
+                        className="mt-2.5 w-full cursor-pointer accent-[var(--accent)]"
+                      />
+                    </label>
+                  );
+                }
+
                 if (field.type === "toggle" || field.type === "boolean") {
                   return (
                     <div
@@ -243,6 +365,30 @@ export function AddonSettingsModal({
             </div>
           )}
         </div>
+
+        {!manifest.settingsPage && loaded && manifest.settingsSchema.length > 0 && (
+          <div className="flex items-center justify-between gap-2 border-t border-border/45 px-5 py-3">
+            <button
+              type="button"
+              onClick={handleResetDefaults}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-surface px-3 py-1.5 text-xs font-medium text-muted ring-1 ring-border/50 transition-colors hover:bg-hover hover:text-fg"
+            >
+              <ArrowCounterClockwise size={13} weight="bold" />
+              <span>
+                {t("addons.reset_defaults", {
+                  defaultValue: "Reset to defaults",
+                })}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-xl bg-accent px-4 py-1.5 text-xs font-semibold text-accent-fg transition-opacity hover:opacity-90"
+            >
+              {t("addons.close", { defaultValue: "Close" })}
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

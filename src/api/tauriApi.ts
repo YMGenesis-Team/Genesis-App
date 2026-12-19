@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  AddonBootStartResponse,
   AddonBundle,
   AddonHttpResponse,
   AddonHudInit,
@@ -623,6 +624,9 @@ export const tauriApi = {
   addonGetBundle: (id: string) => invoke<AddonBundle>("addon_get_bundle", { id }),
   addonSetGlobalEnabled: (enabled: boolean) =>
     invoke<void>("addon_set_global_enabled", { enabled }),
+  addonMarkBootStart: () =>
+    invoke<AddonBootStartResponse>("addon_mark_boot_start"),
+  addonMarkBootHealthy: () => invoke<void>("addon_mark_boot_healthy"),
   addonSetEnabled: (
     id: string,
     enabled: boolean,

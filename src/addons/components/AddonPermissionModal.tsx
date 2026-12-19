@@ -18,19 +18,30 @@ function riskBadgeStyle(risk: PermissionRisk): string {
 
 export function AddonPermissionModal({
   addon,
+  mode = "approve",
   onCancel,
   onApprove,
+  onDisable,
 }: {
   addon: InstalledAddon;
+  mode?: "approve" | "inspect";
   onCancel: () => void;
-  onApprove: () => void;
+  onApprove?: () => void;
+  onDisable?: () => void;
 }) {
   const { t } = useTranslation();
   const manifest = addon.manifest;
   if (!manifest) return null;
 
+  const isInspect = mode === "inspect";
   const perms = manifest.permissions ?? [];
   const domains = manifest.networkDomains ?? [];
+  const approvedPerms = new Set(addon.approvedPermissions ?? []);
+  const approvedDomains = new Set(
+    (addon.approvedNetworkDomains ?? []).map((d) => d.trim().toLowerCase()),
+  );
+  const hasPreviousApproval =
+    approvedPerms.size > 0 || approvedDomains.size > 0;
   const highestRisk = getHighestRisk(perms);
   const RiskIcon =
     highestRisk === "dangerous"
@@ -65,9 +76,13 @@ export function AddonPermissionModal({
             </div>
             <div className="min-w-0">
               <h3 className="truncate text-base font-bold text-fg">
-                {t("addons.perm_modal_title", {
-                  defaultValue: "Approve addon permissions",
-                })}
+                {isInspect
+                  ? t("addons.perm_inspect_title", {
+                      defaultValue: "Addon permissions",
+                    })
+                  : t("addons.perm_modal_title", {
+                      defaultValue: "Approve addon permissions",
+                    })}
               </h3>
               <p className="truncate text-xs text-muted">
                 {manifest.name} · v{manifest.version}
@@ -113,19 +128,49 @@ export function AddonPermissionModal({
               {perms.map((p) => {
                 const meta = PERMISSION_META[p];
                 const risk = meta?.risk ?? "dangerous";
+                const isApproved = approvedPerms.has(p);
+                const isNew = !isInspect && hasPreviousApproval && !isApproved;
                 return (
                   <div
                     key={p}
-                    className="rounded-xl bg-surface/60 px-3.5 py-2.5 ring-1 ring-border/40"
+                    className={`rounded-xl px-3.5 py-2.5 ring-1 ${
+                      isNew
+                        ? "bg-amber-500/8 ring-amber-500/35"
+                        : "bg-surface/60 ring-border/40"
+                    }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-fg">
-                        {meta
-                          ? t(meta.labelKey, { defaultValue: meta.defaultLabel })
-                          : p}
-                      </span>
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span className="truncate text-xs font-semibold text-fg">
+                          {meta
+                            ? t(meta.labelKey, { defaultValue: meta.defaultLabel })
+                            : p}
+                        </span>
+                        {isNew && (
+                          <span className="shrink-0 rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-amber-300 ring-1 ring-amber-500/35">
+                            {t("addons.perm_new", { defaultValue: "New" })}
+                          </span>
+                        )}
+                        {isInspect && (
+                          <span
+                            className={`shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-semibold ring-1 ${
+                              isApproved
+                                ? "bg-emerald-500/12 text-emerald-300 ring-emerald-500/25"
+                                : "bg-bg/70 text-muted ring-border/45"
+                            }`}
+                          >
+                            {isApproved
+                              ? t("addons.perm_approved", {
+                                  defaultValue: "Approved",
+                                })
+                              : t("addons.perm_pending", {
+                                  defaultValue: "Not approved",
+                                })}
+                          </span>
+                        )}
+                      </div>
                       <span
-                        className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ring-1 ${riskBadgeStyle(
+                        className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ring-1 ${riskBadgeStyle(
                           risk,
                         )}`}
                       >
@@ -149,42 +194,92 @@ export function AddonPermissionModal({
               <div className="flex items-center gap-1.5 text-xs font-semibold text-fg">
                 <Globe size={14} weight="bold" className="text-amber-300" />
                 <span>
-                  {t("addons.allowed_domains", {
-                    defaultValue: "Requested network domains",
-                  })}
+                  {isInspect
+                    ? t("addons.allowed_domains_inspect", {
+                        defaultValue: "Network domains",
+                      })
+                    : t("addons.allowed_domains", {
+                        defaultValue: "Requested network domains",
+                      })}
                 </span>
               </div>
               <div className="mt-1.5 flex flex-wrap gap-1.5">
-                {domains.map((d) => (
-                  <span
-                    key={d}
-                    className="rounded-md bg-bg/75 px-2 py-0.5 font-mono text-[11px] text-fg/85 ring-1 ring-border/50"
-                  >
-                    {d}
-                  </span>
-                ))}
+                {domains.map((d) => {
+                  const domApproved = approvedDomains.has(
+                    d.trim().toLowerCase(),
+                  );
+                  const domNew =
+                    !isInspect && hasPreviousApproval && !domApproved;
+                  return (
+                    <span
+                      key={d}
+                      className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-mono text-[11px] ring-1 ${
+                        domNew
+                          ? "bg-amber-500/12 text-amber-200 ring-amber-500/35"
+                          : "bg-bg/75 text-fg/85 ring-border/50"
+                      }`}
+                    >
+                      <span>{d}</span>
+                      {domNew && (
+                        <span className="rounded bg-amber-500/25 px-1 text-[9px] font-sans font-bold uppercase text-amber-300">
+                          {t("addons.perm_new", { defaultValue: "New" })}
+                        </span>
+                      )}
+                      {isInspect && !domApproved && (
+                        <span className="rounded bg-bg/80 px-1 text-[9px] font-sans text-muted">
+                          {t("addons.perm_pending", {
+                            defaultValue: "Not approved",
+                          })}
+                        </span>
+                      )}
+                    </span>
+                  );
+                })}
               </div>
             </div>
           )}
         </div>
 
         <div className="flex items-center justify-end gap-2 border-t border-border/45 px-5 py-3.5">
-          <button
-            type="button"
-            onClick={onCancel}
-            className="rounded-xl bg-surface px-4 py-2 text-xs font-semibold text-fg/80 ring-1 ring-border/50 transition-colors hover:bg-hover"
-          >
-            {t("addons.cancel", { defaultValue: "Cancel" })}
-          </button>
-          <button
-            type="button"
-            onClick={onApprove}
-            className="rounded-xl bg-accent px-4 py-2 text-xs font-semibold text-accent-fg transition-opacity hover:opacity-90"
-          >
-            {t("addons.approve_and_enable", {
-              defaultValue: "Allow & Enable",
-            })}
-          </button>
+          {isInspect ? (
+            <>
+              {addon.enabled && onDisable && (
+                <button
+                  type="button"
+                  onClick={onDisable}
+                  className="rounded-xl bg-danger/15 px-4 py-2 text-xs font-semibold text-danger ring-1 ring-danger/30 transition-colors hover:bg-danger/25"
+                >
+                  {t("addons.disable_addon", { defaultValue: "Disable" })}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onCancel}
+                className="rounded-xl bg-surface px-4 py-2 text-xs font-semibold text-fg/85 ring-1 ring-border/50 transition-colors hover:bg-hover"
+              >
+                {t("addons.close", { defaultValue: "Close" })}
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={onCancel}
+                className="rounded-xl bg-surface px-4 py-2 text-xs font-semibold text-fg/80 ring-1 ring-border/50 transition-colors hover:bg-hover"
+              >
+                {t("addons.cancel", { defaultValue: "Cancel" })}
+              </button>
+              <button
+                type="button"
+                onClick={onApprove}
+                className="rounded-xl bg-accent px-4 py-2 text-xs font-semibold text-accent-fg transition-opacity hover:opacity-90"
+              >
+                {t("addons.approve_and_enable", {
+                  defaultValue: "Allow & Enable",
+                })}
+              </button>
+            </>
+          )}
         </div>
       </div>
     </div>
