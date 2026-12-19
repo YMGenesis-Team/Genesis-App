@@ -199,6 +199,18 @@ export interface AddonEventMap {
   "theme:change": Record<string, string>;
   "settings:change": Record<string, unknown>;
   "settings:action": { key: string };
+  "track:end": { track: AddonTrackItem; playedSec: number; durationSec: number; completed: boolean };
+  "track:scrobble": { track: AddonTrackItem; playedSec: number; durationSec: number };
+  "library:like": { trackId: string; liked: boolean };
+  "lyrics:change": { trackId: string; hasLyrics: boolean; synced: boolean; source: string | null };
+  "lyrics:request": { requestId: string; providerId: string; track: { id: string; title: string; artist: string; album: string; durationSec: number } };
+  "route:change": { view: string; params: Record<string, unknown> };
+  "eq:change": { enabled: boolean; bands: number[] };
+  "hotkey:trigger": { id: string };
+  "ws:open": { wsId: string };
+  "ws:message": { wsId: string; data: string; isBase64?: boolean };
+  "ws:close": { wsId: string; code?: number | null; reason?: string };
+  "ws:error": { wsId: string; error: string };
   "ui:action": AddonUiActionEvent;
   "audio:frame": AddonAudioFrameEvent;
   "server:request": AddonServerRequestEvent;

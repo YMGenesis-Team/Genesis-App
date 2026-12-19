@@ -233,7 +233,10 @@ function buildSdkBootstrapScript(opts: SandboxDocOptions): string {
     lyrics: Object.freeze({
       get: function(params) { return rpc("lyrics.get", typeof params === "string" ? { trackId: params } : params); },
       getOverrides: function() { return rpc("lyrics.getOverrides"); },
-      saveOverrides: function(track, patch) { return rpc("lyrics.saveOverrides", { track: track, patch: patch }); }
+      saveOverrides: function(track, patch) { return rpc("lyrics.saveOverrides", { track: track, patch: patch }); },
+      registerProvider: function(opts) { return rpc("lyrics.registerProvider", opts || {}); },
+      unregisterProvider: function(id) { return rpc("lyrics.unregisterProvider", { id: id }); },
+      respondProvider: function(requestId, result) { return rpc("lyrics.respondProvider", { requestId: requestId, result: result }); }
     }),
     stats: Object.freeze({
       get: function(period) { return rpc("stats.get", { period: period || "month" }); },
@@ -286,6 +289,19 @@ function buildSdkBootstrapScript(opts: SandboxDocOptions): string {
       unregisterContextMenuItem: function(id) { return rpc("ui.unregisterContextMenuItem", { id: id }); },
       registerNowPlayingWidget: function(opts) { return rpc("ui.registerNowPlayingWidget", opts); },
       unregisterNowPlayingWidget: function(id) { return rpc("ui.unregisterNowPlayingWidget", { id: id }); },
+      registerAlbumContextMenuItem: function(opts) { return rpc("ui.registerEntityMenuItem", Object.assign({}, opts, { entity: "album" })); },
+      unregisterAlbumContextMenuItem: function(id) { return rpc("ui.unregisterEntityMenuItem", { entity: "album", id: id }); },
+      registerArtistContextMenuItem: function(opts) { return rpc("ui.registerEntityMenuItem", Object.assign({}, opts, { entity: "artist" })); },
+      unregisterArtistContextMenuItem: function(id) { return rpc("ui.unregisterEntityMenuItem", { entity: "artist", id: id }); },
+      registerPlaylistContextMenuItem: function(opts) { return rpc("ui.registerEntityMenuItem", Object.assign({}, opts, { entity: "playlist" })); },
+      unregisterPlaylistContextMenuItem: function(id) { return rpc("ui.unregisterEntityMenuItem", { entity: "playlist", id: id }); },
+      registerStatusBadge: function(opts) { return rpc("ui.registerStatusBadge", opts || {}); },
+      updateStatusBadge: function(id, patch) { return rpc("ui.updateStatusBadge", { id: id, patch: patch || {} }); },
+      unregisterStatusBadge: function(id) { return rpc("ui.unregisterStatusBadge", { id: id }); },
+      registerHomeSection: function(opts) { return rpc("ui.registerHomeSection", opts || {}); },
+      unregisterHomeSection: function(id) { return rpc("ui.unregisterHomeSection", { id: id }); },
+      registerHotkey: function(opts) { return rpc("ui.registerHotkey", opts || {}); },
+      unregisterHotkey: function(id) { return rpc("ui.unregisterHotkey", { id: id }); },
       navigate: function(route) { return rpc("ui.navigate", { route: route }); },
       getTheme: function() { return Promise.resolve(Object.assign({}, THEME)); }
     }),
@@ -304,13 +320,17 @@ function buildSdkBootstrapScript(opts: SandboxDocOptions): string {
           }
           return res;
         });
-      }
+      },
+      wsConnect: function(url) { return rpc("net.wsConnect", { url: url }); },
+      wsSend: function(wsId, data) { return rpc("net.wsSend", { wsId: wsId, data: typeof data === "string" ? data : JSON.stringify(data) }); },
+      wsClose: function(wsId) { return rpc("net.wsClose", { wsId: wsId }); }
     }),
     clipboard: Object.freeze({
       writeText: function(text) { return rpc("clipboard.writeText", { text: text }); }
     }),
     system: Object.freeze({
       openUrl: function(url) { return rpc("system.openUrl", { url: url }); },
+      notify: function(opts) { return rpc("system.notify", typeof opts === "string" ? { title: META.name, body: opts } : (opts || {})); },
       getAppInfo: function() { return rpc("system.getAppInfo"); }
     }),
     messaging: Object.freeze({

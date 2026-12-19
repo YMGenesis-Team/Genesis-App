@@ -4,6 +4,7 @@ import {
   isTauriRuntime,
   tauriApi,
   type TrackItem,
+  type TrackLyrics,
   type YnisonRemoteCommand,
 } from "../api/tauriApi";
 import { audioEngine, EQ_PRESETS } from "../audio/audioEngine";
@@ -15,10 +16,60 @@ import { AddonRateLimiter, type RateLimitCheckResult } from "./rateLimiter";
 import { buildSandboxedSrcdoc } from "./sdkBootstrap";
 import type {
   AddonBundle,
+  AddonEntityKind,
   AddonNetFetchRequest,
   AddonPermission,
   InstalledAddon,
 } from "./types";
+
+const RESERVED_SHORTCUTS = new Set([
+  "ctrl+shift+alt+a",
+  "f12",
+  "f5",
+  "ctrl+r",
+  "ctrl+u",
+  "ctrl+p",
+  "ctrl+s",
+  "ctrl+shift+i",
+  "ctrl+shift+j",
+  "ctrl+shift+c",
+  "ctrl+shift+r",
+]);
+
+function normalizeShortcut(raw: string): string {
+  const parts = raw
+    .toLowerCase()
+    .split("+")
+    .map((p) => p.trim())
+    .filter(Boolean);
+  let ctrl = false;
+  let alt = false;
+  let shift = false;
+  let key = "";
+  for (const p of parts) {
+    if (p === "ctrl" || p === "control" || p === "cmd" || p === "meta" || p === "mod") {
+      ctrl = true;
+    } else if (p === "alt" || p === "option") {
+      alt = true;
+    } else if (p === "shift") {
+      shift = true;
+    } else {
+      key = p;
+    }
+  }
+  const mods: string[] = [];
+  if (ctrl) mods.push("ctrl");
+  if (alt) mods.push("alt");
+  if (shift) mods.push("shift");
+  if (key) mods.push(key);
+  return mods.join("+");
+}
+
+interface PendingLyricsRequest {
+  addonId: string;
+  timer: number;
+  resolve: (res: TrackLyrics | null) => void;
+}
 
 interface ViewRegistration {
   viewId: string;
@@ -114,6 +165,8 @@ class AddonRuntimeManager {
   private authPaused = false;
   private rateLimiter = new AddonRateLimiter();
   private bootHealthyTimer: number | null = null;
+  private pendingLyricsRequests = new Map<string, PendingLyricsRequest>();
+  private nextLyricsReqId = 1;
 
   private ensureHostContainer(): HTMLDivElement {
     if (this.hostContainer && document.body.contains(this.hostContainer)) {
@@ -956,6 +1009,162 @@ class AddonRuntimeManager {
           .unregisterNowPlayingWidget(inst.id, String(params.id ?? ""));
         return true;
       }
+      case "ui.registerEntityMenuItem": {
+        this.requirePerm(inst, "ui.slots");
+        const id = String(params.id ?? "").trim();
+        const label = String(params.label ?? "").trim();
+        const entity = String(params.entity ?? "") as AddonEntityKind;
+        if (
+          !id ||
+          !label ||
+          (entity !== "album" && entity !== "artist" && entity !== "playlist")
+        ) {
+          throw new Error("registerEntityMenuItem requires entity, id, and label");
+        }
+        useAddonStore.getState().registerEntityMenuItem({
+          addonId: inst.id,
+          id,
+          entity,
+          label,
+          icon: typeof params.icon === "string" ? params.icon : undefined,
+        });
+        return true;
+      }
+      case "ui.unregisterEntityMenuItem": {
+        this.requirePerm(inst, "ui.slots");
+        const entity = String(params.entity ?? "") as AddonEntityKind;
+        useAddonStore
+          .getState()
+          .unregisterEntityMenuItem(inst.id, entity, String(params.id ?? ""));
+        return true;
+      }
+      case "ui.registerStatusBadge": {
+        this.requirePerm(inst, "ui.slots");
+        const id = String(params.id ?? "").trim();
+        const text = String(params.text ?? "").trim();
+        if (!id || !text) {
+          throw new Error("registerStatusBadge requires id and text");
+        }
+        useAddonStore.getState().registerStatusBadge({
+          addonId: inst.id,
+          id,
+          text,
+          icon: typeof params.icon === "string" ? params.icon : undefined,
+          tooltip: typeof params.tooltip === "string" ? params.tooltip : undefined,
+          clickable: Boolean(params.clickable),
+        });
+        return true;
+      }
+      case "ui.updateStatusBadge": {
+        this.requirePerm(inst, "ui.slots");
+        const id = String(params.id ?? "");
+        const patch = (params.patch ?? {}) as Record<string, unknown>;
+        useAddonStore.getState().updateStatusBadge(inst.id, id, {
+          ...(typeof patch.text === "string" ? { text: patch.text } : {}),
+          ...(typeof patch.icon === "string" ? { icon: patch.icon } : {}),
+          ...(typeof patch.tooltip === "string" ? { tooltip: patch.tooltip } : {}),
+          ...(typeof patch.clickable === "boolean"
+            ? { clickable: patch.clickable }
+            : {}),
+        });
+        return true;
+      }
+      case "ui.unregisterStatusBadge": {
+        this.requirePerm(inst, "ui.slots");
+        useAddonStore
+          .getState()
+          .unregisterStatusBadge(inst.id, String(params.id ?? ""));
+        return true;
+      }
+      case "ui.registerHomeSection": {
+        this.requirePerm(inst, "ui.slots");
+        const id = String(params.id ?? "").trim();
+        const title = String(params.title ?? "").trim();
+        const file = String(params.file ?? "").trim();
+        if (!id || !title || !file) {
+          throw new Error("registerHomeSection requires id, title, and file");
+        }
+        useAddonStore.getState().registerHomeSection({
+          addonId: inst.id,
+          id,
+          title,
+          file,
+          height: typeof params.height === "number" ? params.height : undefined,
+          order: typeof params.order === "number" ? params.order : undefined,
+        });
+        return true;
+      }
+      case "ui.unregisterHomeSection": {
+        this.requirePerm(inst, "ui.slots");
+        useAddonStore
+          .getState()
+          .unregisterHomeSection(inst.id, String(params.id ?? ""));
+        return true;
+      }
+      case "ui.registerHotkey": {
+        this.requirePerm(inst, "ui.hotkeys");
+        const id = String(params.id ?? "").trim();
+        const rawShortcut = String(params.shortcut ?? "").trim();
+        if (!id || !rawShortcut) {
+          throw new Error("registerHotkey requires id and shortcut");
+        }
+        const shortcut = normalizeShortcut(rawShortcut);
+        if (!shortcut || RESERVED_SHORTCUTS.has(shortcut)) {
+          throw new Error(`Shortcut '${rawShortcut}' is reserved or invalid`);
+        }
+        useAddonStore.getState().registerHotkey({
+          addonId: inst.id,
+          id,
+          shortcut,
+          description:
+            typeof params.description === "string"
+              ? params.description
+              : undefined,
+        });
+        return true;
+      }
+      case "ui.unregisterHotkey": {
+        this.requirePerm(inst, "ui.hotkeys");
+        useAddonStore
+          .getState()
+          .unregisterHotkey(inst.id, String(params.id ?? ""));
+        return true;
+      }
+      case "lyrics.registerProvider": {
+        this.requirePerm(inst, "lyrics.provider");
+        const id = String(params.id ?? "").trim();
+        const name = String(params.name ?? "").trim();
+        if (!id || !name) {
+          throw new Error("registerProvider requires id and name");
+        }
+        useAddonStore.getState().registerLyricsProvider({
+          addonId: inst.id,
+          id,
+          name,
+          priority: typeof params.priority === "number" ? params.priority : 0,
+          supportsTranslation: Boolean(params.supportsTranslation),
+        });
+        return true;
+      }
+      case "lyrics.unregisterProvider": {
+        this.requirePerm(inst, "lyrics.provider");
+        useAddonStore
+          .getState()
+          .unregisterLyricsProvider(inst.id, String(params.id ?? ""));
+        return true;
+      }
+      case "lyrics.respondProvider": {
+        this.requirePerm(inst, "lyrics.provider");
+        const requestId = String(params.requestId ?? "");
+        const pending = this.pendingLyricsRequests.get(requestId);
+        if (!pending || pending.addonId !== inst.id) {
+          return false;
+        }
+        window.clearTimeout(pending.timer);
+        this.pendingLyricsRequests.delete(requestId);
+        pending.resolve((params.result as TrackLyrics | null) ?? null);
+        return true;
+      }
       case "ui.navigate": {
         this.requirePerm(inst, "ui.slots");
         const route = (params.route ?? {}) as Record<string, unknown>;
@@ -1024,6 +1233,39 @@ class AddonRuntimeManager {
           this.rateLimiter.releaseNetFetch(inst.id);
         }
       }
+      case "net.wsConnect": {
+        if (
+          !inst.bundle.approvedPermissions.includes("network.any") &&
+          !inst.bundle.approvedPermissions.includes("network")
+        ) {
+          throw new Error(
+            'Permission denied: "network" or "network.any" is required',
+          );
+        }
+        const url = String(params.url ?? "").trim();
+        if (!url) throw new Error("WebSocket URL is required");
+        const wsId = await tauriApi.addonWsConnect(inst.id, url);
+        return { wsId };
+      }
+      case "net.wsSend": {
+        if (
+          !inst.bundle.approvedPermissions.includes("network.any") &&
+          !inst.bundle.approvedPermissions.includes("network")
+        ) {
+          throw new Error(
+            'Permission denied: "network" or "network.any" is required',
+          );
+        }
+        const wsId = String(params.wsId ?? "");
+        const data = String(params.data ?? "");
+        await tauriApi.addonWsSend(inst.id, wsId, data);
+        return true;
+      }
+      case "net.wsClose": {
+        const wsId = String(params.wsId ?? "");
+        await tauriApi.addonWsClose(inst.id, wsId);
+        return true;
+      }
 
       // ---- Clipboard & System ----
       case "clipboard.writeText": {
@@ -1045,6 +1287,34 @@ class AddonRuntimeManager {
           throw new Error("Only https:// URLs can be opened externally");
         }
         await openUrl(parsed.toString());
+        return true;
+      }
+      case "system.notify": {
+        this.requirePerm(inst, "system.notify");
+        this.enforceRateLimit(inst, this.rateLimiter.checkToast(inst.id));
+        const title = String(params.title ?? inst.bundle.manifest.name).trim();
+        const body = String(params.body ?? "").trim();
+        if (!title && !body) return false;
+        if (
+          typeof Notification !== "undefined" &&
+          Notification.permission === "granted"
+        ) {
+          try {
+            new Notification(title, { body });
+            return true;
+          } catch {
+            // Fall through to in-app toast
+          }
+        }
+        const toastId = useAddonStore.getState().pushToast({
+          addonId: inst.id,
+          addonName: title || inst.bundle.manifest.name,
+          message: body || title,
+          kind: "info",
+        });
+        window.setTimeout(() => {
+          useAddonStore.getState().dismissToast(toastId);
+        }, 4200);
         return true;
       }
       case "system.getAppInfo": {
@@ -1466,21 +1736,106 @@ class AddonRuntimeManager {
 
   private setupHostWatchers() {
     if (!this.unsubStore) {
-      let prevTrackId = useAppStore.getState().currentTrack.id;
-      let prevPlaying = useAppStore.getState().isPlaying;
-      let prevVolume = useAppStore.getState().volume;
-      let prevRepeat = useAppStore.getState().repeat;
-      let prevShuffle = useAppStore.getState().shuffle;
-      let prevQueueRef = useAppStore.getState().queue;
-      let prevQueueIdx = useAppStore.getState().queueIndex;
+      const initS = useAppStore.getState();
+      let prevTrackId = initS.currentTrack.id;
+      let prevTrackItem = trackItemFromCurrent(initS);
+      let prevDurationSec = initS.currentTrack.durationSec;
+      let prevPositionSec = initS.positionSec;
+      let scrobbledTrackId: string | null = null;
+      let prevPlaying = initS.isPlaying;
+      let prevVolume = initS.volume;
+      let prevRepeat = initS.repeat;
+      let prevShuffle = initS.shuffle;
+      let prevQueueRef = initS.queue;
+      let prevQueueIdx = initS.queueIndex;
+      let prevLikedIds = new Set(initS.likedIds);
+      let prevRouteKey = JSON.stringify(initS.route);
+      let prevEqEnabled = initS.eqEnabled;
+      let prevEqBandsKey = JSON.stringify(initS.eqBands);
 
       this.unsubStore = useAppStore.subscribe((state) => {
         if (state.currentTrack.id !== prevTrackId) {
+          if (prevTrackItem && prevTrackId !== "idle") {
+            const completed =
+              prevDurationSec > 0 && prevPositionSec >= prevDurationSec - 2.5;
+            this.broadcastPermissionedEvent("player.read", "track:end", {
+              track: prevTrackItem,
+              playedSec: prevPositionSec,
+              durationSec: prevDurationSec,
+              completed,
+            });
+          }
           prevTrackId = state.currentTrack.id;
+          prevTrackItem = trackItemFromCurrent(state);
+          prevDurationSec = state.currentTrack.durationSec;
+          prevPositionSec = state.positionSec;
+          scrobbledTrackId = null;
           this.broadcastPermissionedEvent("player.read", "track:change", {
-            track: trackItemFromCurrent(state),
+            track: prevTrackItem,
             summary: state.currentTrack,
             coverUrl: state.currentCoverUrl,
+          });
+        } else {
+          prevPositionSec = state.positionSec;
+          prevDurationSec = state.currentTrack.durationSec;
+          if (
+            prevTrackItem &&
+            prevTrackId !== "idle" &&
+            scrobbledTrackId !== prevTrackId &&
+            prevDurationSec >= 30 &&
+            state.positionSec >= Math.min(240, prevDurationSec * 0.5)
+          ) {
+            scrobbledTrackId = prevTrackId;
+            this.broadcastPermissionedEvent("player.read", "track:scrobble", {
+              track: prevTrackItem,
+              playedSec: state.positionSec,
+              durationSec: prevDurationSec,
+            });
+          }
+        }
+
+        if (state.likedIds !== prevLikedIds) {
+          const added: string[] = [];
+          const removed: string[] = [];
+          for (const id of state.likedIds) {
+            if (!prevLikedIds.has(id)) added.push(id);
+          }
+          for (const id of prevLikedIds) {
+            if (!state.likedIds.has(id)) removed.push(id);
+          }
+          prevLikedIds = new Set(state.likedIds);
+          if (added.length + removed.length <= 5) {
+            for (const trackId of added) {
+              this.broadcastPermissionedEvent("library.read", "library:like", {
+                trackId,
+                liked: true,
+              });
+            }
+            for (const trackId of removed) {
+              this.broadcastPermissionedEvent("library.read", "library:like", {
+                trackId,
+                liked: false,
+              });
+            }
+          }
+        }
+
+        const routeKey = JSON.stringify(state.route);
+        if (routeKey !== prevRouteKey) {
+          prevRouteKey = routeKey;
+          this.broadcastPermissionedEvent("ui.slots", "route:change", {
+            view: state.route.view,
+            params: state.route,
+          });
+        }
+
+        const eqBandsKey = JSON.stringify(state.eqBands);
+        if (state.eqEnabled !== prevEqEnabled || eqBandsKey !== prevEqBandsKey) {
+          prevEqEnabled = state.eqEnabled;
+          prevEqBandsKey = eqBandsKey;
+          this.broadcastPermissionedEvent("eq.control", "eq:change", {
+            enabled: state.eqEnabled,
+            bands: state.eqBands,
           });
         }
 
@@ -1611,6 +1966,30 @@ class AddonRuntimeManager {
           } else {
             void this.refresh();
           }
+        });
+
+        void listen<{
+          addonId: string;
+          wsId: string;
+          kind: "open" | "message" | "close" | "error";
+          data?: string;
+          isBase64?: boolean;
+          code?: number | null;
+          reason?: string;
+          error?: string;
+        }>("addon-ws:event", (ev) => {
+          const p = ev.payload;
+          if (!p) return;
+          const inst = this.running.get(p.addonId);
+          if (!inst) return;
+          this.broadcastToAddon(inst, `ws:${p.kind}`, {
+            wsId: p.wsId,
+            data: p.data,
+            isBase64: p.isBase64,
+            code: p.code,
+            reason: p.reason,
+            error: p.error,
+          });
         });
 
         void listen<{
@@ -1874,10 +2253,18 @@ class AddonRuntimeManager {
       inst.hudViews.clear();
       this.running.delete(addonId);
     }
+    for (const [reqId, pending] of this.pendingLyricsRequests.entries()) {
+      if (pending.addonId === addonId) {
+        window.clearTimeout(pending.timer);
+        this.pendingLyricsRequests.delete(reqId);
+        pending.resolve(null);
+      }
+    }
     this.rateLimiter.reset(addonId);
     if (isTauriRuntime()) {
       void tauriApi.addonServerStopAll(addonId).catch(() => {});
       void tauriApi.addonHudCloseAll(addonId).catch(() => {});
+      void tauriApi.addonWsCloseAll(addonId).catch(() => {});
     }
     useAddonStore.getState().clearAddonSlots(addonId);
     useAddonStore.getState().setAddonStatus(addonId, "stopped");
@@ -2021,11 +2408,75 @@ class AddonRuntimeManager {
 
   dispatchUiAction(
     addonId: string,
-    payload: { kind: "playerBar" | "contextMenu"; id: string; track?: TrackItem },
+    payload: {
+      kind:
+        | "playerBar"
+        | "contextMenu"
+        | "albumContextMenu"
+        | "artistContextMenu"
+        | "playlistContextMenu"
+        | "statusBadge";
+      id: string;
+      track?: TrackItem;
+      item?: unknown;
+    },
   ) {
     const inst = this.running.get(addonId);
     if (!inst || !inst.bundle.approvedPermissions.includes("ui.slots")) return;
     this.broadcastToAddon(inst, "ui:action", payload);
+  }
+
+  dispatchHotkey(addonId: string, id: string) {
+    const inst = this.running.get(addonId);
+    if (!inst || !inst.bundle.approvedPermissions.includes("ui.hotkeys")) return;
+    this.broadcastToAddon(inst, "hotkey:trigger", { id });
+  }
+
+  notifyLyricsChanged(payload: {
+    trackId: string;
+    hasLyrics: boolean;
+    synced: boolean;
+    source: string | null;
+  }) {
+    this.broadcastPermissionedEvent("lyrics.read", "lyrics:change", payload);
+  }
+
+  getAddonSvgIcon(addonId: string, iconPath: string): string | null {
+    const inst = this.running.get(addonId);
+    if (!inst) return null;
+    const clean = iconPath.replace(/^\.\//, "").replace(/^\/+/, "");
+    return inst.bundle.files[clean] ?? null;
+  }
+
+  requestAddonLyrics(
+    addonId: string,
+    providerId: string,
+    track: {
+      id: string;
+      title: string;
+      artist: string;
+      album: string;
+      durationSec: number;
+    },
+    timeoutMs = 4000,
+  ): Promise<TrackLyrics | null> {
+    const inst = this.running.get(addonId);
+    if (!inst || !inst.bundle.approvedPermissions.includes("lyrics.provider")) {
+      return Promise.resolve(null);
+    }
+    const requestId = `lyr-${this.nextLyricsReqId++}`;
+    return new Promise<TrackLyrics | null>((resolve) => {
+      const timer = window.setTimeout(() => {
+        this.pendingLyricsRequests.delete(requestId);
+        resolve(null);
+      }, timeoutMs);
+      this.pendingLyricsRequests.set(requestId, { addonId, timer, resolve });
+      this.broadcastToAddon(inst, "lyrics:request", {
+        requestId,
+        providerId,
+        track,
+      });
+    });
   }
 }
 

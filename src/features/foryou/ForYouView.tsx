@@ -25,6 +25,8 @@ import { formatNumber } from "../../utils/formatLocale";
 import { useIsMobile } from "../../utils/isMobile";
 import { SectionHeader } from "../common/Section";
 import { useTranslation } from "react-i18next";
+import { useAddonStore } from "../../addons/addonStore";
+import { AddonIframeView } from "../../addons/components/AddonIframeView";
 
 const STATION_FILTERS = [
   { id: "all", labelKey: "foryou.top" },
@@ -49,6 +51,7 @@ function chunkChart(tracks: TrackItem[], rows: number): TrackItem[][] {
 
 export function ForYouView({ scrollContainerRef: _ }: ForYouViewProps) {
   const { t } = useTranslation();
+  const addonHomeSections = useAddonStore((s) => s.homeSections);
   const {
     account,
     likedTracks,
@@ -815,6 +818,25 @@ export function ForYouView({ scrollContainerRef: _ }: ForYouViewProps) {
               </HorizontalShelf>
             </section>
           )}
+
+          {[...addonHomeSections]
+            .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+            .map((sec) => (
+              <section key={`${sec.addonId}:${sec.id}`} className="space-y-4">
+                <SectionHeader title={sec.title} />
+                <div
+                  className="overflow-hidden rounded-2xl bg-surface/40 ring-1 ring-border/40"
+                  style={{ height: sec.height ?? 260 }}
+                >
+                  <AddonIframeView
+                    addonId={sec.addonId}
+                    file={sec.file}
+                    viewId={`home:${sec.addonId}:${sec.id}`}
+                    className="h-full w-full"
+                  />
+                </div>
+              </section>
+            ))}
         </>
       )}
     </div>

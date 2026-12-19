@@ -13,3 +13,9 @@
     - **Create starter addon**: генератор шаблонов (`minimal`, `page`, `visualizer`, `scrobbler`).
     - **Storage Inspector**: просмотр JSON-хранилища аддона, индикатор занятого места, копирование JSON, очистка данных (с сохранением настроек или полностью).
   - Улучшена консоль логов в карточке аддона: добавлены фильтры по уровню (`All / Info / Warn / Error`), поиск и копирование отфильтрованных записей.
+- Система аддонов (Фаза 3 — новые API, события, провайдеры, WebSocket и UI-слоты):
+  - Добавлены события жизненного цикла: `track:end`, `track:scrobble` (50% или 240 с), `library:like`, `lyrics:change`, `route:change`, `eq:change`.
+  - Добавлены кастомные провайдеры текстов (`lyrics.provider`): `genesis.lyrics.registerProvider` / `unregisterProvider` / `respondProvider`, событие `lyrics:request` с таймаутом 4 с, приоритет до/после встроенного источника и переключатель источника в `LyricsView`.
+  - Добавлен WebSocket-клиент (`genesis.net.wsConnect` / `wsSend` / `wsClose`) через Rust-прокси (`wss://` и loopback `ws://`, проверка `networkDomains`, до 3 сокетов на аддон, лимит 1 МБ/сообщение).
+  - Добавлены права `ui.hotkeys` (`registerHotkey` с защитой от системных хоткеев и событием `hotkey:trigger`) и `system.notify` (OS-уведомление с fallback на тост).
+  - Добавлены новые UI-слоты: действия для альбомов/артистов/плейлистов (`registerAlbumContextMenuItem`, `registerArtistContextMenuItem`, `registerPlaylistContextMenuItem`), статус-бейджи в сайдбаре (`registerStatusBadge`), секции на экране «Для вас» (`registerHomeSection`) и поддержка кастомных санитизированных `.svg`-иконок из папки аддона.

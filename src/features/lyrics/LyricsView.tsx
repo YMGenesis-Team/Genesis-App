@@ -21,6 +21,8 @@ import {
 } from "../../store/appStore";
 import { useTranslation } from "react-i18next";
 import i18n from "../../i18n";
+import { addonRuntime } from "../../addons/addonRuntime";
+import { useAddonStore } from "../../addons/addonStore";
 
 export type LyricsAvailability = "loading" | "found" | "empty";
 
@@ -71,6 +73,8 @@ export function LyricsView({
   onAvailabilityChange,
 }: LyricsViewProps) {
   const { t } = useTranslation();
+  const addonLyricsProviders = useAddonStore((s) => s.lyricsProviders);
+  const [selectedAddonSource, setSelectedAddonSource] = useState<string>("auto");
   const {
     currentTrack,
     currentCoverUrl,
@@ -239,22 +243,105 @@ export function LyricsView({
     setNotFound(false);
     setLyrics(null);
 
-    tauriApi
-      .getTrackLyrics({
-        trackId: currentTrack.id,
+    const fetchWithAddons = async (): Promise<TrackLyrics | null> => {
+      const trackReq = {
+        id: currentTrack.id,
         title: currentTrack.title,
         artist: currentTrack.artist,
         album: currentTrack.album,
         durationSec: currentTrack.durationSec,
-        providers: enabledProviderIds,
-        preferWordSync: effectivePreferWordSync,
-        forceRefresh: refreshTick > 0,
-      })
+      };
+      const sortedAddons = [...addonLyricsProviders].sort(
+        (a, b) => b.priority - a.priority,
+      );
+
+      if (selectedAddonSource.startsWith("addon:")) {
+        const parts = selectedAddonSource.split(":");
+        const targetAddonId = parts[1];
+        const targetProviderId = parts.slice(2).join(":");
+        const res = await addonRuntime.requestAddonLyrics(
+          targetAddonId,
+          targetProviderId,
+          trackReq,
+          4000,
+        );
+        if (res && (res.hasSync || res.plainText)) return res;
+      } else if (selectedAddonSource === "auto" && sortedAddons.length > 0) {
+        for (const p of sortedAddons.filter((x) => x.priority > 0)) {
+          const res = await addonRuntime.requestAddonLyrics(
+            p.addonId,
+            p.id,
+            trackReq,
+            4000,
+          );
+          if (cancelled) return null;
+          if (res && (res.hasSync || res.plainText)) return res;
+        }
+      }
+
+      let builtin: TrackLyrics | null = null;
+      try {
+        builtin = await tauriApi.getTrackLyrics({
+          trackId: currentTrack.id,
+          title: currentTrack.title,
+          artist: currentTrack.artist,
+          album: currentTrack.album,
+          durationSec: currentTrack.durationSec,
+          providers: enabledProviderIds,
+          preferWordSync: effectivePreferWordSync,
+          forceRefresh: refreshTick > 0,
+        });
+      } catch {
+        builtin = null;
+      }
+      if (builtin && (builtin.hasSync || builtin.plainText)) return builtin;
+
+      if (selectedAddonSource === "auto" && sortedAddons.length > 0) {
+        for (const p of sortedAddons.filter((x) => x.priority <= 0)) {
+          const res = await addonRuntime.requestAddonLyrics(
+            p.addonId,
+            p.id,
+            trackReq,
+            4000,
+          );
+          if (cancelled) return null;
+          if (res && (res.hasSync || res.plainText)) return res;
+        }
+      }
+      return builtin;
+    };
+
+    void fetchWithAddons()
       .then((res) => {
-        if (!cancelled) setLyrics(res);
+        if (cancelled) return;
+        if (res && (res.hasSync || res.plainText)) {
+          setLyrics(res);
+          addonRuntime.notifyLyricsChanged({
+            trackId: currentTrack.id,
+            hasLyrics: true,
+            synced: Boolean(res.hasSync),
+            source: res.source ?? res.providerId ?? null,
+          });
+        } else {
+          setNotFound(true);
+          addonRuntime.notifyLyricsChanged({
+            trackId: currentTrack.id,
+            hasLyrics: false,
+            synced: false,
+            source: null,
+          });
+        }
       })
       .catch(() => {
-        if (!cancelled) setNotFound(true);
+        if (!cancelled) {
+          setNotFound(true);
+          addonRuntime.notifyLyricsChanged({
+            trackId: currentTrack.id,
+            hasLyrics: false,
+            synced: false,
+            source: null,
+          });
+        }
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -273,6 +360,8 @@ export function LyricsView({
     enabledProviderIds,
     effectivePreferWordSync,
     refreshTick,
+    selectedAddonSource,
+    addonLyricsProviders,
   ]);
 
   const effectiveTime =
@@ -452,6 +541,25 @@ export function LyricsView({
           )}
         </span>
         <div className="flex items-center gap-1.5">
+          {!clean && addonLyricsProviders.length > 0 && (
+            <select
+              value={selectedAddonSource}
+              onChange={(e) => setSelectedAddonSource(e.target.value)}
+              className="rounded-lg bg-surface/80 px-2 py-1 text-[11px] text-fg/85 ring-1 ring-border/50 focus:outline-none focus:ring-accent"
+              aria-label="Lyrics source"
+            >
+              <option value="auto">Auto (built-in + addons)</option>
+              <option value="builtin">Built-in only</option>
+              {addonLyricsProviders.map((p) => {
+                const key = `addon:${p.addonId}:${p.id}`;
+                return (
+                  <option key={key} value={key}>
+                    {p.name}
+                  </option>
+                );
+              })}
+            </select>
+          )}
           {trackOverride && (
             <button
               type="button"

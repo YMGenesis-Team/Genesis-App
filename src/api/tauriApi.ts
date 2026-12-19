@@ -655,6 +655,14 @@ export const tauriApi = {
     invoke<void>("addon_storage_set", { id, dataJson }),
   addonNetFetch: (id: string, req: AddonNetFetchRequest) =>
     invoke<AddonNetFetchResponse>("addon_net_fetch", { id, req }),
+  addonWsConnect: (id: string, url: string) =>
+    invoke<string>("addon_ws_connect", { id, url }),
+  addonWsSend: (id: string, wsId: string, data: string) =>
+    invoke<void>("addon_ws_send", { id, wsId, data }),
+  addonWsClose: (id: string, wsId: string) =>
+    invoke<void>("addon_ws_close", { id, wsId }),
+  addonWsCloseAll: (id: string) =>
+    invoke<void>("addon_ws_close_all", { id }),
   addonServerStart: (id: string, opts: AddonServerStartOptions) =>
     invoke<AddonServerInfo>("addon_server_start", { id, opts }),
   addonServerStop: (id: string, serverId: string) =>

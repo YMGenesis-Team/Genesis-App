@@ -26,6 +26,7 @@ import {
 } from "../store/appStore";
 import { usePinnedReorder } from "../utils/usePinnedReorder";
 import { useTranslation } from "react-i18next";
+import { addonRuntime } from "../addons/addonRuntime";
 import { useAddonStore } from "../addons/addonStore";
 import { AddonIcon } from "../addons/icons";
 
@@ -46,6 +47,7 @@ const MAIN_NAV: {
 export function Sidebar() {
   const { t } = useTranslation();
   const addonPages = useAddonStore((s) => s.pages);
+  const addonStatusBadges = useAddonStore((s) => s.statusBadges);
   const {
     route,
     sidebarCollapsed,
@@ -376,6 +378,7 @@ export function Sidebar() {
                   }`}
                 >
                   <AddonIcon
+                    addonId={pg.addonId}
                     name={pg.icon}
                     size={18}
                     weight={active ? "fill" : "regular"}
@@ -514,6 +517,54 @@ export function Sidebar() {
           !playerBarInset ? "pb-[88px]" : ""
         }`}
       >
+        {addonStatusBadges.length > 0 && (
+          <div className="mb-1.5 flex flex-col gap-1">
+            {addonStatusBadges.map((badge) => {
+              const cls = `flex w-full items-center rounded-lg bg-surface/65 px-2 py-1 text-[11px] font-medium text-fg/80 ring-1 ring-border/40 transition-colors ${
+                sidebarCollapsed ? "justify-center" : "gap-2"
+              } ${badge.clickable ? "cursor-pointer hover:bg-hover hover:text-fg" : ""}`;
+              const inner = (
+                <>
+                  {badge.icon && (
+                    <AddonIcon
+                      addonId={badge.addonId}
+                      name={badge.icon}
+                      size={13}
+                      className="shrink-0 text-accent"
+                    />
+                  )}
+                  {!sidebarCollapsed && (
+                    <span className="truncate">{badge.text}</span>
+                  )}
+                </>
+              );
+              return badge.clickable ? (
+                <button
+                  key={`${badge.addonId}:${badge.id}`}
+                  type="button"
+                  title={badge.tooltip || badge.text}
+                  onClick={() =>
+                    addonRuntime.dispatchUiAction(badge.addonId, {
+                      kind: "statusBadge",
+                      id: badge.id,
+                    })
+                  }
+                  className={cls}
+                >
+                  {inner}
+                </button>
+              ) : (
+                <div
+                  key={`${badge.addonId}:${badge.id}`}
+                  title={badge.tooltip || badge.text}
+                  className={cls}
+                >
+                  {inner}
+                </div>
+              );
+            })}
+          </div>
+        )}
         <button
           title={sidebarCollapsed ? t("app.nastroyki") : undefined}
           onClick={() => navigate({ view: "settings" })}

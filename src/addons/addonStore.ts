@@ -1,7 +1,12 @@
 import { create } from "zustand";
 import type {
   AddonContextMenuItem,
+  AddonEntityKind,
+  AddonEntityMenuItem,
+  AddonHomeSection,
+  AddonHotkeyRegistration,
   AddonLogEntry,
+  AddonLyricsProviderRegistration,
   AddonModalRequest,
   AddonNowPlayingWidget,
   AddonPageRegistration,
@@ -9,6 +14,7 @@ import type {
   AddonRuntimeStatus,
   AddonSafeModeReason,
   AddonServerInfo,
+  AddonStatusBadge,
   AddonToastItem,
   InstalledAddon,
 } from "./types";
@@ -31,7 +37,12 @@ interface AddonStoreState {
   pages: AddonPageRegistration[];
   playerBarButtons: AddonPlayerBarButton[];
   contextMenuItems: AddonContextMenuItem[];
+  entityMenuItems: AddonEntityMenuItem[];
   nowPlayingWidgets: AddonNowPlayingWidget[];
+  statusBadges: AddonStatusBadge[];
+  homeSections: AddonHomeSection[];
+  hotkeys: AddonHotkeyRegistration[];
+  lyricsProviders: AddonLyricsProviderRegistration[];
   toasts: AddonToastItem[];
   activeModal: AddonModalRequest | null;
 
@@ -69,8 +80,23 @@ interface AddonStoreState {
   unregisterPlayerBarButton: (addonId: string, id: string) => void;
   registerContextMenuItem: (item: AddonContextMenuItem) => void;
   unregisterContextMenuItem: (addonId: string, id: string) => void;
+  registerEntityMenuItem: (item: AddonEntityMenuItem) => void;
+  unregisterEntityMenuItem: (addonId: string, entity: AddonEntityKind, id: string) => void;
   registerNowPlayingWidget: (widget: AddonNowPlayingWidget) => void;
   unregisterNowPlayingWidget: (addonId: string, id: string) => void;
+  registerStatusBadge: (badge: AddonStatusBadge) => void;
+  updateStatusBadge: (
+    addonId: string,
+    id: string,
+    patch: Partial<Pick<AddonStatusBadge, "text" | "icon" | "tooltip" | "clickable">>,
+  ) => void;
+  unregisterStatusBadge: (addonId: string, id: string) => void;
+  registerHomeSection: (section: AddonHomeSection) => void;
+  unregisterHomeSection: (addonId: string, id: string) => void;
+  registerHotkey: (hotkey: AddonHotkeyRegistration) => void;
+  unregisterHotkey: (addonId: string, id: string) => void;
+  registerLyricsProvider: (provider: AddonLyricsProviderRegistration) => void;
+  unregisterLyricsProvider: (addonId: string, id: string) => void;
   clearAddonSlots: (addonId: string) => void;
 
   pushToast: (toast: Omit<AddonToastItem, "id" | "createdAt">) => string;
@@ -95,7 +121,12 @@ export const useAddonStore = create<AddonStoreState>((set) => ({
   pages: [],
   playerBarButtons: [],
   contextMenuItems: [],
+  entityMenuItems: [],
   nowPlayingWidgets: [],
+  statusBadges: [],
+  homeSections: [],
+  hotkeys: [],
+  lyricsProviders: [],
   toasts: [],
   activeModal: null,
 
@@ -195,6 +226,23 @@ export const useAddonStore = create<AddonStoreState>((set) => ({
       ),
     })),
 
+  registerEntityMenuItem: (item) =>
+    set((s) => ({
+      entityMenuItems: [
+        ...s.entityMenuItems.filter(
+          (c) => !(c.addonId === item.addonId && c.entity === item.entity && c.id === item.id),
+        ),
+        item,
+      ],
+    })),
+
+  unregisterEntityMenuItem: (addonId, entity, id) =>
+    set((s) => ({
+      entityMenuItems: s.entityMenuItems.filter(
+        (c) => !(c.addonId === addonId && c.entity === entity && c.id === id),
+      ),
+    })),
+
   registerNowPlayingWidget: (widget) =>
     set((s) => ({
       nowPlayingWidgets: [
@@ -212,6 +260,81 @@ export const useAddonStore = create<AddonStoreState>((set) => ({
       ),
     })),
 
+  registerStatusBadge: (badge) =>
+    set((s) => ({
+      statusBadges: [
+        ...s.statusBadges.filter(
+          (b) => !(b.addonId === badge.addonId && b.id === badge.id),
+        ),
+        badge,
+      ],
+    })),
+
+  updateStatusBadge: (addonId, id, patch) =>
+    set((s) => ({
+      statusBadges: s.statusBadges.map((b) =>
+        b.addonId === addonId && b.id === id ? { ...b, ...patch } : b,
+      ),
+    })),
+
+  unregisterStatusBadge: (addonId, id) =>
+    set((s) => ({
+      statusBadges: s.statusBadges.filter(
+        (b) => !(b.addonId === addonId && b.id === id),
+      ),
+    })),
+
+  registerHomeSection: (section) =>
+    set((s) => ({
+      homeSections: [
+        ...s.homeSections.filter(
+          (h) => !(h.addonId === section.addonId && h.id === section.id),
+        ),
+        section,
+      ],
+    })),
+
+  unregisterHomeSection: (addonId, id) =>
+    set((s) => ({
+      homeSections: s.homeSections.filter(
+        (h) => !(h.addonId === addonId && h.id === id),
+      ),
+    })),
+
+  registerHotkey: (hotkey) =>
+    set((s) => ({
+      hotkeys: [
+        ...s.hotkeys.filter(
+          (h) => !(h.addonId === hotkey.addonId && h.id === hotkey.id),
+        ),
+        hotkey,
+      ],
+    })),
+
+  unregisterHotkey: (addonId, id) =>
+    set((s) => ({
+      hotkeys: s.hotkeys.filter(
+        (h) => !(h.addonId === addonId && h.id === id),
+      ),
+    })),
+
+  registerLyricsProvider: (provider) =>
+    set((s) => ({
+      lyricsProviders: [
+        ...s.lyricsProviders.filter(
+          (p) => !(p.addonId === provider.addonId && p.id === provider.id),
+        ),
+        provider,
+      ],
+    })),
+
+  unregisterLyricsProvider: (addonId, id) =>
+    set((s) => ({
+      lyricsProviders: s.lyricsProviders.filter(
+        (p) => !(p.addonId === addonId && p.id === id),
+      ),
+    })),
+
   clearAddonSlots: (addonId) =>
     set((s) => {
       const nextServers = { ...s.servers };
@@ -221,7 +344,12 @@ export const useAddonStore = create<AddonStoreState>((set) => ({
         pages: s.pages.filter((p) => p.addonId !== addonId),
         playerBarButtons: s.playerBarButtons.filter((b) => b.addonId !== addonId),
         contextMenuItems: s.contextMenuItems.filter((c) => c.addonId !== addonId),
+        entityMenuItems: s.entityMenuItems.filter((c) => c.addonId !== addonId),
         nowPlayingWidgets: s.nowPlayingWidgets.filter((w) => w.addonId !== addonId),
+        statusBadges: s.statusBadges.filter((b) => b.addonId !== addonId),
+        homeSections: s.homeSections.filter((h) => h.addonId !== addonId),
+        hotkeys: s.hotkeys.filter((h) => h.addonId !== addonId),
+        lyricsProviders: s.lyricsProviders.filter((p) => p.addonId !== addonId),
         activeModal:
           s.activeModal && s.activeModal.addonId === addonId ? null : s.activeModal,
       };

@@ -11,6 +11,7 @@ import { useIsMobile } from "../../utils/isMobile";
 import { BatchDownloadButton } from "../common/BatchDownloadButton";
 import { TrackList } from "../tracks/TrackList";
 import { useTranslation } from "react-i18next";
+import { AddonEntityActions } from "../../addons/components/AddonEntityActions";
 
 interface AlbumViewProps {
   albumId: number;
@@ -221,6 +222,7 @@ export function AlbumView({ albumId, scrollContainerRef }: AlbumViewProps) {
                   </button>
                 );
               })()}
+              <AddonEntityActions entity="album" item={album} />
             </div>
           </div>
         </div>

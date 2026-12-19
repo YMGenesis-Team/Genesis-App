@@ -436,6 +436,7 @@ export function PlayerBar() {
             }`}
           >
             <AddonIcon
+              addonId={btn.addonId}
               name={btn.icon}
               size={17}
               weight={btn.active ? "fill" : "regular"}

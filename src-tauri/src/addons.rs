@@ -15,7 +15,7 @@ use axum::routing::get;
 use axum::Router;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
-use futures_util::stream;
+use futures_util::{stream, SinkExt, StreamExt};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::redirect::Policy;
 use serde::{Deserialize, Serialize};
@@ -39,6 +39,8 @@ const MAX_ICON_BYTES: usize = 256 * 1024;
 const MAX_STORAGE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_NET_REQ_BODY_BYTES: usize = 2 * 1024 * 1024;
 const MAX_NET_RESP_BODY_BYTES: usize = 5 * 1024 * 1024;
+const MAX_WS_PER_ADDON: usize = 3;
+const MAX_WS_MSG_BYTES: usize = 1024 * 1024;
 
 const KNOWN_PERMISSIONS: &[&str] = &[
     // Safe
@@ -60,6 +62,9 @@ const KNOWN_PERMISSIONS: &[&str] = &[
     "audio.visualizer",
     "eq.control",
     "clipboard.write",
+    "lyrics.provider",
+    "ui.hotkeys",
+    "system.notify",
     // Elevated
     "library.write",
     "ui.css",
@@ -2986,6 +2991,327 @@ pub fn shutdown_all_runtime(app: &tauri::AppHandle) {
             }
         }
     }
+
+    close_all_ws_internal();
+}
+
+// ============================================================================
+// WebSocket Client Proxy (wss:// or loopback ws://)
+// ============================================================================
+
+struct AddonWsHandle {
+    addon_id: String,
+    tx: tokio::sync::mpsc::UnboundedSender<tokio_tungstenite::tungstenite::Message>,
+    shutdown_tx: Option<oneshot::Sender<()>>,
+}
+
+fn ws_registry() -> &'static std::sync::Mutex<HashMap<String, AddonWsHandle>> {
+    static WS_REGISTRY: std::sync::OnceLock<std::sync::Mutex<HashMap<String, AddonWsHandle>>> =
+        std::sync::OnceLock::new();
+    WS_REGISTRY.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
+fn is_loopback_host(host_lower: &str) -> bool {
+    host_lower == "127.0.0.1"
+        || host_lower == "localhost"
+        || host_lower == "::1"
+        || host_lower == "[::1]"
+}
+
+pub fn validate_ws_url(
+    url: &Url,
+    stream_proxy_port: u16,
+    allow_any: bool,
+    allowed_domains: &[String],
+) -> Result<(), String> {
+    let scheme = url.scheme();
+    let host = url
+        .host_str()
+        .ok_or_else(|| "WebSocket URL must contain a host".to_string())?;
+    let host_lower = host.to_ascii_lowercase();
+    let loopback = is_loopback_host(&host_lower);
+
+    match scheme {
+        "wss" => {}
+        "ws" => {
+            if !loopback {
+                return Err("Plain ws:// is only allowed for localhost/127.0.0.1; use wss:// for remote hosts".to_string());
+            }
+        }
+        _ => {
+            return Err(format!(
+                "Unsupported WebSocket scheme '{scheme}': only wss:// or loopback ws:// allowed"
+            ));
+        }
+    }
+
+    let effective_port = url.port_or_known_default().unwrap_or(0);
+    if loopback && effective_port == stream_proxy_port {
+        return Err("Access to Genesis internal stream proxy is forbidden".to_string());
+    }
+
+    if !allow_any && !allowed_domains.iter().any(|p| domain_matches(host, p)) {
+        return Err(format!(
+            "WebSocket access to '{host}' is not allowed by addon networkDomains"
+        ));
+    }
+    Ok(())
+}
+
+fn close_all_ws_internal() {
+    if let Ok(mut reg) = ws_registry().lock() {
+        for (_, mut handle) in reg.drain() {
+            if let Some(tx) = handle.shutdown_tx.take() {
+                let _ = tx.send(());
+            }
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn addon_ws_connect(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    id: String,
+    url: String,
+) -> Result<String, String> {
+    if !is_valid_addon_id(&id) {
+        return Err("Invalid addon id".to_string());
+    }
+
+    let (allow_any, allowed_domains) = {
+        let _guard = registry_lock().lock().await;
+        let reg = load_registry(&state)?;
+        let entry = reg
+            .entries
+            .get(&id)
+            .ok_or_else(|| format!("Addon '{id}' is not registered"))?;
+        if is_cli_safe_mode_active() || !reg.global_enabled || !entry.enabled {
+            return Err(format!("Addon '{id}' is disabled"));
+        }
+        let has_any = entry.approved_permissions.iter().any(|p| p == "network.any");
+        let has_net = entry.approved_permissions.iter().any(|p| p == "network");
+        if !has_any && !has_net {
+            return Err("Permission denied: 'network' or 'network.any' is required".to_string());
+        }
+        (has_any, entry.approved_network_domains.clone())
+    };
+
+    let parsed_url = Url::parse(url.trim()).map_err(|e| format!("Invalid WebSocket URL: {e}"))?;
+    let proxy_port = state.stream_proxy.port;
+    validate_ws_url(&parsed_url, proxy_port, allow_any, &allowed_domains)?;
+
+    {
+        let reg = ws_registry().lock().expect("ws registry poisoned");
+        let count = reg.values().filter(|h| h.addon_id == id).count();
+        if count >= MAX_WS_PER_ADDON {
+            return Err(format!("Maximum {MAX_WS_PER_ADDON} active WebSockets per addon"));
+        }
+    }
+
+    let ws_id = uuid::Uuid::new_v4().simple().to_string();
+    let reg_key = format!("{id}:{ws_id}");
+
+    let connect_res = tokio::time::timeout(
+        Duration::from_secs(15),
+        tokio_tungstenite::connect_async(parsed_url.as_str()),
+    )
+    .await
+    .map_err(|_| "WebSocket connection timed out".to_string())?
+    .map_err(|e| format!("WebSocket connection failed: {e}"))?;
+
+    let (ws_stream, _resp) = connect_res;
+    let (mut sink, mut stream_rx) = ws_stream.split();
+    let (msg_tx, mut msg_rx) =
+        tokio::sync::mpsc::unbounded_channel::<tokio_tungstenite::tungstenite::Message>();
+    let (shutdown_tx, mut shutdown_rx) = oneshot::channel::<()>();
+
+    {
+        let mut reg = ws_registry().lock().expect("ws registry poisoned");
+        reg.insert(
+            reg_key.clone(),
+            AddonWsHandle {
+                addon_id: id.clone(),
+                tx: msg_tx,
+                shutdown_tx: Some(shutdown_tx),
+            },
+        );
+    }
+
+    let _ = app.emit_to(
+        "main",
+        "addon-ws:event",
+        serde_json::json!({
+            "addonId": id,
+            "wsId": ws_id,
+            "kind": "open",
+        }),
+    );
+
+    let app_clone = app.clone();
+    let addon_id_clone = id.clone();
+    let ws_id_clone = ws_id.clone();
+    let reg_key_clone = reg_key.clone();
+
+    tauri::async_runtime::spawn(async move {
+        let mut close_code: Option<u16> = None;
+        let mut close_reason = String::new();
+        loop {
+            tokio::select! {
+                _ = &mut shutdown_rx => {
+                    let _ = sink.send(tokio_tungstenite::tungstenite::Message::Close(None)).await;
+                    break;
+                }
+                outgoing = msg_rx.recv() => {
+                    match outgoing {
+                        Some(msg) => {
+                            if let Err(e) = sink.send(msg).await {
+                                let _ = app_clone.emit_to(
+                                    "main",
+                                    "addon-ws:event",
+                                    serde_json::json!({
+                                        "addonId": addon_id_clone,
+                                        "wsId": ws_id_clone,
+                                        "kind": "error",
+                                        "error": e.to_string(),
+                                    }),
+                                );
+                                break;
+                            }
+                        }
+                        None => break,
+                    }
+                }
+                incoming = stream_rx.next() => {
+                    match incoming {
+                        Some(Ok(msg)) => match msg {
+                            tokio_tungstenite::tungstenite::Message::Text(text) => {
+                                let s = text.to_string();
+                                if s.len() <= MAX_WS_MSG_BYTES {
+                                    let _ = app_clone.emit_to(
+                                        "main",
+                                        "addon-ws:event",
+                                        serde_json::json!({
+                                            "addonId": addon_id_clone,
+                                            "wsId": ws_id_clone,
+                                            "kind": "message",
+                                            "data": s,
+                                        }),
+                                    );
+                                }
+                            }
+                            tokio_tungstenite::tungstenite::Message::Binary(bin) => {
+                                if bin.len() <= MAX_WS_MSG_BYTES {
+                                    let _ = app_clone.emit_to(
+                                        "main",
+                                        "addon-ws:event",
+                                        serde_json::json!({
+                                            "addonId": addon_id_clone,
+                                            "wsId": ws_id_clone,
+                                            "kind": "message",
+                                            "data": BASE64.encode(&bin),
+                                            "isBase64": true,
+                                        }),
+                                    );
+                                }
+                            }
+                            tokio_tungstenite::tungstenite::Message::Ping(p) => {
+                                let _ = sink.send(tokio_tungstenite::tungstenite::Message::Pong(p)).await;
+                            }
+                            tokio_tungstenite::tungstenite::Message::Close(frame) => {
+                                if let Some(f) = frame {
+                                    close_code = Some(f.code.into());
+                                    close_reason = f.reason.to_string();
+                                }
+                                break;
+                            }
+                            _ => {}
+                        },
+                        Some(Err(e)) => {
+                            let _ = app_clone.emit_to(
+                                "main",
+                                "addon-ws:event",
+                                serde_json::json!({
+                                    "addonId": addon_id_clone,
+                                    "wsId": ws_id_clone,
+                                    "kind": "error",
+                                    "error": e.to_string(),
+                                }),
+                            );
+                            break;
+                        }
+                        None => break,
+                    }
+                }
+            }
+        }
+        if let Ok(mut reg) = ws_registry().lock() {
+            reg.remove(&reg_key_clone);
+        }
+        let _ = app_clone.emit_to(
+            "main",
+            "addon-ws:event",
+            serde_json::json!({
+                "addonId": addon_id_clone,
+                "wsId": ws_id_clone,
+                "kind": "close",
+                "code": close_code,
+                "reason": close_reason,
+            }),
+        );
+    });
+
+    Ok(ws_id)
+}
+
+#[tauri::command]
+pub async fn addon_ws_send(id: String, ws_id: String, data: String) -> Result<(), String> {
+    if data.len() > MAX_WS_MSG_BYTES {
+        return Err("WebSocket message exceeds 1 MB limit".to_string());
+    }
+    let key = format!("{id}:{ws_id}");
+    let tx = {
+        let reg = ws_registry().lock().expect("ws registry poisoned");
+        reg.get(&key)
+            .map(|h| h.tx.clone())
+            .ok_or_else(|| "WebSocket is not open".to_string())?
+    };
+    tx.send(tokio_tungstenite::tungstenite::Message::Text(data.into()))
+        .map_err(|_| "WebSocket send failed: connection closed".to_string())
+}
+
+#[tauri::command]
+pub async fn addon_ws_close(id: String, ws_id: String) -> Result<(), String> {
+    let key = format!("{id}:{ws_id}");
+    let mut handle = {
+        let mut reg = ws_registry().lock().expect("ws registry poisoned");
+        reg.remove(&key)
+    };
+    if let Some(ref mut h) = handle {
+        if let Some(tx) = h.shutdown_tx.take() {
+            let _ = tx.send(());
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn addon_ws_close_all(id: String) -> Result<(), String> {
+    let handles: Vec<AddonWsHandle> = {
+        let mut reg = ws_registry().lock().expect("ws registry poisoned");
+        let keys: Vec<String> = reg
+            .iter()
+            .filter(|(_, h)| h.addon_id == id)
+            .map(|(k, _)| k.clone())
+            .collect();
+        keys.into_iter().filter_map(|k| reg.remove(&k)).collect()
+    };
+    for mut h in handles {
+        if let Some(tx) = h.shutdown_tx.take() {
+            let _ = tx.send(());
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -3112,5 +3438,16 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&src);
         let _ = std::fs::remove_dir_all(&dst);
+    }
+
+    #[test]
+    fn ws_url_validation_rules() {
+        let domains = vec!["ws.example.com".to_string(), "127.0.0.1".to_string(), "localhost".to_string()];
+        assert!(validate_ws_url(&Url::parse("wss://ws.example.com/live").unwrap(), 4567, false, &domains).is_ok());
+        assert!(validate_ws_url(&Url::parse("wss://evil.example.org/live").unwrap(), 4567, false, &domains).is_err());
+        assert!(validate_ws_url(&Url::parse("ws://ws.example.com/live").unwrap(), 4567, true, &domains).is_err());
+        assert!(validate_ws_url(&Url::parse("ws://127.0.0.1:9000/sock").unwrap(), 4567, false, &domains).is_ok());
+        assert!(validate_ws_url(&Url::parse("ws://127.0.0.1:4567/stream").unwrap(), 4567, true, &domains).is_err());
+        assert!(validate_ws_url(&Url::parse("http://ws.example.com").unwrap(), 4567, true, &domains).is_err());
     }
 }

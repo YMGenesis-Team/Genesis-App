@@ -234,6 +234,9 @@ Addons are gated by 4 risk tiers shown to the user before enabling:
 | `audio.visualizer` | `genesis.audio.subscribeVisualizer()`, `unsubscribeVisualizer()`, `audio:frame` event (~30 fps FFT bins + energy) |
 | `eq.control` | `genesis.eq.get()`, `setEnabled()`, `setBand()`, `setPreset()` |
 | `clipboard.write` | `genesis.clipboard.writeText()` |
+| `lyrics.provider` | `genesis.lyrics.registerProvider()`, `unregisterProvider()`, `respondProvider()`, event `lyrics:request` |
+| `ui.hotkeys` | `genesis.ui.registerHotkey()`, `unregisterHotkey()`, event `hotkey:trigger` (non-conflicting in-app shortcuts) |
+| `system.notify` | `genesis.system.notify()` (OS notification with toast fallback) |
 
 ### `elevated` (Elevated Risk)
 | Permission | Grants access to |
@@ -276,8 +279,17 @@ genesis.once("playback:state", (ev) => { ... });
 | Event | Required Permission | Payload |
 |---|---|---|
 | `track:change` | `player.read` | `{ track: TrackItem \| null, summary: TrackSummary, coverUrl: string \| null }` |
+| `track:end` | `player.read` | `{ track: TrackItem, playedSec: number, durationSec: number, completed: boolean }` |
+| `track:scrobble` | `player.read` | `{ track: TrackItem, playedSec: number, durationSec: number }` (once per play at `min(240s, 50%)`, duration >= 30s) |
 | `playback:state` | `player.read` | `{ isPlaying, positionSec, durationSec, volume, repeatMode, shuffle }` (throttled ~1s for position ticks) |
 | `queue:change` | `queue.read` | `{ queue: TrackItem[], index: number }` |
+| `library:like` | `library.read` | `{ trackId: string, liked: boolean }` |
+| `lyrics:change` | `lyrics.read` | `{ trackId: string, hasLyrics: boolean, synced: boolean, source: string \| null }` |
+| `lyrics:request` | `lyrics.provider` | `{ requestId: string, providerId: string, track: { id, title, artist, album, durationSec } }` (4s timeout) |
+| `route:change` | `ui.slots` | `{ view: string, params: object }` |
+| `eq:change` | `eq.control` | `{ enabled: boolean, bands: number[] }` |
+| `hotkey:trigger` | `ui.hotkeys` | `{ id: string }` |
+| `ws:open` / `ws:message` / `ws:close` / `ws:error` | `network` / `network.any` | `{ wsId, data?, isBase64?, code?, reason?, error? }` |
 | `theme:change` | *(none)* | `Record<string, string>` (CSS variables map) |
 | `settings:change` | *(none)* | `Record<string, unknown>` (effective addon settings) |
 | `settings:action` | *(none)* | `{ key: string }` (fired when user clicks a `"button"` field in `settingsSchema`) |
@@ -332,6 +344,8 @@ All methods require `catalog.read`:
 - `get(trackIdOrParams)` *(perm: `lyrics.read`)* — pass `"12345"` or `{ trackId, title?, artist?, album?, durationSec?, preferWordSync? }`
 - `getOverrides()` *(perm: `lyrics.read`)*
 - `saveOverrides(track, patch)` *(perm: `lyrics.write`)* — `track: { id, title, artist, coverUrl? }`, `patch: { offsetSec?, syncMode? }`
+- `registerProvider({ id, name, priority?, supportsTranslation? })` / `unregisterProvider(id)` *(perm: `lyrics.provider`)* — registers a custom lyrics source selectable in the lyrics view (`priority > 0` runs before built-in, `<= 0` acts as fallback; 4s timeout)
+- `respondProvider(requestId, result | null)` *(perm: `lyrics.provider`)* — replies to a `"lyrics:request"` event
 
 ### `genesis.stats`
 - `get(period?)` *(perm: `stats.read`)* — `"today" | "week" | "month" | "year" | "all"`
@@ -389,6 +403,13 @@ All methods require `ui.settings`:
 - `unregisterContextMenuItem(id)` *(perm: `ui.slots`)*
 - `registerNowPlayingWidget({ id, title, icon?, file, height? })` *(perm: `ui.slots`)* — adds a panel toggle to the Now Playing overlay
 - `unregisterNowPlayingWidget(id)` *(perm: `ui.slots`)*
+- `registerAlbumContextMenuItem({ id, label, icon? })` / `unregisterAlbumContextMenuItem(id)` *(perm: `ui.slots`)* — triggers `ui:action` `{ kind: "albumContextMenu", id, item }`
+- `registerArtistContextMenuItem({ id, label, icon? })` / `unregisterArtistContextMenuItem(id)` *(perm: `ui.slots`)* — triggers `ui:action` `{ kind: "artistContextMenu", id, item }`
+- `registerPlaylistContextMenuItem({ id, label, icon? })` / `unregisterPlaylistContextMenuItem(id)` *(perm: `ui.slots`)* — triggers `ui:action` `{ kind: "playlistContextMenu", id, item }`
+- `registerStatusBadge({ id, text, icon?, tooltip?, clickable? })` / `updateStatusBadge(id, patch)` / `unregisterStatusBadge(id)` *(perm: `ui.slots`)* — compact status pill in the sidebar (clicks emit `ui:action` `{ kind: "statusBadge", id }`)
+- `registerHomeSection({ id, title, file, height?, order? })` / `unregisterHomeSection(id)` *(perm: `ui.slots`)* — custom iframe section on the For You screen
+- `registerHotkey({ id, shortcut, description? })` / `unregisterHotkey(id)` *(perm: `ui.hotkeys`)* — emits `"hotkey:trigger"` `{ id }` (reserved Genesis shortcuts are rejected)
+- Any `icon` field in UI slots accepts either a built-in icon name or a relative `.svg` file path inside the addon (sanitized automatically).
 - `navigate(route)` *(perm: `ui.slots`)* — e.g. `{ view: "addon", pageId: "main" }`, `{ view: "album", albumId: 123 }`, `{ view: "artist", artistId: "456" }`, `{ view: "search", query: "rock" }`, `{ view: "wave" }`
 - `getTheme()` *(no permission)* → `Promise<Record<string, string>>`
 
@@ -396,10 +417,13 @@ All methods require `ui.settings`:
 - `fetch(url, init?)` *(perm: `network` + `networkDomains`, or `network.any`)*
   - `init`: `{ method?, headers?, body?, responseType?: "text" | "json" | "base64" }`
   - Returns `{ status, statusText, ok, url, headers, body, isBase64, data? }` (when `responseType === "json"`, `data` contains the parsed JSON).
+- `wsConnect(url)` *(perm: `network` + `networkDomains`, or `network.any`)* → `Promise<{ wsId }>` — connects via Rust WebSocket proxy (`wss://` or loopback `ws://`, max 3 per addon, max 1 MB/frame; emits `ws:open`, `ws:message`, `ws:close`, `ws:error`)
+- `wsSend(wsId, data)` / `wsClose(wsId)`
 
 ### `genesis.clipboard`, `genesis.system`, `genesis.messaging`, `genesis.audio`
 - `genesis.clipboard.writeText(text)` *(perm: `clipboard.write`)*
 - `genesis.system.openUrl(url)` *(perm: `system.openUrl`, `https://` only)*
+- `genesis.system.notify({ title, body })` *(perm: `system.notify`)* — shows an OS notification (falls back to in-app toast)
 - `genesis.system.getAppInfo()` *(no permission)* → `Promise<{ version, platform, language }>`
 - `genesis.messaging.send(payload)` *(no permission)* — sends a `"message"` event between the addon's background script, its open view iframes, and its active HUD windows
 - `genesis.audio.subscribeVisualizer()` / `unsubscribeVisualizer()` *(perm: `audio.visualizer`)* — automatically managed if you use `genesis.on("audio:frame", ...)`

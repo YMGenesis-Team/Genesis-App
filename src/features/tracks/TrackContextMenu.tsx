@@ -697,7 +697,7 @@ export function TrackContextMenu() {
           {addonContextItems.map((item) => (
             <MenuButton
               key={`${item.addonId}:${item.id}`}
-              icon={<AddonIcon name={item.icon} size={15} />}
+              icon={<AddonIcon addonId={item.addonId} name={item.icon} size={15} />}
               label={item.label}
               onClick={() => {
                 addonRuntime.dispatchUiAction(item.addonId, {

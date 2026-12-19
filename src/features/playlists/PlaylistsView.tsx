@@ -18,6 +18,7 @@ import { playlistKey, useAppStore } from "../../store/appStore";
 import { useClampedMenuPosition } from "../../utils/useClampedMenuPosition";
 import { ALBUM_GRID, PlaylistCard } from "../common/Cards";
 import { useTranslation } from "react-i18next";
+import { AddonEntityActions } from "../../addons/components/AddonEntityActions";
 
 type PlaylistFilter = "all" | "mine" | "liked";
 
@@ -479,6 +480,7 @@ export function PlaylistsView() {
               ? t("playlists.otkrepit_iz_paneli")
               : t("playlists.zakrepit_v_paneli")}
           </button>
+          <AddonEntityActions entity="playlist" item={menu.playlist} compact />
           {menu.playlist.uid === account.account.uid && (
             <>
               <div className="my-1 border-t border-border" />

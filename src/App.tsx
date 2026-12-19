@@ -19,6 +19,7 @@ import { HotkeyHud } from "./features/player/HotkeyHud";
 import { AddonModalHost } from "./addons/components/AddonModalHost";
 import { AddonToastHost } from "./addons/components/AddonToastHost";
 import { addonRuntime } from "./addons/addonRuntime";
+import { useAddonStore } from "./addons/addonStore";
 import { useAppStore } from "./store/appStore";
 import { openYandexMusicUrl } from "./utils/yandexLinks";
 import { buildSystemLabels, changeAppLanguage } from "./i18n";
@@ -154,6 +155,32 @@ export function App() {
         (ctrl && (key === "r" || key === "u" || key === "p" || key === "s"))
       ) {
         e.preventDefault();
+        return;
+      }
+      // Dispatch registered addon hotkeys when not typing in an input
+      const activeTag = (document.activeElement?.tagName ?? "").toUpperCase();
+      if (
+        activeTag === "INPUT" ||
+        activeTag === "TEXTAREA" ||
+        activeTag === "SELECT" ||
+        (document.activeElement as HTMLElement | null)?.isContentEditable
+      ) {
+        return;
+      }
+      const hotkeys = useAddonStore.getState().hotkeys;
+      if (hotkeys.length > 0 && !["control", "alt", "shift", "meta"].includes(key)) {
+        const mods: string[] = [];
+        if (ctrl) mods.push("ctrl");
+        if (e.altKey) mods.push("alt");
+        if (e.shiftKey) mods.push("shift");
+        mods.push(key === " " ? "space" : key);
+        const combo = mods.join("+");
+        for (const hk of hotkeys) {
+          if (hk.shortcut === combo) {
+            e.preventDefault();
+            addonRuntime.dispatchHotkey(hk.addonId, hk.id);
+          }
+        }
       }
     };
 

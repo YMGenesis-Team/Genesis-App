@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { AddonEntityActions } from "../../addons/components/AddonEntityActions";
 import { useShallow } from "zustand/react/shallow";
 import {
   BellSimple,
@@ -447,6 +448,7 @@ export function ArtistView({ artistId, scrollContainerRef }: ArtistViewProps) {
                   </button>
                 );
               })()}
+              <AddonEntityActions entity="artist" item={profile} />
             </div>
           </div>
         </div>

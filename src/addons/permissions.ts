@@ -131,6 +131,27 @@ export const PERMISSION_META: Record<AddonPermission, PermissionMeta> = {
     defaultLabel: "Write to clipboard",
     defaultDesc: "Copy text (links, track names, lyrics) to the system clipboard.",
   },
+  "lyrics.provider": {
+    risk: "standard",
+    labelKey: "addons.perm.lyrics_provider.label",
+    descKey: "addons.perm.lyrics_provider.desc",
+    defaultLabel: "Custom lyrics provider",
+    defaultDesc: "Register custom lyrics sources (synced or plain) selectable in the lyrics view.",
+  },
+  "ui.hotkeys": {
+    risk: "standard",
+    labelKey: "addons.perm.ui_hotkeys.label",
+    descKey: "addons.perm.ui_hotkeys.desc",
+    defaultLabel: "Register keyboard shortcuts",
+    defaultDesc: "Register non-conflicting in-app keyboard shortcuts.",
+  },
+  "system.notify": {
+    risk: "standard",
+    labelKey: "addons.perm.system_notify.label",
+    descKey: "addons.perm.system_notify.desc",
+    defaultLabel: "Show OS notifications",
+    defaultDesc: "Display system notifications (falls back to in-app toast if unavailable).",
+  },
 
   // Elevated
   "library.write": {

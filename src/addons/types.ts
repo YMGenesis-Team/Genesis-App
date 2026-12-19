@@ -18,6 +18,9 @@ export type AddonPermission =
   | "audio.visualizer"
   | "eq.control"
   | "clipboard.write"
+  | "lyrics.provider"
+  | "ui.hotkeys"
+  | "system.notify"
   // Elevated
   | "library.write"
   | "ui.css"
@@ -202,6 +205,49 @@ export interface AddonNowPlayingWidget {
   icon?: string;
   file: string;
   height?: number;
+}
+
+export type AddonEntityKind = "album" | "artist" | "playlist";
+
+export interface AddonEntityMenuItem {
+  addonId: string;
+  id: string;
+  entity: AddonEntityKind;
+  label: string;
+  icon?: string;
+}
+
+export interface AddonStatusBadge {
+  addonId: string;
+  id: string;
+  text: string;
+  icon?: string;
+  tooltip?: string;
+  clickable?: boolean;
+}
+
+export interface AddonHomeSection {
+  addonId: string;
+  id: string;
+  title: string;
+  file: string;
+  height?: number;
+  order?: number;
+}
+
+export interface AddonHotkeyRegistration {
+  addonId: string;
+  id: string;
+  shortcut: string;
+  description?: string;
+}
+
+export interface AddonLyricsProviderRegistration {
+  addonId: string;
+  id: string;
+  name: string;
+  priority: number;
+  supportsTranslation?: boolean;
 }
 
 export interface AddonToastItem {
