@@ -41,6 +41,10 @@ const MAX_NET_REQ_BODY_BYTES: usize = 2 * 1024 * 1024;
 const MAX_NET_RESP_BODY_BYTES: usize = 5 * 1024 * 1024;
 const MAX_WS_PER_ADDON: usize = 3;
 const MAX_WS_MSG_BYTES: usize = 1024 * 1024;
+const DEFAULT_OFFICIAL_REGISTRY_URL: &str =
+    "https://raw.githubusercontent.com/ikuza47/Genesis/main/docs/addons-registry.json";
+const MAX_CUSTOM_REGISTRIES: usize = 10;
+const MAX_CATALOG_BYTES: usize = 2 * 1024 * 1024;
 
 const KNOWN_PERMISSIONS: &[&str] = &[
     // Safe
@@ -228,6 +232,8 @@ pub struct AddonManifest {
     pub settings_page: Option<String>,
     #[serde(default, alias = "min_app_version")]
     pub min_app_version: Option<String>,
+    #[serde(default, alias = "update_url")]
+    pub update_url: Option<String>,
 }
 
 fn validate_manifest(manifest: &AddonManifest, expected_dir_name: Option<&str>) -> Result<(), String> {
@@ -301,6 +307,12 @@ fn validate_manifest(manifest: &AddonManifest, expected_dir_name: Option<&str>) 
             return Err("manifest.homepage must start with https:// or http://".to_string());
         }
     }
+    if let Some(ref upd) = manifest.update_url {
+        let u = upd.trim();
+        if !u.is_empty() && !u.starts_with("https://") {
+            return Err("manifest.updateUrl must start with https://".to_string());
+        }
+    }
     Ok(())
 }
 
@@ -314,6 +326,10 @@ pub struct AddonRegistryEntry {
     pub approved_network_domains: Vec<String>,
     #[serde(default)]
     pub installed_at: u64,
+    #[serde(default)]
+    pub source_url: Option<String>,
+    #[serde(default)]
+    pub registry_url: Option<String>,
 }
 
 static CLI_SAFE_MODE_OVERRIDDEN: AtomicBool = AtomicBool::new(false);
@@ -409,6 +425,8 @@ pub struct AddonRegistryState {
     pub safe_mode_triggered: bool,
     #[serde(default)]
     pub dev_mode: bool,
+    #[serde(default)]
+    pub custom_registries: Vec<String>,
 }
 
 fn default_true() -> bool {
@@ -424,6 +442,7 @@ impl Default for AddonRegistryState {
             boot_crash_streak: 0,
             safe_mode_triggered: false,
             dev_mode: false,
+            custom_registries: Vec::new(),
         }
     }
 }
@@ -512,6 +531,8 @@ pub struct InstalledAddonDto {
     pub needs_permission_approval: bool,
     pub installed_at: u64,
     pub icon_data_url: Option<String>,
+    pub source_url: Option<String>,
+    pub registry_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -522,7 +543,75 @@ pub struct AddonListResponse {
     pub safe_mode_reason: Option<String>,
     pub dev_mode: bool,
     pub addons_dir: String,
+    pub official_registry_url: String,
+    pub custom_registries: Vec<String>,
     pub addons: Vec<InstalledAddonDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogAddonEntry {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub platform: String,
+    #[serde(default)]
+    pub min_app_version: Option<String>,
+    #[serde(default)]
+    pub author: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub icon_url: Option<String>,
+    pub download_url: String,
+    #[serde(default)]
+    pub sha256: Option<String>,
+    #[serde(default)]
+    pub homepage: Option<String>,
+    #[serde(default)]
+    pub permissions: Vec<String>,
+    #[serde(default)]
+    pub network_domains: Vec<String>,
+    #[serde(default)]
+    pub registry_name: String,
+    #[serde(default)]
+    pub registry_url: String,
+    #[serde(default)]
+    pub compatible: bool,
+    #[serde(default)]
+    pub incompatible_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogRegistryStatus {
+    pub url: String,
+    pub name: String,
+    pub ok: bool,
+    pub error: Option<String>,
+    pub addon_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddonCatalogResponse {
+    pub registries: Vec<CatalogRegistryStatus>,
+    pub addons: Vec<CatalogAddonEntry>,
+    pub fetched_at: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddonUpdateInfo {
+    pub addon_id: String,
+    pub current_version: String,
+    pub latest_version: String,
+    pub download_url: String,
+    pub sha256: Option<String>,
+    pub registry_url: Option<String>,
+    pub notes: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -621,6 +710,8 @@ pub async fn addon_list(
                         approved_permissions: Vec::new(),
                         approved_network_domains: Vec::new(),
                         installed_at: now_unix_u64(),
+                        source_url: None,
+                        registry_url: None,
                     }
                 });
                 let (compatible, incompatible_reason) = check_addon_compatibility(&manifest);
@@ -644,6 +735,8 @@ pub async fn addon_list(
                     enabled: effective_enabled,
                     installed_at: entry.installed_at,
                     icon_data_url,
+                    source_url: entry.source_url.clone(),
+                    registry_url: entry.registry_url.clone(),
                     manifest: Some(manifest),
                 });
             }
@@ -662,6 +755,8 @@ pub async fn addon_list(
                     needs_permission_approval: false,
                     installed_at: 0,
                     icon_data_url: None,
+                    source_url: None,
+                    registry_url: None,
                 });
             }
         }
@@ -691,6 +786,8 @@ pub async fn addon_list(
         safe_mode_reason,
         dev_mode: reg.dev_mode,
         addons_dir: root.display().to_string(),
+        official_registry_url: DEFAULT_OFFICIAL_REGISTRY_URL.to_string(),
+        custom_registries: reg.custom_registries,
         addons,
     })
 }
@@ -1464,6 +1561,8 @@ genesis.on("ui:action", async function(ev) {
             approved_permissions: Vec::new(),
             approved_network_domains: Vec::new(),
             installed_at,
+            source_url: None,
+            registry_url: None,
         },
     );
     save_registry(&state, &reg)?;
@@ -1483,6 +1582,8 @@ genesis.on("ui:action", async function(ev) {
         needs_permission_approval: true,
         installed_at,
         icon_data_url: None,
+        source_url: None,
+        registry_url: None,
     })
 }
 
@@ -1506,6 +1607,8 @@ pub async fn addon_set_enabled(
         approved_permissions: Vec::new(),
         approved_network_domains: Vec::new(),
         installed_at: now_unix_u64(),
+        source_url: None,
+        registry_url: None,
     });
 
     if enabled {
@@ -1526,33 +1629,121 @@ pub async fn addon_set_enabled(
     save_registry(&state, &reg)
 }
 
-#[tauri::command]
-pub async fn addon_install_zip(
-    state: tauri::State<'_, AppState>,
-    base64_data: String,
-) -> Result<InstalledAddonDto, String> {
-    if base64_data.len() > (MAX_ZIP_BYTES * 4 / 3) + 64 {
-        return Err("Addon archive exceeds 20 MB limit".to_string());
+pub fn verify_sha256_hex(bytes: &[u8], expected: Option<&str>) -> Result<(), String> {
+    let Some(raw) = expected else {
+        return Ok(());
+    };
+    let want = raw.trim().to_ascii_lowercase();
+    if want.is_empty() {
+        return Ok(());
     }
-    let bytes = BASE64
-        .decode(base64_data.trim())
-        .map_err(|e| format!("Invalid archive base64 payload: {e}"))?;
+    let got = hex::encode(Sha256::digest(bytes));
+    if got != want {
+        return Err(format!(
+            "SHA-256 checksum mismatch (expected {want}, got {got})"
+        ));
+    }
+    Ok(())
+}
+
+pub fn parse_github_repo_url(url: &Url) -> Option<(String, String)> {
+    let host = url.host_str()?.to_ascii_lowercase();
+    if host != "github.com" && host != "www.github.com" {
+        return None;
+    }
+    let segs: Vec<&str> = url
+        .path_segments()?
+        .filter(|s| !s.is_empty())
+        .collect();
+    if segs.len() < 2 {
+        return None;
+    }
+    // Only treat repo root or /releases[/latest] URLs as GitHub repo links
+    let is_repo_link = match segs.len() {
+        2 => true,
+        3 => segs[2].eq_ignore_ascii_case("releases"),
+        4 => {
+            segs[2].eq_ignore_ascii_case("releases")
+                && segs[3].eq_ignore_ascii_case("latest")
+        }
+        _ => false,
+    };
+    if !is_repo_link {
+        return None;
+    }
+    let owner = segs[0].to_string();
+    let repo = segs[1]
+        .strip_suffix(".git")
+        .unwrap_or(segs[1])
+        .to_string();
+    if owner.is_empty() || repo.is_empty() {
+        return None;
+    }
+    Some((owner, repo))
+}
+
+async fn download_https_bytes(
+    client: &reqwest::Client,
+    url_str: &str,
+    stream_proxy_port: u16,
+    max_bytes: usize,
+) -> Result<Vec<u8>, String> {
+    let parsed = Url::parse(url_str.trim()).map_err(|e| format!("Invalid URL: {e}"))?;
+    if parsed.scheme() != "https" {
+        return Err("Only https:// URLs are supported for downloading addons".to_string());
+    }
+    if let Some(host) = parsed.host_str() {
+        if is_loopback_host(&host.to_ascii_lowercase())
+            && parsed.port_or_known_default().unwrap_or(0) == stream_proxy_port
+        {
+            return Err("Access to Genesis internal stream proxy is forbidden".to_string());
+        }
+    }
+    let resp = client
+        .get(parsed)
+        .send()
+        .await
+        .map_err(|e| format!("Download failed: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("HTTP error {}", resp.status()));
+    }
+    if let Some(len) = resp.content_length() {
+        if len > max_bytes as u64 {
+            return Err(format!("Remote file exceeds {} MB limit", max_bytes / (1024 * 1024)));
+        }
+    }
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| format!("Failed to read response body: {e}"))?;
+    if bytes.len() > max_bytes {
+        return Err(format!("Remote file exceeds {} MB limit", max_bytes / (1024 * 1024)));
+    }
+    Ok(bytes.to_vec())
+}
+
+async fn install_addon_archive_bytes(
+    state: &AppState,
+    bytes: &[u8],
+    expected_sha256: Option<&str>,
+    source_url: Option<String>,
+    registry_url: Option<String>,
+) -> Result<InstalledAddonDto, String> {
     if bytes.len() > MAX_ZIP_BYTES {
         return Err("Addon archive exceeds 20 MB limit".to_string());
     }
+    verify_sha256_hex(bytes, expected_sha256)?;
 
-    let root = addons_root(&state)?;
+    let root = addons_root(state)?;
     let tmp_dir = root.join(format!(".tmp-install-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&tmp_dir)
         .map_err(|e| format!("Failed to create temp extract dir: {e}"))?;
 
-    let extract_res = extract_zip_to_temp(&bytes, &tmp_dir);
-    if let Err(err) = extract_res {
+    if let Err(err) = extract_zip_to_temp(bytes, &tmp_dir) {
         let _ = std::fs::remove_dir_all(&tmp_dir);
         return Err(err);
     }
 
-    // Locate addon root inside tmp_dir (either directly at root or inside a single top-level folder)
     let source_dir = match locate_extracted_addon_root(&tmp_dir) {
         Ok(dir) => dir,
         Err(err) => {
@@ -1584,15 +1775,23 @@ pub async fn addon_install_zip(
     }
     let _ = std::fs::remove_dir_all(&tmp_dir);
 
-    let mut reg = load_registry(&state)?;
+    let mut reg = load_registry(state)?;
     let entry = reg.entries.entry(manifest.id.clone()).or_insert_with(|| AddonRegistryEntry {
         enabled: false,
         approved_permissions: Vec::new(),
         approved_network_domains: Vec::new(),
         installed_at: now_unix_u64(),
+        source_url: None,
+        registry_url: None,
     });
     if entry.installed_at == 0 {
         entry.installed_at = now_unix_u64();
+    }
+    if source_url.is_some() {
+        entry.source_url = source_url;
+    }
+    if registry_url.is_some() {
+        entry.registry_url = registry_url;
     }
     let (compatible, incompatible_reason) = check_addon_compatibility(&manifest);
     let needs_approval = permissions_need_approval(&manifest, entry);
@@ -1612,11 +1811,416 @@ pub async fn addon_install_zip(
         needs_permission_approval: needs_approval,
         installed_at: entry.installed_at,
         icon_data_url: read_icon_data_url(&target_dir, manifest.icon.as_deref()),
+        source_url: entry.source_url.clone(),
+        registry_url: entry.registry_url.clone(),
         manifest: Some(manifest),
     };
-    save_registry(&state, &reg)?;
-
+    save_registry(state, &reg)?;
     Ok(dto)
+}
+
+#[tauri::command]
+pub async fn addon_install_zip(
+    state: tauri::State<'_, AppState>,
+    base64_data: String,
+) -> Result<InstalledAddonDto, String> {
+    if base64_data.len() > (MAX_ZIP_BYTES * 4 / 3) + 64 {
+        return Err("Addon archive exceeds 20 MB limit".to_string());
+    }
+    let bytes = BASE64
+        .decode(base64_data.trim())
+        .map_err(|e| format!("Invalid archive base64 payload: {e}"))?;
+    install_addon_archive_bytes(&state, &bytes, None, None, None).await
+}
+
+#[tauri::command]
+pub async fn addon_install_from_url(
+    state: tauri::State<'_, AppState>,
+    url: String,
+    expected_sha256: Option<String>,
+    registry_url: Option<String>,
+) -> Result<InstalledAddonDto, String> {
+    let raw_url = url.trim().to_string();
+    let parsed = Url::parse(&raw_url).map_err(|e| format!("Invalid URL: {e}"))?;
+    if parsed.scheme() != "https" {
+        return Err("Only https:// URLs are allowed".to_string());
+    }
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .user_agent("YandexMusicGenesis")
+        .build()
+        .map_err(|e| format!("Failed to build HTTP client: {e}"))?;
+
+    let proxy_port = state.stream_proxy.port;
+    let download_url = if let Some((owner, repo)) = parse_github_repo_url(&parsed) {
+        let api_url = format!("https://api.github.com/repos/{owner}/{repo}/releases/latest");
+        let raw_json = download_https_bytes(&client, &api_url, proxy_port, MAX_CATALOG_BYTES).await?;
+        let val: serde_json::Value = serde_json::from_slice(&raw_json)
+            .map_err(|e| format!("Invalid GitHub API response: {e}"))?;
+        let assets = val
+            .get("assets")
+            .and_then(|v| v.as_array())
+            .ok_or_else(|| "Latest GitHub release has no assets".to_string())?;
+        let mut chosen: Option<String> = None;
+        for ext in [".gaddon", ".zip"] {
+            for asset in assets {
+                let name = asset
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                if name.ends_with(ext) {
+                    if let Some(dl) = asset.get("browser_download_url").and_then(|v| v.as_str()) {
+                        chosen = Some(dl.to_string());
+                        break;
+                    }
+                }
+            }
+            if chosen.is_some() {
+                break;
+            }
+        }
+        chosen.ok_or_else(|| "No .gaddon or .zip asset found in latest GitHub release".to_string())?
+    } else {
+        raw_url.clone()
+    };
+
+    let bytes = download_https_bytes(&client, &download_url, proxy_port, MAX_ZIP_BYTES).await?;
+    install_addon_archive_bytes(
+        &state,
+        &bytes,
+        expected_sha256.as_deref(),
+        Some(raw_url),
+        registry_url,
+    )
+    .await
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawRegistryDocument {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    addons: Vec<RawRegistryAddon>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawRegistryAddon {
+    id: String,
+    name: String,
+    version: String,
+    #[serde(default = "default_platform_both")]
+    platform: String,
+    #[serde(default)]
+    min_app_version: Option<String>,
+    #[serde(default)]
+    author: String,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    tags: Vec<String>,
+    #[serde(default)]
+    icon_url: Option<String>,
+    download_url: String,
+    #[serde(default)]
+    sha256: Option<String>,
+    #[serde(default)]
+    homepage: Option<String>,
+    #[serde(default)]
+    permissions: Vec<String>,
+    #[serde(default)]
+    network_domains: Vec<String>,
+}
+
+fn default_platform_both() -> String {
+    "both".to_string()
+}
+
+async fn fetch_catalog_internal(state: &AppState) -> Result<AddonCatalogResponse, String> {
+    let custom_urls = {
+        let _guard = registry_lock().lock().await;
+        load_registry(state)?.custom_registries
+    };
+    let mut urls: Vec<String> = vec![DEFAULT_OFFICIAL_REGISTRY_URL.to_string()];
+    for u in custom_urls {
+        let trimmed = u.trim().to_string();
+        if !trimmed.is_empty() && !urls.contains(&trimmed) {
+            urls.push(trimmed);
+        }
+    }
+
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .user_agent("YandexMusicGenesis")
+        .build()
+        .map_err(|e| format!("Failed to build HTTP client: {e}"))?;
+    let proxy_port = state.stream_proxy.port;
+
+    let mut statuses = Vec::new();
+    let mut by_id: HashMap<String, CatalogAddonEntry> = HashMap::new();
+
+    for reg_url in urls {
+        let fallback_name = if reg_url == DEFAULT_OFFICIAL_REGISTRY_URL {
+            "Genesis Official".to_string()
+        } else {
+            reg_url.clone()
+        };
+        match download_https_bytes(&client, &reg_url, proxy_port, MAX_CATALOG_BYTES).await {
+            Ok(bytes) => match serde_json::from_slice::<RawRegistryDocument>(&bytes) {
+                Ok(doc) => {
+                    let reg_name = if doc.name.trim().is_empty() {
+                        fallback_name
+                    } else {
+                        doc.name.trim().to_string()
+                    };
+                    let mut count = 0usize;
+                    for item in doc.addons {
+                        if !is_valid_addon_id(&item.id) || !item.download_url.starts_with("https://")
+                        {
+                            continue;
+                        }
+                        let mut compatible = true;
+                        let mut incompatible_reason = None;
+                        if !is_platform_compatible(&item.platform) {
+                            compatible = false;
+                            incompatible_reason = Some(format!(
+                                "Requires platform '{}', current is '{}'",
+                                item.platform,
+                                current_addon_platform()
+                            ));
+                        } else if let Err(e) =
+                            is_min_app_version_satisfied(item.min_app_version.as_deref())
+                        {
+                            compatible = false;
+                            incompatible_reason = Some(e);
+                        }
+                        let entry = CatalogAddonEntry {
+                            id: item.id.clone(),
+                            name: item.name,
+                            version: item.version.clone(),
+                            platform: item.platform,
+                            min_app_version: item.min_app_version,
+                            author: item.author,
+                            description: item.description,
+                            tags: item.tags,
+                            icon_url: item.icon_url,
+                            download_url: item.download_url,
+                            sha256: item.sha256,
+                            homepage: item.homepage,
+                            permissions: item.permissions,
+                            network_domains: item.network_domains,
+                            registry_name: reg_name.clone(),
+                            registry_url: reg_url.clone(),
+                            compatible,
+                            incompatible_reason,
+                        };
+                        let replace = match by_id.get(&item.id) {
+                            None => true,
+                            Some(existing) => {
+                                let new_v = parse_semver_core(&entry.version).unwrap_or((0, 0, 0));
+                                let old_v =
+                                    parse_semver_core(&existing.version).unwrap_or((0, 0, 0));
+                                new_v > old_v
+                            }
+                        };
+                        if replace {
+                            by_id.insert(item.id, entry);
+                        }
+                        count += 1;
+                    }
+                    statuses.push(CatalogRegistryStatus {
+                        url: reg_url,
+                        name: reg_name,
+                        ok: true,
+                        error: None,
+                        addon_count: count,
+                    });
+                }
+                Err(e) => statuses.push(CatalogRegistryStatus {
+                    url: reg_url,
+                    name: fallback_name,
+                    ok: false,
+                    error: Some(format!("Invalid registry JSON: {e}")),
+                    addon_count: 0,
+                }),
+            },
+            Err(e) => statuses.push(CatalogRegistryStatus {
+                url: reg_url,
+                name: fallback_name,
+                ok: false,
+                error: Some(e),
+                addon_count: 0,
+            }),
+        }
+    }
+
+    let mut addons: Vec<CatalogAddonEntry> = by_id.into_values().collect();
+    addons.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+
+    Ok(AddonCatalogResponse {
+        registries: statuses,
+        addons,
+        fetched_at: now_unix_u64(),
+    })
+}
+
+#[tauri::command]
+pub async fn addon_fetch_catalog(
+    state: tauri::State<'_, AppState>,
+) -> Result<AddonCatalogResponse, String> {
+    fetch_catalog_internal(&state).await
+}
+
+#[tauri::command]
+pub async fn addon_add_registry(
+    state: tauri::State<'_, AppState>,
+    url: String,
+) -> Result<Vec<String>, String> {
+    let trimmed = url.trim().to_string();
+    let parsed = Url::parse(&trimmed).map_err(|e| format!("Invalid URL: {e}"))?;
+    if parsed.scheme() != "https" {
+        return Err("Registry URL must start with https://".to_string());
+    }
+    if trimmed == DEFAULT_OFFICIAL_REGISTRY_URL {
+        let _guard = registry_lock().lock().await;
+        return Ok(load_registry(&state)?.custom_registries);
+    }
+    let _guard = registry_lock().lock().await;
+    let mut reg = load_registry(&state)?;
+    if !reg.custom_registries.contains(&trimmed) {
+        if reg.custom_registries.len() >= MAX_CUSTOM_REGISTRIES {
+            return Err(format!("Maximum {MAX_CUSTOM_REGISTRIES} custom registries allowed"));
+        }
+        reg.custom_registries.push(trimmed);
+        save_registry(&state, &reg)?;
+    }
+    Ok(reg.custom_registries)
+}
+
+#[tauri::command]
+pub async fn addon_remove_registry(
+    state: tauri::State<'_, AppState>,
+    url: String,
+) -> Result<Vec<String>, String> {
+    let trimmed = url.trim();
+    let _guard = registry_lock().lock().await;
+    let mut reg = load_registry(&state)?;
+    reg.custom_registries.retain(|u| u.trim() != trimmed);
+    save_registry(&state, &reg)?;
+    Ok(reg.custom_registries)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AddonUpdateManifest {
+    version: String,
+    download_url: String,
+    #[serde(default)]
+    sha256: Option<String>,
+    #[serde(default)]
+    notes: Option<String>,
+}
+
+#[tauri::command]
+pub async fn addon_check_updates(
+    state: tauri::State<'_, AppState>,
+) -> Result<Vec<AddonUpdateInfo>, String> {
+    let root = addons_root(&state)?;
+    let mut installed: Vec<AddonManifest> = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(&root) {
+        for item in entries.flatten() {
+            let path = item.path();
+            if !path.is_dir() {
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if name.starts_with('.') {
+                continue;
+            }
+            if let Ok(m) = read_manifest_from_dir(&path, Some(name)) {
+                installed.push(m);
+            }
+        }
+    }
+    if installed.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let catalog = fetch_catalog_internal(&state).await?;
+    let cat_map: HashMap<String, CatalogAddonEntry> = catalog
+        .addons
+        .into_iter()
+        .map(|a| (a.id.clone(), a))
+        .collect();
+
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .user_agent("YandexMusicGenesis")
+        .build()
+        .map_err(|e| format!("Failed to build HTTP client: {e}"))?;
+    let proxy_port = state.stream_proxy.port;
+
+    let mut updates = Vec::new();
+    for m in installed {
+        let cur_v = parse_semver_core(&m.version).unwrap_or((0, 0, 0));
+        let mut best: Option<AddonUpdateInfo> = None;
+
+        if let Some(cat) = cat_map.get(&m.id) {
+            if cat.compatible {
+                let lat_v = parse_semver_core(&cat.version).unwrap_or((0, 0, 0));
+                if lat_v > cur_v {
+                    best = Some(AddonUpdateInfo {
+                        addon_id: m.id.clone(),
+                        current_version: m.version.clone(),
+                        latest_version: cat.version.clone(),
+                        download_url: cat.download_url.clone(),
+                        sha256: cat.sha256.clone(),
+                        registry_url: Some(cat.registry_url.clone()),
+                        notes: None,
+                    });
+                }
+            }
+        }
+
+        if let Some(ref upd_url) = m.update_url {
+            if upd_url.trim().starts_with("https://") {
+                if let Ok(bytes) =
+                    download_https_bytes(&client, upd_url, proxy_port, MAX_CATALOG_BYTES).await
+                {
+                    if let Ok(um) = serde_json::from_slice::<AddonUpdateManifest>(&bytes) {
+                        if um.download_url.starts_with("https://") {
+                            let lat_v = parse_semver_core(&um.version).unwrap_or((0, 0, 0));
+                            let best_v = best
+                                .as_ref()
+                                .and_then(|b| parse_semver_core(&b.latest_version))
+                                .unwrap_or(cur_v);
+                            if lat_v > best_v {
+                                best = Some(AddonUpdateInfo {
+                                    addon_id: m.id.clone(),
+                                    current_version: m.version.clone(),
+                                    latest_version: um.version,
+                                    download_url: um.download_url,
+                                    sha256: um.sha256,
+                                    registry_url: None,
+                                    notes: um.notes,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if let Some(u) = best {
+            updates.push(u);
+        }
+    }
+
+    Ok(updates)
 }
 
 fn extract_zip_to_temp(bytes: &[u8], tmp_dir: &Path) -> Result<(), String> {
@@ -3386,6 +3990,7 @@ mod tests {
             settings_schema: vec![],
             settings_page: None,
             min_app_version: None,
+            update_url: None,
         };
         assert!(validate_manifest(&base, None).is_ok());
 
@@ -3449,5 +4054,40 @@ mod tests {
         assert!(validate_ws_url(&Url::parse("ws://127.0.0.1:9000/sock").unwrap(), 4567, false, &domains).is_ok());
         assert!(validate_ws_url(&Url::parse("ws://127.0.0.1:4567/stream").unwrap(), 4567, true, &domains).is_err());
         assert!(validate_ws_url(&Url::parse("http://ws.example.com").unwrap(), 4567, true, &domains).is_err());
+    }
+
+    #[test]
+    fn github_repo_url_parsing() {
+        assert_eq!(
+            parse_github_repo_url(&Url::parse("https://github.com/ikuza47/my-addon").unwrap()),
+            Some(("ikuza47".to_string(), "my-addon".to_string()))
+        );
+        assert_eq!(
+            parse_github_repo_url(&Url::parse("https://github.com/ikuza47/my-addon.git").unwrap()),
+            Some(("ikuza47".to_string(), "my-addon".to_string()))
+        );
+        assert_eq!(
+            parse_github_repo_url(&Url::parse("https://github.com/ikuza47/my-addon/releases/latest").unwrap()),
+            Some(("ikuza47".to_string(), "my-addon".to_string()))
+        );
+        assert_eq!(
+            parse_github_repo_url(&Url::parse("https://github.com/ikuza47/my-addon/releases/download/v1.0/a.gaddon").unwrap()),
+            None
+        );
+        assert_eq!(
+            parse_github_repo_url(&Url::parse("https://example.com/a.gaddon").unwrap()),
+            None
+        );
+    }
+
+    #[test]
+    fn sha256_verification_rules() {
+        let data = b"hello genesis";
+        let good = hex::encode(Sha256::digest(data));
+        assert!(verify_sha256_hex(data, None).is_ok());
+        assert!(verify_sha256_hex(data, Some("")).is_ok());
+        assert!(verify_sha256_hex(data, Some(&good)).is_ok());
+        assert!(verify_sha256_hex(data, Some(&good.to_ascii_uppercase())).is_ok());
+        assert!(verify_sha256_hex(data, Some("deadbeef")).is_err());
     }
 }

@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type {
   AddonBootStartResponse,
   AddonBundle,
+  AddonCatalogResponse,
   AddonCreateTemplateRequest,
   AddonHttpResponse,
   AddonHudInit,
@@ -13,6 +14,7 @@ import type {
   AddonPackResult,
   AddonServerInfo,
   AddonServerStartOptions,
+  AddonUpdateInfo,
   InstalledAddon,
 } from "../addons/types";
 
@@ -647,6 +649,23 @@ export const tauriApi = {
     }),
   addonInstallZip: (base64Data: string) =>
     invoke<InstalledAddon>("addon_install_zip", { base64Data }),
+  addonInstallFromUrl: (
+    url: string,
+    expectedSha256?: string | null,
+    registryUrl?: string | null,
+  ) =>
+    invoke<InstalledAddon>("addon_install_from_url", {
+      url,
+      expectedSha256: expectedSha256 ?? null,
+      registryUrl: registryUrl ?? null,
+    }),
+  addonFetchCatalog: () =>
+    invoke<AddonCatalogResponse>("addon_fetch_catalog"),
+  addonAddRegistry: (url: string) =>
+    invoke<string[]>("addon_add_registry", { url }),
+  addonRemoveRegistry: (url: string) =>
+    invoke<string[]>("addon_remove_registry", { url }),
+  addonCheckUpdates: () => invoke<AddonUpdateInfo[]>("addon_check_updates"),
   addonUninstall: (id: string) => invoke<void>("addon_uninstall", { id }),
   addonOpenFolder: () => invoke<void>("addon_open_folder"),
   addonStorageGet: (id: string) =>

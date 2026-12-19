@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import {
+  ArrowCircleUp,
   ArrowsClockwise,
   Check,
   Copy,
@@ -7,6 +8,7 @@ import {
   FolderOpen,
   GearSix,
   Globe,
+  LinkSimple,
   Package,
   Plus,
   PuzzlePiece,
@@ -23,6 +25,7 @@ import { useIsMobile } from "../../../utils/isMobile";
 import { addonRuntime } from "../../../addons/addonRuntime";
 import { useAddonStore } from "../../../addons/addonStore";
 import { getHighestRisk } from "../../../addons/permissions";
+import { AddonCatalogView } from "../../../addons/components/AddonCatalogView";
 import { AddonCreateModal } from "../../../addons/components/AddonCreateModal";
 import { AddonPermissionModal } from "../../../addons/components/AddonPermissionModal";
 import { AddonSettingsModal } from "../../../addons/components/AddonSettingsForm";
@@ -74,6 +77,8 @@ export function AddonsSection() {
   const devMode = useAddonStore((s) => s.devMode);
   const addonsDir = useAddonStore((s) => s.addonsDir);
   const addons = useAddonStore((s) => s.addons);
+  const updates = useAddonStore((s) => s.updates);
+  const checkingUpdates = useAddonStore((s) => s.checkingUpdates);
   const loading = useAddonStore((s) => s.loading);
   const runtimeStatus = useAddonStore((s) => s.runtimeStatus);
   const runtimeErrors = useAddonStore((s) => s.runtimeErrors);
@@ -82,6 +87,10 @@ export function AddonsSection() {
   const clearLogs = useAddonStore((s) => s.clearLogs);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [activeTab, setActiveTab] = useState<"installed" | "catalog">("installed");
+  const [showUrlInstall, setShowUrlInstall] = useState(false);
+  const [installUrlInput, setInstallUrlInput] = useState("");
+  const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [pendingApproveAddon, setPendingApproveAddon] =
@@ -194,6 +203,49 @@ export function AddonsSection() {
     }
   }
 
+  async function handleInstallFromUrl(e: React.FormEvent) {
+    e.preventDefault();
+    const url = installUrlInput.trim();
+    if (!url) return;
+    setBusy(true);
+    setActionError(null);
+    try {
+      const installed = await addonRuntime.installFromUrl(url);
+      setInstallUrlInput("");
+      setShowUrlInstall(false);
+      if (installed.valid && installed.compatible && !installed.enabled) {
+        setPendingApproveAddon(installed);
+      }
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleApplyUpdate(addonId: string) {
+    const upd = updates[addonId];
+    if (!upd) return;
+    setUpdatingId(addonId);
+    setActionError(null);
+    try {
+      const installed = await addonRuntime.installFromUrl(
+        upd.downloadUrl,
+        upd.sha256,
+        upd.registryUrl,
+      );
+      if (installed.valid && installed.compatible && !installed.enabled) {
+        setPendingApproveAddon(installed);
+      }
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setUpdatingId(null);
+    }
+  }
+
+  const updateCount = Object.keys(updates).length;
+
   return (
     <div className="space-y-5">
       <SettingsSectionHeader
@@ -211,6 +263,57 @@ export function AddonsSection() {
         onChange={(e) => void handleFileSelected(e)}
         className="hidden"
       />
+
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={() => setActiveTab("installed")}
+          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold ring-1 transition-colors ${
+            activeTab === "installed"
+              ? "bg-accent text-accent-fg ring-accent"
+              : "bg-surface/70 text-fg/80 ring-border/55 hover:bg-hover"
+          }`}
+        >
+          <span>{t("addons.tab_installed", { defaultValue: "Installed" })}</span>
+          <span
+            className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+              activeTab === "installed"
+                ? "bg-black/20 text-accent-fg"
+                : "bg-bg/70 text-muted"
+            }`}
+          >
+            {addons.length}
+          </span>
+          {updateCount > 0 && (
+            <span className="rounded-full bg-amber-500/25 px-1.5 py-0.5 text-[10px] font-bold text-amber-200 ring-1 ring-amber-400/40">
+              +{updateCount}
+            </span>
+          )}
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab("catalog")}
+          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold ring-1 transition-colors ${
+            activeTab === "catalog"
+              ? "bg-accent text-accent-fg ring-accent"
+              : "bg-surface/70 text-fg/80 ring-border/55 hover:bg-hover"
+          }`}
+        >
+          <Globe size={14} weight="bold" />
+          <span>{t("addons.tab_catalog", { defaultValue: "Catalog" })}</span>
+        </button>
+      </div>
+
+      {activeTab === "catalog" ? (
+        <AddonCatalogView
+          onInstalled={(installed) => {
+            if (installed.valid && installed.compatible && !installed.enabled) {
+              setPendingApproveAddon(installed);
+            }
+          }}
+        />
+      ) : (
+        <>
 
       <SettingsGroup>
         <SettingsRow
@@ -301,6 +404,45 @@ export function AddonsSection() {
                 </span>
               </button>
 
+              <button
+                type="button"
+                disabled={busy || !isTauriRuntime()}
+                onClick={() => setShowUrlInstall((v) => !v)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-surface px-3 py-1.5 text-xs font-medium text-fg/85 ring-1 ring-border/60 transition-colors hover:bg-hover disabled:opacity-50"
+              >
+                <LinkSimple size={14} weight="bold" />
+                <span>
+                  {t("addons.install_url_btn", {
+                    defaultValue: "From URL / GitHub",
+                  })}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                disabled={checkingUpdates || !isTauriRuntime()}
+                onClick={() => {
+                  setActionError(null);
+                  void addonRuntime.checkUpdates(true).catch((err) => {
+                    setActionError(
+                      err instanceof Error ? err.message : String(err),
+                    );
+                  });
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-surface px-3 py-1.5 text-xs font-medium text-fg/85 ring-1 ring-border/60 transition-colors hover:bg-hover disabled:opacity-50"
+              >
+                <ArrowCircleUp
+                  size={14}
+                  weight="bold"
+                  className={checkingUpdates ? "animate-pulse" : ""}
+                />
+                <span>
+                  {t("addons.check_updates", {
+                    defaultValue: "Check updates",
+                  })}
+                </span>
+              </button>
+
               {devMode && (
                 <button
                   type="button"
@@ -350,6 +492,28 @@ export function AddonsSection() {
           }
         />
       </SettingsGroup>
+
+      {showUrlInstall && (
+        <form
+          onSubmit={(e) => void handleInstallFromUrl(e)}
+          className="flex flex-wrap items-center gap-2 rounded-2xl bg-surface/60 p-3.5 ring-1 ring-border/50"
+        >
+          <input
+            type="url"
+            value={installUrlInput}
+            onChange={(e) => setInstallUrlInput(e.target.value)}
+            placeholder="https://github.com/owner/repo  or  https://.../addon.gaddon"
+            className="min-w-[220px] flex-1 rounded-xl bg-bg/85 px-3 py-1.5 font-mono text-xs text-fg ring-1 ring-border/55 focus:outline-none focus:ring-accent"
+          />
+          <button
+            type="submit"
+            disabled={busy || !installUrlInput.trim()}
+            className="rounded-xl bg-accent px-4 py-1.5 text-xs font-semibold text-accent-fg hover:opacity-90 disabled:opacity-50"
+          >
+            {busy ? "..." : t("addons.install_btn", { defaultValue: "Install" })}
+          </button>
+        </form>
+      )}
 
       {safeMode && (
         <div className="flex flex-wrap items-start justify-between gap-3 rounded-2xl bg-amber-500/12 px-4 py-3 text-xs text-amber-200 ring-1 ring-amber-500/35">
@@ -665,6 +829,22 @@ export function AddonsSection() {
 
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/35 bg-bg/25 px-4 py-2 sm:px-5">
                   <div className="flex flex-wrap items-center gap-1.5">
+                    {updates[addon.id] && (
+                      <button
+                        type="button"
+                        disabled={updatingId === addon.id}
+                        onClick={() => void handleApplyUpdate(addon.id)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-amber-500/20 px-2.5 py-1 text-[11px] font-semibold text-amber-200 ring-1 ring-amber-500/40 hover:bg-amber-500/30 disabled:opacity-50"
+                      >
+                        <ArrowCircleUp size={13} weight="bold" />
+                        <span>
+                          {updatingId === addon.id
+                            ? "..."
+                            : `Update v${updates[addon.id].latestVersion}`}
+                        </span>
+                      </button>
+                    )}
+
                     {addon.valid &&
                       addon.compatible &&
                       addon.needsPermissionApproval && (
@@ -924,6 +1104,8 @@ export function AddonsSection() {
             );
           })}
         </div>
+      )}
+        </>
       )}
 
       {pendingApproveAddon && (

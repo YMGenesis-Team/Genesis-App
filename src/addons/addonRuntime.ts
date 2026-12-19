@@ -2102,6 +2102,7 @@ class AddonRuntimeManager {
           void tauriApi.addonMarkBootHealthy().catch(() => {});
         }, 5000);
       }
+      void this.checkUpdates(false).catch(() => {});
     })();
 
     return this.initPromise;
@@ -2336,8 +2337,73 @@ class AddonRuntimeManager {
 
   async installZip(base64Data: string): Promise<InstalledAddon> {
     const installed = await tauriApi.addonInstallZip(base64Data);
+    useAddonStore.getState().removeUpdate(installed.id);
     await this.refresh();
     return installed;
+  }
+
+  async installFromUrl(
+    url: string,
+    expectedSha256?: string | null,
+    registryUrl?: string | null,
+  ): Promise<InstalledAddon> {
+    const installed = await tauriApi.addonInstallFromUrl(
+      url,
+      expectedSha256,
+      registryUrl,
+    );
+    useAddonStore.getState().removeUpdate(installed.id);
+    await this.refresh();
+    return installed;
+  }
+
+  async fetchCatalog(): Promise<void> {
+    if (!isTauriRuntime()) return;
+    useAddonStore.getState().setCatalogLoading(true);
+    try {
+      const catalog = await tauriApi.addonFetchCatalog();
+      useAddonStore.getState().setCatalog(catalog);
+    } finally {
+      useAddonStore.getState().setCatalogLoading(false);
+    }
+  }
+
+  async addRegistry(url: string): Promise<void> {
+    await tauriApi.addonAddRegistry(url);
+    await this.refresh();
+    await this.fetchCatalog();
+  }
+
+  async removeRegistry(url: string): Promise<void> {
+    await tauriApi.addonRemoveRegistry(url);
+    await this.refresh();
+    await this.fetchCatalog();
+  }
+
+  async checkUpdates(force = false): Promise<void> {
+    if (!isTauriRuntime()) return;
+    const LAST_KEY = "genesis_addons_last_update_check";
+    const SIX_HOURS_MS = 6 * 60 * 60 * 1000;
+    if (!force) {
+      try {
+        const last = Number(localStorage.getItem(LAST_KEY) ?? "0");
+        if (last > 0 && Date.now() - last < SIX_HOURS_MS) return;
+      } catch {
+        // ignore storage errors
+      }
+    }
+    useAddonStore.getState().setCheckingUpdates(true);
+    try {
+      const list = await tauriApi.addonCheckUpdates();
+      useAddonStore.getState().setUpdates(list);
+      try {
+        localStorage.setItem(LAST_KEY, String(Date.now()));
+      } catch {
+        // ignore
+      }
+    } finally {
+      useAddonStore.getState().setCheckingUpdates(false);
+    }
   }
 
   async uninstallAddon(addonId: string): Promise<void> {

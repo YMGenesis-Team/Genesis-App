@@ -98,6 +98,7 @@ export interface AddonManifest {
   settingsSchema: SettingsSchemaField[];
   settingsPage?: string | null;
   minAppVersion?: string | null;
+  updateUrl?: string | null;
 }
 
 export interface InstalledAddon {
@@ -114,6 +115,8 @@ export interface InstalledAddon {
   needsPermissionApproval: boolean;
   installedAt: number;
   iconDataUrl?: string | null;
+  sourceUrl?: string | null;
+  registryUrl?: string | null;
 }
 
 export type AddonSafeModeReason = "cli" | "crash-guard";
@@ -129,7 +132,54 @@ export interface AddonListResponse {
   safeModeReason?: AddonSafeModeReason | null;
   devMode?: boolean;
   addonsDir: string;
+  officialRegistryUrl?: string;
+  customRegistries?: string[];
   addons: InstalledAddon[];
+}
+
+export interface CatalogAddonEntry {
+  id: string;
+  name: string;
+  version: string;
+  platform: AddonPlatform;
+  minAppVersion?: string | null;
+  author: string;
+  description: string;
+  tags: string[];
+  iconUrl?: string | null;
+  downloadUrl: string;
+  sha256?: string | null;
+  homepage?: string | null;
+  permissions: AddonPermission[];
+  networkDomains: string[];
+  registryName: string;
+  registryUrl: string;
+  compatible: boolean;
+  incompatibleReason?: string | null;
+}
+
+export interface CatalogRegistryStatus {
+  url: string;
+  name: string;
+  ok: boolean;
+  error?: string | null;
+  addonCount: number;
+}
+
+export interface AddonCatalogResponse {
+  registries: CatalogRegistryStatus[];
+  addons: CatalogAddonEntry[];
+  fetchedAt: number;
+}
+
+export interface AddonUpdateInfo {
+  addonId: string;
+  currentVersion: string;
+  latestVersion: string;
+  downloadUrl: string;
+  sha256?: string | null;
+  registryUrl?: string | null;
+  notes?: string | null;
 }
 
 export interface AddonPackResult {

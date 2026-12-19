@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type {
+  AddonCatalogResponse,
   AddonContextMenuItem,
   AddonEntityKind,
   AddonEntityMenuItem,
@@ -16,6 +17,7 @@ import type {
   AddonServerInfo,
   AddonStatusBadge,
   AddonToastItem,
+  AddonUpdateInfo,
   InstalledAddon,
 } from "./types";
 
@@ -28,8 +30,14 @@ interface AddonStoreState {
   safeModeReason: AddonSafeModeReason | null;
   devMode: boolean;
   addonsDir: string;
+  officialRegistryUrl: string;
+  customRegistries: string[];
   addons: InstalledAddon[];
   loading: boolean;
+  catalog: AddonCatalogResponse | null;
+  catalogLoading: boolean;
+  updates: Record<string, AddonUpdateInfo>;
+  checkingUpdates: boolean;
   runtimeStatus: Record<string, AddonRuntimeStatus>;
   runtimeErrors: Record<string, string | undefined>;
   logs: Record<string, AddonLogEntry[]>;
@@ -52,10 +60,17 @@ interface AddonStoreState {
     safeModeReason?: AddonSafeModeReason | null;
     devMode?: boolean;
     addonsDir: string;
+    officialRegistryUrl?: string;
+    customRegistries?: string[];
     addons: InstalledAddon[];
   }) => void;
   setSafeMode: (safeMode: boolean, reason: AddonSafeModeReason | null) => void;
   setLoading: (loading: boolean) => void;
+  setCatalog: (catalog: AddonCatalogResponse | null) => void;
+  setCatalogLoading: (loading: boolean) => void;
+  setUpdates: (updates: AddonUpdateInfo[]) => void;
+  removeUpdate: (addonId: string) => void;
+  setCheckingUpdates: (checking: boolean) => void;
   setAddonStatus: (
     addonId: string,
     status: AddonRuntimeStatus,
@@ -112,8 +127,14 @@ export const useAddonStore = create<AddonStoreState>((set) => ({
   safeModeReason: null,
   devMode: false,
   addonsDir: "",
+  officialRegistryUrl: "",
+  customRegistries: [],
   addons: [],
   loading: false,
+  catalog: null,
+  catalogLoading: false,
+  updates: {},
+  checkingUpdates: false,
   runtimeStatus: {},
   runtimeErrors: {},
   logs: {},
@@ -137,12 +158,30 @@ export const useAddonStore = create<AddonStoreState>((set) => ({
       safeModeReason: data.safeModeReason ?? null,
       devMode: Boolean(data.devMode),
       addonsDir: data.addonsDir,
+      officialRegistryUrl: data.officialRegistryUrl ?? "",
+      customRegistries: data.customRegistries ?? [],
       addons: data.addons,
     }),
 
   setSafeMode: (safeMode, safeModeReason) => set({ safeMode, safeModeReason }),
 
   setLoading: (loading) => set({ loading }),
+
+  setCatalog: (catalog) => set({ catalog }),
+  setCatalogLoading: (catalogLoading) => set({ catalogLoading }),
+  setUpdates: (list) => {
+    const map: Record<string, AddonUpdateInfo> = {};
+    for (const u of list) map[u.addonId] = u;
+    set({ updates: map });
+  },
+  removeUpdate: (addonId) =>
+    set((s) => {
+      if (!(addonId in s.updates)) return s;
+      const next = { ...s.updates };
+      delete next[addonId];
+      return { updates: next };
+    }),
+  setCheckingUpdates: (checkingUpdates) => set({ checkingUpdates }),
 
   setAddonStatus: (addonId, status, error) =>
     set((s) => ({

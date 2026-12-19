@@ -114,6 +114,34 @@ genesis.on("track:change", function (ev) {
 ### Installing & Testing
 - **Windows (Live Folder)**: Open **Settings → Addons → Open folder**, copy `hello-genesis/` inside, click **Reload all**, then toggle it **On** and approve permissions. Edit files and click **Reload** on the addon card anytime.
 - **Windows & Android (Archive)**: Zip either the contents (`manifest.json` at zip root) or the `hello-genesis/` folder into `hello-genesis.zip` (or `.gaddon`) and click **Install .zip / .gaddon** in **Settings → Addons**.
+- **From URL / GitHub Releases**: Click **From URL / GitHub** and paste a direct `https://` `.gaddon`/`.zip` link or a GitHub repo URL (`https://github.com/owner/repo` — automatically picks the `.gaddon` or `.zip` asset from the latest release).
+- **Catalog & Third-Party Registries**: Open **Settings → Addons → Catalog** to browse `docs/addons-registry.json` (plus any custom `https://` registry JSON URLs), filter by tag/compatibility, and install/update with SHA-256 verification.
+
+### Registry JSON Format (`schemaVersion: 1`)
+```json
+{
+  "schemaVersion": 1,
+  "name": "Genesis Official Addons",
+  "updatedAt": "2026-12-19T00:00:00Z",
+  "addons": [
+    {
+      "id": "my-addon",
+      "name": "My Addon",
+      "version": "1.0.0",
+      "platform": "both",
+      "minAppVersion": "1.17.0",
+      "author": "You",
+      "description": "Short description",
+      "tags": ["lyrics", "ui"],
+      "downloadUrl": "https://github.com/owner/repo/releases/download/v1.0.0/my-addon.gaddon",
+      "sha256": "<64-char hex sha256>",
+      "permissions": ["player.read"],
+      "networkDomains": []
+    }
+  ]
+}
+```
+Update checks run automatically at startup (throttled to every 6 hours) and manually via **Check updates**. If an update introduces new permissions or `networkDomains`, the addon is paused until you review and approve the new permissions.
 
 ---
 
@@ -186,6 +214,7 @@ genesis.on("track:change", function (ev) {
 | `settingsSchema` | No | `SettingsField[]` | Declarative settings rendered natively in Genesis (see below). |
 | `settingsPage` | No | `string` | Relative path to a custom HTML settings view (overrides `settingsSchema` modal). |
 | `minAppVersion` | No | `string` | Minimum required Genesis SemVer version (e.g. `"1.16.0"`). Incompatible addons cannot be enabled. |
+| `updateUrl` | No | `string` | Optional `https://` URL returning `{ version, downloadUrl, sha256?, notes? }` for update checks outside registries. |
 
 ### `settingsSchema` Field Types
 
