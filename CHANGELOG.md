@@ -1,3 +1,36 @@
+# v1.18.0-alpha.1
+## 2026-12-19 — Крупное обновление системы аддонов (Фазы 1–4)
+
+### Добавлено
+- **Надёжность и безопасность рантайма (`addons.rs`, `addonRuntime.ts`, `rateLimiter.ts`)**:
+  - SemVer-проверка `minAppVersion` в `manifest.json` против `CARGO_PKG_VERSION` с полем `incompatibleReason` и блокировкой включения несовместимых аддонов.
+  - Аварийный Safe Mode: глобальный хоткей `Ctrl+Shift+Alt+A`, CLI-флаг `--safe-mode` (`--addons-safe-mode`), Startup Crash Guard (`addon_mark_boot_start` / `addon_mark_boot_healthy`, авто-Safe Mode при 2 сбоях старта подряд) и баннер в `Settings → Addons` с кнопкой повторного включения.
+  - Per-addon RPC rate limiter (`general`: 120/с burst 200, `ui.toast`: 3/5с, записи `storage`/`settings`: 20/с, `net.fetch`: 15/с и до 6 одновременных запросов).
+  - Инспектор выданных прав (`AddonPermissionModal` в режиме `mode="inspect"`) по клику на количество разрешений и подсветка новых прав/доменов (`New`) при повторном одобрении.
+- **DX и бинарные ассеты (`sdkBootstrap.ts`, `addons.rs`, `AddonsSection.tsx`)**:
+  - Автоматический инлайнинг локальных бинарных ассетов (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.ico`, `.svg`, `.woff2`, `.woff`, `.ttf`, `.otf`, до 1 МБ/файл и 5 МБ суммарно) в `<img src>`, `<source src>` и CSS `url(...)` (включая `../` пути).
+  - Переключатель **Developer mode** (`addon_set_dev_mode`):
+    - **Hot-Reload (Windows/Desktop)**: polling watcher (750 мс) с событием `addon:dev-changed` и авто-перезагрузкой работающих аддонов.
+    - **Pack `.gaddon` + SHA-256** (`addon_pack_gaddon`): упаковка папки аддона в `addons/.dist/<id>-<version>.gaddon` с расчётом и копированием SHA-256.
+    - **Create starter addon** (`AddonCreateModal`, `addon_create_template`): генератор шаблонов (`minimal`, `page`, `visualizer`, `scrobbler`).
+    - **Storage Inspector** (`AddonStorageModal`): просмотр JSON, индикатор занятого места (`KB / 2048 KB`), копирование JSON и очистка данных (с сохранением `__settings__` или полная).
+- **Новые API, события, провайдеры, WebSocket и UI-слоты (`addons.rs`, `addonRuntime.ts`, `icons.tsx`)**:
+  - События жизненного цикла: `track:end`, `track:scrobble` (`min(240s, 50%)` при длительности >= 30 с), `library:like`, `lyrics:change`, `route:change`, `eq:change`.
+  - Кастомные провайдеры текстов (`lyrics.provider`): `genesis.lyrics.registerProvider` / `unregisterProvider` / `respondProvider`, событие `lyrics:request` (таймаут 4 с, приоритет до/после встроенного источника) и переключатель источника в `LyricsView`.
+  - WebSocket-клиент (`genesis.net.wsConnect` / `wsSend` / `wsClose`) через Rust-прокси (`tokio-tungstenite`): `wss://` (по `networkDomains` или `network.any`) и loopback `ws://`, блокировка stream proxy порта, до 3 сокетов на аддон, лимит 1 МБ/сообщение, события `ws:open` / `ws:message` / `ws:close` / `ws:error`.
+  - Права `ui.hotkeys` (`registerHotkey` / `unregisterHotkey`, событие `hotkey:trigger`, защита системных хоткеев) и `system.notify` (OS-уведомление с fallback на тост).
+  - Новые UI-слоты (`ui.slots`): действия для альбомов/артистов/плейлистов (`AddonEntityActions` в `AlbumView`, `ArtistView`, `PlaylistsView`), статус-бейджи в `Sidebar` (`registerStatusBadge`), iframe-секции на экране «Для вас» (`ForYouView`, `registerHomeSection`) и кастомные санитизированные `.svg`-иконки.
+- **Экосистема: каталог, установка по URL/GitHub, обновления и SHA-256 (`addons.rs`, `AddonCatalogView.tsx`)**:
+  - Официальный шаблон реестра `docs/addons-registry.json` (`schemaVersion: 1`) и поддержка сторонних `https://` реестров (до 10).
+  - Установка по прямой `https://` ссылке на `.gaddon`/`.zip` или ссылке на GitHub-репозиторий (`addon_install_from_url`, автовыбор ассета из `releases/latest`) с проверкой SHA-256 (`verify_sha256_hex`).
+  - Вкладка **Catalog** в `Settings → Addons` (поиск, фильтр `Compatible only`, теги, управление реестрами, установка/обновление).
+  - Проверка обновлений при запуске (кеш 6 ч) и вручную (**Check updates**, `addon_check_updates` по каталогам и `manifest.updateUrl`); при расширении прав аддон ставится на паузу до повторного одобрения.
+
+### Изменено
+- Расширена `settingsSchema`: добавлены типы `range` (с `unit`), `section`, `button` (событие `settings:action`), условное отображение `visibleIf`, кнопка «Reset to defaults» и доступ к `settingsSchema` для выключенных аддонов.
+- Улучшена консоль логов в карточке аддона: добавлены фильтры по уровню (`All / Info / Warn / Error`), поиск и копирование отфильтрованных записей.
+- Обновлены `docs/ADDONS.md` и `docs/genesis-addon.d.ts`.
+
 # v1.17.0
 ## 2026-12-18 — Система аддонов, локальные серверы и внешние HUD-окна
 
