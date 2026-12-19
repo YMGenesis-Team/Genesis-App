@@ -20,6 +20,7 @@ interface AddonStoreState {
   globalEnabled: boolean;
   safeMode: boolean;
   safeModeReason: AddonSafeModeReason | null;
+  devMode: boolean;
   addonsDir: string;
   addons: InstalledAddon[];
   loading: boolean;
@@ -38,6 +39,7 @@ interface AddonStoreState {
     globalEnabled: boolean;
     safeMode?: boolean;
     safeModeReason?: AddonSafeModeReason | null;
+    devMode?: boolean;
     addonsDir: string;
     addons: InstalledAddon[];
   }) => void;
@@ -82,6 +84,7 @@ export const useAddonStore = create<AddonStoreState>((set) => ({
   globalEnabled: true,
   safeMode: false,
   safeModeReason: null,
+  devMode: false,
   addonsDir: "",
   addons: [],
   loading: false,
@@ -101,6 +104,7 @@ export const useAddonStore = create<AddonStoreState>((set) => ({
       globalEnabled: data.globalEnabled,
       safeMode: Boolean(data.safeMode),
       safeModeReason: data.safeModeReason ?? null,
+      devMode: Boolean(data.devMode),
       addonsDir: data.addonsDir,
       addons: data.addons,
     }),

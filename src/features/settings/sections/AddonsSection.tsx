@@ -3,9 +3,12 @@ import {
   ArrowsClockwise,
   Check,
   Copy,
+  Database,
   FolderOpen,
   GearSix,
   Globe,
+  Package,
+  Plus,
   PuzzlePiece,
   ShieldWarning,
   TerminalWindow,
@@ -20,9 +23,15 @@ import { useIsMobile } from "../../../utils/isMobile";
 import { addonRuntime } from "../../../addons/addonRuntime";
 import { useAddonStore } from "../../../addons/addonStore";
 import { getHighestRisk } from "../../../addons/permissions";
+import { AddonCreateModal } from "../../../addons/components/AddonCreateModal";
 import { AddonPermissionModal } from "../../../addons/components/AddonPermissionModal";
 import { AddonSettingsModal } from "../../../addons/components/AddonSettingsForm";
-import type { InstalledAddon, PermissionRisk } from "../../../addons/types";
+import { AddonStorageModal } from "../../../addons/components/AddonStorageModal";
+import type {
+  AddonPackResult,
+  InstalledAddon,
+  PermissionRisk,
+} from "../../../addons/types";
 import {
   SettingsGroup,
   SettingsRow,
@@ -62,6 +71,7 @@ export function AddonsSection() {
   const globalEnabled = useAddonStore((s) => s.globalEnabled);
   const safeMode = useAddonStore((s) => s.safeMode);
   const safeModeReason = useAddonStore((s) => s.safeModeReason);
+  const devMode = useAddonStore((s) => s.devMode);
   const addonsDir = useAddonStore((s) => s.addonsDir);
   const addons = useAddonStore((s) => s.addons);
   const loading = useAddonStore((s) => s.loading);
@@ -81,6 +91,18 @@ export function AddonsSection() {
   const [settingsAddon, setSettingsAddon] = useState<InstalledAddon | null>(
     null,
   );
+  const [storageAddon, setStorageAddon] = useState<InstalledAddon | null>(null);
+  const [createModalOpen, setCreateModalOpen] = useState(false);
+  const [packResults, setPackResults] = useState<
+    Record<string, AddonPackResult>
+  >({});
+  const [packingId, setPackingId] = useState<string | null>(null);
+  const [copiedSha, setCopiedSha] = useState<string | null>(null);
+  const [logLevelFilter, setLogLevelFilter] = useState<
+    "all" | "info" | "warn" | "error"
+  >("all");
+  const [logSearch, setLogSearch] = useState("");
+  const [copiedLogsId, setCopiedLogsId] = useState<string | null>(null);
   const [openLogsId, setOpenLogsId] = useState<string | null>(null);
   const [confirmUninstallId, setConfirmUninstallId] = useState<string | null>(
     null,
@@ -159,6 +181,19 @@ export function AddonsSection() {
     }
   }
 
+  async function handlePackGaddon(addonId: string) {
+    setPackingId(addonId);
+    setActionError(null);
+    try {
+      const result = await tauriApi.addonPackGaddon(addonId);
+      setPackResults((prev) => ({ ...prev, [addonId]: result }));
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setPackingId(null);
+    }
+  }
+
   return (
     <div className="space-y-5">
       <SettingsSectionHeader
@@ -205,6 +240,41 @@ export function AddonsSection() {
         />
 
         <SettingsRow
+          title={
+            <span className="inline-flex items-center gap-2">
+              <span>
+                {t("addons.dev_mode", { defaultValue: "Developer mode" })}
+              </span>
+              {devMode && !isAndroid && (
+                <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300 ring-1 ring-emerald-500/30">
+                  {t("addons.hot_reload_active", {
+                    defaultValue: "Hot-Reload active",
+                  })}
+                </span>
+              )}
+            </span>
+          }
+          description={t("addons.dev_mode_desc", {
+            defaultValue:
+              "Enables automatic Hot-Reload on file changes (Windows), .gaddon packaging with SHA-256, starter addon generator, and storage inspector.",
+          })}
+          control={
+            <SettingsSwitch
+              checked={devMode}
+              label={t("addons.dev_mode", { defaultValue: "Developer mode" })}
+              onChange={(checked) => {
+                setActionError(null);
+                void addonRuntime.setDevMode(checked).catch((err) => {
+                  setActionError(
+                    err instanceof Error ? err.message : String(err),
+                  );
+                });
+              }}
+            />
+          }
+        />
+
+        <SettingsRow
           stacked={isMobile}
           title={t("addons.manage_title", { defaultValue: "Manage & Install" })}
           description={
@@ -230,6 +300,22 @@ export function AddonsSection() {
                   })}
                 </span>
               </button>
+
+              {devMode && (
+                <button
+                  type="button"
+                  disabled={!isTauriRuntime()}
+                  onClick={() => setCreateModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-surface px-3 py-1.5 text-xs font-medium text-fg/85 ring-1 ring-border/60 transition-colors hover:bg-hover disabled:opacity-50"
+                >
+                  <Plus size={14} weight="bold" />
+                  <span>
+                    {t("addons.create_addon_btn", {
+                      defaultValue: "Create addon",
+                    })}
+                  </span>
+                </button>
+              )}
 
               {!isAndroid && !isMobile && (
                 <button
@@ -479,6 +565,47 @@ export function AddonsSection() {
                         </div>
                       )}
 
+                      {packResults[addon.id] && (
+                        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-emerald-500/10 px-3 py-2 text-[11px] text-emerald-200 ring-1 ring-emerald-500/30">
+                          <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                            <span className="font-semibold">
+                              {packResults[addon.id].fileName}
+                            </span>{" "}
+                            <span className="text-emerald-200/75">
+                              ({(packResults[addon.id].sizeBytes / 1024).toFixed(1)} KB)
+                            </span>
+                            <div className="mt-0.5 font-mono text-[10px] text-emerald-100/80">
+                              {packResults[addon.id].outputPath}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const sha = packResults[addon.id].sha256;
+                              void navigator.clipboard.writeText(sha);
+                              setCopiedSha(sha);
+                              window.setTimeout(
+                                () =>
+                                  setCopiedSha((cur) =>
+                                    cur === sha ? null : cur,
+                                  ),
+                                1800,
+                              );
+                            }}
+                            className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-bg/75 px-2 py-1 font-mono text-[10px] text-emerald-200 ring-1 ring-emerald-500/35 hover:bg-hover"
+                          >
+                            {copiedSha === packResults[addon.id].sha256 ? (
+                              <Check size={11} weight="bold" />
+                            ) : (
+                              <Copy size={11} />
+                            )}
+                            <span>
+                              SHA-256: {packResults[addon.id].sha256.slice(0, 12)}…
+                            </span>
+                          </button>
+                        </div>
+                      )}
+
                       {addonServers.length > 0 && (
                         <div className="mt-2 flex flex-wrap gap-1.5">
                           {addonServers.map((srv) => {
@@ -602,6 +729,38 @@ export function AddonsSection() {
                         </span>
                       </button>
                     )}
+
+                    {devMode && addon.valid && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setStorageAddon(addon)}
+                          className="inline-flex items-center gap-1 rounded-lg bg-surface px-2.5 py-1 text-[11px] font-medium text-fg/85 ring-1 ring-border/50 hover:bg-hover"
+                        >
+                          <Database size={13} weight="bold" />
+                          <span>
+                            {t("addons.storage_btn", {
+                              defaultValue: "Storage",
+                            })}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={packingId === addon.id}
+                          onClick={() => void handlePackGaddon(addon.id)}
+                          className="inline-flex items-center gap-1 rounded-lg bg-surface px-2.5 py-1 text-[11px] font-medium text-fg/85 ring-1 ring-border/50 hover:bg-hover disabled:opacity-50"
+                        >
+                          <Package size={13} weight="bold" />
+                          <span>
+                            {packingId === addon.id
+                              ? "..."
+                              : t("addons.pack_btn", {
+                                  defaultValue: "Pack .gaddon",
+                                })}
+                          </span>
+                        </button>
+                      </>
+                    )}
                   </div>
 
                   <div>
@@ -639,56 +798,128 @@ export function AddonsSection() {
                   </div>
                 </div>
 
-                {logsOpen && (
-                  <div className="border-t border-border/35 bg-bg/70 px-4 py-3 sm:px-5">
-                    <div className="mb-2 flex items-center justify-between">
-                      <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-                        {t("addons.console_logs", {
-                          defaultValue: "Runtime console",
-                        })}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => clearLogs(addon.id)}
-                        className="text-[11px] text-muted hover:text-fg"
-                      >
-                        {t("addons.clear_logs", { defaultValue: "Clear" })}
-                      </button>
-                    </div>
-                    <div className="max-h-48 space-y-1 overflow-y-auto rounded-xl bg-bg/90 p-2.5 font-mono text-[11px] ring-1 ring-border/40">
-                      {addonLogs.length === 0 ? (
-                        <div className="text-subtle">
-                          {t("addons.no_logs", {
-                            defaultValue: "No log entries yet.",
-                          })}
+                {logsOpen && (() => {
+                  const query = logSearch.trim().toLowerCase();
+                  const filteredLogs = addonLogs.filter((entry) => {
+                    if (logLevelFilter !== "all" && entry.level !== logLevelFilter) {
+                      return false;
+                    }
+                    if (!query) return true;
+                    return (
+                      entry.message.toLowerCase().includes(query) ||
+                      entry.source.toLowerCase().includes(query)
+                    );
+                  });
+                  return (
+                    <div className="border-t border-border/35 bg-bg/70 px-4 py-3 sm:px-5">
+                      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="mr-1 text-[11px] font-semibold uppercase tracking-wider text-muted">
+                            {t("addons.console_logs", {
+                              defaultValue: "Runtime console",
+                            })}
+                          </span>
+                          {(["all", "info", "warn", "error"] as const).map(
+                            (lvl) => (
+                              <button
+                                key={lvl}
+                                type="button"
+                                onClick={() => setLogLevelFilter(lvl)}
+                                className={`rounded-md px-2 py-0.5 text-[10px] font-semibold uppercase ring-1 transition-colors ${
+                                  logLevelFilter === lvl
+                                    ? "bg-accent/15 text-accent ring-accent/40"
+                                    : "bg-surface text-muted ring-border/45 hover:text-fg"
+                                }`}
+                              >
+                                {lvl}
+                              </button>
+                            ),
+                          )}
                         </div>
-                      ) : (
-                        addonLogs.map((entry) => (
-                          <div
-                            key={entry.id}
-                            className={`flex gap-2 [overflow-wrap:anywhere] ${
-                              entry.level === "error"
-                                ? "text-danger"
-                                : entry.level === "warn"
-                                  ? "text-amber-300"
-                                  : entry.level === "info"
-                                    ? "text-sky-300"
-                                    : "text-fg/80"
-                            }`}
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="text"
+                            value={logSearch}
+                            onChange={(e) => setLogSearch(e.target.value)}
+                            placeholder={t("addons.filter_logs", {
+                              defaultValue: "Filter...",
+                            })}
+                            className="w-28 rounded-md bg-bg/90 px-2 py-0.5 text-[11px] text-fg ring-1 ring-border/50 focus:outline-none focus:ring-accent sm:w-36"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const text = filteredLogs
+                                .map(
+                                  (e) =>
+                                    `[${new Date(e.ts).toLocaleTimeString()}] [${e.level.toUpperCase()}] [${e.source}] ${e.message}`,
+                                )
+                                .join("\n");
+                              void navigator.clipboard.writeText(text);
+                              setCopiedLogsId(addon.id);
+                              window.setTimeout(
+                                () =>
+                                  setCopiedLogsId((cur) =>
+                                    cur === addon.id ? null : cur,
+                                  ),
+                                1500,
+                              );
+                            }}
+                            className="inline-flex items-center gap-1 text-[11px] text-muted hover:text-fg"
                           >
-                            <span className="shrink-0 text-subtle">
-                              {new Date(entry.ts).toLocaleTimeString()}
+                            {copiedLogsId === addon.id ? (
+                              <Check size={11} weight="bold" />
+                            ) : (
+                              <Copy size={11} />
+                            )}
+                            <span>
+                              {t("addons.copy_logs", { defaultValue: "Copy" })}
                             </span>
-                            <span className="shrink-0 text-muted">
-                              [{entry.source}]
-                            </span>
-                            <span>{entry.message}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => clearLogs(addon.id)}
+                            className="text-[11px] text-muted hover:text-fg"
+                          >
+                            {t("addons.clear_logs", { defaultValue: "Clear" })}
+                          </button>
+                        </div>
+                      </div>
+                      <div className="max-h-48 space-y-1 overflow-y-auto rounded-xl bg-bg/90 p-2.5 font-mono text-[11px] ring-1 ring-border/40">
+                        {filteredLogs.length === 0 ? (
+                          <div className="text-subtle">
+                            {t("addons.no_logs", {
+                              defaultValue: "No log entries yet.",
+                            })}
                           </div>
-                        ))
-                      )}
+                        ) : (
+                          filteredLogs.map((entry) => (
+                            <div
+                              key={entry.id}
+                              className={`flex gap-2 [overflow-wrap:anywhere] ${
+                                entry.level === "error"
+                                  ? "text-danger"
+                                  : entry.level === "warn"
+                                    ? "text-amber-300"
+                                    : entry.level === "info"
+                                      ? "text-sky-300"
+                                      : "text-fg/80"
+                              }`}
+                            >
+                              <span className="shrink-0 text-subtle">
+                                {new Date(entry.ts).toLocaleTimeString()}
+                              </span>
+                              <span className="shrink-0 text-muted">
+                                [{entry.source}]
+                              </span>
+                              <span>{entry.message}</span>
+                            </div>
+                          ))
+                        )}
+                      </div>
                     </div>
-                  </div>
-                )}
+                  );
+                })()}
               </div>
             );
           })}
@@ -725,6 +956,20 @@ export function AddonsSection() {
         <AddonSettingsModal
           addon={settingsAddon}
           onClose={() => setSettingsAddon(null)}
+        />
+      )}
+
+      {storageAddon && (
+        <AddonStorageModal
+          addon={storageAddon}
+          onClose={() => setStorageAddon(null)}
+        />
+      )}
+
+      {createModalOpen && (
+        <AddonCreateModal
+          onClose={() => setCreateModalOpen(false)}
+          onCreated={() => setCreateModalOpen(false)}
         />
       )}
     </div>

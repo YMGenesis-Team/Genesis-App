@@ -22,7 +22,7 @@ When generating a YandexMusicGenesis addon, follow **every** rule below strictly
    - `manifest.json` `"platform"` is **required** and must be `"both"`, `"windows"`, or `"android"`. Use `"windows"` for addons using `hud.window` or desktop-only features; incompatible addons stay visible in Settings with an incompatible badge and cannot be enabled.
    - All paths (`main`, `styles`, `icon`, `settingsPage`, `staticDir`, and `file` in `registerPage` / `registerNowPlayingWidget` / `openModal` / `hud.open`) must be relative (e.g., `"index.js"`, `"ui/page.html"`, `"public"`), with no `..`, no backslashes `\`, and no leading `/`.
 6. **Use Genesis Theme CSS Variables**: View iframes automatically receive `--bg`, `--surface`, `--surface-2`, `--fg`, `--muted`, `--subtle`, `--accent`, `--accent-rgb`, `--accent-fg`, `--border`, `--border-strong`, `--danger`, `--hifi`, and live `theme:change` updates. Style your HTML views with these variables so your addon seamlessly matches Obsidian, Midnight, Crimson, and Light themes.
-7. **HTML View Assets**: Inside HTML views (`page.html`, `panel.html`, `modal.html`, `settings.html`), local `<link rel="stylesheet" href="...">` and `<script src="..."></script>` referencing files inside the addon folder are automatically inlined by the runtime. External `<script src="https://...">` is blocked by CSP.
+7. **HTML View Assets**: Inside HTML views (`page.html`, `panel.html`, `modal.html`, `settings.html`), local `<link rel="stylesheet" href="...">`, `<script src="..."></script>`, `<img src="...">`, `<source src="...">`, and CSS `url(...)` referencing files inside the addon folder (including `.png`, `.jpg`, `.webp`, `.gif`, `.ico`, `.svg`, `.woff2`, `.woff`, `.ttf`, `.otf`) are automatically inlined by the runtime as code or `data:` URLs. External `<script src="https://...">` is blocked by CSP.
 8. **Deliverable Format**: Provide all files (`manifest.json`, `index.js`, HTML/CSS files) clearly, and remind the user how to place the folder in `<app_data_dir>/addons/<id>/` or zip them into `<id>.zip` / `<id>.gaddon` to install via **Settings → Addons**.
 
 ---
@@ -127,6 +127,8 @@ genesis.on("track:change", function (ev) {
 | Max files in archive | 200 (no symlinks; `__MACOSX` is ignored) |
 | Max single bundle text file | 2 MB (`.js`, `.mjs`, `.html`, `.htm`, `.css`, `.json`, `.svg`, `.txt`, `.md`) |
 | Max total bundle text read | 10 MB |
+| Max single binary asset file | 1 MB (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.ico`, `.svg`, `.woff2`, `.woff`, `.ttf`, `.otf`) |
+| Max total binary assets read | 5 MB |
 | Max icon size | 256 KB (`.svg`, `.png`, `.webp`, `.jpg`, `.jpeg`) |
 | Max addon `storage` JSON | 2 MB |
 | Max `net.fetch` request / response | 2 MB request / 5 MB response (20s timeout) |
@@ -464,7 +466,12 @@ Example usage in a view HTML/CSS file:
 
 ## Debugging & Common Pitfalls
 
-- **Logs**: Open **Settings → Addons → Logs** on any addon card. All `console.log/info/warn/error` calls, uncaught errors, and unhandled promise rejections from both background and view iframes appear there with timestamps.
+- **Logs**: Open **Settings → Addons → Logs** on any addon card. All `console.log/info/warn/error` calls, uncaught errors, and unhandled promise rejections from both background and view iframes appear there with timestamps, level filters (`All / Info / Warn / Error`), search, and a copy button.
+- **Developer Mode**: Enable **Developer mode** in **Settings → Addons** to unlock:
+  - **Hot-Reload (Windows/Desktop)**: Automatically reloads running addons when files inside `addons/<id>/` change.
+  - **Pack `.gaddon` + SHA-256**: Builds `<id>-<version>.gaddon` into `addons/.dist/` (skipping `.git`, `node_modules`, and hidden files) and provides a copyable SHA-256 hash.
+  - **Create starter addon**: Scaffolds a working `minimal`, `page`, `visualizer`, or `scrobbler` addon folder directly in `addons/`.
+  - **Storage Inspector**: View formatted `genesis.storage` JSON, check size usage, copy JSON, or clear addon data (with or without keeping settings).
 - **"Permission denied"**: Check that the permission is listed in `manifest.json` **and** that you re-enabled/approved the addon after editing `manifest.json`.
 - **Network error**: Remember `fetch()` is blocked by CSP (`connect-src 'none'`). Use `genesis.net.fetch(...)` and list the host in `networkDomains` (e.g. `"api.lyrics.ovh"` or `"*.github.com"`).
 - **View says "unavailable"**: Ensure the `file` path in `registerPage` / `registerNowPlayingWidget` / `openModal` matches a file inside the addon folder and has a text extension (`.html`, `.htm`, `.js`, `.css`, `.json`, `.svg`).

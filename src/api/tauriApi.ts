@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type {
   AddonBootStartResponse,
   AddonBundle,
+  AddonCreateTemplateRequest,
   AddonHttpResponse,
   AddonHudInit,
   AddonHudOpenOptions,
@@ -9,6 +10,7 @@ import type {
   AddonListResponse,
   AddonNetFetchRequest,
   AddonNetFetchResponse,
+  AddonPackResult,
   AddonServerInfo,
   AddonServerStartOptions,
   InstalledAddon,
@@ -627,6 +629,12 @@ export const tauriApi = {
   addonMarkBootStart: () =>
     invoke<AddonBootStartResponse>("addon_mark_boot_start"),
   addonMarkBootHealthy: () => invoke<void>("addon_mark_boot_healthy"),
+  addonSetDevMode: (enabled: boolean) =>
+    invoke<void>("addon_set_dev_mode", { enabled }),
+  addonPackGaddon: (id: string) =>
+    invoke<AddonPackResult>("addon_pack_gaddon", { id }),
+  addonCreateTemplate: (req: AddonCreateTemplateRequest) =>
+    invoke<InstalledAddon>("addon_create_template", { req }),
   addonSetEnabled: (
     id: string,
     enabled: boolean,

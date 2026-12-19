@@ -19,6 +19,7 @@ use futures_util::stream;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::redirect::Policy;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use tauri::{Emitter, Manager};
 use tokio::sync::{broadcast, oneshot, Mutex};
 use url::Url;
@@ -32,6 +33,8 @@ const MAX_ZIP_UNCOMPRESSED_BYTES: u64 = 50 * 1024 * 1024;
 const MAX_ZIP_FILES: usize = 200;
 const MAX_BUNDLE_FILE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_BUNDLE_TOTAL_BYTES: usize = 10 * 1024 * 1024;
+const MAX_ASSET_FILE_BYTES: usize = 1 * 1024 * 1024;
+const MAX_ASSETS_TOTAL_BYTES: usize = 5 * 1024 * 1024;
 const MAX_ICON_BYTES: usize = 256 * 1024;
 const MAX_STORAGE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_NET_REQ_BODY_BYTES: usize = 2 * 1024 * 1024;
@@ -399,6 +402,8 @@ pub struct AddonRegistryState {
     pub boot_crash_streak: u8,
     #[serde(default)]
     pub safe_mode_triggered: bool,
+    #[serde(default)]
+    pub dev_mode: bool,
 }
 
 fn default_true() -> bool {
@@ -413,6 +418,7 @@ impl Default for AddonRegistryState {
             booting_in_progress: false,
             boot_crash_streak: 0,
             safe_mode_triggered: false,
+            dev_mode: false,
         }
     }
 }
@@ -509,8 +515,29 @@ pub struct AddonListResponse {
     pub global_enabled: bool,
     pub safe_mode: bool,
     pub safe_mode_reason: Option<String>,
+    pub dev_mode: bool,
     pub addons_dir: String,
     pub addons: Vec<InstalledAddonDto>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddonPackResultDto {
+    pub file_name: String,
+    pub output_path: String,
+    pub size_bytes: usize,
+    pub sha256: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddonCreateTemplateRequest {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub author: Option<String>,
+    pub platform: String,
+    pub template: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -534,6 +561,7 @@ pub struct AddonBundleDto {
     pub main_code: String,
     pub styles: Vec<AddonStyleAsset>,
     pub files: HashMap<String, String>,
+    pub assets: HashMap<String, String>,
     pub approved_permissions: Vec<String>,
     pub approved_network_domains: Vec<String>,
 }
@@ -556,7 +584,10 @@ fn read_manifest_from_dir(dir: &Path, expected_dir_name: Option<&str>) -> Result
 }
 
 #[tauri::command]
-pub async fn addon_list(state: tauri::State<'_, AppState>) -> Result<AddonListResponse, String> {
+pub async fn addon_list(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<AddonListResponse, String> {
     let _guard = registry_lock().lock().await;
     let root = addons_root(&state)?;
     let mut reg = load_registry(&state)?;
@@ -645,10 +676,15 @@ pub async fn addon_list(state: tauri::State<'_, AppState>) -> Result<AddonListRe
         (false, None, reg.global_enabled)
     };
 
+    if reg.dev_mode {
+        ensure_dev_watcher_running(&app, root.clone());
+    }
+
     Ok(AddonListResponse {
         global_enabled: effective_global_enabled,
         safe_mode,
         safe_mode_reason,
+        dev_mode: reg.dev_mode,
         addons_dir: root.display().to_string(),
         addons,
     })
@@ -700,6 +736,72 @@ fn collect_bundle_files(
                     .replace('\\', "/");
                 *total_bytes += content.len();
                 files.insert(rel, content);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn asset_mime_for_ext(ext: &str) -> Option<&'static str> {
+    match ext {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "webp" => Some("image/webp"),
+        "gif" => Some("image/gif"),
+        "ico" => Some("image/x-icon"),
+        "svg" => Some("image/svg+xml"),
+        "woff2" => Some("font/woff2"),
+        "woff" => Some("font/woff"),
+        "ttf" => Some("font/ttf"),
+        "otf" => Some("font/otf"),
+        _ => None,
+    }
+}
+
+fn collect_bundle_assets(
+    base: &Path,
+    current: &Path,
+    assets: &mut HashMap<String, String>,
+    total_bytes: &mut usize,
+) -> Result<(), String> {
+    let entries = std::fs::read_dir(current)
+        .map_err(|e| format!("Failed to read addon assets: {e}"))?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let file_name = match path.file_name().and_then(|s| s.to_str()) {
+            Some(s) if !s.starts_with('.') => s,
+            _ => continue,
+        };
+        if path.is_dir() {
+            if file_name == "node_modules" {
+                continue;
+            }
+            collect_bundle_assets(base, &path, assets, total_bytes)?;
+        } else if path.is_file() {
+            let ext = path
+                .extension()
+                .and_then(|s| s.to_str())
+                .map(|s| s.to_ascii_lowercase())
+                .unwrap_or_default();
+            let Some(mime) = asset_mime_for_ext(&ext) else {
+                continue;
+            };
+            let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
+            let size = meta.len() as usize;
+            if size > MAX_ASSET_FILE_BYTES {
+                continue;
+            }
+            if *total_bytes + size > MAX_ASSETS_TOTAL_BYTES {
+                break;
+            }
+            if let Ok(bytes) = std::fs::read(&path) {
+                let rel = path
+                    .strip_prefix(base)
+                    .map_err(|e| e.to_string())?
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                *total_bytes += bytes.len();
+                assets.insert(rel, format!("data:{mime};base64,{}", BASE64.encode(&bytes)));
             }
         }
     }
@@ -760,11 +862,16 @@ pub async fn addon_get_bundle(
     let mut total_bytes = 0usize;
     collect_bundle_files(&addon_dir, &addon_dir, &mut files, &mut total_bytes)?;
 
+    let mut assets = HashMap::new();
+    let mut asset_bytes = 0usize;
+    collect_bundle_assets(&addon_dir, &addon_dir, &mut assets, &mut asset_bytes)?;
+
     Ok(AddonBundleDto {
         manifest,
         main_code,
         styles,
         files,
+        assets,
         approved_permissions: entry.approved_permissions.clone(),
         approved_network_domains: entry.approved_network_domains.clone(),
     })
@@ -842,6 +949,536 @@ pub async fn addon_mark_boot_healthy(state: tauri::State<'_, AppState>) -> Resul
         save_registry(&state, &reg)?;
     }
     Ok(())
+}
+
+#[cfg(not(target_os = "android"))]
+fn dev_watcher_slot() -> &'static std::sync::Mutex<Option<oneshot::Sender<()>>> {
+    static DEV_WATCHER_STOP: std::sync::OnceLock<std::sync::Mutex<Option<oneshot::Sender<()>>>> =
+        std::sync::OnceLock::new();
+    DEV_WATCHER_STOP.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+#[cfg(not(target_os = "android"))]
+fn collect_dir_mtimes(base: &Path, current: &Path, out: &mut Vec<(String, u64, u128)>) {
+    let Ok(entries) = std::fs::read_dir(current) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if name.starts_with('.') {
+            continue;
+        }
+        if path.is_dir() {
+            if name == "node_modules" {
+                continue;
+            }
+            collect_dir_mtimes(base, &path, out);
+        } else if path.is_file() {
+            if let Ok(meta) = std::fs::metadata(&path) {
+                let rel = path
+                    .strip_prefix(base)
+                    .map(|p| p.to_string_lossy().replace('\\', "/"))
+                    .unwrap_or_default();
+                let mtime = meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0);
+                out.push((rel, meta.len(), mtime));
+            }
+        }
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn snapshot_addon_mtimes(root: &Path) -> HashMap<String, Vec<(String, u64, u128)>> {
+    let mut map = HashMap::new();
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return map;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if name.starts_with('.') {
+            continue;
+        }
+        let mut files = Vec::new();
+        collect_dir_mtimes(&path, &path, &mut files);
+        files.sort();
+        map.insert(name.to_string(), files);
+    }
+    map
+}
+
+#[cfg(not(target_os = "android"))]
+fn start_dev_watcher(app: tauri::AppHandle, root: PathBuf) {
+    stop_dev_watcher();
+    let (tx, mut rx) = oneshot::channel::<()>();
+    {
+        let mut slot = dev_watcher_slot().lock().expect("dev watcher poisoned");
+        *slot = Some(tx);
+    }
+    tauri::async_runtime::spawn(async move {
+        let mut prev = snapshot_addon_mtimes(&root);
+        let mut interval = tokio::time::interval(Duration::from_millis(750));
+        loop {
+            tokio::select! {
+                _ = &mut rx => break,
+                _ = interval.tick() => {
+                    let root_clone = root.clone();
+                    let next = match tokio::task::spawn_blocking(move || snapshot_addon_mtimes(&root_clone)).await {
+                        Ok(s) => s,
+                        Err(_) => continue,
+                    };
+                    let mut changed = Vec::new();
+                    for (id, files) in &next {
+                        if prev.get(id) != Some(files) {
+                            changed.push(id.clone());
+                        }
+                    }
+                    for id in prev.keys() {
+                        if !next.contains_key(id) {
+                            changed.push(id.clone());
+                        }
+                    }
+                    prev = next;
+                    for id in changed {
+                        let _ = app.emit_to(
+                            "main",
+                            "addon:dev-changed",
+                            serde_json::json!({ "addonId": id }),
+                        );
+                    }
+                }
+            }
+        }
+    });
+}
+
+#[cfg(not(target_os = "android"))]
+fn ensure_dev_watcher_running(app: &tauri::AppHandle, root: PathBuf) {
+    let running = dev_watcher_slot()
+        .lock()
+        .map(|s| s.is_some())
+        .unwrap_or(false);
+    if !running {
+        start_dev_watcher(app.clone(), root);
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn stop_dev_watcher() {
+    if let Ok(mut slot) = dev_watcher_slot().lock() {
+        if let Some(tx) = slot.take() {
+            let _ = tx.send(());
+        }
+    }
+}
+
+#[cfg(target_os = "android")]
+fn start_dev_watcher(_app: tauri::AppHandle, _root: PathBuf) {}
+
+#[cfg(target_os = "android")]
+fn ensure_dev_watcher_running(_app: &tauri::AppHandle, _root: PathBuf) {}
+
+#[cfg(target_os = "android")]
+fn stop_dev_watcher() {}
+
+#[tauri::command]
+pub async fn addon_set_dev_mode(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    enabled: bool,
+) -> Result<(), String> {
+    let _guard = registry_lock().lock().await;
+    let mut reg = load_registry(&state)?;
+    reg.dev_mode = enabled;
+    save_registry(&state, &reg)?;
+    if enabled {
+        let root = addons_root(&state)?;
+        start_dev_watcher(app, root);
+    } else {
+        stop_dev_watcher();
+    }
+    Ok(())
+}
+
+fn collect_pack_entries(
+    base: &Path,
+    current: &Path,
+    out: &mut Vec<(String, PathBuf)>,
+) -> Result<(), String> {
+    let entries = std::fs::read_dir(current)
+        .map_err(|e| format!("Failed to read addon directory: {e}"))?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if name.starts_with('.') {
+            continue;
+        }
+        let meta = std::fs::symlink_metadata(&path)
+            .map_err(|e| format!("Failed to inspect '{name}': {e}"))?;
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.is_dir() {
+            if name == "node_modules" {
+                continue;
+            }
+            collect_pack_entries(base, &path, out)?;
+        } else if meta.is_file() {
+            if out.len() >= MAX_ZIP_FILES {
+                return Err(format!("Addon contains too many files (max {MAX_ZIP_FILES})"));
+            }
+            let rel = path
+                .strip_prefix(base)
+                .map_err(|e| e.to_string())?
+                .to_string_lossy()
+                .replace('\\', "/");
+            out.push((rel, path));
+        }
+    }
+    Ok(())
+}
+
+pub fn pack_addon_dir_to_bytes(addon_dir: &Path) -> Result<(Vec<u8>, String), String> {
+    use std::io::Write;
+    let mut entries = Vec::new();
+    collect_pack_entries(addon_dir, addon_dir, &mut entries)?;
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+
+    let mut buf = Vec::new();
+    {
+        let cursor = std::io::Cursor::new(&mut buf);
+        let mut zw = zip::ZipWriter::new(cursor);
+        let opts = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        for (rel, full_path) in entries {
+            let data = std::fs::read(&full_path)
+                .map_err(|e| format!("Failed to read '{rel}': {e}"))?;
+            zw.start_file(&rel, opts)
+                .map_err(|e| format!("Failed to add '{rel}' to archive: {e}"))?;
+            zw.write_all(&data)
+                .map_err(|e| format!("Failed to write '{rel}' to archive: {e}"))?;
+        }
+        zw.finish()
+            .map_err(|e| format!("Failed to finalize .gaddon archive: {e}"))?;
+    }
+    if buf.len() > MAX_ZIP_BYTES {
+        return Err("Packed archive exceeds 20 MB limit".to_string());
+    }
+    let sha256 = hex::encode(Sha256::digest(&buf));
+    Ok((buf, sha256))
+}
+
+#[tauri::command]
+pub async fn addon_pack_gaddon(
+    state: tauri::State<'_, AppState>,
+    id: String,
+) -> Result<AddonPackResultDto, String> {
+    if !is_valid_addon_id(&id) {
+        return Err("Invalid addon id".to_string());
+    }
+    let root = addons_root(&state)?;
+    let addon_dir = root.join(&id);
+    let manifest = read_manifest_from_dir(&addon_dir, Some(&id))?;
+    let (bytes, sha256) = pack_addon_dir_to_bytes(&addon_dir)?;
+    let safe_ver: String = manifest
+        .version
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let dist_dir = root.join(".dist");
+    std::fs::create_dir_all(&dist_dir)
+        .map_err(|e| format!("Failed to create .dist folder: {e}"))?;
+    let file_name = format!("{}-{}.gaddon", manifest.id, safe_ver);
+    let output_path = dist_dir.join(&file_name);
+    std::fs::write(&output_path, &bytes)
+        .map_err(|e| format!("Failed to write archive: {e}"))?;
+    Ok(AddonPackResultDto {
+        file_name,
+        output_path: output_path.display().to_string(),
+        size_bytes: bytes.len(),
+        sha256,
+    })
+}
+
+#[tauri::command]
+pub async fn addon_create_template(
+    state: tauri::State<'_, AppState>,
+    req: AddonCreateTemplateRequest,
+) -> Result<InstalledAddonDto, String> {
+    let id = req.id.trim().to_string();
+    let name = req.name.trim().to_string();
+    let author = req.author.unwrap_or_default().trim().to_string();
+    let platform = req.platform.trim().to_string();
+    let template = req.template.trim().to_string();
+
+    if !is_valid_addon_id(&id) {
+        return Err("Invalid addon id: use 2..48 chars [a-z0-9_-], starting with [a-z0-9]".to_string());
+    }
+    if name.is_empty() || name.chars().count() > 80 {
+        return Err("Addon name must be 1..80 characters".to_string());
+    }
+    if !matches!(platform.as_str(), "both" | "windows" | "android") {
+        return Err("Platform must be 'both', 'windows', or 'android'".to_string());
+    }
+    if !matches!(template.as_str(), "minimal" | "page" | "visualizer" | "scrobbler") {
+        return Err("Unknown addon template".to_string());
+    }
+
+    let _guard = registry_lock().lock().await;
+    let root = addons_root(&state)?;
+    let target_dir = root.join(&id);
+    if target_dir.exists() {
+        return Err(format!("Addon folder '{id}' already exists"));
+    }
+    std::fs::create_dir_all(&target_dir)
+        .map_err(|e| format!("Failed to create addon folder: {e}"))?;
+
+    let (permissions, description, main_js, extra_file): (
+        Vec<&str>,
+        &str,
+        String,
+        Option<(&str, &str)>,
+    ) = match template.as_str() {
+        "page" => (
+            vec!["player.read", "ui.slots", "ui.settings"],
+            "Starter addon with a custom sidebar page.",
+            r#"genesis.ui.registerPage({
+  id: "main",
+  title: "My Page",
+  icon: "sparkles",
+  file: "page.html"
+});
+console.log("Page addon initialized");
+"#
+            .to_string(),
+            Some((
+                "page.html",
+                r#"<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <style>
+    body { padding: 24px; color: var(--fg); }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 18px;
+      max-width: 560px;
+    }
+    .muted { color: var(--muted); font-size: 13px; margin-top: 6px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2 id="title" style="margin:0">Nothing playing</h2>
+    <div id="artist" class="muted">Play a track in Genesis to update this view.</div>
+  </div>
+  <script>
+    function render(state) {
+      var titleEl = document.getElementById("title");
+      var artistEl = document.getElementById("artist");
+      if (state && state.summary && state.summary.title) {
+        titleEl.textContent = state.summary.title;
+        artistEl.textContent = state.summary.artist || "";
+      }
+    }
+    genesis.player.getState().then(render);
+    genesis.on("track:change", render);
+  </script>
+</body>
+</html>
+"#,
+            )),
+        ),
+        "visualizer" => (
+            vec!["player.read", "ui.slots", "audio.visualizer"],
+            "Starter real-time audio spectrum widget for Now Playing.",
+            r#"genesis.ui.registerNowPlayingWidget({
+  id: "viz",
+  title: "Mini Spectrum",
+  icon: "waveform",
+  file: "widget.html",
+  height: 180
+});
+console.log("Visualizer addon initialized");
+"#
+            .to_string(),
+            Some((
+                "widget.html",
+                r##"<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <style>
+    html, body { height: 100%; overflow: hidden; }
+    canvas { width: 100%; height: 100%; display: block; }
+  </style>
+</head>
+<body>
+  <canvas id="c"></canvas>
+  <script>
+    var canvas = document.getElementById("c");
+    var ctx = canvas.getContext("2d");
+    function resize() {
+      canvas.width = window.innerWidth * (window.devicePixelRatio || 1);
+      canvas.height = window.innerHeight * (window.devicePixelRatio || 1);
+    }
+    resize();
+    window.addEventListener("resize", resize);
+    genesis.on("audio:frame", function(frame) {
+      var w = canvas.width, h = canvas.height;
+      ctx.clearRect(0, 0, w, h);
+      var bins = frame.bins || [];
+      var count = Math.min(32, bins.length);
+      if (!count) return;
+      var gap = 4;
+      var bw = (w - gap * (count - 1)) / count;
+      var accent = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() || "#ffffff";
+      ctx.fillStyle = accent;
+      for (var i = 0; i < count; i++) {
+        var v = Math.max(0.03, (bins[i] || 0) / 255);
+        var bh = v * h * 0.9;
+        ctx.fillRect(i * (bw + gap), h - bh, bw, bh);
+      }
+    });
+  </script>
+</body>
+</html>
+"##,
+            )),
+        ),
+        "scrobbler" => (
+            vec!["player.read", "storage", "ui.toast", "ui.settings"],
+            "Starter track listener & logger addon.",
+            r#"var count = 0;
+genesis.storage.get("plays", 0).then(function(val) {
+  count = Number(val) || 0;
+});
+
+genesis.on("track:change", async function(ev) {
+  if (!ev || !ev.track) return;
+  count += 1;
+  await genesis.storage.set("plays", count);
+  console.log("Track #" + count + ":", ev.track.title, "-", ev.track.artist);
+});
+"#
+            .to_string(),
+            None,
+        ),
+        _ => (
+            vec!["player.read", "ui.toast", "ui.slots"],
+            "Minimal starter addon with a PlayerBar button.",
+            r#"genesis.ui.registerPlayerBarButton({
+  id: "hello",
+  title: "Say Hello",
+  icon: "sparkles"
+});
+
+genesis.on("ui:action", async function(ev) {
+  if (ev.kind === "playerBar" && ev.id === "hello") {
+    const state = await genesis.player.getState();
+    const label = state.hasTrack
+      ? state.summary.title + " — " + state.summary.artist
+      : "Nothing playing";
+    await genesis.ui.toast("Now playing: " + label, "info");
+  }
+});
+"#
+            .to_string(),
+            None,
+        ),
+    };
+
+    let manifest_json = serde_json::json!({
+        "id": id,
+        "name": name,
+        "version": "0.1.0",
+        "apiVersion": 1,
+        "platform": platform,
+        "main": "index.js",
+        "description": description,
+        "author": author,
+        "permissions": permissions,
+        "settingsSchema": [
+            {
+                "key": "enabledNote",
+                "type": "toggle",
+                "label": "Example option",
+                "default": true
+            }
+        ]
+    });
+
+    let write_res = (|| -> Result<(), String> {
+        let m_str = serde_json::to_string_pretty(&manifest_json)
+            .map_err(|e| format!("Failed to serialize manifest: {e}"))?;
+        std::fs::write(target_dir.join("manifest.json"), m_str)
+            .map_err(|e| format!("Failed to write manifest.json: {e}"))?;
+        std::fs::write(target_dir.join("index.js"), main_js)
+            .map_err(|e| format!("Failed to write index.js: {e}"))?;
+        if let Some((file_name, content)) = extra_file {
+            std::fs::write(target_dir.join(file_name), content)
+                .map_err(|e| format!("Failed to write {file_name}: {e}"))?;
+        }
+        Ok(())
+    })();
+
+    if let Err(err) = write_res {
+        let _ = std::fs::remove_dir_all(&target_dir);
+        return Err(err);
+    }
+
+    let manifest = read_manifest_from_dir(&target_dir, Some(&id))?;
+    let mut reg = load_registry(&state)?;
+    let installed_at = now_unix_u64();
+    reg.entries.insert(
+        manifest.id.clone(),
+        AddonRegistryEntry {
+            enabled: false,
+            approved_permissions: Vec::new(),
+            approved_network_domains: Vec::new(),
+            installed_at,
+        },
+    );
+    save_registry(&state, &reg)?;
+
+    let (compatible, incompatible_reason) = check_addon_compatibility(&manifest);
+    Ok(InstalledAddonDto {
+        id: manifest.id.clone(),
+        folder_name: manifest.id.clone(),
+        valid: true,
+        compatible,
+        incompatible_reason,
+        error: None,
+        manifest: Some(manifest),
+        enabled: false,
+        approved_permissions: Vec::new(),
+        approved_network_domains: Vec::new(),
+        needs_permission_approval: true,
+        installed_at,
+        icon_data_url: None,
+    })
 }
 
 #[tauri::command]
@@ -2329,6 +2966,7 @@ pub async fn addon_hud_send_to_hud(
 }
 
 pub fn shutdown_all_runtime(app: &tauri::AppHandle) {
+    stop_dev_watcher();
     let labels: Vec<String> = {
         let mut reg = hud_registry().lock().expect("hud registry poisoned");
         let keys: Vec<String> = reg.keys().cloned().collect();
@@ -2449,5 +3087,30 @@ mod tests {
         assert!(is_min_app_version_satisfied(Some("99.0.0")).is_err());
         assert!(is_min_app_version_satisfied(Some("1.16.0-alpha.1")).is_ok());
         assert!(is_min_app_version_satisfied(Some("not-a-version")).is_err());
+    }
+
+    #[test]
+    fn pack_gaddon_roundtrip_and_sha256() {
+        let src = std::env::temp_dir().join(format!("genesis-pack-src-{}", uuid::Uuid::new_v4()));
+        let dst = std::env::temp_dir().join(format!("genesis-pack-dst-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(src.join("assets")).unwrap();
+        std::fs::write(src.join("manifest.json"), r#"{"id":"pack-test"}"#).unwrap();
+        std::fs::write(src.join("index.js"), "console.log('hi');").unwrap();
+        std::fs::write(src.join("assets/img.png"), [137u8, 80, 78, 71]).unwrap();
+        std::fs::write(src.join(".hidden"), "skip").unwrap();
+
+        let (bytes, sha256) = pack_addon_dir_to_bytes(&src).unwrap();
+        assert_eq!(sha256.len(), 64);
+        assert!(sha256.chars().all(|c| c.is_ascii_hexdigit()));
+
+        std::fs::create_dir_all(&dst).unwrap();
+        extract_zip_to_temp(&bytes, &dst).unwrap();
+        assert!(dst.join("manifest.json").is_file());
+        assert!(dst.join("index.js").is_file());
+        assert!(dst.join("assets/img.png").is_file());
+        assert!(!dst.join(".hidden").exists());
+
+        let _ = std::fs::remove_dir_all(&src);
+        let _ = std::fs::remove_dir_all(&dst);
     }
 }

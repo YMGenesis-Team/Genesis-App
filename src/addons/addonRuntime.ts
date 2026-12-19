@@ -1197,6 +1197,7 @@ class AddonRuntimeManager {
           },
           inst.bundle.files,
           cleanPath,
+          inst.bundle.assets,
         );
         const label = await tauriApi.addonHudOpen(inst.id, {
           hudId,
@@ -1368,6 +1369,43 @@ class AddonRuntimeManager {
     const running = this.running.get(addonId);
     if (!running) return;
     this.broadcastToAddon(running, "settings:action", { key });
+  }
+
+  async clearAddonStorage(
+    addonId: string,
+    preserveSettings = true,
+  ): Promise<Record<string, unknown>> {
+    const running = this.running.get(addonId);
+    if (running) {
+      const kept = preserveSettings ? running.storageData.__settings__ : undefined;
+      running.storageData = kept !== undefined ? { __settings__: kept } : {};
+      await this.saveAddonStorage(running);
+      if (!preserveSettings) {
+        this.broadcastToAddon(
+          running,
+          "settings:change",
+          this.getEffectiveSettings(running),
+        );
+      }
+      return { ...running.storageData };
+    }
+
+    const raw = await tauriApi.addonStorageGet(addonId);
+    let kept: unknown = undefined;
+    if (preserveSettings) {
+      try {
+        const parsed = JSON.parse(raw) as Record<string, unknown>;
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          kept = parsed.__settings__;
+        }
+      } catch {
+        kept = undefined;
+      }
+    }
+    const next: Record<string, unknown> =
+      kept !== undefined ? { __settings__: kept } : {};
+    await tauriApi.addonStorageSet(addonId, JSON.stringify(next));
+    return next;
   }
 
   private postEventToIframe(
@@ -1553,6 +1591,28 @@ class AddonRuntimeManager {
       if (!this.initialized) {
         window.addEventListener("message", this.onWindowMessage);
         this.setupHostWatchers();
+        void listen<{ addonId: string }>("addon:dev-changed", (ev) => {
+          const id = ev.payload?.addonId;
+          if (!id || !useAddonStore.getState().devMode) return;
+          const running = this.running.get(id);
+          if (running) {
+            const name = running.bundle.manifest.name;
+            void this.reloadAddon(id).then(() => {
+              const toastId = useAddonStore.getState().pushToast({
+                addonId: id,
+                addonName: "Hot-Reload",
+                message: `Reloaded ${name}`,
+                kind: "info",
+              });
+              window.setTimeout(() => {
+                useAddonStore.getState().dismissToast(toastId);
+              }, 2400);
+            });
+          } else {
+            void this.refresh();
+          }
+        });
+
         void listen<{
           addonId: string;
           serverId: string;
@@ -1845,6 +1905,11 @@ class AddonRuntimeManager {
     await this.refresh();
   }
 
+  async setDevMode(enabled: boolean): Promise<void> {
+    await tauriApi.addonSetDevMode(enabled);
+    await this.refresh();
+  }
+
   async triggerEmergencySafeMode(): Promise<void> {
     if (this.bootHealthyTimer !== null) {
       window.clearTimeout(this.bootHealthyTimer);
@@ -1926,6 +1991,7 @@ class AddonRuntimeManager {
       },
       inst.bundle.files,
       cleanPath,
+      inst.bundle.assets,
     );
     return { srcdoc, token };
   }

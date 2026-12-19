@@ -124,8 +124,26 @@ export interface AddonListResponse {
   globalEnabled: boolean;
   safeMode?: boolean;
   safeModeReason?: AddonSafeModeReason | null;
+  devMode?: boolean;
   addonsDir: string;
   addons: InstalledAddon[];
+}
+
+export interface AddonPackResult {
+  fileName: string;
+  outputPath: string;
+  sizeBytes: number;
+  sha256: string;
+}
+
+export type AddonTemplateKind = "minimal" | "page" | "visualizer" | "scrobbler";
+
+export interface AddonCreateTemplateRequest {
+  id: string;
+  name: string;
+  author?: string;
+  platform: AddonPlatform;
+  template: AddonTemplateKind;
 }
 
 export interface AddonStyleAsset {
@@ -138,6 +156,7 @@ export interface AddonBundle {
   mainCode: string;
   styles: AddonStyleAsset[];
   files: Record<string, string>;
+  assets?: Record<string, string>;
   approvedPermissions: AddonPermission[];
   approvedNetworkDomains: string[];
 }

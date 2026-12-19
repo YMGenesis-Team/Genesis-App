@@ -340,25 +340,72 @@ function buildSdkBootstrapScript(opts: SandboxDocOptions): string {
 `;
 }
 
+function resolveRelativePath(baseDir: string, rel: string): string {
+  const cleaned = rel.split(/[?#]/)[0].trim().replace(/\\/g, "/");
+  if (!cleaned) return "";
+  const rawParts = cleaned.startsWith("/")
+    ? cleaned.slice(1).split("/")
+    : (baseDir ? `${baseDir}/${cleaned}` : cleaned).split("/");
+  const out: string[] = [];
+  for (const part of rawParts) {
+    if (!part || part === ".") continue;
+    if (part === "..") {
+      if (out.length > 0) out.pop();
+      continue;
+    }
+    out.push(part);
+  }
+  return out.join("/");
+}
+
+function inlineCssUrls(
+  css: string,
+  assets: Record<string, string>,
+  cssDir: string,
+): string {
+  return css.replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/gi, (full, _q, raw: string) => {
+    const trimmed = raw.trim();
+    if (!trimmed || /^(https?:|data:|blob:|#)/i.test(trimmed)) return full;
+    const resolved = resolveRelativePath(cssDir, trimmed);
+    const dataUrl = assets[resolved] ?? assets[trimmed.replace(/^\.\//, "").replace(/^\/+/, "")];
+    return dataUrl ? `url("${dataUrl}")` : full;
+  });
+}
+
 function inlineLocalAssetsInHtml(
   html: string,
   files: Record<string, string>,
+  assets: Record<string, string>,
   baseDir: string,
 ): string {
-  const resolveFile = (rel: string): string | undefined => {
-    const cleaned = rel.replace(/^\.\//, "").replace(/^\/+/, "");
-    const candidate = baseDir ? `${baseDir}/${cleaned}` : cleaned;
-    return files[candidate] ?? files[cleaned];
+  const resolveText = (rel: string): { path: string; content: string } | null => {
+    const resolved = resolveRelativePath(baseDir, rel);
+    const fallback = rel.replace(/^\.\//, "").replace(/^\/+/, "");
+    if (files[resolved] !== undefined) return { path: resolved, content: files[resolved] };
+    if (files[fallback] !== undefined) return { path: fallback, content: files[fallback] };
+    return null;
+  };
+  const resolveAsset = (rel: string): string | undefined => {
+    const resolved = resolveRelativePath(baseDir, rel);
+    const fallback = rel.replace(/^\.\//, "").replace(/^\/+/, "");
+    return assets[resolved] ?? assets[fallback];
   };
 
   let out = html;
-  // Inline <link rel="stylesheet" href="...">
+  // Inline <link rel="stylesheet" href="..."> and rewrite CSS url(...) assets
   out = out.replace(
     /<link\s+[^>]*rel=["']stylesheet["'][^>]*href=["']([^"']+)["'][^>]*\/?>/gi,
     (full, href: string) => {
       if (/^(https?:|data:|blob:)/i.test(href)) return full;
-      const css = resolveFile(href);
-      return css !== undefined ? `<style>\n${css}\n</style>` : "";
+      const found = resolveText(href);
+      if (!found) return "";
+      const cssDir = found.path.includes("/")
+        ? found.path.slice(0, found.path.lastIndexOf("/"))
+        : "";
+      const css = Object.keys(assets).length > 0
+        ? inlineCssUrls(found.content, assets, cssDir)
+        : found.content;
+      return `<style>\n${css}\n</style>`;
     },
   );
   // Inline <script src="..."></script>
@@ -366,16 +413,36 @@ function inlineLocalAssetsInHtml(
     /<script\s+[^>]*src=["']([^"']+)["'][^>]*>\s*<\/script>/gi,
     (full, src: string) => {
       if (/^(https?:|data:|blob:)/i.test(src)) return full;
-      const js = resolveFile(src);
-      return js !== undefined
-        ? `<script>\n${escapeScriptContent(js)}\n</script>`
-        : "";
+      const found = resolveText(src);
+      return found ? `<script>\n${escapeScriptContent(found.content)}\n</script>` : "";
     },
   );
+  if (Object.keys(assets).length > 0) {
+    // Rewrite url(...) inside inline <style> blocks
+    out = out.replace(
+      /(<style[^>]*>)([\s\S]*?)(<\/style>)/gi,
+      (_full, open: string, css: string, close: string) =>
+        `${open}${inlineCssUrls(css, assets, baseDir)}${close}`,
+    );
+    // Rewrite local <img ... src="..."> and <source ... src="...">
+    out = out.replace(
+      /(<(?:img|source)\b[^>]*?\bsrc=["'])([^"']+)(["'][^>]*>)/gi,
+      (full, prefix: string, src: string, suffix: string) => {
+        if (/^(https?:|data:|blob:)/i.test(src)) return full;
+        const dataUrl = resolveAsset(src);
+        return dataUrl ? `${prefix}${dataUrl}${suffix}` : full;
+      },
+    );
+  }
   return out;
 }
 
-export function buildSandboxedSrcdoc(opts: SandboxDocOptions, files?: Record<string, string>, filePath?: string): string {
+export function buildSandboxedSrcdoc(
+  opts: SandboxDocOptions,
+  files?: Record<string, string>,
+  filePath?: string,
+  assets?: Record<string, string>,
+): string {
   const csp = buildSandboxCsp(opts.approvedPermissions, opts.approvedNetworkDomains);
   const bootstrap = escapeScriptContent(buildSdkBootstrapScript(opts));
 
@@ -417,7 +484,9 @@ ${userJs}
     ? filePath.slice(0, filePath.lastIndexOf("/"))
     : "";
   const rawHtml = opts.bodyHtml ?? "<div style=\"padding:16px\">Empty view</div>";
-  const inlined = files ? inlineLocalAssetsInHtml(rawHtml, files, dir) : rawHtml;
+  const inlined = files
+    ? inlineLocalAssetsInHtml(rawHtml, files, assets ?? {}, dir)
+    : rawHtml;
 
   // Inject CSP, base style, and bootstrap right after <head> if full HTML document, otherwise wrap
   if (/<head[^>]*>/i.test(inlined)) {
