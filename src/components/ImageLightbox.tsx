@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { CaretLeft, CaretRight, X } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 
@@ -127,7 +128,32 @@ export function ImageLightbox({
     };
   }, [open, onClose, hasMultiple, goPrev, goNext]);
 
-  if (!open || gallery.length === 0 || !currentRawSrc) return null;
+  useEffect(() => {
+    if (!open || gallery.length === 0 || !currentRawSrc) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      if (!hasMultiple || scale > 1.05) return;
+      const dominant =
+        Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+      if (Math.abs(dominant) < 12) return;
+      const now = performance.now();
+      if (now - lastWheelNavTsRef.current < 220) return;
+      lastWheelNavTsRef.current = now;
+      if (dominant > 0) {
+        goNext();
+      } else {
+        goPrev();
+      }
+    };
+    window.addEventListener("wheel", onWheel, { passive: false, capture: true });
+    return () => {
+      window.removeEventListener("wheel", onWheel, { capture: true });
+    };
+  }, [open, gallery.length, currentRawSrc, hasMultiple, scale, goNext, goPrev]);
+
+  if (!open || gallery.length === 0 || !currentRawSrc || typeof document === "undefined") {
+    return null;
+  }
 
   function toggleDoubleTapZoom() {
     if (scale > 1.05) {
@@ -136,21 +162,6 @@ export function ImageLightbox({
     } else {
       setScale(2.5);
       setTranslate({ x: 0, y: 0 });
-    }
-  }
-
-  function handleWheel(e: React.WheelEvent) {
-    if (!hasMultiple || scale > 1.05) return;
-    const dominant =
-      Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
-    if (Math.abs(dominant) < 12) return;
-    const now = performance.now();
-    if (now - lastWheelNavTsRef.current < 220) return;
-    lastWheelNavTsRef.current = now;
-    if (dominant > 0) {
-      goNext();
-    } else {
-      goPrev();
     }
   }
 
@@ -258,11 +269,10 @@ export function ImageLightbox({
 
   const backdropOpacity = Math.max(0.35, 1 - dismissOffsetY / 360);
 
-  return (
+  return createPortal(
     <div
       style={{ backgroundColor: `rgba(0, 0, 0, ${0.92 * backdropOpacity})` }}
-      className="animate-overlay-enter fixed inset-0 z-[80] flex flex-col items-center justify-center backdrop-blur-xl"
-      onWheel={handleWheel}
+      className="animate-overlay-enter fixed inset-0 z-[80] flex flex-col items-center justify-center overscroll-none backdrop-blur-xl"
       onClick={(e) => {
         if (e.target === e.currentTarget && scale <= 1.05) onClose();
       }}
@@ -375,6 +385,7 @@ export function ImageLightbox({
           </div>
         </div>
       )}
-    </div>
+    </div>,
+    document.body,
   );
 }
