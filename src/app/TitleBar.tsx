@@ -11,8 +11,10 @@ import {
 } from "@phosphor-icons/react";
 import { isTauriRuntime } from "../api/tauriApi";
 import { useAppStore } from "../store/appStore";
+import { usePlaybackSourceBadge } from "../utils/usePlaybackSourceBadge";
 import { openYandexMusicUrl, parseYandexMusicUrl } from "../utils/yandexLinks";
 import { useTranslation } from "react-i18next";
+import pkg from "../../package.json";
 
 export function TitleBar() {
   const { t } = useTranslation();
@@ -22,12 +24,18 @@ export function TitleBar() {
     historyIndex,
     searchQuery,
     useNativeTitlebar,
+    titlebarShowPlaybackInfo,
+    titlebarShowVersion,
+    bootstrap,
     goBack,
     goForward,
     toggleSidebar,
     navigate,
     runSearch,
   } = useAppStore();
+
+  const sourceBadge = usePlaybackSourceBadge();
+  const appVersion = bootstrap?.version ?? pkg.version;
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const lastLiveQueryRef = useRef("");
@@ -70,11 +78,11 @@ export function TitleBar() {
       {...(useNativeTitlebar ? {} : { "data-tauri-drag-region": "" })}
       className="relative z-20 flex h-12 shrink-0 items-center justify-between bg-bg/30 px-3 backdrop-blur-md transition-colors duration-500"
     >
-      <div className="flex items-center gap-1">
+      <div className="flex min-w-0 items-center gap-1">
         <button
           aria-label={t("app.svernut_ili_razvernut_menyu")}
           onClick={toggleSidebar}
-          className="flex h-8 w-8 items-center justify-center rounded-lg text-fg/75 transition-colors hover:bg-hover hover:text-fg"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-fg/75 transition-colors hover:bg-hover hover:text-fg"
         >
           <SidebarSimple size={18} weight="regular" />
         </button>
@@ -83,7 +91,7 @@ export function TitleBar() {
           aria-label={t("app.nazad")}
           disabled={!canBack}
           onClick={goBack}
-          className="flex h-8 w-8 items-center justify-center rounded-lg text-fg/75 transition-colors hover:bg-hover hover:text-fg disabled:opacity-25"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-fg/75 transition-colors hover:bg-hover hover:text-fg disabled:opacity-25"
         >
           <CaretLeft size={16} weight="bold" />
         </button>
@@ -91,10 +99,26 @@ export function TitleBar() {
           aria-label={t("app.vperyod")}
           disabled={!canForward}
           onClick={goForward}
-          className="flex h-8 w-8 items-center justify-center rounded-lg text-fg/75 transition-colors hover:bg-hover hover:text-fg disabled:opacity-25"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-fg/75 transition-colors hover:bg-hover hover:text-fg disabled:opacity-25"
         >
           <CaretRight size={16} weight="bold" />
         </button>
+
+        {titlebarShowPlaybackInfo && sourceBadge && (
+          <button
+            type="button"
+            onClick={sourceBadge.onClick}
+            title={sourceBadge.label}
+            className="ml-1.5 hidden max-w-[14rem] items-center gap-1.5 rounded-full bg-surface/45 px-2.5 py-1 text-xs font-semibold text-muted transition-colors hover:bg-surface/70 hover:text-fg md:flex xl:max-w-[18rem]"
+          >
+            <sourceBadge.Icon
+              size={14}
+              weight={sourceBadge.isWave ? "duotone" : "fill"}
+              className="shrink-0 text-accent"
+            />
+            <span className="truncate">{sourceBadge.label}</span>
+          </button>
+        )}
       </div>
 
       {/* Center Search */}
@@ -123,8 +147,16 @@ export function TitleBar() {
         />
       </form>
 
-      {/* Window Controls */}
-      <div className="flex items-center gap-0.5">
+      {/* Window Controls & Version */}
+      <div className="flex shrink-0 items-center gap-1">
+        {titlebarShowVersion && (
+          <span
+            className="mr-1.5 select-none rounded-full bg-surface/50 px-2 py-0.5 font-mono text-[11px] font-medium text-muted ring-1 ring-border/40"
+            title={`v${appVersion}`}
+          >
+            v{appVersion}
+          </span>
+        )}
         {isTauriRuntime() && !useNativeTitlebar ? (
           <>
             <button

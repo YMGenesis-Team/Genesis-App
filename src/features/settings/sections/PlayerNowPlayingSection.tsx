@@ -31,34 +31,46 @@ export function NpFocusSubpage({
   const {
     npFocusDelaySec,
     npFocusExitByGesture,
+    npFocusExitByButtonOnly,
     npFocusMode,
+    npStandardCleanLyrics,
     npFocusCoverScale,
     npFocusLyricsScale,
     npModernProgressPos,
     npModernLyricsAlign,
+    npModernNoLyricsPosition,
     setNpFocusDelaySec,
     setNpFocusExitByGesture,
+    setNpFocusExitByButtonOnly,
     setNpFocusMode,
+    setNpStandardCleanLyrics,
     setNpFocusCoverScale,
     setNpFocusLyricsScale,
     setNpModernProgressPos,
     setNpModernLyricsAlign,
+    setNpModernNoLyricsPosition,
   } = useAppStore(
     useShallow((s) => ({
       npFocusDelaySec: s.npFocusDelaySec,
       npFocusExitByGesture: s.npFocusExitByGesture,
+      npFocusExitByButtonOnly: s.npFocusExitByButtonOnly,
       npFocusMode: s.npFocusMode,
+      npStandardCleanLyrics: s.npStandardCleanLyrics,
       npFocusCoverScale: s.npFocusCoverScale,
       npFocusLyricsScale: s.npFocusLyricsScale,
       npModernProgressPos: s.npModernProgressPos,
       npModernLyricsAlign: s.npModernLyricsAlign,
+      npModernNoLyricsPosition: s.npModernNoLyricsPosition,
       setNpFocusDelaySec: s.setNpFocusDelaySec,
       setNpFocusExitByGesture: s.setNpFocusExitByGesture,
+      setNpFocusExitByButtonOnly: s.setNpFocusExitByButtonOnly,
       setNpFocusMode: s.setNpFocusMode,
+      setNpStandardCleanLyrics: s.setNpStandardCleanLyrics,
       setNpFocusCoverScale: s.setNpFocusCoverScale,
       setNpFocusLyricsScale: s.setNpFocusLyricsScale,
       setNpModernProgressPos: s.setNpModernProgressPos,
       setNpModernLyricsAlign: s.setNpModernLyricsAlign,
+      setNpModernNoLyricsPosition: s.setNpModernNoLyricsPosition,
     })),
   );
 
@@ -67,73 +79,66 @@ export function NpFocusSubpage({
       <SettingsSubpageHeader
         backLabel={t("settings.nav_player", { defaultValue: "Плеер и «Сейчас играет»" })}
         onBack={onBack}
-        title={t("settings.vid_fokusirovki")}
+        title={t("settings.vid_seychas_igraet_i_fokus", { defaultValue: "Вид и фокус" })}
       />
 
-      <SettingsGroup title={t("settings.np_focus_timing", { defaultValue: "Активация фокуса" })}>
-        <SettingsSliderRow
-          id="setting-np-focus-delay"
-          highlighted={highlightedId === "setting-np-focus-delay"}
-          title={t("settings.vremya_do_fokusirovki")}
-          description={t("settings.cherez_skolko_sekund_bezdeystviya_skryvat")}
-          min={0}
-          max={30}
-          step={1}
-          value={Math.min(30, Math.max(0, npFocusDelaySec))}
-          valueLabel={
-            npFocusDelaySec <= 0
-              ? t("settings.vykl")
-              : t("settings.arg0_sek", { arg0: npFocusDelaySec })
-          }
-          onChange={setNpFocusDelaySec}
-        />
-
-        {!isMobile && (
-          <SettingsRow
-            id="setting-np-focus-gesture"
-            highlighted={highlightedId === "setting-np-focus-gesture"}
-            title={t("settings.vykhodit_iz_fokusa_zhestom")}
-            description={t("settings.vyvodit_knopki_pri_bystrom_dvizhenii")}
-            control={
-              <SettingsSwitch
-                checked={npFocusExitByGesture}
-                label={t("settings.vykhodit_iz_fokusa_zhestom")}
-                onChange={setNpFocusExitByGesture}
-              />
-            }
-          />
-        )}
-      </SettingsGroup>
-
-      <SettingsGroup title={t("settings.np_focus_layout", { defaultValue: "Отображение" })}>
+      <SettingsGroup title={t("settings.np_view_layout", { defaultValue: "Вид «Сейчас играет»" })}>
         <SettingsPickerRow
           id="setting-np-focus-mode"
           highlighted={highlightedId === "setting-np-focus-mode"}
-          title={t("settings.vid_fokusirovki")}
-          columns={3}
+          title={t("settings.vid_seychas_igraet", { defaultValue: "Вид «Сейчас играет»" })}
+          columns={2}
           value={npFocusMode}
           onChange={setNpFocusMode}
           options={[
             { id: "standard", label: t("settings.standartnyy") },
-            { id: "clean_lyrics", label: t("settings.chistyy_tekst") },
             { id: "modern", label: t("settings.modern") },
           ]}
         />
 
         {npFocusMode === "standard" && (
-          <SettingsSliderRow
-            title={t("settings.uvelichenie_oblozhki_v_fokuse")}
-            min={100}
-            max={135}
-            step={5}
-            value={Math.round(npFocusCoverScale * 100)}
-            valueLabel={`${Math.round(npFocusCoverScale * 100)}%`}
-            onChange={(v) => setNpFocusCoverScale(v / 100)}
-          />
+          <>
+            <SettingsRow
+              id="setting-np-standard-clean-lyrics"
+              highlighted={highlightedId === "setting-np-standard-clean-lyrics"}
+              title={t("settings.chistyy_tekst_v_fokuse", { defaultValue: "Чистый текст в фокусе" })}
+              description={t("settings.chistyy_tekst_v_fokuse_desc", {
+                defaultValue: "Скрывать обложку в режиме фокуса, оставляя текст по центру",
+              })}
+              control={
+                <SettingsSwitch
+                  checked={npStandardCleanLyrics}
+                  label={t("settings.chistyy_tekst_v_fokuse", { defaultValue: "Чистый текст в фокусе" })}
+                  onChange={setNpStandardCleanLyrics}
+                />
+              }
+            />
+            <SettingsSliderRow
+              title={t("settings.uvelichenie_oblozhki_v_fokuse")}
+              min={100}
+              max={135}
+              step={5}
+              value={Math.round(npFocusCoverScale * 100)}
+              valueLabel={`${Math.round(npFocusCoverScale * 100)}%`}
+              onChange={(v) => setNpFocusCoverScale(v / 100)}
+            />
+          </>
         )}
 
         {npFocusMode === "modern" && (
           <>
+            <SettingsPickerRow
+              id="setting-np-modern-no-lyrics-pos"
+              highlighted={highlightedId === "setting-np-modern-no-lyrics-pos"}
+              title={t("settings.pozitsiya_bez_teksta", { defaultValue: "Позиция без текста" })}
+              columns={2}
+              value={npModernNoLyricsPosition}
+              onChange={setNpModernNoLyricsPosition}
+              options={[
+                { id: "center", label: t("settings.po_tsentru") },
+                { id: "bottom_left", label: t("settings.sleva_snizu", { defaultValue: "Слева-снизу" }) },
+              ]}
+            />
             <SettingsPickerRow
               title={t("settings.progress_v_rezhime_modern")}
               columns={3}
@@ -168,6 +173,63 @@ export function NpFocusSubpage({
           valueLabel={`${Math.round(npFocusLyricsScale * 100)}%`}
           onChange={(v) => setNpFocusLyricsScale(v / 100)}
         />
+      </SettingsGroup>
+
+      <SettingsGroup title={t("settings.np_focus_timing", { defaultValue: "Режим фокуса" })}>
+        <SettingsSliderRow
+          id="setting-np-focus-delay"
+          highlighted={highlightedId === "setting-np-focus-delay"}
+          title={t("settings.vremya_do_fokusirovki")}
+          description={t("settings.cherez_skolko_sekund_bezdeystviya_skryvat")}
+          min={0}
+          max={30}
+          step={1}
+          value={Math.min(30, Math.max(0, npFocusDelaySec))}
+          valueLabel={
+            npFocusDelaySec <= 0
+              ? t("settings.vykl")
+              : t("settings.arg0_sek", { arg0: npFocusDelaySec })
+          }
+          onChange={setNpFocusDelaySec}
+        />
+
+        <SettingsRow
+          id="setting-np-focus-button-only"
+          highlighted={highlightedId === "setting-np-focus-button-only"}
+          title={t("settings.vykhod_iz_fokusa_tolko_knopkoy", {
+            defaultValue: "Выходить из фокуса только по кнопке",
+          })}
+          description={t("settings.vykhod_iz_fokusa_tolko_knopkoy_desc", {
+            defaultValue: "Отключает автоматический выход по клику, клавишам и жесту мыши",
+          })}
+          control={
+            <SettingsSwitch
+              checked={npFocusExitByButtonOnly}
+              label={t("settings.vykhod_iz_fokusa_tolko_knopkoy", {
+                defaultValue: "Выходить из фокуса только по кнопке",
+              })}
+              onChange={setNpFocusExitByButtonOnly}
+            />
+          }
+        />
+
+        {!isMobile && (
+          <SettingsRow
+            id="setting-np-focus-gesture"
+            highlighted={highlightedId === "setting-np-focus-gesture"}
+            title={t("settings.vykhodit_iz_fokusa_zhestom")}
+            description={t("settings.vykhod_zhestom_conflict_desc", {
+              defaultValue: "Выводит кнопки при быстром движении мышью (отключает выход только по кнопке)",
+            })}
+            control={
+              <SettingsSwitch
+                checked={npFocusExitByGesture}
+                label={t("settings.vykhodit_iz_fokusa_zhestom")}
+                onChange={setNpFocusExitByGesture}
+              />
+            }
+          />
+        )}
       </SettingsGroup>
     </div>
   );
@@ -478,13 +540,11 @@ export function PlayerNowPlayingSection({
   const focusModeLabel =
     npFocusMode === "modern"
       ? t("settings.modern")
-      : npFocusMode === "clean_lyrics"
-        ? t("settings.chistyy_tekst")
-        : t("settings.standartnyy");
+      : t("settings.standartnyy");
 
   const focusSummary =
     npFocusDelaySec <= 0
-      ? t("settings.vykl")
+      ? `${focusModeLabel} · ${t("settings.vykl")}`
       : `${focusModeLabel} · ${t("settings.arg0_sek", { arg0: npFocusDelaySec })}`;
 
   const coverSummary =
@@ -625,10 +685,13 @@ export function PlayerNowPlayingSection({
           highlighted={
             highlightedId === "setting-np-focus-mode" ||
             highlightedId === "setting-np-focus-delay" ||
-            highlightedId === "setting-np-focus-gesture"
+            highlightedId === "setting-np-focus-gesture" ||
+            highlightedId === "setting-np-focus-button-only" ||
+            highlightedId === "setting-np-standard-clean-lyrics" ||
+            highlightedId === "setting-np-modern-no-lyrics-pos"
           }
           icon={<Stack size={18} weight="duotone" />}
-          title={t("settings.vid_fokusirovki")}
+          title={t("settings.vid_seychas_igraet_i_fokus", { defaultValue: "Вид и фокус" })}
           value={focusSummary}
           onClick={() => onOpenSubpage("np-focus")}
         />

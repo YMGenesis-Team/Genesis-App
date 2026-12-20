@@ -180,7 +180,8 @@ export type RepeatMode = "off" | "all" | "one";
 export type TimelineWaveMode = "everywhere" | "now_playing" | "off";
 export type PlayerBarStyle = "classic" | "fill";
 export type PlayerFillEdgeEffect = "off" | "cloud";
-export type NowPlayingFocusMode = "standard" | "clean_lyrics" | "modern";
+export type NowPlayingFocusMode = "standard" | "modern";
+export type NowPlayingModernNoLyricsPos = "center" | "bottom_left";
 export type NowPlayingModernProgressPos = "bottom" | "top" | "title_fill";
 export type NowPlayingLyricsAlign = "left" | "center" | "right";
 export type NowPlayingCoverEffect = "standard" | "dissolve" | "pulse";
@@ -554,11 +555,14 @@ interface PersistedSettings {
   volumeCurve: VolumeCurveMode;
   npFocusDelaySec: number;
   npFocusExitByGesture: boolean;
+  npFocusExitByButtonOnly: boolean;
   npFocusMode: NowPlayingFocusMode;
+  npStandardCleanLyrics: boolean;
   npFocusCoverScale: number;
   npFocusLyricsScale: number;
   npModernProgressPos: NowPlayingModernProgressPos;
   npModernLyricsAlign: NowPlayingLyricsAlign;
+  npModernNoLyricsPosition: NowPlayingModernNoLyricsPos;
   npCoverEffect: NowPlayingCoverEffect;
   npCoverDissolveStrength: number;
   npCoverDissolveSpeed: number;
@@ -600,6 +604,8 @@ interface PersistedSettings {
   showQuickAccessDock: boolean;
   highlightNewReleases: boolean;
   useNativeTitlebar: boolean;
+  titlebarShowPlaybackInfo: boolean;
+  titlebarShowVersion: boolean;
   rememberWindowState: boolean;
   waveHistoryWindow: number;
   waveNoRepeat: boolean;
@@ -775,8 +781,13 @@ function normalizeNpFocusDelay(val: unknown): number {
 }
 
 function normalizeNpFocusMode(val: unknown): NowPlayingFocusMode {
-  if (val === "clean_lyrics" || val === "modern") return val;
+  if (val === "modern") return "modern";
   return "standard";
+}
+
+function normalizeNpModernNoLyricsPos(val: unknown): NowPlayingModernNoLyricsPos {
+  if (val === "bottom_left") return "bottom_left";
+  return "center";
 }
 
 function normalizeNpModernProgressPos(val: unknown): NowPlayingModernProgressPos {
@@ -919,11 +930,14 @@ function loadSettings(): PersistedSettings {
     volumeCurve: "logarithmic",
     npFocusDelaySec: 5,
     npFocusExitByGesture: true,
+    npFocusExitByButtonOnly: false,
     npFocusMode: "standard",
+    npStandardCleanLyrics: false,
     npFocusCoverScale: 1.15,
     npFocusLyricsScale: 1.25,
     npModernProgressPos: "title_fill",
     npModernLyricsAlign: "center",
+    npModernNoLyricsPosition: "center",
     npCoverEffect: "standard",
     npCoverDissolveStrength: 0.65,
     npCoverDissolveSpeed: 1,
@@ -965,6 +979,8 @@ function loadSettings(): PersistedSettings {
     showQuickAccessDock: true,
     highlightNewReleases: true,
     useNativeTitlebar: false,
+    titlebarShowPlaybackInfo: true,
+    titlebarShowVersion: true,
     rememberWindowState: true,
     waveHistoryWindow: DEFAULT_WAVE_HISTORY_WINDOW,
     waveNoRepeat: false,
@@ -1063,6 +1079,14 @@ function loadSettings(): PersistedSettings {
         parsed.useNativeTitlebar !== undefined
           ? Boolean(parsed.useNativeTitlebar)
           : defaults.useNativeTitlebar,
+      titlebarShowPlaybackInfo:
+        parsed.titlebarShowPlaybackInfo !== undefined
+          ? Boolean(parsed.titlebarShowPlaybackInfo)
+          : defaults.titlebarShowPlaybackInfo,
+      titlebarShowVersion:
+        parsed.titlebarShowVersion !== undefined
+          ? Boolean(parsed.titlebarShowVersion)
+          : defaults.titlebarShowVersion,
       rememberWindowState:
         parsed.rememberWindowState !== undefined
           ? Boolean(parsed.rememberWindowState)
@@ -1070,15 +1094,28 @@ function loadSettings(): PersistedSettings {
       volumeDisplayMode: normalizeVolumeDisplayMode(parsed.volumeDisplayMode),
       volumeCurve: normalizeVolumeCurve(parsed.volumeCurve),
       npFocusDelaySec: normalizeNpFocusDelay(parsed.npFocusDelaySec),
+      npFocusExitByButtonOnly:
+        parsed.npFocusExitByButtonOnly !== undefined
+          ? Boolean(parsed.npFocusExitByButtonOnly)
+          : defaults.npFocusExitByButtonOnly,
       npFocusExitByGesture:
-        parsed.npFocusExitByGesture !== undefined
-          ? Boolean(parsed.npFocusExitByGesture)
-          : defaults.npFocusExitByGesture,
+        parsed.npFocusExitByButtonOnly === true
+          ? false
+          : parsed.npFocusExitByGesture !== undefined
+            ? Boolean(parsed.npFocusExitByGesture)
+            : defaults.npFocusExitByGesture,
       npFocusMode: normalizeNpFocusMode(parsed.npFocusMode),
+      npStandardCleanLyrics:
+        parsed.npStandardCleanLyrics !== undefined
+          ? Boolean(parsed.npStandardCleanLyrics)
+          : (parsed.npFocusMode as string | undefined) === "clean_lyrics"
+            ? true
+            : defaults.npStandardCleanLyrics,
       npFocusCoverScale: clampRange(parsed.npFocusCoverScale, 1, 1.35, 1.15),
       npFocusLyricsScale: clampRange(parsed.npFocusLyricsScale, 1, 1.6, 1.25),
       npModernProgressPos: normalizeNpModernProgressPos(parsed.npModernProgressPos),
       npModernLyricsAlign: normalizeNpLyricsAlign(parsed.npModernLyricsAlign),
+      npModernNoLyricsPosition: normalizeNpModernNoLyricsPos(parsed.npModernNoLyricsPosition),
       npCoverEffect: normalizeNpCoverEffect(parsed.npCoverEffect),
       npCoverDissolveStrength: clampRange(parsed.npCoverDissolveStrength, 0.2, 1, 0.65),
       npCoverDissolveSpeed: clampRange(parsed.npCoverDissolveSpeed, 0.2, 3, 1),
@@ -1257,11 +1294,14 @@ interface AppStore {
   volumeCurve: VolumeCurveMode;
   npFocusDelaySec: number;
   npFocusExitByGesture: boolean;
+  npFocusExitByButtonOnly: boolean;
   npFocusMode: NowPlayingFocusMode;
+  npStandardCleanLyrics: boolean;
   npFocusCoverScale: number;
   npFocusLyricsScale: number;
   npModernProgressPos: NowPlayingModernProgressPos;
   npModernLyricsAlign: NowPlayingLyricsAlign;
+  npModernNoLyricsPosition: NowPlayingModernNoLyricsPos;
   npCoverEffect: NowPlayingCoverEffect;
   npCoverDissolveStrength: number;
   npCoverDissolveSpeed: number;
@@ -1304,6 +1344,8 @@ interface AppStore {
   showQuickAccessDock: boolean;
   highlightNewReleases: boolean;
   useNativeTitlebar: boolean;
+  titlebarShowPlaybackInfo: boolean;
+  titlebarShowVersion: boolean;
   rememberWindowState: boolean;
   waveHistoryWindow: number;
   waveNoRepeat: boolean;
@@ -1450,11 +1492,14 @@ interface AppStore {
   setVolumeCurve: (mode: VolumeCurveMode) => void;
   setNpFocusDelaySec: (sec: number) => void;
   setNpFocusExitByGesture: (enabled: boolean) => void;
+  setNpFocusExitByButtonOnly: (enabled: boolean) => void;
   setNpFocusMode: (mode: NowPlayingFocusMode) => void;
+  setNpStandardCleanLyrics: (enabled: boolean) => void;
   setNpFocusCoverScale: (scale: number) => void;
   setNpFocusLyricsScale: (scale: number) => void;
   setNpModernProgressPos: (pos: NowPlayingModernProgressPos) => void;
   setNpModernLyricsAlign: (align: NowPlayingLyricsAlign) => void;
+  setNpModernNoLyricsPosition: (pos: NowPlayingModernNoLyricsPos) => void;
   setNpCoverEffect: (effect: NowPlayingCoverEffect) => void;
   setNpCoverDissolveStrength: (strength: number) => void;
   setNpCoverDissolveSpeed: (speed: number) => void;
@@ -1535,6 +1580,8 @@ interface AppStore {
   setShowQuickAccessDock: (enabled: boolean) => void;
   setHighlightNewReleases: (enabled: boolean) => void;
   setUseNativeTitlebar: (enabled: boolean) => void;
+  setTitlebarShowPlaybackInfo: (enabled: boolean) => void;
+  setTitlebarShowVersion: (enabled: boolean) => void;
   setRememberWindowState: (enabled: boolean) => void;
   setDiscordRpcEnabled: (enabled: boolean) => void;
   setDiscordClientId: (clientId: string) => void;
@@ -2303,11 +2350,14 @@ export const useAppStore = create<AppStore>((set, get) => {
       volumeCurve: s.volumeCurve,
       npFocusDelaySec: s.npFocusDelaySec,
       npFocusExitByGesture: s.npFocusExitByGesture,
+      npFocusExitByButtonOnly: s.npFocusExitByButtonOnly,
       npFocusMode: s.npFocusMode,
+      npStandardCleanLyrics: s.npStandardCleanLyrics,
       npFocusCoverScale: s.npFocusCoverScale,
       npFocusLyricsScale: s.npFocusLyricsScale,
       npModernProgressPos: s.npModernProgressPos,
       npModernLyricsAlign: s.npModernLyricsAlign,
+      npModernNoLyricsPosition: s.npModernNoLyricsPosition,
       npCoverEffect: s.npCoverEffect,
       npCoverDissolveStrength: s.npCoverDissolveStrength,
       npCoverDissolveSpeed: s.npCoverDissolveSpeed,
@@ -2349,6 +2399,8 @@ export const useAppStore = create<AppStore>((set, get) => {
       showQuickAccessDock: s.showQuickAccessDock,
       highlightNewReleases: s.highlightNewReleases,
       useNativeTitlebar: s.useNativeTitlebar,
+      titlebarShowPlaybackInfo: s.titlebarShowPlaybackInfo,
+      titlebarShowVersion: s.titlebarShowVersion,
       rememberWindowState: s.rememberWindowState,
       waveHistoryWindow: s.waveHistoryWindow,
       waveNoRepeat: s.waveNoRepeat,
@@ -2542,14 +2594,26 @@ export const useAppStore = create<AppStore>((set, get) => {
         saved.npFocusDelaySec !== undefined
           ? normalizeNpFocusDelay(saved.npFocusDelaySec)
           : cur.npFocusDelaySec,
+      npFocusExitByButtonOnly:
+        typeof saved.npFocusExitByButtonOnly === "boolean"
+          ? saved.npFocusExitByButtonOnly
+          : cur.npFocusExitByButtonOnly,
       npFocusExitByGesture:
-        typeof saved.npFocusExitByGesture === "boolean"
-          ? saved.npFocusExitByGesture
-          : cur.npFocusExitByGesture,
+        saved.npFocusExitByButtonOnly === true
+          ? false
+          : typeof saved.npFocusExitByGesture === "boolean"
+            ? saved.npFocusExitByGesture
+            : cur.npFocusExitByGesture,
       npFocusMode:
         saved.npFocusMode !== undefined
           ? normalizeNpFocusMode(saved.npFocusMode)
           : cur.npFocusMode,
+      npStandardCleanLyrics:
+        typeof saved.npStandardCleanLyrics === "boolean"
+          ? saved.npStandardCleanLyrics
+          : (saved.npFocusMode as string | undefined) === "clean_lyrics"
+            ? true
+            : cur.npStandardCleanLyrics,
       npFocusCoverScale:
         saved.npFocusCoverScale !== undefined
           ? clampRange(saved.npFocusCoverScale, 1, 1.35, 1.15)
@@ -2566,6 +2630,10 @@ export const useAppStore = create<AppStore>((set, get) => {
         saved.npModernLyricsAlign !== undefined
           ? normalizeNpLyricsAlign(saved.npModernLyricsAlign)
           : cur.npModernLyricsAlign,
+      npModernNoLyricsPosition:
+        saved.npModernNoLyricsPosition !== undefined
+          ? normalizeNpModernNoLyricsPos(saved.npModernNoLyricsPosition)
+          : cur.npModernNoLyricsPosition,
       npCoverEffect:
         saved.npCoverEffect !== undefined
           ? normalizeNpCoverEffect(saved.npCoverEffect)
@@ -2715,6 +2783,14 @@ export const useAppStore = create<AppStore>((set, get) => {
         typeof saved.useNativeTitlebar === "boolean"
           ? saved.useNativeTitlebar
           : cur.useNativeTitlebar,
+      titlebarShowPlaybackInfo:
+        typeof saved.titlebarShowPlaybackInfo === "boolean"
+          ? saved.titlebarShowPlaybackInfo
+          : cur.titlebarShowPlaybackInfo,
+      titlebarShowVersion:
+        typeof saved.titlebarShowVersion === "boolean"
+          ? saved.titlebarShowVersion
+          : cur.titlebarShowVersion,
       rememberWindowState:
         typeof saved.rememberWindowState === "boolean"
           ? saved.rememberWindowState
@@ -3493,12 +3569,17 @@ export const useAppStore = create<AppStore>((set, get) => {
     volumeDisplayMode: initialSettings.volumeDisplayMode ?? "hover_beside_slider",
     volumeCurve: initialSettings.volumeCurve ?? "logarithmic",
     npFocusDelaySec: initialSettings.npFocusDelaySec ?? 5,
-    npFocusExitByGesture: initialSettings.npFocusExitByGesture ?? true,
+    npFocusExitByButtonOnly: initialSettings.npFocusExitByButtonOnly ?? false,
+    npFocusExitByGesture: initialSettings.npFocusExitByButtonOnly
+      ? false
+      : (initialSettings.npFocusExitByGesture ?? true),
     npFocusMode: initialSettings.npFocusMode ?? "standard",
+    npStandardCleanLyrics: initialSettings.npStandardCleanLyrics ?? false,
     npFocusCoverScale: initialSettings.npFocusCoverScale ?? 1.15,
     npFocusLyricsScale: initialSettings.npFocusLyricsScale ?? 1.25,
     npModernProgressPos: initialSettings.npModernProgressPos ?? "title_fill",
     npModernLyricsAlign: initialSettings.npModernLyricsAlign ?? "center",
+    npModernNoLyricsPosition: initialSettings.npModernNoLyricsPosition ?? "center",
     npCoverEffect: initialSettings.npCoverEffect ?? "standard",
     npCoverDissolveStrength: initialSettings.npCoverDissolveStrength ?? 0.65,
     npCoverDissolveSpeed: initialSettings.npCoverDissolveSpeed ?? 1,
@@ -3546,6 +3627,8 @@ export const useAppStore = create<AppStore>((set, get) => {
     showQuickAccessDock: initialSettings.showQuickAccessDock ?? true,
     highlightNewReleases: initialSettings.highlightNewReleases ?? true,
     useNativeTitlebar: initialSettings.useNativeTitlebar ?? false,
+    titlebarShowPlaybackInfo: initialSettings.titlebarShowPlaybackInfo ?? true,
+    titlebarShowVersion: initialSettings.titlebarShowVersion ?? true,
     rememberWindowState: initialSettings.rememberWindowState ?? true,
     waveHistoryWindow: initialSettings.waveHistoryWindow,
     waveNoRepeat: initialSettings.waveNoRepeat,
@@ -3860,12 +3943,30 @@ export const useAppStore = create<AppStore>((set, get) => {
     },
 
     setNpFocusExitByGesture: (npFocusExitByGesture) => {
-      set({ npFocusExitByGesture });
+      set(
+        npFocusExitByGesture
+          ? { npFocusExitByGesture: true, npFocusExitByButtonOnly: false }
+          : { npFocusExitByGesture: false },
+      );
+      persistCurrentSettings();
+    },
+
+    setNpFocusExitByButtonOnly: (npFocusExitByButtonOnly) => {
+      set(
+        npFocusExitByButtonOnly
+          ? { npFocusExitByButtonOnly: true, npFocusExitByGesture: false }
+          : { npFocusExitByButtonOnly: false },
+      );
       persistCurrentSettings();
     },
 
     setNpFocusMode: (mode) => {
       set({ npFocusMode: normalizeNpFocusMode(mode) });
+      persistCurrentSettings();
+    },
+
+    setNpStandardCleanLyrics: (npStandardCleanLyrics) => {
+      set({ npStandardCleanLyrics });
       persistCurrentSettings();
     },
 
@@ -3886,6 +3987,11 @@ export const useAppStore = create<AppStore>((set, get) => {
 
     setNpModernLyricsAlign: (align) => {
       set({ npModernLyricsAlign: normalizeNpLyricsAlign(align) });
+      persistCurrentSettings();
+    },
+
+    setNpModernNoLyricsPosition: (pos) => {
+      set({ npModernNoLyricsPosition: normalizeNpModernNoLyricsPos(pos) });
       persistCurrentSettings();
     },
 
@@ -4396,6 +4502,16 @@ export const useAppStore = create<AppStore>((set, get) => {
 
     setUseNativeTitlebar: (useNativeTitlebar) => {
       set({ useNativeTitlebar });
+      persistCurrentSettings();
+    },
+
+    setTitlebarShowPlaybackInfo: (titlebarShowPlaybackInfo) => {
+      set({ titlebarShowPlaybackInfo });
+      persistCurrentSettings();
+    },
+
+    setTitlebarShowVersion: (titlebarShowVersion) => {
+      set({ titlebarShowVersion });
       persistCurrentSettings();
     },
 

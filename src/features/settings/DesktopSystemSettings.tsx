@@ -20,6 +20,8 @@ export function DesktopSystemSettings({
     closeToTray,
     highPriorityBackground,
     useNativeTitlebar,
+    titlebarShowPlaybackInfo,
+    titlebarShowVersion,
     rememberWindowState,
     discordRpcEnabled,
     discordClientId,
@@ -27,6 +29,8 @@ export function DesktopSystemSettings({
     setCloseToTray,
     setHighPriorityBackground,
     setUseNativeTitlebar,
+    setTitlebarShowPlaybackInfo,
+    setTitlebarShowVersion,
     setRememberWindowState,
     setDiscordRpcEnabled,
     setDiscordClientId,
@@ -100,6 +104,40 @@ export function DesktopSystemSettings({
                 { id: "custom", label: t("settings.modifitsirovannyy") },
                 { id: "native", label: t("settings.standartnyy") },
               ]}
+            />
+          }
+        />
+
+        <SettingsRow
+          id="setting-titlebar-playback-info"
+          highlighted={highlightedId === "setting-titlebar-playback-info"}
+          title={t("settings.istochnik_v_taytlbare", {
+            defaultValue: "Источник воспроизведения в тайтлбаре",
+          })}
+          control={
+            <SettingsSwitch
+              checked={titlebarShowPlaybackInfo}
+              label={t("settings.istochnik_v_taytlbare", {
+                defaultValue: "Источник воспроизведения в тайтлбаре",
+              })}
+              onChange={setTitlebarShowPlaybackInfo}
+            />
+          }
+        />
+
+        <SettingsRow
+          id="setting-titlebar-version"
+          highlighted={highlightedId === "setting-titlebar-version"}
+          title={t("settings.versiya_v_taytlbare", {
+            defaultValue: "Версия приложения в тайтлбаре",
+          })}
+          control={
+            <SettingsSwitch
+              checked={titlebarShowVersion}
+              label={t("settings.versiya_v_taytlbare", {
+                defaultValue: "Версия приложения в тайтлбаре",
+              })}
+              onChange={setTitlebarShowVersion}
             />
           }
         />

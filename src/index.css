@@ -492,10 +492,28 @@ input[type="checkbox"].genesis-check:checked::after {
   }
 }
 
+@keyframes cover-lyrics-loading {
+  0%,
+  100% {
+    transform: scale(1);
+    filter: brightness(1);
+  }
+  50% {
+    transform: scale(0.965);
+    filter: brightness(0.74);
+  }
+}
+
+.animate-cover-lyrics-loading {
+  animation: cover-lyrics-loading 1.8s ease-in-out infinite;
+  will-change: transform, filter;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-marquee,
   .animate-hud-liquid,
   .animate-cover-float,
+  .animate-cover-lyrics-loading,
   .animate-page-enter,
   .animate-slide-right,
   .animate-overlay-enter,
