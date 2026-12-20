@@ -250,10 +250,6 @@ export function AddonsSection() {
     <div className="space-y-5">
       <SettingsSectionHeader
         title={t("addons.title", { defaultValue: "Addons" })}
-        description={t("addons.subtitle", {
-          defaultValue:
-            "Extend Genesis with sandboxed plugins, custom pages, visualizers, and themes. Account OAuth tokens are strictly isolated.",
-        })}
       />
 
       <input
@@ -320,10 +316,6 @@ export function AddonsSection() {
           title={t("addons.global_enable", {
             defaultValue: "Enable addon runtime",
           })}
-          description={t("addons.global_enable_desc", {
-            defaultValue:
-              "Master switch for all installed addons. Disable to troubleshoot or run Genesis without extensions.",
-          })}
           control={
             <SettingsSwitch
               checked={globalEnabled}
@@ -359,7 +351,7 @@ export function AddonsSection() {
           }
           description={t("addons.dev_mode_desc", {
             defaultValue:
-              "Enables automatic Hot-Reload on file changes (Windows), .gaddon packaging with SHA-256, starter addon generator, and storage inspector.",
+              "Hot-Reload, .gaddon packaging, and starter generator",
           })}
           control={
             <SettingsSwitch

@@ -62,12 +62,11 @@ export function DislikedTracksView({
   return (
     <div className="mx-auto max-w-6xl space-y-8 px-8 py-10 pb-16 lg:px-12">
       <PageHeader
-        eyebrow={t("tracks.nastroyki_mediateka")}
         title={t("tracks.ne_nravitsya")}
         meta={
           loading
             ? t("tracks.zagruzhaem_dizlayknutye_treki")
-            : t("tracks.arg0_trekov_propuskayutsya_pri_avtoperekho", { arg0: activeCount })
+            : `${activeCount} ${t("app.trekov")}`
         }
         actions={
           <div className="flex w-full items-center gap-2 rounded-full bg-surface/80 px-3.5 py-2 sm:w-64">

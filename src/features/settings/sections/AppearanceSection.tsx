@@ -130,7 +130,6 @@ export function AppearanceSection({
     <div className="space-y-6">
       <SettingsSectionHeader
         title={t("settings.nav_appearance", { defaultValue: "Оформление" })}
-        description={t("settings.tsvetovye_aktsenty_zhivoy_fon_vizualizatsi")}
       />
 
       <SettingsGroup title={t("settings.tsveta_i_aktsenty", { defaultValue: "Цвета и акценты" })}>
@@ -138,7 +137,6 @@ export function AppearanceSection({
           id="setting-accent"
           highlighted={highlightedId === "setting-accent"}
           title={t("settings.tsvet_aktsentov")}
-          description={t("settings.podstraivaet_knopki_i_polzunki_pod")}
           columns={3}
           value={accentMode}
           onChange={setAccentMode}
@@ -218,7 +216,6 @@ export function AppearanceSection({
             id="setting-accent-source"
             highlighted={highlightedId === "setting-accent-source"}
             title={t("settings.metod_vybora_aktsenta")}
-            description={t("settings.metod_vybora_aktsenta_opisanie")}
             columns={2}
             value={accentColorSource}
             onChange={setAccentColorSource}
@@ -235,7 +232,6 @@ export function AppearanceSection({
           id="setting-backdrop"
           highlighted={highlightedId === "setting-backdrop"}
           title={t("settings.zhivoy_fon")}
-          description={t("settings.tsveta_sheydera_berutsya_napryamuyu_iz")}
           desktopMode="select"
           value={backdropStyle}
           onChange={setBackdropStyle}
@@ -270,7 +266,6 @@ export function AppearanceSection({
           id="setting-wave-style"
           highlighted={highlightedId === "setting-wave-style"}
           title={t("settings.stil_moey_volny")}
-          description={t("settings.vizualizatsiya_v_tsentre_ekrana_moya")}
           desktopMode="select"
           value={waveVisualStyle}
           onChange={setWaveVisualStyle}
@@ -286,7 +281,6 @@ export function AppearanceSection({
           id="setting-wave-title-invert"
           highlighted={highlightedId === "setting-wave-title-invert"}
           title={t("settings.inversiya_nadpisi_moya_volna")}
-          description={t("settings.popikselno_invertiruet_tsvet_zagolovka_moy")}
           control={
             <SettingsSwitch
               checked={waveTitleInvert}
@@ -300,7 +294,6 @@ export function AppearanceSection({
           <>
             <SettingsPickerRow
               title={t("settings.rezhim_inversii")}
-              description={t("settings.kontrastnaya_dayot_chistoe_vychitanie_tsve")}
               columns={2}
               value={waveTitleInvertMode}
               onChange={setWaveTitleInvertMode}
@@ -312,7 +305,6 @@ export function AppearanceSection({
 
             <SettingsSliderRow
               title={t("settings.sila_inversii")}
-              description={t("settings.yarkost_i_vyrazhennost_popikselnogo_kontra")}
               min={50}
               max={100}
               step={5}
@@ -359,7 +351,6 @@ export function AppearanceSection({
           id="setting-highlight-new-releases"
           highlighted={highlightedId === "setting-highlight-new-releases"}
           title={t("settings.vydelyat_novye_relizy_u_ispolniteley")}
-          description={t("settings.pokazyvat_blok_novyy_reliz_vverkhu")}
           control={
             <SettingsSwitch
               checked={highlightNewReleases}
@@ -374,7 +365,6 @@ export function AppearanceSection({
             id="setting-hide-tabs"
             highlighted={highlightedId === "setting-hide-tabs"}
             title={t("settings.skryvat_nazvaniya_vkladok")}
-            description={t("settings.ostavlyaet_na_nizhney_paneli_tolko")}
             control={
               <SettingsSwitch
                 checked={hideTabLabels}
@@ -391,7 +381,6 @@ export function AppearanceSection({
           id="setting-ui-scale"
           highlighted={highlightedId === "setting-ui-scale"}
           title={t("settings.obshchiy_masshtab")}
-          description={t("settings.obshchiy_razmer_elementov_i_tochnaya")}
           min={80}
           max={125}
           step={5}

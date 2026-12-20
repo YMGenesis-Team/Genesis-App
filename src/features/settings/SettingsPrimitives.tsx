@@ -27,14 +27,12 @@ export function SettingsSectionHeader({
   action?: ReactNode;
   eyebrow?: string;
 }) {
-  const { t } = useTranslation();
-  const resolvedEyebrow = eyebrow === undefined ? t("settings.razdel") : eyebrow;
   return (
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div className="min-w-0">
-        {resolvedEyebrow && (
+        {eyebrow && (
           <div className="mb-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-accent/85">
-            {resolvedEyebrow}
+            {eyebrow}
           </div>
         )}
         <h2 className="font-display text-lg font-bold tracking-tight text-fg/95 [text-wrap:balance] sm:text-xl">

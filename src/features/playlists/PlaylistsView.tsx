@@ -261,9 +261,6 @@ export function PlaylistsView() {
           <h1 className="font-display text-3xl font-extrabold tracking-tight text-fg sm:text-4xl">
             {t("playlists.moi_pleylisty")}
           </h1>
-          <p className="text-xs text-muted">
-            {t("playlists.nazhmi_na_bulavku_ili_klikni")}
-          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-3">

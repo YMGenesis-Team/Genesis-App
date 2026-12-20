@@ -465,7 +465,7 @@ export function DesktopShell() {
                       {t("app.skachannye_treki")}
                     </h1>
                     <p className="text-xs text-muted">
-                      {offlineTracks.length} {t("app.trekov_khranyatsya_lokalno_i_dostupny")}
+                      {offlineTracks.length} {t("app.trekov")}
                     </p>
                   </div>
                   <div className="flex items-center gap-2.5">

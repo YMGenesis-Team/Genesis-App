@@ -178,9 +178,6 @@ export function FavoriteTracksView() {
             >
               {t("tracks.lyubimye_treki")}
             </h1>
-            <p className="mt-1 text-xs text-muted">
-              {t("tracks.samye_proslushivaemye_treki_otsortirovano")}
-            </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">

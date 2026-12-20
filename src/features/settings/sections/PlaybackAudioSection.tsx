@@ -62,7 +62,6 @@ export function SmartPauseSubpage({
         backLabel={t("settings.nav_playback", { defaultValue: "Воспроизведение и звук" })}
         onBack={onBack}
         title={t("settings.umnaya_pauza")}
-        description={t("settings.umnaya_pauza_opisanie")}
       />
 
       <SettingsGroup>
@@ -70,9 +69,6 @@ export function SmartPauseSubpage({
           id="setting-smart-pause"
           highlighted={highlightedId === "setting-smart-pause"}
           title={t("settings.umnaya_pauza")}
-          description={t("settings.umnaya_pauza_toggle_desc", {
-            defaultValue: "Автоматическое управление паузой и громкостью",
-          })}
           control={
             <SettingsSwitch
               checked={smartPauseEnabled}
@@ -89,7 +85,6 @@ export function SmartPauseSubpage({
         >
           <SettingsRow
             title={t("settings.pauza_pri_nulevoy_gromkosti")}
-            description={t("settings.pauza_pri_nulevoy_gromkosti_opisanie")}
             control={
               <SettingsSwitch
                 checked={smartPauseOnZeroVolume}
@@ -101,7 +96,6 @@ export function SmartPauseSubpage({
 
           <SettingsRow
             title={t("settings.snimat_pauzu_pri_gromkosti_s_nulya")}
-            description={t("settings.snimat_pauzu_pri_gromkosti_s_nulya_opisanie")}
             control={
               <SettingsSwitch
                 checked={smartPauseResumeFromZeroVolume}
@@ -113,7 +107,6 @@ export function SmartPauseSubpage({
 
           <SettingsRow
             title={t("settings.vosstanavlivat_gromkost_pri_zapuske")}
-            description={t("settings.vosstanavlivat_gromkost_pri_zapuske_opisanie")}
             control={
               <SettingsSwitch
                 checked={smartPauseRestoreVolumeOnPlay}
@@ -144,7 +137,6 @@ export function SmartPauseSubpage({
 
           <SettingsRow
             title={t("settings.snimat_pauzu_pri_peremotke")}
-            description={t("settings.snimat_pauzu_pri_peremotke_opisanie")}
             control={
               <SettingsSwitch
                 checked={smartPauseResumeOnSeek}
@@ -248,7 +240,6 @@ export function PlaybackAudioSection({
     <div className="space-y-6">
       <SettingsSectionHeader
         title={t("settings.nav_playback", { defaultValue: "Воспроизведение и звук" })}
-        description={t("settings.kachestvo_potoka_povedenie_na_starte")}
       />
 
       <SettingsGroup title={t("settings.potok_i_kachestvo", { defaultValue: "Поток и старт" })}>
@@ -256,9 +247,6 @@ export function PlaybackAudioSection({
           id="setting-quality"
           highlighted={highlightedId === "setting-quality"}
           title={t("settings.kachestvo_audiopotoka")}
-          description={t("settings.kachestvo_short_desc", {
-            defaultValue: "В режиме «Авто» FLAC включается только по Wi-Fi",
-          })}
           columns={3}
           value={qualityMode}
           onChange={setQualityMode}
@@ -266,23 +254,14 @@ export function PlaybackAudioSection({
             {
               id: "auto",
               label: t("settings.avto_flac_aac"),
-              description: t("settings.quality_auto_hint", {
-                defaultValue: "FLAC по Wi-Fi и AAC/MP3 в мобильной сети",
-              }),
             },
             {
               id: "lossless",
               label: "Lossless · FLAC",
-              description: t("settings.quality_lossless_hint", {
-                defaultValue: "Максимальное качество без потерь",
-              }),
             },
             {
               id: "high",
               label: t("settings.vysokoe_aac_mp3"),
-              description: t("settings.quality_high_hint", {
-                defaultValue: "Экономит трафик при стабильном звучании",
-              }),
             },
           ]}
         />
@@ -291,9 +270,6 @@ export function PlaybackAudioSection({
           id="setting-startup"
           highlighted={highlightedId === "setting-startup"}
           title={t("settings.pri_zapuske_prilozheniya")}
-          description={t("settings.startup_short_desc", {
-            defaultValue: "Действие с последним треком после открытия",
-          })}
           columns={3}
           value={startupMode}
           onChange={setStartupMode}
@@ -326,7 +302,6 @@ export function PlaybackAudioSection({
           id="setting-skip-disliked"
           highlighted={highlightedId === "setting-skip-disliked"}
           title={t("settings.propuskat_treki_iz_ne_nravitsya")}
-          description={t("settings.avtomaticheski_propuskat_dizlayknutye_trek")}
           control={
             <SettingsSwitch
               checked={skipDislikedTracks}
@@ -375,9 +350,6 @@ export function PlaybackAudioSection({
                 <div className="text-sm font-semibold text-fg">
                   {t("settings.krossfeyd_mezhdu_trekami")}
                 </div>
-                <p className="mt-0.5 text-xs leading-relaxed text-fg/68 [text-wrap:pretty]">
-                  {t("settings.plavnoe_svedenie_okonchaniya_tekushchego_t")}
-                </p>
               </div>
               <SettingsSwitch
                 checked={crossfadeSec > 0}
@@ -434,7 +406,6 @@ export function PlaybackAudioSection({
             {
               id: "logarithmic",
               label: t("settings.psikhoakusticheskaya_novaya"),
-              description: t("settings.psikhoakusticheskaya_krivaya_50_db_delaet"),
             },
             { id: "linear", label: t("settings.lineynaya_staraya") },
           ]}

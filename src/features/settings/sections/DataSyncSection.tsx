@@ -7,7 +7,6 @@ import {
   UploadSimple,
 } from "@phosphor-icons/react";
 import { useAppStore } from "../../../store/appStore";
-import { useIsMobile } from "../../../utils/isMobile";
 import {
   SettingsGroup,
   SettingsNavRow,
@@ -23,7 +22,6 @@ export function DataSyncSection({
   highlightedId: string | null;
 }) {
   const { t } = useTranslation();
-  const isMobile = useIsMobile();
 
   const {
     ynisonStartupMode,
@@ -119,9 +117,6 @@ export function DataSyncSection({
     <div className="space-y-6">
       <SettingsSectionHeader
         title={t("settings.nav_data", { defaultValue: "Синхронизация и данные" })}
-        description={t("settings.data_section_desc", {
-          defaultValue: "Ynison, обмен данными между устройствами, офлайн и резервные копии",
-        })}
       />
 
       <SettingsGroup title={t("settings.podklyuchenie_ustroystv")}>
@@ -169,7 +164,6 @@ export function DataSyncSection({
           id="setting-sync-categories"
           highlighted={highlightedId === "setting-sync-categories"}
           title={t("settings.statistika_proslushivaniy")}
-          description={t("settings.obmen_istoriey_proslushivaniy_s_drugimi")}
           control={
             <SettingsSwitch
               checked={syncPreferences.syncStats}
@@ -180,7 +174,6 @@ export function DataSyncSection({
         />
         <SettingsRow
           title={t("settings.individualnye_nastroyki_subtitrov")}
-          description={t("settings.smeshchenie_rezhim_sinkhronizatsii_i_vybra")}
           control={
             <SettingsSwitch
               checked={syncPreferences.syncLyrics}
@@ -191,7 +184,6 @@ export function DataSyncSection({
         />
         <SettingsRow
           title={t("settings.zakreplyonnye_elementy")}
-          description={t("settings.pleylisty_ispolniteli_albomy_i_nastroyki")}
           control={
             <SettingsSwitch
               checked={syncPreferences.syncPins}
@@ -207,7 +199,6 @@ export function DataSyncSection({
           id="setting-auto-download"
           highlighted={highlightedId === "setting-auto-download"}
           title={t("settings.avtosokhranenie_lyubimykh_trekov")}
-          description={t("settings.avtomaticheski_skachivat_v_offlayn_kesh")}
           control={
             <SettingsSwitch
               checked={autoDownloadLiked}
@@ -222,7 +213,6 @@ export function DataSyncSection({
           highlighted={highlightedId === "setting-dislikes"}
           icon={<HeartBreak size={18} weight="fill" />}
           title={t("settings.ne_nravitsya")}
-          description={t("settings.treki_s_dizlaykom_propuskayutsya_pri")}
           value={dislikedIds.size > 0 ? String(dislikedIds.size) : undefined}
           onClick={() => navigate({ view: "dislikes" })}
         />
@@ -234,12 +224,7 @@ export function DataSyncSection({
           highlighted={highlightedId === "setting-backup"}
           stacked
           title={t("settings.rezervnaya_kopiya_nastroek")}
-          description={
-            backupNotice ??
-            (isMobile
-              ? t("settings.avtosokhranenie_v_documents_genesis_genesi")
-              : t("settings.eksport_i_vosstanovlenie_vsekh_nastroek"))
-          }
+          description={backupNotice ?? undefined}
           control={
             <div className="flex flex-wrap items-center gap-2">
               <input

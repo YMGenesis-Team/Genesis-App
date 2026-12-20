@@ -82,7 +82,6 @@ export function DesktopSystemSettings({
     <div className="space-y-6">
       <SettingsSectionHeader
         title={t("settings.sistema_i_integratsii")}
-        description={t("settings.povedenie_okna_v_tree_avtozapusk")}
       />
 
       <SettingsGroup title={t("settings.okno_i_avtozapusk")}>
@@ -91,7 +90,6 @@ export function DesktopSystemSettings({
           highlighted={highlightedId === "setting-titlebar-mode"}
           stacked
           title={t("settings.zagolovok_okna_taytlbar")}
-          description={t("settings.modifitsirovannyy_vstroen_v_interfeys_gene")}
           control={
             <SettingsSegmented
               ariaLabel={t("settings.zagolovok_okna")}
@@ -110,7 +108,6 @@ export function DesktopSystemSettings({
           id="setting-remember-window-state"
           highlighted={highlightedId === "setting-remember-window-state"}
           title={t("settings.sohranyat_pozitsiyu_i_razmer_okna")}
-          description={t("settings.sohranyat_pozitsiyu_i_razmer_okna_opisanie")}
           control={
             <SettingsSwitch
               checked={rememberWindowState}
@@ -124,7 +121,6 @@ export function DesktopSystemSettings({
           id="setting-tray"
           highlighted={highlightedId === "setting-tray"}
           title={t("settings.svorachivat_v_trey_pri_zakrytii")}
-          description={t("settings.nazhatie_na_krestik_pryachet_okno")}
           control={
             <SettingsSwitch
               checked={closeToTray}
@@ -167,7 +163,6 @@ export function DesktopSystemSettings({
           id="setting-autostart"
           highlighted={highlightedId === "setting-autostart"}
           title={t("settings.zapuskat_vmeste_s_windows")}
-          description={t("settings.avtomaticheskiy_start_genesis_pri_vkhode")}
           control={
             <SettingsSwitch
               checked={autostartEnabled}
@@ -182,7 +177,6 @@ export function DesktopSystemSettings({
             id="setting-autostart-minimized"
             highlighted={highlightedId === "setting-autostart-minimized"}
             title={t("settings.zapuskat_svyornutym_v_trey")}
-            description={t("settings.pri_avtozapuske_ne_otkryvat_glavnoe")}
             control={
               <SettingsSwitch
                 checked={autostartMinimized}
@@ -208,7 +202,6 @@ export function DesktopSystemSettings({
           id="setting-discord"
           highlighted={highlightedId === "setting-discord"}
           title={t("settings.status_slushaet_v_discord")}
-          description={t("settings.otobrazhaet_tekushchiy_trek_oblozhku_i")}
           control={
             <SettingsSwitch
               checked={discordRpcEnabled}
@@ -224,7 +217,6 @@ export function DesktopSystemSettings({
               id="setting-discord-button"
               highlighted={highlightedId === "setting-discord-button"}
               title={t("settings.knopka_slushat_v_yandeks_muzyke")}
-              description={t("settings.dobavlyaet_ssylku_na_tekushchiy_trek")}
               control={
                 <SettingsSwitch
                   checked={discordShowButton}

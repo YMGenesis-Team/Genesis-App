@@ -463,9 +463,6 @@ export function DesktopCollectionView() {
             <div className="font-display text-base font-extrabold tracking-tight text-fg">
               {t("collection.moya_volna_po_kollektsii")}
             </div>
-            <div className="text-xs text-fg/75">
-              {t("collection.beskonechnyy_potok_na_osnove_vashikh")}
-            </div>
           </div>
         </div>
         <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-bg/35 text-fg transition-transform group-hover:scale-105">
@@ -662,9 +659,6 @@ export function DesktopCollectionView() {
           <h2 className="font-display text-xl font-extrabold tracking-tight text-fg">
             {t("collection.eshchyo_u_vas_v_kollektsii")}
           </h2>
-          <span className="text-xs text-subtle">
-            {t("collection.zakreplyay_nuzhnye_razdely_v_menyu")}
-          </span>
         </div>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
           {gridItems.map(({ id, label, sub, Icon, pinSection, onClick }) => {

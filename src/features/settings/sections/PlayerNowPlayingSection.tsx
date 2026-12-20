@@ -68,7 +68,6 @@ export function NpFocusSubpage({
         backLabel={t("settings.nav_player", { defaultValue: "Плеер и «Сейчас играет»" })}
         onBack={onBack}
         title={t("settings.vid_fokusirovki")}
-        description={t("settings.kak_vyglyadit_ekran_seychas_igraet")}
       />
 
       <SettingsGroup title={t("settings.np_focus_timing", { defaultValue: "Активация фокуса" })}>
@@ -111,7 +110,6 @@ export function NpFocusSubpage({
           id="setting-np-focus-mode"
           highlighted={highlightedId === "setting-np-focus-mode"}
           title={t("settings.vid_fokusirovki")}
-          description={t("settings.kak_vyglyadit_ekran_seychas_igraet")}
           columns={3}
           value={npFocusMode}
           onChange={setNpFocusMode}
@@ -125,7 +123,6 @@ export function NpFocusSubpage({
         {npFocusMode === "standard" && (
           <SettingsSliderRow
             title={t("settings.uvelichenie_oblozhki_v_fokuse")}
-            description={t("settings.naskolko_uvelichivaetsya_oblozhka_pri_vkho")}
             min={100}
             max={135}
             step={5}
@@ -139,7 +136,6 @@ export function NpFocusSubpage({
           <>
             <SettingsPickerRow
               title={t("settings.progress_v_rezhime_modern")}
-              description={t("settings.kak_otobrazhaetsya_polosa_progressa_v")}
               columns={3}
               value={npModernProgressPos}
               onChange={setNpModernProgressPos}
@@ -151,7 +147,6 @@ export function NpFocusSubpage({
             />
             <SettingsPickerRow
               title={t("settings.pozitsiya_teksta_v_fokuse")}
-              description={t("settings.gorizontalnoe_vyravnivanie_teksta_pesni_v")}
               columns={3}
               value={npModernLyricsAlign}
               onChange={setNpModernLyricsAlign}
@@ -166,7 +161,6 @@ export function NpFocusSubpage({
 
         <SettingsSliderRow
           title={t("settings.uvelichenie_teksta_v_fokuse")}
-          description={t("settings.masshtab_teksta_pesen_vo_vremya")}
           min={100}
           max={160}
           step={5}
@@ -220,7 +214,6 @@ export function NpCoverSubpage({
         backLabel={t("settings.nav_player", { defaultValue: "Плеер и «Сейчас играет»" })}
         onBack={onBack}
         title={t("settings.effekt_oblozhki")}
-        description={t("settings.vizualnoe_oformlenie_oblozhki_na_ekrane")}
       />
 
       <SettingsGroup>
@@ -228,7 +221,6 @@ export function NpCoverSubpage({
           id="setting-np-cover-effect"
           highlighted={highlightedId === "setting-np-cover-effect"}
           title={t("settings.effekt_oblozhki")}
-          description={t("settings.vizualnoe_oformlenie_oblozhki_na_ekrane")}
           columns={3}
           value={npCoverEffect}
           onChange={setNpCoverEffect}
@@ -243,7 +235,6 @@ export function NpCoverSubpage({
           <>
             <SettingsSliderRow
               title={t("settings.sila_dissolve")}
-              description={t("settings.shirina_i_glubina_rastvoreniya_krayov")}
               min={20}
               max={100}
               step={5}
@@ -253,7 +244,6 @@ export function NpCoverSubpage({
             />
             <SettingsSliderRow
               title={t("settings.skorost_animatsii_dissolve")}
-              description={t("settings.bazovaya_skorost_protsedurnogo_dvizheniya")}
               min={20}
               max={300}
               step={10}
@@ -263,7 +253,6 @@ export function NpCoverSubpage({
             />
             <SettingsRow
               title={t("settings.podstraivat_pod_ritm")}
-              description={t("settings.uskoryaet_protsedurnuyu_animatsiyu_krayov")}
               control={
                 <SettingsSwitch
                   checked={npCoverDissolveAudioReactive}
@@ -278,7 +267,6 @@ export function NpCoverSubpage({
         {npCoverEffect === "pulse" && (
           <SettingsSliderRow
             title={t("settings.intensivnost_pulsatsii")}
-            description={t("settings.yarkost_svecheniya_oreola_i_glubina")}
             min={30}
             max={100}
             step={5}
@@ -398,9 +386,6 @@ export function PlayerNowPlayingSection({
     <div className="space-y-6">
       <SettingsSectionHeader
         title={t("settings.nav_player", { defaultValue: "Плеер и «Сейчас играет»" })}
-        description={t("settings.player_section_desc", {
-          defaultValue: "Нижняя панель, таймлайн, экран трека и уведомления",
-        })}
       />
 
       <SettingsGroup title={t("settings.nizhniy_pleer_i_taymlayn", { defaultValue: "Нижний плеер и таймлайн" })}>
@@ -409,7 +394,6 @@ export function PlayerNowPlayingSection({
             id="setting-player-style"
             highlighted={highlightedId === "setting-player-style"}
             title={t("settings.stil_nizhnego_pleera")}
-            description={t("settings.klassicheskaya_polosa_progressa_ili_zapoln")}
             columns={2}
             value={playerBarStyle}
             onChange={setPlayerBarStyle}
@@ -425,7 +409,6 @@ export function PlayerNowPlayingSection({
             id="setting-player-fill-edge"
             highlighted={highlightedId === "setting-player-fill-edge"}
             title={t("settings.oblachnaya_dymka_u_kraya_progressa")}
-            description={t("settings.protsedurnyy_tuman_u_pravogo_kraya")}
             control={
               <SettingsSwitch
                 checked={playerFillEdgeEffect === "cloud"}
@@ -443,7 +426,6 @@ export function PlayerNowPlayingSection({
             id="setting-player-inset"
             highlighted={highlightedId === "setting-player-inset"}
             title={t("settings.pleer_sprava_ot_bokovoy_paneli")}
-            description={t("settings.perenosit_nizhnyuyu_panel_pleera_pravee_78773")}
             control={
               <SettingsSwitch
                 checked={playerBarInset}
@@ -459,7 +441,6 @@ export function PlayerNowPlayingSection({
             id="setting-volume-display"
             highlighted={highlightedId === "setting-volume-display"}
             title={t("settings.indikator_gromkosti")}
-            description={t("settings.kak_otobrazhat_ikonku_i_protsent")}
             desktopMode="select"
             value={volumeDisplayMode}
             onChange={setVolumeDisplayMode}
@@ -503,7 +484,6 @@ export function PlayerNowPlayingSection({
           id="setting-timeline-accent"
           highlighted={highlightedId === "setting-timeline-accent"}
           title={t("settings.aktsentnyy_tsvet_progressa_treka")}
-          description={t("settings.esli_vyklyucheno_zapolnennaya_chast_polosy")}
           control={
             <SettingsSwitch
               checked={timelineAccentColor}
@@ -519,7 +499,6 @@ export function PlayerNowPlayingSection({
           id="setting-np-artist-avatars"
           highlighted={highlightedId === "setting-np-artist-avatars"}
           title={t("settings.avatarki_ispolniteley")}
-          description={t("settings.pokazyvat_kruglye_foto_ispolniteley_sleva")}
           control={
             <SettingsSwitch
               checked={npShowArtistAvatars}
@@ -538,9 +517,6 @@ export function PlayerNowPlayingSection({
           }
           icon={<Stack size={18} weight="duotone" />}
           title={t("settings.vid_fokusirovki")}
-          description={t("settings.np_focus_short_desc", {
-            defaultValue: "Задержка скрытия кнопок, режим и масштаб",
-          })}
           value={focusSummary}
           onClick={() => onOpenSubpage("np-focus")}
         />
@@ -550,9 +526,6 @@ export function PlayerNowPlayingSection({
           highlighted={highlightedId === "setting-np-cover-effect"}
           icon={<Sparkle size={18} weight="duotone" />}
           title={t("settings.effekt_oblozhki")}
-          description={t("settings.np_cover_short_desc", {
-            defaultValue: "Dissolve, пульс-аура и реакция на ритм",
-          })}
           value={coverSummary}
           onClick={() => onOpenSubpage("np-cover")}
         />
@@ -565,7 +538,6 @@ export function PlayerNowPlayingSection({
             highlighted={highlightedId === "setting-hud-layout"}
             stacked
             title={t("settings.vneshniy_vid_uvedomleniy")}
-            description={t("settings.kak_otobrazhayutsya_vsplyvayushchie_uvedom")}
             control={
               <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
                 <div className="min-w-0 flex-1">
@@ -611,7 +583,6 @@ export function PlayerNowPlayingSection({
             id="setting-hud-monitor"
             highlighted={highlightedId === "setting-hud-monitor"}
             title={t("settings.monitor_dlya_uvedomleniy")}
-            description={t("settings.na_kakom_ekrane_pokazyvat_globalnoe")}
             control={
               <div className="flex items-center gap-2">
                 <select
@@ -655,7 +626,6 @@ export function PlayerNowPlayingSection({
               id="setting-hud-edge"
               highlighted={highlightedId === "setting-hud-edge"}
               title={t("settings.kray_ekrana")}
-              description={t("settings.s_kakoy_storony_ekrana_pokazyvat")}
               control={
                 <SettingsSegmented
                   ariaLabel={t("settings.kray_ekrana")}

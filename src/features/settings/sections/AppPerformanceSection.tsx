@@ -34,7 +34,6 @@ export function DiagnosticsSubpage({
         backLabel={t("settings.prilozhenie")}
         onBack={onBack}
         title={t("settings.o_prilozhenii_i_diagnostika")}
-        description={t("settings.versiya_genesis_port_proksi_device")}
       />
 
       <div
@@ -149,9 +148,6 @@ export function AppPerformanceSection({
     <div className="space-y-6">
       <SettingsSectionHeader
         title={t("settings.prilozhenie")}
-        description={t("settings.app_section_desc", {
-          defaultValue: "Язык интерфейса, оптимизация графики, обновления и сведения",
-        })}
       />
 
       <SettingsGroup title={t("settings.yazyk_i_lokalizatsiya")}>
@@ -159,7 +155,6 @@ export function AppPerformanceSection({
           id="setting-language"
           highlighted={highlightedId === "setting-language"}
           title={t("settings.yazyk_interfeysa")}
-          description={t("settings.ofitsialno_podderzhivayutsya_russkiy_i_ang")}
           desktopMode="select"
           value={language}
           onChange={setLanguage}
@@ -172,7 +167,6 @@ export function AppPerformanceSection({
           id="setting-opt-fps"
           highlighted={highlightedId === "setting-opt-fps"}
           title={t("settings.chastota_kadrov_animatsiy")}
-          description={t("settings.upravlyaet_plavnostyu_polosy_progressa_3d")}
           columns={2}
           value={animationFps}
           onChange={setAnimationFps}
@@ -219,7 +213,6 @@ export function AppPerformanceSection({
           id="setting-auto-update"
           highlighted={highlightedId === "setting-auto-update"}
           title={t("settings.avtomaticheskoe_obnovlenie")}
-          description={t("settings.tikhaya_proverka_pri_zapuske_i")}
           control={
             <SettingsSwitch
               checked={updateState?.autoUpdateEnabled ?? true}
@@ -260,40 +253,45 @@ export function AppPerformanceSection({
           stacked
           title={t("settings.obnovleniya_prilozheniya")}
           description={
-            <div className="space-y-1.5">
-              <div>
-                {updateState?.status === "checking"
-                  ? t("settings.proveryaem_nalichie_novoy_versii")
-                  : updateState?.status === "downloading"
-                    ? t("settings.zagruzka_obnovleniya_v_arg0_arg1", {
-                        arg0: updateState.latestVersion ?? "",
-                        arg1: updateState.downloadProgress,
-                      })
-                    : updateState?.status === "ready"
-                      ? t("settings.versiya_v_arg0_skachana_i", {
+            updateState?.status === "checking" ||
+            updateState?.status === "downloading" ||
+            updateState?.status === "ready" ||
+            updateState?.status === "available" ||
+            updateState?.status === "up_to_date" ||
+            updateState?.status === "error" ? (
+              <div className="space-y-1.5">
+                <div>
+                  {updateState.status === "checking"
+                    ? t("settings.proveryaem_nalichie_novoy_versii")
+                    : updateState.status === "downloading"
+                      ? t("settings.zagruzka_obnovleniya_v_arg0_arg1", {
                           arg0: updateState.latestVersion ?? "",
+                          arg1: updateState.downloadProgress,
                         })
-                      : updateState?.status === "available"
-                        ? updateState.error ??
-                          t("settings.dostupna_novaya_versiya_v_arg0", {
+                      : updateState.status === "ready"
+                        ? t("settings.versiya_v_arg0_skachana_i", {
                             arg0: updateState.latestVersion ?? "",
                           })
-                        : updateState?.status === "up_to_date"
-                          ? t("settings.ustanovlena_aktualnaya_versiya")
-                          : updateState?.status === "error"
-                            ? updateState.error ??
-                              t("settings.ne_udalos_proverit_obnovleniya")
-                            : t("settings.proverka_relizov_github_vruchnuyu_ili")}
+                        : updateState.status === "available"
+                          ? updateState.error ??
+                            t("settings.dostupna_novaya_versiya_v_arg0", {
+                              arg0: updateState.latestVersion ?? "",
+                            })
+                          : updateState.status === "up_to_date"
+                            ? t("settings.ustanovlena_aktualnaya_versiya")
+                            : updateState.error ??
+                              t("settings.ne_udalos_proverit_obnovleniya")}
+                </div>
+                {isMobile &&
+                  updateState.isDowngrade &&
+                  (updateState.status === "ready" ||
+                    updateState.status === "available") && (
+                    <div className="rounded-lg border border-amber-400/35 bg-amber-500/10 px-2.5 py-1.5 text-[11px] leading-snug text-amber-200">
+                      {t("settings.android_downgrade_warning")}
+                    </div>
+                  )}
               </div>
-              {isMobile &&
-                updateState?.isDowngrade &&
-                (updateState?.status === "ready" ||
-                  updateState?.status === "available") && (
-                  <div className="rounded-lg border border-amber-400/35 bg-amber-500/10 px-2.5 py-1.5 text-[11px] leading-snug text-amber-200">
-                    {t("settings.android_downgrade_warning")}
-                  </div>
-                )}
-            </div>
+            ) : undefined
           }
           control={
             <div className="flex flex-wrap items-center gap-2">
@@ -360,7 +358,6 @@ export function AppPerformanceSection({
           highlighted={highlightedId === "setting-diagnostics"}
           icon={<Info size={18} weight="duotone" />}
           title={t("settings.o_prilozhenii_i_diagnostika")}
-          description={t("settings.versiya_genesis_port_proksi_device")}
           value={`v${appVersion}`}
           onClick={() => onOpenSubpage("diagnostics")}
         />

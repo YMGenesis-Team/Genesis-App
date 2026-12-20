@@ -90,7 +90,7 @@ export function LocalFilesView({
             {t("local.lokalnye_fayly")}
           </h1>
           <p className="text-xs text-muted">
-            {tracks.length} {t("local.trekov_flac_mp3_m4a_ogg")}
+            {tracks.length} {t("app.trekov")}
           </p>
         </div>
 

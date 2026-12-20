@@ -127,7 +127,6 @@ export function LyricsOverridesSubpage({
         backLabel={t("settings.teksty_pesen")}
         onBack={onBack}
         title={t("settings.individualnye_nastroyki_subtitrov")}
-        description={t("settings.treki_so_svoim_sdvigom_ili")}
         action={
           overriddenTracks.length > 0 && (
             <button
@@ -411,7 +410,6 @@ export function LyricsSection({
     <div className="space-y-6">
       <SettingsSectionHeader
         title={t("settings.teksty_pesen")}
-        description={t("settings.rezhim_sinkhronizatsii_globalnyy_offset_po")}
       />
 
       <SettingsGroup title={t("settings.sinkhronizatsiya_i_offset")}>
@@ -570,7 +568,6 @@ export function LyricsSection({
           highlighted={highlightedId === "setting-lyrics-overrides"}
           icon={<SlidersHorizontal size={18} weight="duotone" />}
           title={t("settings.individualnye_nastroyki_subtitrov")}
-          description={t("settings.treki_so_svoim_sdvigom_ili")}
           value={String(overridesCount)}
           onClick={() => onOpenSubpage("lyrics-overrides")}
         />

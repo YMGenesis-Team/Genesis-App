@@ -345,7 +345,6 @@ export function GlobalHotkeysSection() {
     <div id="setting-hotkeys" className="scroll-mt-6 space-y-6">
       <SettingsSectionHeader
         title={t("settings.globalnye_bindy")}
-        description={t("settings.goryachie_klavishi_rabotayut_poverkh_lyuby")}
         action={
           <button
             type="button"
@@ -578,9 +577,6 @@ export function GlobalHotkeysSection() {
                         </option>
                       ))}
                     </select>
-                    <div className="mt-1 text-[11px] text-fg/55">
-                      {t(displayMeta.hintKey)}
-                    </div>
                   </div>
                 </div>
 
