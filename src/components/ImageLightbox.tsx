@@ -47,6 +47,8 @@ export function ImageLightbox({
   }, [images, src]);
 
   const [activeIndex, setActiveIndex] = useState(0);
+  const [mounted, setMounted] = useState(open);
+  const [visible, setVisible] = useState(false);
   const [scale, setScale] = useState(1);
   const [translate, setTranslate] = useState({ x: 0, y: 0 });
   const [dismissOffsetY, setDismissOffsetY] = useState(0);
@@ -151,7 +153,25 @@ export function ImageLightbox({
     };
   }, [open, gallery.length, currentRawSrc, hasMultiple, scale, goNext, goPrev]);
 
-  if (!open || gallery.length === 0 || !currentRawSrc || typeof document === "undefined") {
+  useEffect(() => {
+    if (open && gallery.length > 0 && currentRawSrc) {
+      setMounted(true);
+      let raf1 = 0;
+      let raf2 = 0;
+      raf1 = window.requestAnimationFrame(() => {
+        raf2 = window.requestAnimationFrame(() => setVisible(true));
+      });
+      return () => {
+        window.cancelAnimationFrame(raf1);
+        window.cancelAnimationFrame(raf2);
+      };
+    }
+    setVisible(false);
+    const timer = window.setTimeout(() => setMounted(false), 210);
+    return () => window.clearTimeout(timer);
+  }, [open, gallery.length, currentRawSrc]);
+
+  if (!mounted || gallery.length === 0 || !currentRawSrc || typeof document === "undefined") {
     return null;
   }
 
@@ -271,8 +291,14 @@ export function ImageLightbox({
 
   return createPortal(
     <div
-      style={{ backgroundColor: `rgba(0, 0, 0, ${0.92 * backdropOpacity})` }}
-      className="animate-overlay-enter fixed inset-0 z-[80] flex flex-col items-center justify-center overscroll-none backdrop-blur-xl"
+      style={{
+        backgroundColor: `rgba(0, 0, 0, ${0.92 * backdropOpacity})`,
+        opacity: visible ? 1 : 0,
+        transition: "opacity 200ms ease-out",
+      }}
+      className={`fixed inset-0 z-[80] flex flex-col items-center justify-center overscroll-none backdrop-blur-xl ${
+        visible ? "" : "pointer-events-none"
+      }`}
       onClick={(e) => {
         if (e.target === e.currentTarget && scale <= 1.05) onClose();
       }}

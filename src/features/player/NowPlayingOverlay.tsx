@@ -1666,6 +1666,7 @@ export function NowPlayingOverlay() {
                     dissolveSpeed={npCoverDissolveSpeed}
                     dissolveAudioReactive={npCoverDissolveAudioReactive}
                     pulseStrength={npCoverPulseStrength}
+                    tiltActive={isMobile && nowPlayingOpen}
                     isPlaying={isPlaying}
                     roundedClassName="rounded-3xl"
                     iconSize={80}

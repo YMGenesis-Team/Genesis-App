@@ -1195,7 +1195,18 @@
     "hotkey_field_level": "Уровень громкости",
     "hotkey_field_hud": "Всплывающее уведомление",
     "hotkey_enabled": "Вкл",
-    "hotkey_disabled": "Выкл"
+    "hotkey_disabled": "Выкл",
+    "naklon_oblozhki": "Наклон обложки",
+    "naklon_ot_giroskopa": "Наклон от гироскопа",
+    "naklon_oblozhki_desc": "3D-поворот обложки в «Сейчас играет» по наклону телефона",
+    "naklon_oblozhki_keywords": "гироскоп наклон обложка 3d параллакс блик поворот телефон",
+    "maksimalnyy_ugol": "Максимальный угол",
+    "chuvstvitelnost": "Чувствительность",
+    "plavnost_naklona": "Плавность",
+    "svetovoy_blik": "Световой блик",
+    "avtoperekalibrovka_nulya": "Автоперекалибровка нуля",
+    "avtoperekalibrovka_nulya_opisanie": "Медленно подстраивает центр при смене положения",
+    "inversiya_osey": "Инверсия осей"
   },
   "stats": {
     "adres": "Адрес:",

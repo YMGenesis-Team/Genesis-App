@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { ArrowLeft, CaretRight, Check, X } from "@phosphor-icons/react";
 import { triggerHaptic } from "../../utils/haptics";
 import { useIsMobile } from "../../utils/isMobile";
+import { BottomSheet } from "../../components/BottomSheet";
 
 // Stack of currently open SettingsBottomSheet close handlers so Android back
 // can dismiss the topmost sheet before popping a settings subpage/section.
@@ -377,31 +378,98 @@ export function SettingsBottomSheet({
   children: ReactNode;
 }) {
   const { t } = useTranslation();
+  const isMobile = useIsMobile();
   const titleId = useId();
+  const [mounted, setMounted] = useState(open);
+  const [visible, setVisible] = useState(false);
 
   useEffect(() => {
     if (!open) return;
     const closer = () => onClose();
     openSheetClosers.push(closer);
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
     return () => {
-      window.removeEventListener("keydown", onKeyDown);
       const idx = openSheetClosers.lastIndexOf(closer);
       if (idx >= 0) openSheetClosers.splice(idx, 1);
     };
   }, [open, onClose]);
 
-  if (!open || typeof document === "undefined") return null;
+  useEffect(() => {
+    if (isMobile) return;
+    if (open) {
+      setMounted(true);
+      let raf1 = 0;
+      let raf2 = 0;
+      raf1 = window.requestAnimationFrame(() => {
+        raf2 = window.requestAnimationFrame(() => setVisible(true));
+      });
+      const onKeyDown = (e: KeyboardEvent) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          onClose();
+        }
+      };
+      window.addEventListener("keydown", onKeyDown);
+      return () => {
+        window.cancelAnimationFrame(raf1);
+        window.cancelAnimationFrame(raf2);
+        window.removeEventListener("keydown", onKeyDown);
+      };
+    }
+    setVisible(false);
+    const timer = window.setTimeout(() => setMounted(false), 210);
+    return () => window.clearTimeout(timer);
+  }, [open, onClose, isMobile]);
+
+  const headerContent = (
+    <div className="mb-3 flex items-start justify-between gap-3 border-b border-border/45 pb-3">
+      <div className="min-w-0">
+        <h3 id={titleId} className="text-base font-bold text-fg">
+          {title}
+        </h3>
+        {description && (
+          <p className="mt-0.5 text-xs leading-relaxed text-fg/68">
+            {description}
+          </p>
+        )}
+      </div>
+      <button
+        type="button"
+        onClick={onClose}
+        aria-label={t("common.zakryt", { defaultValue: "Закрыть" })}
+        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-surface/75 text-fg/75 transition-colors hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+      >
+        <X size={16} weight="bold" />
+      </button>
+    </div>
+  );
+
+  if (isMobile) {
+    return (
+      <BottomSheet
+        open={open}
+        onClose={onClose}
+        ariaLabelledBy={titleId}
+        zIndexClass="z-[70]"
+        maxHeightClass="max-h-[82dvh]"
+        sheetClassName="bg-surface-2 ring-1 ring-border-strong/80"
+        header={headerContent}
+      >
+        <div className="pb-2">{children}</div>
+      </BottomSheet>
+    );
+  }
+
+  if (!mounted || typeof document === "undefined") return null;
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[70] flex items-end justify-center bg-bg/70 backdrop-blur-sm sm:items-center sm:p-4"
+      style={{
+        opacity: visible ? 1 : 0,
+        transition: "opacity 190ms ease-out",
+      }}
+      className={`fixed inset-0 z-[70] flex items-center justify-center bg-bg/70 p-4 backdrop-blur-sm ${
+        visible ? "" : "pointer-events-none"
+      }`}
       role="dialog"
       aria-modal="true"
       aria-labelledby={titleId}
@@ -409,33 +477,16 @@ export function SettingsBottomSheet({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="flex max-h-[82dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl bg-surface-2 shadow-2xl ring-1 ring-border-strong/80 sm:rounded-3xl">
-        <div className="flex justify-center pt-2.5 pb-1 sm:hidden">
-          <span className="h-1 w-10 rounded-full bg-fg/20" aria-hidden="true" />
-        </div>
-        <div className="flex items-start justify-between gap-3 border-b border-border/45 px-5 py-3.5">
-          <div className="min-w-0">
-            <h3 id={titleId} className="text-base font-bold text-fg">
-              {title}
-            </h3>
-            {description && (
-              <p className="mt-0.5 text-xs leading-relaxed text-fg/68">
-                {description}
-              </p>
-            )}
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label={t("common.zakryt", { defaultValue: "Закрыть" })}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-surface/75 text-fg/75 transition-colors hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-          >
-            <X size={16} weight="bold" />
-          </button>
-        </div>
-        <div className="flex-1 overflow-y-auto px-4 py-3 pb-[calc(1rem+env(safe-area-inset-bottom))]">
-          {children}
-        </div>
+      <div
+        style={{
+          transform: visible ? "translate3d(0, 0, 0) scale(1)" : "translate3d(0, 12px, 0) scale(0.97)",
+          opacity: visible ? 1 : 0,
+          transition: "transform 200ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease-out",
+        }}
+        className="flex max-h-[82dvh] w-full max-w-lg flex-col overflow-hidden rounded-3xl bg-surface-2 shadow-2xl ring-1 ring-border-strong/80"
+      >
+        <div className="px-5 pt-3.5">{headerContent}</div>
+        <div className="flex-1 overflow-y-auto px-4 pb-4">{children}</div>
       </div>
     </div>,
     document.body,

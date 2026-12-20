@@ -18,6 +18,8 @@ import {
   MIN_WAVE_HISTORY_WINDOW,
 } from "../../store/waveHelpers";
 import { useTranslation } from "react-i18next";
+import { useIsMobile } from "../../utils/isMobile";
+import { BottomSheet } from "../../components/BottomSheet";
 
 const LANGUAGES = [
   { id: null, labelKey: "wave.lyuboy" },
@@ -52,6 +54,9 @@ const ACTIVITIES = [
 
 export function WaveSettingsModal() {
   const { t } = useTranslation();
+  const isMobile = useIsMobile();
+  const [mounted, setMounted] = useState(false);
+  const [visible, setVisible] = useState(false);
   const {
     waveSettingsOpen,
     waveSettings,
@@ -122,14 +127,28 @@ export function WaveSettingsModal() {
 
   useEffect(() => {
     if (!waveSettingsOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setWaveSettingsOpen(false);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [waveSettingsOpen, setWaveSettingsOpen]);
-
-  if (!waveSettingsOpen) return null;
+    if (isMobile) return;
+    if (waveSettingsOpen) {
+      setMounted(true);
+      let raf1 = 0;
+      let raf2 = 0;
+      raf1 = window.requestAnimationFrame(() => {
+        raf2 = window.requestAnimationFrame(() => setVisible(true));
+      });
+      const onKey = (e: KeyboardEvent) => {
+        if (e.key === "Escape") setWaveSettingsOpen(false);
+      };
+      window.addEventListener("keydown", onKey);
+      return () => {
+        window.cancelAnimationFrame(raf1);
+        window.cancelAnimationFrame(raf2);
+        window.removeEventListener("keydown", onKey);
+      };
+    }
+    setVisible(false);
+    const timer = window.setTimeout(() => setMounted(false), 240);
+    return () => window.clearTimeout(timer);
+  }, [waveSettingsOpen, setWaveSettingsOpen, isMobile]);
 
   const hasCustom = Boolean(
     draft.language ||
@@ -166,48 +185,38 @@ export function WaveSettingsModal() {
     }
   }
 
-  return (
-    <div className="fixed inset-0 z-50 flex justify-end">
+  const headerBlock = (
+    <div className="mb-3 flex items-center justify-between">
+      <div>
+        <h2 className="font-display text-lg font-bold text-fg">
+          {t("wave.nastroyka_volny")}
+        </h2>
+        <p className="mt-0.5 text-xs text-muted">
+          {t("wave.soberi_nastroenie_dlya_beskonechnogo_potok")}
+        </p>
+      </div>
       <button
-        type="button"
-        aria-label={t("wave.zakryt_nastroyku_volny")}
+        aria-label={t("wave.zakryt")}
         onClick={() => setWaveSettingsOpen(false)}
-        className="absolute inset-0 bg-bg/45 backdrop-blur-xs"
-      />
-      <div
-        role="dialog"
-        aria-label={t("wave.nastroyka_volny")}
-        className="animate-slide-right relative z-10 flex h-full w-full max-w-sm flex-col border-l border-border/50 bg-bg/80 p-6 shadow-2xl backdrop-blur-xl"
+        className="flex h-8 w-8 items-center justify-center rounded-full text-muted transition-colors hover:bg-hover hover:text-fg"
       >
-        <div className="flex items-center justify-between">
-          <div>
-            <h2 className="font-display text-lg font-bold text-fg">
-              {t("wave.nastroyka_volny")}
-            </h2>
-            <p className="mt-0.5 text-xs text-muted">
-              {t("wave.soberi_nastroenie_dlya_beskonechnogo_potok")}
-            </p>
-          </div>
-          <button
-            aria-label={t("wave.zakryt")}
-            onClick={() => setWaveSettingsOpen(false)}
-            className="flex h-8 w-8 items-center justify-center rounded-full text-muted transition-colors hover:bg-hover hover:text-fg"
-          >
-            <X size={18} weight="bold" />
-          </button>
-        </div>
+        <X size={18} weight="bold" />
+      </button>
+    </div>
+  );
 
-        <div className="mt-7 flex-1 space-y-6 overflow-y-auto pr-1">
-          <Section
-            icon={<Heartbeat size={15} weight="duotone" />}
-            title={t("wave.nastroenie")}
-            options={MOODS}
-            value={draft.moodEnergy}
-            onChange={(moodEnergy) => setDraft((d) => ({ ...d, moodEnergy }))}
-          />
-          <Section
-            icon={<Compass size={15} weight="duotone" />}
-            title={t("wave.pod_zanyatie")}
+  const bodyBlock = (
+    <div className="space-y-6 pb-2">
+      <Section
+        icon={<Heartbeat size={15} weight="duotone" />}
+        title={t("wave.nastroenie")}
+        options={MOODS}
+        value={draft.moodEnergy}
+        onChange={(moodEnergy) => setDraft((d) => ({ ...d, moodEnergy }))}
+      />
+      <Section
+        icon={<Compass size={15} weight="duotone" />}
+        title={t("wave.pod_zanyatie")}
             options={ACTIVITIES}
             value={draft.activity}
             onChange={(activity) => setDraft((d) => ({ ...d, activity }))}
@@ -284,7 +293,6 @@ export function WaveSettingsModal() {
               </button>
             </div>
           </div>
-        </div>
 
         {pinPromptOpen && (
           <div className="mt-4 flex items-center gap-2 rounded-2xl bg-fg/[0.04] p-2.5 ring-1 ring-accent/35">
@@ -382,9 +390,59 @@ export function WaveSettingsModal() {
             onClick={() => void handleApply()}
             className="rounded-full bg-accent px-6 py-2.5 text-xs font-bold text-accent-fg shadow-lg transition-transform hover:scale-[1.03] active:scale-[0.98]"
           >
-            {t("wave.primenit")}
-          </button>
-        </div>
+              {t("wave.primenit")}
+            </button>
+          </div>
+    </div>
+  );
+
+  if (isMobile) {
+    return (
+      <BottomSheet
+        open={waveSettingsOpen}
+        onClose={() => setWaveSettingsOpen(false)}
+        ariaLabel={t("wave.nastroyka_volny")}
+        zIndexClass="z-50"
+        maxHeightClass="max-h-[88dvh]"
+        sheetClassName="bg-bg/92 ring-1 ring-border-strong backdrop-blur-xl"
+        contentClassName="px-5 pt-1"
+        header={headerBlock}
+      >
+        {bodyBlock}
+      </BottomSheet>
+    );
+  }
+
+  if (!mounted) return null;
+
+  return (
+    <div
+      className={`fixed inset-0 z-50 flex justify-end ${
+        visible ? "" : "pointer-events-none"
+      }`}
+    >
+      <button
+        type="button"
+        aria-label={t("wave.zakryt_nastroyku_volny")}
+        onClick={() => setWaveSettingsOpen(false)}
+        style={{
+          opacity: visible ? 1 : 0,
+          transition: "opacity 220ms ease-out",
+        }}
+        className="absolute inset-0 bg-bg/45 backdrop-blur-xs"
+      />
+      <div
+        role="dialog"
+        aria-label={t("wave.nastroyka_volny")}
+        style={{
+          transform: visible ? "translate3d(0, 0, 0)" : "translate3d(100%, 0, 0)",
+          transition: "transform 240ms cubic-bezier(0.32, 0.72, 0, 1)",
+          willChange: "transform",
+        }}
+        className="relative z-10 flex h-full w-full max-w-sm flex-col border-l border-border/50 bg-bg/80 p-6 shadow-2xl backdrop-blur-xl"
+      >
+        {headerBlock}
+        <div className="mt-4 flex-1 overflow-y-auto pr-1">{bodyBlock}</div>
       </div>
     </div>
   );

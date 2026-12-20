@@ -564,6 +564,13 @@ interface PersistedSettings {
   npCoverDissolveSpeed: number;
   npCoverDissolveAudioReactive: boolean;
   npCoverPulseStrength: number;
+  npCoverTiltEnabled: boolean;
+  npCoverTiltMaxDeg: number;
+  npCoverTiltSensitivity: number;
+  npCoverTiltSmoothing: number;
+  npCoverTiltGlare: boolean;
+  npCoverTiltAutoRecenter: boolean;
+  npCoverTiltInvert: boolean;
   npShowArtistAvatars: boolean;
   hotkeyHudLayout: HotkeyHudLayout;
   hotkeyHudEdge: HotkeyHudEdge;
@@ -922,6 +929,13 @@ function loadSettings(): PersistedSettings {
     npCoverDissolveSpeed: 1,
     npCoverDissolveAudioReactive: true,
     npCoverPulseStrength: 0.7,
+    npCoverTiltEnabled: false,
+    npCoverTiltMaxDeg: 14,
+    npCoverTiltSensitivity: 1.0,
+    npCoverTiltSmoothing: 0.14,
+    npCoverTiltGlare: true,
+    npCoverTiltAutoRecenter: false,
+    npCoverTiltInvert: false,
     npShowArtistAvatars: true,
     hotkeyHudLayout: "center_horizontal",
     hotkeyHudEdge: "right",
@@ -1073,6 +1087,25 @@ function loadSettings(): PersistedSettings {
           ? Boolean(parsed.npCoverDissolveAudioReactive)
           : defaults.npCoverDissolveAudioReactive,
       npCoverPulseStrength: clampRange(parsed.npCoverPulseStrength, 0.3, 1, 0.7),
+      npCoverTiltEnabled:
+        parsed.npCoverTiltEnabled !== undefined
+          ? Boolean(parsed.npCoverTiltEnabled)
+          : defaults.npCoverTiltEnabled,
+      npCoverTiltMaxDeg: clampRange(parsed.npCoverTiltMaxDeg, 5, 30, 14),
+      npCoverTiltSensitivity: clampRange(parsed.npCoverTiltSensitivity, 0.4, 2.0, 1.0),
+      npCoverTiltSmoothing: clampRange(parsed.npCoverTiltSmoothing, 0.05, 0.35, 0.14),
+      npCoverTiltGlare:
+        parsed.npCoverTiltGlare !== undefined
+          ? Boolean(parsed.npCoverTiltGlare)
+          : defaults.npCoverTiltGlare,
+      npCoverTiltAutoRecenter:
+        parsed.npCoverTiltAutoRecenter !== undefined
+          ? Boolean(parsed.npCoverTiltAutoRecenter)
+          : defaults.npCoverTiltAutoRecenter,
+      npCoverTiltInvert:
+        parsed.npCoverTiltInvert !== undefined
+          ? Boolean(parsed.npCoverTiltInvert)
+          : defaults.npCoverTiltInvert,
       npShowArtistAvatars:
         parsed.npShowArtistAvatars !== undefined
           ? Boolean(parsed.npShowArtistAvatars)
@@ -1234,6 +1267,13 @@ interface AppStore {
   npCoverDissolveSpeed: number;
   npCoverDissolveAudioReactive: boolean;
   npCoverPulseStrength: number;
+  npCoverTiltEnabled: boolean;
+  npCoverTiltMaxDeg: number;
+  npCoverTiltSensitivity: number;
+  npCoverTiltSmoothing: number;
+  npCoverTiltGlare: boolean;
+  npCoverTiltAutoRecenter: boolean;
+  npCoverTiltInvert: boolean;
   npShowArtistAvatars: boolean;
   hotkeyHudLayout: HotkeyHudLayout;
   hotkeyHudEdge: HotkeyHudEdge;
@@ -1420,6 +1460,13 @@ interface AppStore {
   setNpCoverDissolveSpeed: (speed: number) => void;
   setNpCoverDissolveAudioReactive: (enabled: boolean) => void;
   setNpCoverPulseStrength: (strength: number) => void;
+  setNpCoverTiltEnabled: (enabled: boolean) => void;
+  setNpCoverTiltMaxDeg: (deg: number) => void;
+  setNpCoverTiltSensitivity: (value: number) => void;
+  setNpCoverTiltSmoothing: (value: number) => void;
+  setNpCoverTiltGlare: (enabled: boolean) => void;
+  setNpCoverTiltAutoRecenter: (enabled: boolean) => void;
+  setNpCoverTiltInvert: (enabled: boolean) => void;
   setNpShowArtistAvatars: (enabled: boolean) => void;
   setHotkeyHudLayout: (layout: HotkeyHudLayout) => void;
   setHotkeyHudEdge: (edge: HotkeyHudEdge) => void;
@@ -2266,6 +2313,13 @@ export const useAppStore = create<AppStore>((set, get) => {
       npCoverDissolveSpeed: s.npCoverDissolveSpeed,
       npCoverDissolveAudioReactive: s.npCoverDissolveAudioReactive,
       npCoverPulseStrength: s.npCoverPulseStrength,
+      npCoverTiltEnabled: s.npCoverTiltEnabled,
+      npCoverTiltMaxDeg: s.npCoverTiltMaxDeg,
+      npCoverTiltSensitivity: s.npCoverTiltSensitivity,
+      npCoverTiltSmoothing: s.npCoverTiltSmoothing,
+      npCoverTiltGlare: s.npCoverTiltGlare,
+      npCoverTiltAutoRecenter: s.npCoverTiltAutoRecenter,
+      npCoverTiltInvert: s.npCoverTiltInvert,
       npShowArtistAvatars: s.npShowArtistAvatars,
       hotkeyHudLayout: s.hotkeyHudLayout,
       hotkeyHudEdge: s.hotkeyHudEdge,
@@ -2532,6 +2586,34 @@ export const useAppStore = create<AppStore>((set, get) => {
         saved.npCoverPulseStrength !== undefined
           ? clampRange(saved.npCoverPulseStrength, 0.3, 1, 0.7)
           : cur.npCoverPulseStrength,
+      npCoverTiltEnabled:
+        typeof saved.npCoverTiltEnabled === "boolean"
+          ? saved.npCoverTiltEnabled
+          : cur.npCoverTiltEnabled,
+      npCoverTiltMaxDeg:
+        saved.npCoverTiltMaxDeg !== undefined
+          ? clampRange(saved.npCoverTiltMaxDeg, 5, 30, 14)
+          : cur.npCoverTiltMaxDeg,
+      npCoverTiltSensitivity:
+        saved.npCoverTiltSensitivity !== undefined
+          ? clampRange(saved.npCoverTiltSensitivity, 0.4, 2.0, 1.0)
+          : cur.npCoverTiltSensitivity,
+      npCoverTiltSmoothing:
+        saved.npCoverTiltSmoothing !== undefined
+          ? clampRange(saved.npCoverTiltSmoothing, 0.05, 0.35, 0.14)
+          : cur.npCoverTiltSmoothing,
+      npCoverTiltGlare:
+        typeof saved.npCoverTiltGlare === "boolean"
+          ? saved.npCoverTiltGlare
+          : cur.npCoverTiltGlare,
+      npCoverTiltAutoRecenter:
+        typeof saved.npCoverTiltAutoRecenter === "boolean"
+          ? saved.npCoverTiltAutoRecenter
+          : cur.npCoverTiltAutoRecenter,
+      npCoverTiltInvert:
+        typeof saved.npCoverTiltInvert === "boolean"
+          ? saved.npCoverTiltInvert
+          : cur.npCoverTiltInvert,
       npShowArtistAvatars:
         typeof saved.npShowArtistAvatars === "boolean"
           ? saved.npShowArtistAvatars
@@ -3422,6 +3504,13 @@ export const useAppStore = create<AppStore>((set, get) => {
     npCoverDissolveSpeed: initialSettings.npCoverDissolveSpeed ?? 1,
     npCoverDissolveAudioReactive: initialSettings.npCoverDissolveAudioReactive ?? true,
     npCoverPulseStrength: initialSettings.npCoverPulseStrength ?? 0.7,
+    npCoverTiltEnabled: initialSettings.npCoverTiltEnabled ?? false,
+    npCoverTiltMaxDeg: initialSettings.npCoverTiltMaxDeg ?? 14,
+    npCoverTiltSensitivity: initialSettings.npCoverTiltSensitivity ?? 1.0,
+    npCoverTiltSmoothing: initialSettings.npCoverTiltSmoothing ?? 0.14,
+    npCoverTiltGlare: initialSettings.npCoverTiltGlare ?? true,
+    npCoverTiltAutoRecenter: initialSettings.npCoverTiltAutoRecenter ?? false,
+    npCoverTiltInvert: initialSettings.npCoverTiltInvert ?? false,
     npShowArtistAvatars: initialSettings.npShowArtistAvatars ?? true,
     hotkeyHudLayout: initialSettings.hotkeyHudLayout ?? "center_horizontal",
     hotkeyHudEdge: initialSettings.hotkeyHudEdge ?? "right",
@@ -3822,6 +3911,41 @@ export const useAppStore = create<AppStore>((set, get) => {
 
     setNpCoverPulseStrength: (strength) => {
       set({ npCoverPulseStrength: clampRange(strength, 0.3, 1, 0.7) });
+      persistCurrentSettings();
+    },
+
+    setNpCoverTiltEnabled: (npCoverTiltEnabled) => {
+      set({ npCoverTiltEnabled });
+      persistCurrentSettings();
+    },
+
+    setNpCoverTiltMaxDeg: (deg) => {
+      set({ npCoverTiltMaxDeg: Math.round(clampRange(deg, 5, 30, 14)) });
+      persistCurrentSettings();
+    },
+
+    setNpCoverTiltSensitivity: (value) => {
+      set({ npCoverTiltSensitivity: clampRange(value, 0.4, 2.0, 1.0) });
+      persistCurrentSettings();
+    },
+
+    setNpCoverTiltSmoothing: (value) => {
+      set({ npCoverTiltSmoothing: clampRange(value, 0.05, 0.35, 0.14) });
+      persistCurrentSettings();
+    },
+
+    setNpCoverTiltGlare: (npCoverTiltGlare) => {
+      set({ npCoverTiltGlare });
+      persistCurrentSettings();
+    },
+
+    setNpCoverTiltAutoRecenter: (npCoverTiltAutoRecenter) => {
+      set({ npCoverTiltAutoRecenter });
+      persistCurrentSettings();
+    },
+
+    setNpCoverTiltInvert: (npCoverTiltInvert) => {
+      set({ npCoverTiltInvert });
       persistCurrentSettings();
     },
 

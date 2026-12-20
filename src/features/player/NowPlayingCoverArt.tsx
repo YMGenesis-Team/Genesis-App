@@ -7,6 +7,7 @@ import {
   getTargetFrameIntervalMs,
   isEffectiveReducedMotion,
 } from "../../utils/animationPerf";
+import { useCoverTilt } from "./useCoverTilt";
 
 interface NowPlayingCoverArtProps {
   coverUrl: string | null;
@@ -16,6 +17,7 @@ interface NowPlayingCoverArtProps {
   dissolveSpeed?: number;
   dissolveAudioReactive?: boolean;
   pulseStrength?: number;
+  tiltActive?: boolean;
   isPlaying: boolean;
   className?: string;
   roundedClassName?: string;
@@ -106,17 +108,36 @@ export function NowPlayingCoverArt({
   dissolveSpeed = 1,
   dissolveAudioReactive = true,
   pulseStrength = 0.7,
+  tiltActive = false,
   isPlaying,
   className = "",
   roundedClassName = "rounded-2xl",
   iconSize = 80,
   children,
 }: NowPlayingCoverArtProps) {
-  const { animationFps, reducedMotion, appInBackground } = useAppStore(
+  const {
+    animationFps,
+    reducedMotion,
+    appInBackground,
+    npCoverTiltEnabled,
+    npCoverTiltMaxDeg,
+    npCoverTiltSensitivity,
+    npCoverTiltSmoothing,
+    npCoverTiltGlare,
+    npCoverTiltAutoRecenter,
+    npCoverTiltInvert,
+  } = useAppStore(
     useShallow((s) => ({
       animationFps: s.animationFps,
       reducedMotion: s.reducedMotion,
       appInBackground: s.appInBackground,
+      npCoverTiltEnabled: s.npCoverTiltEnabled,
+      npCoverTiltMaxDeg: s.npCoverTiltMaxDeg,
+      npCoverTiltSensitivity: s.npCoverTiltSensitivity,
+      npCoverTiltSmoothing: s.npCoverTiltSmoothing,
+      npCoverTiltGlare: s.npCoverTiltGlare,
+      npCoverTiltAutoRecenter: s.npCoverTiltAutoRecenter,
+      npCoverTiltInvert: s.npCoverTiltInvert,
     })),
   );
 
@@ -124,6 +145,7 @@ export function NowPlayingCoverArt({
   const containerRef = useRef<HTMLDivElement>(null);
   const auraRef = useRef<HTMLDivElement>(null);
   const artLayerRef = useRef<HTMLDivElement>(null);
+  const glareRef = useRef<HTMLDivElement>(null);
   const noiseOffsetRef = useRef<SVGFEOffsetElement>(null);
   const noiseColorRef = useRef<SVGFEColorMatrixElement>(null);
   const dispMapRef = useRef<SVGFEDisplacementMapElement>(null);
@@ -133,6 +155,20 @@ export function NowPlayingCoverArt({
   const effectiveReduced = isEffectiveReducedMotion(reducedMotion);
   const isDissolve = effect === "dissolve";
   const isPulse = effect === "pulse";
+  const gyroTiltRunning = Boolean(
+    tiltActive && npCoverTiltEnabled && !effectiveReduced && !appInBackground,
+  );
+
+  useCoverTilt({
+    active: gyroTiltRunning,
+    maxDeg: npCoverTiltMaxDeg,
+    sensitivity: npCoverTiltSensitivity,
+    smoothing: npCoverTiltSmoothing,
+    autoRecenter: npCoverTiltAutoRecenter,
+    invert: npCoverTiltInvert,
+    containerRef,
+    glareRef,
+  });
 
   // Edge-only mask geometry in 200x200 SVG viewBox coordinates
   const edgeInset = Math.round(7 + dissolveStrength * 9); // 9 .. 16
@@ -321,7 +357,7 @@ export function NowPlayingCoverArt({
     <div
       ref={containerRef}
       onMouseMove={
-        isPulse && !effectiveReduced
+        isPulse && !effectiveReduced && !gyroTiltRunning
           ? (e) => {
               const rect = e.currentTarget.getBoundingClientRect();
               if (rect.width <= 0 || rect.height <= 0) return;
@@ -331,17 +367,21 @@ export function NowPlayingCoverArt({
             }
           : undefined
       }
-      onMouseLeave={isPulse ? () => setTilt(null) : undefined}
+      onMouseLeave={isPulse && !gyroTiltRunning ? () => setTilt(null) : undefined}
       style={
-        isPulse && tilt
-          ? {
-              transform: `perspective(820px) rotateX(${tilt.rx.toFixed(
-                2,
-              )}deg) rotateY(${tilt.ry.toFixed(2)}deg)`,
-            }
-          : undefined
+        gyroTiltRunning
+          ? { willChange: "transform" }
+          : isPulse && tilt
+            ? {
+                transform: `perspective(820px) rotateX(${tilt.rx.toFixed(
+                  2,
+                )}deg) rotateY(${tilt.ry.toFixed(2)}deg)`,
+              }
+            : undefined
       }
-      className={`relative aspect-square w-full transition-transform duration-300 ease-out ${className}`}
+      className={`relative aspect-square w-full ${
+        gyroTiltRunning ? "" : "transition-transform duration-300 ease-out"
+      } ${className}`}
     >
       {/* Ambient glow / pulse aura behind artwork */}
       {(isPulse || isDissolve) && (
@@ -480,6 +520,14 @@ export function NowPlayingCoverArt({
           <div className="flex h-full w-full items-center justify-center bg-surface text-subtle">
             <Disc size={iconSize} weight="duotone" />
           </div>
+        )}
+        {gyroTiltRunning && npCoverTiltGlare && !isDissolve && (
+          <div
+            ref={glareRef}
+            aria-hidden="true"
+            style={{ opacity: 0 }}
+            className="pointer-events-none absolute inset-0 z-20 rounded-[inherit] mix-blend-screen"
+          />
         )}
         {children}
       </div>

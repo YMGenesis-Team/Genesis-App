@@ -28,6 +28,7 @@ import {
 } from "../utils/gestureLock";
 import { WaveIcon } from "../components/GenesisIcons";
 import { ImageLightbox } from "../components/ImageLightbox";
+import { BottomSheet } from "../components/BottomSheet";
 import { MarqueeText } from "../components/MarqueeText";
 import { AuthModal } from "../features/auth/AuthModal";
 import { AlbumView } from "../features/catalog/AlbumView";
@@ -243,8 +244,9 @@ export function MobileShell() {
   const pullBarRef = useRef<HTMLDivElement>(null);
   const pullLabelRef = useRef<HTMLSpanElement>(null);
   const miniCardRef = useRef<HTMLDivElement>(null);
-  const miniNextPeekRef = useRef<HTMLDivElement>(null);
-  const miniPrevPeekRef = useRef<HTMLDivElement>(null);
+  const miniCarouselViewportRef = useRef<HTMLButtonElement>(null);
+  const miniCarouselRef = useRef<HTMLDivElement>(null);
+  const miniSwitchTimerRef = useRef<number | null>(null);
 
   const [playlistTracks, setPlaylistTracks] = useState<TrackItem[]>([]);
   const [playlistLoading, setPlaylistLoading] = useState(false);
@@ -260,10 +262,19 @@ export function MobileShell() {
   const miniTouchRef = useRef({
     startX: 0,
     startY: 0,
+    startTime: 0,
     dx: 0,
     dy: 0,
     mode: "none" as "none" | "x" | "y" | "blocked",
   });
+
+  useEffect(() => {
+    return () => {
+      if (miniSwitchTimerRef.current !== null) {
+        window.clearTimeout(miniSwitchTimerRef.current);
+      }
+    };
+  }, []);
   const navTouchRef = useRef({
     startX: 0,
     startY: 0,
@@ -653,26 +664,41 @@ export function MobileShell() {
     s.mode = "none";
   }
 
-  function applyMiniDragDom(dx: number, animating: boolean) {
+  function applyMiniDragDom(dx: number, dy: number, animating: boolean) {
+    const carousel = miniCarouselRef.current;
     const card = miniCardRef.current;
-    const nextEl = miniNextPeekRef.current;
-    const prevEl = miniPrevPeekRef.current;
-    if (card) {
-      card.style.transition = animating
-        ? "transform 200ms cubic-bezier(0.22, 1, 0.36, 1)"
+    if (carousel) {
+      carousel.style.transition = animating
+        ? "transform 220ms cubic-bezier(0.22, 1, 0.36, 1)"
         : "none";
-      card.style.transform = dx !== 0 ? `translate3d(${dx}px, 0, 0)` : "";
+      carousel.style.transform = dx !== 0 ? `translate3d(${dx.toFixed(1)}px, 0, 0)` : "";
     }
-    if (nextEl) {
-      nextEl.style.opacity = dx < -10 ? String(Math.min(1, Math.abs(dx) / 60)) : "0";
-    }
-    if (prevEl) {
-      prevEl.style.opacity = dx > 10 ? String(Math.min(1, Math.abs(dx) / 60)) : "0";
+    if (card) {
+      if (dy < 0) {
+        const dampedY = Math.max(-26, dy * 0.35);
+        const progress = Math.min(1, Math.abs(dy) / 80);
+        card.style.transition = animating
+          ? "transform 220ms cubic-bezier(0.22, 1, 0.36, 1)"
+          : "none";
+        card.style.transform = `translate3d(0, ${dampedY.toFixed(1)}px, 0) scale(${(
+          1 + progress * 0.018
+        ).toFixed(4)})`;
+      } else {
+        card.style.transition = animating
+          ? "transform 220ms cubic-bezier(0.22, 1, 0.36, 1)"
+          : "none";
+        card.style.transform = "";
+      }
     }
   }
 
   function onMiniTouchStart(e: React.TouchEvent) {
     if (!hasPlayedTrack) return;
+    if (miniSwitchTimerRef.current !== null) {
+      window.clearTimeout(miniSwitchTimerRef.current);
+      miniSwitchTimerRef.current = null;
+      applyMiniDragDom(0, 0, false);
+    }
     const t = e.touches[0];
     miniHapticRef.current.reset();
     const blocked =
@@ -681,6 +707,7 @@ export function MobileShell() {
     miniTouchRef.current = {
       startX: t.clientX,
       startY: t.clientY,
+      startTime: performance.now(),
       dx: 0,
       dy: 0,
       mode: blocked ? "blocked" : "none",
@@ -692,30 +719,43 @@ export function MobileShell() {
     const t = e.touches[0];
     const s = miniTouchRef.current;
     if (s.mode === "blocked" || isGestureBlockedFor("mini-player")) {
-      if (s.mode === "x") applyMiniDragDom(0, true);
+      if (s.mode === "x" || s.mode === "y") applyMiniDragDom(0, 0, true);
       s.mode = "blocked";
       return;
     }
-    const dx = t.clientX - s.startX;
+    const rawDx = t.clientX - s.startX;
     const dy = t.clientY - s.startY;
     s.dy = dy;
 
     if (s.mode === "none") {
-      if (Math.abs(dy) > 14 && Math.abs(dy) > Math.abs(dx) * 1.2) {
+      if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(rawDx) * 1.15) {
         s.mode = claimGesture("mini-player") ? "y" : "blocked";
-      } else if (Math.abs(dx) > 14 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+      } else if (Math.abs(rawDx) > 12 && Math.abs(rawDx) > Math.abs(dy) * 1.15) {
         s.mode = claimGesture("mini-player") ? "x" : "blocked";
       }
     }
     if (s.mode === "x") {
       e.stopPropagation();
-      const clamped = Math.max(-96, Math.min(96, dx));
-      s.dx = clamped;
-      miniHapticRef.current.update(Math.abs(clamped) > 55);
-      applyMiniDragDom(clamped, false);
+      const width = miniCarouselViewportRef.current?.getBoundingClientRect().width || 220;
+      const canGoNext = Boolean(nextPreviewTrack);
+      const canGoPrev = Boolean(prevPreviewTrack);
+      let visualDx = rawDx;
+      if ((rawDx < 0 && !canGoNext) || (rawDx > 0 && !canGoPrev)) {
+        visualDx = Math.max(-34, Math.min(34, rawDx * 0.22));
+      } else {
+        visualDx = Math.max(-width, Math.min(width, rawDx));
+      }
+      s.dx = visualDx;
+      const threshold = Math.max(54, width * 0.28);
+      miniHapticRef.current.update(
+        ((visualDx < 0 && canGoNext) || (visualDx > 0 && canGoPrev)) &&
+          Math.abs(visualDx) > threshold,
+      );
+      applyMiniDragDom(visualDx, 0, false);
     } else if (s.mode === "y") {
       e.stopPropagation();
-      miniHapticRef.current.update(dy < -32);
+      miniHapticRef.current.update(dy < -36);
+      applyMiniDragDom(0, dy, false);
     }
   }
 
@@ -724,14 +764,47 @@ export function MobileShell() {
     const t = e.changedTouches[0];
     const s = miniTouchRef.current;
     const dy = t.clientY - s.startY;
+    const elapsed = Math.max(1, performance.now() - s.startTime);
+    const vx = Math.abs(s.dx) / elapsed;
+    const vy = Math.abs(dy) / elapsed;
     miniHapticRef.current.reset();
 
-    if (s.mode === "y" && dy < -32) {
-      setNowPlayingOpen(true);
+    if (s.mode === "y") {
+      const shouldOpen = dy < -36 || (dy < -20 && vy > 0.45);
+      applyMiniDragDom(0, 0, true);
+      if (shouldOpen) {
+        triggerHaptic("light");
+        setNowPlayingOpen(true);
+      }
     } else if (s.mode === "x") {
-      if (s.dx < -55) void playNext();
-      else if (s.dx > 55) void playPrev();
-      applyMiniDragDom(0, true);
+      const width = miniCarouselViewportRef.current?.getBoundingClientRect().width || 220;
+      const threshold = Math.max(54, width * 0.28);
+      const goNextCommitted =
+        Boolean(nextPreviewTrack) &&
+        (s.dx < -threshold || (s.dx < -24 && vx > 0.45));
+      const goPrevCommitted =
+        Boolean(prevPreviewTrack) &&
+        (s.dx > threshold || (s.dx > 24 && vx > 0.45));
+
+      if (goNextCommitted || goPrevCommitted) {
+        const targetX = goNextCommitted ? -width : width;
+        const carousel = miniCarouselRef.current;
+        if (carousel) {
+          carousel.style.transition = "transform 200ms cubic-bezier(0.22, 1, 0.36, 1)";
+          carousel.style.transform = `translate3d(${targetX.toFixed(1)}px, 0, 0)`;
+        }
+        miniSwitchTimerRef.current = window.setTimeout(() => {
+          miniSwitchTimerRef.current = null;
+          if (goNextCommitted) void playNext();
+          else void playPrev();
+          if (miniCarouselRef.current) {
+            miniCarouselRef.current.style.transition = "none";
+            miniCarouselRef.current.style.transform = "";
+          }
+        }, 190);
+      } else {
+        applyMiniDragDom(0, 0, true);
+      }
     }
     if (s.mode === "x" || s.mode === "y") {
       releaseGestureDeferred("mini-player");
@@ -1342,128 +1415,151 @@ export function MobileShell() {
 
       {/* Gesture-Enabled Floating Mini-Player (always visible on mobile) */}
       <div className="relative z-20 px-3 pb-2">
-        <div className="relative overflow-hidden rounded-2xl">
-          {nextPreviewTrack && (
-            <div
-              ref={miniNextPeekRef}
-              style={{ opacity: 0 }}
-              className="pointer-events-none absolute inset-0 flex items-center justify-end gap-2.5 rounded-2xl bg-surface-2 px-3.5"
-            >
-              <div className="min-w-0 text-right">
-                <div className="text-xs font-semibold text-accent">
-                  {t("app.dalee")}
-                </div>
-                <div className="max-w-[160px] truncate text-xs font-bold text-fg">
-                  {nextPreviewTrack.title}
-                </div>
-              </div>
-              <div className="h-10 w-10 shrink-0 overflow-hidden rounded-lg bg-surface">
-                {nextPreviewTrack.coverUrl ? (
-                  <img
-                    src={nextPreviewTrack.coverUrl}
-                    alt=""
-                    className="h-full w-full object-cover"
-                  />
-                ) : (
-                  <div className="flex h-full w-full items-center justify-center text-subtle">
-                    <Disc size={18} weight="duotone" />
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-          {prevPreviewTrack && (
-            <div
-              ref={miniPrevPeekRef}
-              style={{ opacity: 0 }}
-              className="pointer-events-none absolute inset-0 flex items-center justify-start gap-2.5 rounded-2xl bg-surface-2 px-3.5"
-            >
-              <div className="h-10 w-10 shrink-0 overflow-hidden rounded-lg bg-surface">
-                {prevPreviewTrack.coverUrl ? (
-                  <img
-                    src={prevPreviewTrack.coverUrl}
-                    alt=""
-                    className="h-full w-full object-cover"
-                  />
-                ) : (
-                  <div className="flex h-full w-full items-center justify-center text-subtle">
-                    <Disc size={18} weight="duotone" />
-                  </div>
-                )}
-              </div>
-              <div className="min-w-0">
-                <div className="text-xs font-semibold text-accent">
-                  {t("app.nazad")}
-                </div>
-                <div className="max-w-[160px] truncate text-xs font-bold text-fg">
-                  {prevPreviewTrack.title}
-                </div>
-              </div>
-            </div>
-          )}
+        <div
+          ref={miniCardRef}
+          onTouchStart={onMiniTouchStart}
+          onTouchMove={onMiniTouchMove}
+          onTouchEnd={onMiniTouchEnd}
+          onTouchCancel={() => {
+            miniHapticRef.current.reset();
+            if (
+              miniTouchRef.current.mode === "x" ||
+              miniTouchRef.current.mode === "y"
+            ) {
+              releaseGestureDeferred("mini-player");
+            }
+            miniTouchRef.current.mode = "none";
+            miniTouchRef.current.dx = 0;
+            miniTouchRef.current.dy = 0;
+            applyMiniDragDom(0, 0, true);
+          }}
+          style={{
+            padding: "calc(8px * var(--scale-chrome, 1))",
+            willChange: "transform",
+          }}
+          className="relative flex items-center gap-3 overflow-hidden rounded-2xl bg-bg/65 shadow-xl ring-1 ring-border/50"
+        >
+          <MiniPlayerProgressBar isRemoteControlling={isRemoteControlling} />
 
-          <div
-            ref={miniCardRef}
-            onTouchStart={onMiniTouchStart}
-            onTouchMove={onMiniTouchMove}
-            onTouchEnd={onMiniTouchEnd}
-            onTouchCancel={() => {
-              miniHapticRef.current.reset();
-              if (
-                miniTouchRef.current.mode === "x" ||
-                miniTouchRef.current.mode === "y"
-              ) {
-                releaseGestureDeferred("mini-player");
-              }
-              miniTouchRef.current.mode = "none";
-              miniTouchRef.current.dx = 0;
-              miniTouchRef.current.dy = 0;
-              applyMiniDragDom(0, true);
+          <button
+            ref={miniCarouselViewportRef}
+            type="button"
+            onClick={() => {
+              if (hasPlayedTrack) setNowPlayingOpen(true);
             }}
-            style={{
-              padding: "calc(8px * var(--scale-chrome, 1))",
-            }}
-            className="relative flex items-center gap-3 overflow-hidden rounded-2xl bg-bg/65 shadow-xl ring-1 ring-border/50"
+            className="relative z-10 min-w-0 flex-1 overflow-hidden text-left"
           >
-            <MiniPlayerProgressBar isRemoteControlling={isRemoteControlling} />
-
-            <button
-              type="button"
-              onClick={() => {
-                if (hasPlayedTrack) setNowPlayingOpen(true);
-              }}
-              className="relative z-10 flex min-w-0 flex-1 items-center gap-3 text-left"
+            <div
+              ref={miniCarouselRef}
+              style={{ willChange: "transform" }}
+              className="relative flex w-full items-center"
             >
-              <div
-                style={{
-                  width: "calc(44px * var(--scale-chrome, 1))",
-                  height: "calc(44px * var(--scale-chrome, 1))",
-                }}
-                className="shrink-0 overflow-hidden rounded-xl bg-surface-2 shadow"
-              >
-                {hasPlayedTrack && currentCoverUrl ? (
-                  <img
-                    src={currentCoverUrl}
-                    alt={currentTrackTitle}
-                    className="h-full w-full object-cover"
-                  />
-                ) : (
-                  <div className="flex h-full w-full items-center justify-center text-subtle">
-                    <Disc size={20} weight="duotone" />
+              {/* Previous track slot */}
+              {prevPreviewTrack && (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute right-full top-0 flex w-full items-center gap-3 pr-2"
+                >
+                  <div
+                    style={{
+                      width: "calc(44px * var(--scale-chrome, 1))",
+                      height: "calc(44px * var(--scale-chrome, 1))",
+                    }}
+                    className="shrink-0 overflow-hidden rounded-xl bg-surface-2 shadow"
+                  >
+                    {prevPreviewTrack.coverUrl ? (
+                      <img
+                        src={prevPreviewTrack.coverUrl}
+                        alt=""
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-full w-full items-center justify-center text-subtle">
+                        <Disc size={20} weight="duotone" />
+                      </div>
+                    )}
                   </div>
-                )}
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-xs font-bold text-fg">
+                      {prevPreviewTrack.title}
+                    </div>
+                    <div className="truncate text-xs text-muted">
+                      {prevPreviewTrack.artist}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Current track slot */}
+              <div className="flex w-full shrink-0 items-center gap-3">
+                <div
+                  style={{
+                    width: "calc(44px * var(--scale-chrome, 1))",
+                    height: "calc(44px * var(--scale-chrome, 1))",
+                  }}
+                  className="shrink-0 overflow-hidden rounded-xl bg-surface-2 shadow"
+                >
+                  {hasPlayedTrack && currentCoverUrl ? (
+                    <img
+                      src={currentCoverUrl}
+                      alt={currentTrackTitle}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-full w-full items-center justify-center text-subtle">
+                      <Disc size={20} weight="duotone" />
+                    </div>
+                  )}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <MarqueeText className="text-xs font-bold text-fg">
+                    {hasPlayedTrack ? currentTrackTitle : t("app.nichego_ne_igraet")}
+                  </MarqueeText>
+                  <MarqueeText className="text-xs text-muted">
+                    {hasPlayedTrack
+                      ? currentTrackArtist
+                      : t("app.nazhmi_chtoby_vklyuchit")}
+                  </MarqueeText>
+                </div>
               </div>
-              <div className="min-w-0 flex-1">
-                <MarqueeText className="text-xs font-bold text-fg">
-                  {hasPlayedTrack ? currentTrackTitle : t("app.nichego_ne_igraet")}
-                </MarqueeText>
-                <MarqueeText className="text-xs text-muted">
-                  {hasPlayedTrack
-                    ? currentTrackArtist
-                    : t("app.nazhmi_chtoby_vklyuchit")}
-                </MarqueeText>
-              </div>
-            </button>
+
+              {/* Next track slot */}
+              {nextPreviewTrack && (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-full top-0 flex w-full items-center gap-3 pl-2"
+                >
+                  <div
+                    style={{
+                      width: "calc(44px * var(--scale-chrome, 1))",
+                      height: "calc(44px * var(--scale-chrome, 1))",
+                    }}
+                    className="shrink-0 overflow-hidden rounded-xl bg-surface-2 shadow"
+                  >
+                    {nextPreviewTrack.coverUrl ? (
+                      <img
+                        src={nextPreviewTrack.coverUrl}
+                        alt=""
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-full w-full items-center justify-center text-subtle">
+                        <Disc size={20} weight="duotone" />
+                      </div>
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-xs font-bold text-fg">
+                      {nextPreviewTrack.title}
+                    </div>
+                    <div className="truncate text-xs text-muted">
+                      {nextPreviewTrack.artist}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          </button>
 
             <button
               type="button"
@@ -1513,41 +1609,35 @@ export function MobileShell() {
               </span>
             </button>
           )}
-        </div>
       </div>
 
       {/* Mobile Ynison Devices Bottom Sheet */}
-      {devicesPopoverOpen && (
-        <div
-          className="fixed inset-0 z-[60] flex flex-col justify-end bg-bg/65 backdrop-blur-sm"
-          onClick={() => setDevicesPopoverOpen(false)}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            style={{
-              paddingBottom: "calc(env(safe-area-inset-bottom) + 1rem)",
-              backgroundColor: "color-mix(in oklch, var(--bg) 96%, var(--fg) 4%)",
-            }}
-            className="flex max-h-[78dvh] flex-col rounded-t-3xl border-t border-border-strong/70 px-5 pt-3 shadow-2xl"
-          >
-            <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-fg/25" />
-            <div className="mb-3 flex items-center justify-between">
-              <h2 className="font-display text-sm font-bold text-fg">
-                {t("app.ustroystva_ynison")}
-              </h2>
-              <button
-                type="button"
-                aria-label={t("app.zakryt")}
-                onClick={() => setDevicesPopoverOpen(false)}
-                className="flex h-8 w-8 items-center justify-center rounded-full text-muted hover:bg-hover hover:text-fg"
-              >
-                <X size={16} weight="bold" />
-              </button>
-            </div>
-            <DevicesDrawer onSelected={() => setDevicesPopoverOpen(false)} />
+      <BottomSheet
+        open={devicesPopoverOpen}
+        onClose={() => setDevicesPopoverOpen(false)}
+        ariaLabel={t("app.ustroystva_ynison")}
+        zIndexClass="z-[60]"
+        maxHeightClass="max-h-[78dvh]"
+        sheetClassName="border-t border-border-strong/70 bg-bg/96 backdrop-blur-xl"
+        contentClassName="px-5 pb-2"
+        header={
+          <div className="mb-3 flex items-center justify-between px-1">
+            <h2 className="font-display text-sm font-bold text-fg">
+              {t("app.ustroystva_ynison")}
+            </h2>
+            <button
+              type="button"
+              aria-label={t("app.zakryt")}
+              onClick={() => setDevicesPopoverOpen(false)}
+              className="flex h-8 w-8 items-center justify-center rounded-full text-muted hover:bg-hover hover:text-fg"
+            >
+              <X size={16} weight="bold" />
+            </button>
           </div>
-        </div>
-      )}
+        }
+      >
+        <DevicesDrawer onSelected={() => setDevicesPopoverOpen(false)} />
+      </BottomSheet>
 
       {/* 3-Tab Bottom Navigation: Для вас (left) | Волна (center) | Коллекция (right) */}
       <nav

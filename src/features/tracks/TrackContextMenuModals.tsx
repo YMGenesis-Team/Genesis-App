@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ArrowCounterClockwise,
   CaretRight,
@@ -20,6 +20,7 @@ import {
 } from "../../store/appStore";
 import { triggerHaptic } from "../../utils/haptics";
 import { useIsMobile } from "../../utils/isMobile";
+import { BottomSheet } from "../../components/BottomSheet";
 
 export const LYRICS_PROVIDER_OPTIONS: {
   id: LyricsProviderId | null;
@@ -72,138 +73,18 @@ export function SwipeableBottomSheet({
   footer,
   sheetRef,
 }: SwipeableBottomSheetProps) {
-  const { t } = useTranslation();
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const startYRef = useRef<number | null>(null);
-  const startTimeRef = useRef<number>(0);
-  const startedInHeaderRef = useRef(false);
-  const draggingRef = useRef(false);
-  const [dragY, setDragY] = useState(0);
-  const [isDragging, setIsDragging] = useState(false);
-
-  useEffect(() => {
-    if (!open) {
-      setDragY(0);
-      setIsDragging(false);
-      startYRef.current = null;
-      draggingRef.current = false;
-    }
-  }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
-
-  if (!open) return null;
-
-  function beginDrag(clientY: number, fromHeader: boolean) {
-    startYRef.current = clientY;
-    startTimeRef.current = performance.now();
-    startedInHeaderRef.current = fromHeader;
-    draggingRef.current = false;
-  }
-
-  function handleTouchMove(e: React.TouchEvent) {
-    if (startYRef.current === null) return;
-    const currentY = e.touches[0]?.clientY;
-    if (currentY === undefined) return;
-    const delta = currentY - startYRef.current;
-
-    if (!draggingRef.current) {
-      const scrollTop = scrollRef.current?.scrollTop ?? 0;
-      const canDrag =
-        delta > 6 && (startedInHeaderRef.current || scrollTop <= 0);
-      if (!canDrag) {
-        if (delta < -6) {
-          startYRef.current = null;
-        }
-        return;
-      }
-      draggingRef.current = true;
-      setIsDragging(true);
-    }
-
-    if (delta > 0) {
-      setDragY(delta);
-    } else {
-      setDragY(0);
-    }
-  }
-
-  function handleTouchEnd() {
-    if (startYRef.current === null) return;
-    const elapsed = Math.max(1, performance.now() - startTimeRef.current);
-    const velocity = dragY / elapsed; // px/ms
-    const shouldClose = draggingRef.current && (dragY > 96 || (dragY > 40 && velocity > 0.55));
-
-    startYRef.current = null;
-    startedInHeaderRef.current = false;
-    draggingRef.current = false;
-    setIsDragging(false);
-
-    if (shouldClose) {
-      triggerHaptic("light");
-      setDragY(0);
-      onClose();
-    } else {
-      setDragY(0);
-    }
-  }
-
   return (
-    <div className="fixed inset-0 z-50 flex flex-col justify-end">
-      <button
-        type="button"
-        aria-label={t("tracks.zakryt_menyu")}
-        onClick={onClose}
-        style={{
-          opacity: dragY > 0 ? Math.max(0.15, 1 - dragY / 320) : 1,
-        }}
-        className="absolute inset-0 bg-bg/65 backdrop-blur-xs transition-opacity"
-      />
-      <div
-        ref={sheetRef}
-        role="dialog"
-        aria-label={ariaLabel}
-        style={{
-          transform: dragY > 0 ? `translateY(${dragY}px)` : undefined,
-          transition: isDragging ? "none" : "transform 220ms cubic-bezier(0.22, 1, 0.36, 1)",
-          paddingBottom: footer ? undefined : "max(16px, env(safe-area-inset-bottom))",
-        }}
-        onTouchMove={handleTouchMove}
-        onTouchEnd={handleTouchEnd}
-        onTouchCancel={handleTouchEnd}
-        className={`animate-overlay-enter relative z-10 flex flex-col ${maxHeightClass} rounded-t-3xl bg-bg/95 shadow-2xl ring-1 ring-border-strong backdrop-blur-xl`}
-      >
-        <div
-          onTouchStart={(e) => beginDrag(e.touches[0]?.clientY ?? 0, true)}
-          className="shrink-0 touch-none px-4 pt-3"
-        >
-          <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-border-strong" />
-          {header}
-        </div>
-        <div
-          ref={scrollRef}
-          onTouchStart={(e) => beginDrag(e.touches[0]?.clientY ?? 0, false)}
-          className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4"
-        >
-          {children}
-        </div>
-        {footer && (
-          <div
-            style={{ paddingBottom: "max(16px, env(safe-area-inset-bottom))" }}
-            className="shrink-0 border-t border-border px-4 pt-3"
-          >
-            {footer}
-          </div>
-        )}
-      </div>
-    </div>
+    <BottomSheet
+      open={open}
+      onClose={onClose}
+      ariaLabel={ariaLabel}
+      maxHeightClass={maxHeightClass}
+      header={header}
+      footer={footer}
+      sheetRef={sheetRef}
+    >
+      {children}
+    </BottomSheet>
   );
 }
 

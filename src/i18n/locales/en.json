@@ -1193,7 +1193,18 @@
     "hotkey_field_level": "Volume level",
     "hotkey_field_hud": "Notification",
     "hotkey_enabled": "On",
-    "hotkey_disabled": "Off"
+    "hotkey_disabled": "Off",
+    "naklon_oblozhki": "Cover tilt",
+    "naklon_ot_giroskopa": "Gyroscope tilt",
+    "naklon_oblozhki_desc": "3D artwork tilt in Now Playing based on phone orientation",
+    "naklon_oblozhki_keywords": "gyroscope tilt cover artwork 3d parallax glare rotate phone",
+    "maksimalnyy_ugol": "Maximum angle",
+    "chuvstvitelnost": "Sensitivity",
+    "plavnost_naklona": "Smoothness",
+    "svetovoy_blik": "Light glare",
+    "avtoperekalibrovka_nulya": "Auto-recenter",
+    "avtoperekalibrovka_nulya_opisanie": "Slowly adjusts the neutral angle when you shift posture",
+    "inversiya_osey": "Invert axes"
   },
   "stats": {
     "adres": "Address:",

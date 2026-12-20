@@ -11,6 +11,7 @@ import { audioEngine, type AudioOutputDevice } from "../../audio/audioEngine";
 import { useAppStore } from "../../store/appStore";
 import { useIsMobile } from "../../utils/isMobile";
 import { useTranslation } from "react-i18next";
+import { BottomSheet } from "../../components/BottomSheet";
 
 interface EqPopoverButtonProps {
   direction?: "up" | "down";
@@ -280,34 +281,28 @@ export function EqPopoverButton({ direction = "up" }: EqPopoverButtonProps) {
         )}
       </button>
 
-      {open &&
-        (isMobile ? (
-          <div className="fixed inset-0 z-[70] flex flex-col justify-end">
-            <button
-              type="button"
-              aria-label={t("player.zakryt_nastroyki_zvuka")}
-              onClick={() => setOpen(false)}
-              className="absolute inset-0 bg-bg/65 backdrop-blur-xs"
-            />
-            <div
-              style={{
-                paddingBottom: "max(18px, env(safe-area-inset-bottom))",
-              }}
-              className="animate-overlay-enter relative z-10 max-h-[82vh] overflow-y-auto rounded-t-3xl bg-bg/92 px-4 pt-3 shadow-2xl ring-1 ring-border-strong backdrop-blur-xl"
-            >
-              <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-border-strong" />
-              {panelBody}
-            </div>
-          </div>
-        ) : (
+      {isMobile ? (
+        <BottomSheet
+          open={open}
+          onClose={() => setOpen(false)}
+          ariaLabel={t("player.zakryt_nastroyki_zvuka")}
+          zIndexClass="z-[70]"
+          maxHeightClass="max-h-[82dvh]"
+          sheetClassName="bg-bg/92 ring-1 ring-border-strong backdrop-blur-xl"
+        >
+          {panelBody}
+        </BottomSheet>
+      ) : (
+        open && (
           <div
-            className={`absolute right-0 z-50 w-72 rounded-2xl bg-bg/92 p-2.5 shadow-2xl ring-1 ring-border-strong backdrop-blur-xl ${
+            className={`animate-overlay-enter absolute right-0 z-50 w-72 rounded-2xl bg-bg/92 p-2.5 shadow-2xl ring-1 ring-border-strong backdrop-blur-xl ${
               direction === "up" ? "bottom-10" : "top-10"
             }`}
           >
             {panelBody}
           </div>
-        ))}
+        )
+      )}
     </div>
   );
 }

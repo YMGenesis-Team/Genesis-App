@@ -181,6 +181,7 @@ export function NpCoverSubpage({
   highlightedId: string | null;
 }) {
   const { t } = useTranslation();
+  const isMobile = useIsMobile();
 
   const {
     npCoverEffect,
@@ -188,11 +189,25 @@ export function NpCoverSubpage({
     npCoverDissolveSpeed,
     npCoverDissolveAudioReactive,
     npCoverPulseStrength,
+    npCoverTiltEnabled,
+    npCoverTiltMaxDeg,
+    npCoverTiltSensitivity,
+    npCoverTiltSmoothing,
+    npCoverTiltGlare,
+    npCoverTiltAutoRecenter,
+    npCoverTiltInvert,
     setNpCoverEffect,
     setNpCoverDissolveStrength,
     setNpCoverDissolveSpeed,
     setNpCoverDissolveAudioReactive,
     setNpCoverPulseStrength,
+    setNpCoverTiltEnabled,
+    setNpCoverTiltMaxDeg,
+    setNpCoverTiltSensitivity,
+    setNpCoverTiltSmoothing,
+    setNpCoverTiltGlare,
+    setNpCoverTiltAutoRecenter,
+    setNpCoverTiltInvert,
   } = useAppStore(
     useShallow((s) => ({
       npCoverEffect: s.npCoverEffect,
@@ -200,13 +215,30 @@ export function NpCoverSubpage({
       npCoverDissolveSpeed: s.npCoverDissolveSpeed,
       npCoverDissolveAudioReactive: s.npCoverDissolveAudioReactive,
       npCoverPulseStrength: s.npCoverPulseStrength,
+      npCoverTiltEnabled: s.npCoverTiltEnabled,
+      npCoverTiltMaxDeg: s.npCoverTiltMaxDeg,
+      npCoverTiltSensitivity: s.npCoverTiltSensitivity,
+      npCoverTiltSmoothing: s.npCoverTiltSmoothing,
+      npCoverTiltGlare: s.npCoverTiltGlare,
+      npCoverTiltAutoRecenter: s.npCoverTiltAutoRecenter,
+      npCoverTiltInvert: s.npCoverTiltInvert,
       setNpCoverEffect: s.setNpCoverEffect,
       setNpCoverDissolveStrength: s.setNpCoverDissolveStrength,
       setNpCoverDissolveSpeed: s.setNpCoverDissolveSpeed,
       setNpCoverDissolveAudioReactive: s.setNpCoverDissolveAudioReactive,
       setNpCoverPulseStrength: s.setNpCoverPulseStrength,
+      setNpCoverTiltEnabled: s.setNpCoverTiltEnabled,
+      setNpCoverTiltMaxDeg: s.setNpCoverTiltMaxDeg,
+      setNpCoverTiltSensitivity: s.setNpCoverTiltSensitivity,
+      setNpCoverTiltSmoothing: s.setNpCoverTiltSmoothing,
+      setNpCoverTiltGlare: s.setNpCoverTiltGlare,
+      setNpCoverTiltAutoRecenter: s.setNpCoverTiltAutoRecenter,
+      setNpCoverTiltInvert: s.setNpCoverTiltInvert,
     })),
   );
+
+  // Map smoothing (0.05 = 100% very smooth, 0.35 = 0% snappy)
+  const smoothnessPct = Math.round(((0.35 - npCoverTiltSmoothing) / 0.3) * 100);
 
   return (
     <div className="space-y-6">
@@ -276,6 +308,86 @@ export function NpCoverSubpage({
           />
         )}
       </SettingsGroup>
+
+      {isMobile && (
+        <SettingsGroup title={t("settings.naklon_oblozhki")}>
+          <SettingsRow
+            id="setting-np-cover-tilt"
+            highlighted={highlightedId === "setting-np-cover-tilt"}
+            title={t("settings.naklon_ot_giroskopa")}
+            control={
+              <SettingsSwitch
+                checked={npCoverTiltEnabled}
+                label={t("settings.naklon_ot_giroskopa")}
+                onChange={setNpCoverTiltEnabled}
+              />
+            }
+          />
+
+          {npCoverTiltEnabled && (
+            <>
+              <SettingsSliderRow
+                title={t("settings.maksimalnyy_ugol")}
+                min={5}
+                max={30}
+                step={1}
+                value={npCoverTiltMaxDeg}
+                valueLabel={`${npCoverTiltMaxDeg}°`}
+                onChange={setNpCoverTiltMaxDeg}
+              />
+              <SettingsSliderRow
+                title={t("settings.chuvstvitelnost")}
+                min={40}
+                max={200}
+                step={10}
+                value={Math.round(npCoverTiltSensitivity * 100)}
+                valueLabel={`${Math.round(npCoverTiltSensitivity * 100)}%`}
+                onChange={(v) => setNpCoverTiltSensitivity(v / 100)}
+              />
+              <SettingsSliderRow
+                title={t("settings.plavnost_naklona")}
+                min={0}
+                max={100}
+                step={5}
+                value={Math.max(0, Math.min(100, smoothnessPct))}
+                valueLabel={`${Math.max(0, Math.min(100, smoothnessPct))}%`}
+                onChange={(v) => setNpCoverTiltSmoothing(0.35 - (v / 100) * 0.3)}
+              />
+              <SettingsRow
+                title={t("settings.svetovoy_blik")}
+                control={
+                  <SettingsSwitch
+                    checked={npCoverTiltGlare}
+                    label={t("settings.svetovoy_blik")}
+                    onChange={setNpCoverTiltGlare}
+                  />
+                }
+              />
+              <SettingsRow
+                title={t("settings.avtoperekalibrovka_nulya")}
+                description={t("settings.avtoperekalibrovka_nulya_opisanie")}
+                control={
+                  <SettingsSwitch
+                    checked={npCoverTiltAutoRecenter}
+                    label={t("settings.avtoperekalibrovka_nulya")}
+                    onChange={setNpCoverTiltAutoRecenter}
+                  />
+                }
+              />
+              <SettingsRow
+                title={t("settings.inversiya_osey")}
+                control={
+                  <SettingsSwitch
+                    checked={npCoverTiltInvert}
+                    label={t("settings.inversiya_osey")}
+                    onChange={setNpCoverTiltInvert}
+                  />
+                }
+              />
+            </>
+          )}
+        </SettingsGroup>
+      )}
     </div>
   );
 }

@@ -440,6 +440,16 @@ export function getSettingsSearchIndex(t: TFunction): SettingsSearchEntry[] {
       keywords: t("settings.seychas_igraet_oblozhka_effekt_dissolve"),
     },
     {
+      id: "setting-np-cover-tilt",
+      section: "player",
+      subpage: "np-cover",
+      sectionLabel: secPlayer,
+      title: t("settings.naklon_ot_giroskopa"),
+      description: t("settings.naklon_oblozhki_desc"),
+      keywords: t("settings.naklon_oblozhki_keywords"),
+      mobileOnly: true,
+    },
+    {
       id: "setting-hud-layout",
       section: "player",
       sectionLabel: secPlayer,
