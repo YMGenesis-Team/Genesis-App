@@ -12,6 +12,9 @@ import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
+import android.os.Handler
+import android.os.Looper
+import android.util.LruCache
 import java.io.File
 import java.io.FileOutputStream
 import java.net.URL
@@ -28,11 +31,13 @@ data class DynamicPalette(
 )
 
 object WidgetGraphics {
-  private val ioPool = Executors.newSingleThreadExecutor()
+  private val ioPool = Executors.newFixedThreadPool(3)
+  private val mainHandler = Handler(Looper.getMainLooper())
+  private val thumbCache = object : LruCache<String, Bitmap>(64) {}
 
   val GENESIS_FALLBACK = DynamicPalette(
-    bgStart = Color.parseColor("#1D1D24"),
-    bgEnd = Color.parseColor("#101014"),
+    bgStart = Color.parseColor("#202029"),
+    bgEnd = Color.parseColor("#111117"),
     accent = Color.parseColor("#FFCC00"),
     onAccent = Color.parseColor("#111114"),
   )
@@ -48,6 +53,12 @@ object WidgetGraphics {
     val nw = (w * scale).roundToInt().coerceAtLeast(1)
     val nh = (h * scale).roundToInt().coerceAtLeast(1)
     return Bitmap.createScaledBitmap(src, nw, nh, true)
+  }
+
+  fun withAlpha(color: Int, alphaPercent: Int): Int {
+    val pct = alphaPercent.coerceIn(0, 100)
+    val a = (Color.alpha(color) * pct / 100f).roundToInt().coerceIn(0, 255)
+    return Color.argb(a, Color.red(color), Color.green(color), Color.blue(color))
   }
 
   fun extractDynamicColors(bitmap: Bitmap?): DynamicPalette {
@@ -72,7 +83,6 @@ object WidgetGraphics {
           Color.colorToHSV(pixel, hsv)
           val sat = hsv[1]
           val valC = hsv[2]
-          // Favor chromatic, mid-bright colors
           if (valC < 0.10f) continue
           val weight = (sat * 1.6f + 0.12f) * (1f - kotlin.math.abs(valC - 0.55f) * 0.6f)
           val rad = Math.toRadians(hsv[0].toDouble())
@@ -94,7 +104,7 @@ object WidgetGraphics {
         return GENESIS_FALLBACK
       }
 
-      val avgSat = (sumSat / totalWeight).toFloat().coerceIn(0.22f, 0.75f)
+      val avgSat = (sumSat / totalWeight).toFloat().coerceIn(0.24f, 0.78f)
       val avgHue = if (bestWeight > 0.0) {
         bestHue
       } else {
@@ -103,8 +113,8 @@ object WidgetGraphics {
         deg
       }
 
-      val bgStart = Color.HSVToColor(floatArrayOf(avgHue, min(avgSat, 0.55f), 0.26f))
-      val bgEnd = Color.HSVToColor(floatArrayOf((avgHue + 12f) % 360f, min(avgSat, 0.62f), 0.12f))
+      val bgStart = Color.HSVToColor(floatArrayOf(avgHue, min(avgSat, 0.58f), 0.30f))
+      val bgEnd = Color.HSVToColor(floatArrayOf((avgHue + 14f) % 360f, min(avgSat, 0.65f), 0.13f))
       val accent = Color.HSVToColor(floatArrayOf(avgHue, bestSat.coerceIn(0.45f, 0.85f), 0.96f))
       val lum = Color.red(accent) * 0.299 + Color.green(accent) * 0.587 + Color.blue(accent) * 0.114
       val onAccent = if (lum > 150.0) Color.parseColor("#111114") else Color.WHITE
@@ -121,25 +131,99 @@ object WidgetGraphics {
     radiusPx: Float,
     startColor: Int,
     endColor: Int,
-    strokeColor: Int = Color.argb(38, 255, 255, 255),
-  ): Bitmap {
+    alphaPercent: Int = 100,
+    strokeColor: Int = Color.argb(42, 255, 255, 255),
+  ): Bitmap? {
+    val pct = alphaPercent.coerceIn(0, 100)
+    if (pct <= 0) return null
+
     val w = widthPx.coerceAtLeast(32)
     val h = heightPx.coerceAtLeast(32)
     val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(out)
     val rect = RectF(0f, 0f, w.toFloat(), h.toFloat())
+    val sColor = withAlpha(startColor, pct)
+    val eColor = withAlpha(endColor, pct)
     val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-      shader = LinearGradient(0f, 0f, w.toFloat(), h.toFloat(), startColor, endColor, Shader.TileMode.CLAMP)
+      shader = LinearGradient(0f, 0f, w.toFloat(), h.toFloat(), sColor, eColor, Shader.TileMode.CLAMP)
     }
     canvas.drawRoundRect(rect, radiusPx, radiusPx, paint)
 
-    val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    val strokeAlpha = (Color.alpha(strokeColor) * (pct / 100f)).roundToInt().coerceIn(0, 255)
+    if (strokeAlpha > 4) {
+      val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 2f
+        color = Color.argb(strokeAlpha, Color.red(strokeColor), Color.green(strokeColor), Color.blue(strokeColor))
+      }
+      val inset = RectF(1f, 1f, w - 1f, h - 1f)
+      canvas.drawRoundRect(inset, (radiusPx - 1f).coerceAtLeast(0f), (radiusPx - 1f).coerceAtLeast(0f), strokePaint)
+    }
+    return out
+  }
+
+  fun renderFullBleedCover(
+    source: Bitmap,
+    widthPx: Int,
+    heightPx: Int,
+    radiusPx: Float,
+    addBottomScrim: Boolean,
+  ): Bitmap {
+    val w = widthPx.coerceAtLeast(64)
+    val h = heightPx.coerceAtLeast(64)
+    val targetRatio = w.toFloat() / h.toFloat()
+    val srcW = source.width
+    val srcH = source.height
+    val srcRatio = srcW.toFloat() / srcH.toFloat()
+
+    val cropW: Int
+    val cropH: Int
+    if (srcRatio > targetRatio) {
+      cropH = srcH
+      cropW = (srcH * targetRatio).roundToInt().coerceIn(1, srcW)
+    } else {
+      cropW = srcW
+      cropH = (srcW / targetRatio).roundToInt().coerceIn(1, srcH)
+    }
+    val left = (srcW - cropW) / 2
+    val top = (srcH - cropH) / 2
+    val srcRect = Rect(left, top, left + cropW, top + cropH)
+    val dstRect = RectF(0f, 0f, w.toFloat(), h.toFloat())
+
+    val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(out)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    canvas.drawRoundRect(dstRect, radiusPx, radiusPx, paint)
+    paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
+    canvas.drawBitmap(source, srcRect, dstRect, paint)
+
+    if (addBottomScrim) {
+      val scrimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_ATOP)
+        shader = LinearGradient(
+          0f,
+          h * 0.34f,
+          0f,
+          h.toFloat(),
+          intArrayOf(
+            Color.argb(0, 0, 0, 0),
+            Color.argb(135, 8, 8, 12),
+            Color.argb(225, 6, 6, 10),
+          ),
+          floatArrayOf(0f, 0.55f, 1f),
+          Shader.TileMode.CLAMP,
+        )
+      }
+      canvas.drawRect(dstRect, scrimPaint)
+    }
+
+    val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
       style = Paint.Style.STROKE
       strokeWidth = 2f
-      color = strokeColor
+      color = Color.argb(46, 255, 255, 255)
     }
     val inset = RectF(1f, 1f, w - 1f, h - 1f)
-    canvas.drawRoundRect(inset, radiusPx - 1f, radiusPx - 1f, strokePaint)
+    canvas.drawRoundRect(inset, (radiusPx - 1f).coerceAtLeast(0f), (radiusPx - 1f).coerceAtLeast(0f), borderPaint)
     return out
   }
 
@@ -185,9 +269,9 @@ object WidgetGraphics {
       val bmp = try {
         val raw = URL(url).openStream().use { BitmapFactory.decodeStream(it) }
         if (raw != null) {
-          val scaled = downscaleIfNeeded(raw, 260)
+          val scaled = downscaleIfNeeded(raw, 340)
           FileOutputStream(targetFile).use { out ->
-            scaled.compress(Bitmap.CompressFormat.JPEG, 88, out)
+            scaled.compress(Bitmap.CompressFormat.JPEG, 90, out)
             out.flush()
           }
           scaled
@@ -198,6 +282,37 @@ object WidgetGraphics {
         null
       }
       onDone(bmp)
+    }
+  }
+
+  fun loadThumbnailAsync(
+    url: String,
+    isCircle: Boolean,
+    onReady: (Bitmap?) -> Unit,
+  ) {
+    if (!url.startsWith("http")) {
+      onReady(null)
+      return
+    }
+    val key = "$url|$isCircle"
+    thumbCache.get(key)?.let {
+      onReady(it)
+      return
+    }
+    ioPool.execute {
+      val result = try {
+        val raw = URL(url).openStream().use { BitmapFactory.decodeStream(it) }
+        if (raw != null) {
+          val rounded = roundCorners(raw, 112, if (isCircle) 56f else 20f)
+          thumbCache.put(key, rounded)
+          rounded
+        } else {
+          null
+        }
+      } catch (_: Exception) {
+        null
+      }
+      mainHandler.post { onReady(result) }
     }
   }
 }

@@ -1647,20 +1647,20 @@
   "widgets": {
     "nav_title": "Widgets",
     "section_title": "Home screen widgets",
-    "section_desc": "Add player, My Wave, listening stats, and pinned music widgets directly to your phone's home screen.",
+    "section_desc": "All widgets support custom backgrounds, opacity, and resizing. Long-press a widget on your home screen to configure it.",
     "add_button": "Add",
     "add_to_home": "Add widget to home screen",
     "pin_requested": "Confirm adding the widget on your home screen.",
     "pin_manual_hint": "Your launcher doesn't support quick pinning. Long-press your home screen → Widgets → Genesis.",
     "player_compact_title": "Compact player",
-    "player_compact_desc": "Cover art, track title, Play/Pause, Next, and Like.",
+    "player_compact_desc": "Larger buttons, background opacity, and option to hide playback controls.",
     "player_large_title": "Expanded player",
-    "player_large_desc": "Large cover art, metadata, and full playback controls.",
+    "player_large_desc": "Large cover art, big controls, custom opacity, and optional Like/Dislike.",
     "my_wave_title": "My Wave",
-    "my_wave_desc": "Minimal launch button for My Wave and current status.",
+    "my_wave_desc": "Scales from 1×1 (icon only) up to 2×2+ with title and wave status.",
     "stats_title": "Mini stats",
-    "stats_desc": "Listening time, track count, and top artist/track. Period is set in widget settings.",
+    "stats_desc": "Supports 1×2 size, custom period, and selectable metrics (time, tracks, tops, streak).",
     "pinned_title": "Track / Album / Artist",
-    "pinned_desc": "One-tap playback shortcut. You can also pin any track, album, or artist from its menu."
+    "pinned_desc": "Full-bleed cover art, scales from 1×1, one-tap play, and optional text overlay."
   }
 }

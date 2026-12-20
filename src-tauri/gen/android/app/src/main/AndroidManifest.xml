@@ -59,16 +59,7 @@
             android:foregroundServiceType="mediaPlayback" />
 
         <activity
-            android:name=".widgets.StatsWidgetConfigActivity"
-            android:exported="true"
-            android:theme="@style/Theme.yandex_music_genesis">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
-            </intent-filter>
-        </activity>
-
-        <activity
-            android:name=".widgets.PinnedItemConfigActivity"
+            android:name=".widgets.WidgetConfigActivity"
             android:exported="true"
             android:theme="@style/Theme.yandex_music_genesis">
             <intent-filter>

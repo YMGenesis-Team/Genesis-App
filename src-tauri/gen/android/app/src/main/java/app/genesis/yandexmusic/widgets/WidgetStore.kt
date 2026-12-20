@@ -25,11 +25,80 @@ data class StatsSnapshot(
   val period: String,
   val totalSeconds: Long,
   val totalPlays: Int,
+  val streakDays: Int,
   val topArtist: String,
   val topTrackTitle: String,
   val topTrackArtist: String,
   val updatedAt: Long,
 )
+
+data class WidgetConfig(
+  val bgStyle: String = "dynamic", // "dynamic" | "dark" | "transparent"
+  val bgOpacity: Int = 100, // 0..100
+  val showControls: Boolean = true,
+  val showReactions: Boolean = true,
+  val showText: Boolean = true,
+  val showPlayIcon: Boolean = true,
+  val statsPeriod: String = "week", // "today" | "week" | "month" | "all"
+  val statsMetrics: List<String> = DEFAULT_STATS_METRICS,
+) {
+  fun effectiveOpacity(): Int = if (bgStyle == "transparent") 0 else bgOpacity.coerceIn(0, 100)
+
+  fun toJson(): JSONObject = JSONObject()
+    .put("bgStyle", bgStyle)
+    .put("bgOpacity", bgOpacity.coerceIn(0, 100))
+    .put("showControls", showControls)
+    .put("showReactions", showReactions)
+    .put("showText", showText)
+    .put("showPlayIcon", showPlayIcon)
+    .put("statsPeriod", statsPeriod)
+    .put("statsMetrics", JSONArray(statsMetrics))
+
+  companion object {
+    val ALL_STATS_METRICS = listOf("duration", "plays", "top_artist", "top_track", "streak")
+    val DEFAULT_STATS_METRICS = listOf("duration", "plays", "top_artist", "top_track")
+
+    fun defaultForKind(kind: String): WidgetConfig = when (kind) {
+      "my_wave", "stats" -> WidgetConfig(bgStyle = "dark", bgOpacity = 96)
+      else -> WidgetConfig(bgStyle = "dynamic", bgOpacity = 100)
+    }
+
+    fun fromJson(obj: JSONObject, kind: String): WidgetConfig {
+      val base = defaultForKind(kind)
+      val rawStyle = obj.optString("bgStyle", base.bgStyle)
+      val bgStyle = when (rawStyle) {
+        "dynamic", "dark", "transparent" -> rawStyle
+        else -> base.bgStyle
+      }
+      val rawPeriod = obj.optString("statsPeriod", base.statsPeriod)
+      val statsPeriod = when (rawPeriod) {
+        "today", "week", "month", "all" -> rawPeriod
+        else -> "week"
+      }
+      val metricsArr = obj.optJSONArray("statsMetrics")
+      val metrics = if (metricsArr != null) {
+        val list = ArrayList<String>(metricsArr.length())
+        for (i in 0 until metricsArr.length()) {
+          val m = metricsArr.optString(i)
+          if (m in ALL_STATS_METRICS && m !in list) list.add(m)
+        }
+        if (list.isEmpty()) DEFAULT_STATS_METRICS else list
+      } else {
+        DEFAULT_STATS_METRICS
+      }
+      return WidgetConfig(
+        bgStyle = bgStyle,
+        bgOpacity = obj.optInt("bgOpacity", base.bgOpacity).coerceIn(0, 100),
+        showControls = obj.optBoolean("showControls", base.showControls),
+        showReactions = obj.optBoolean("showReactions", base.showReactions),
+        showText = obj.optBoolean("showText", base.showText),
+        showPlayIcon = obj.optBoolean("showPlayIcon", base.showPlayIcon),
+        statsPeriod = statsPeriod,
+        statsMetrics = metrics,
+      )
+    }
+  }
+}
 
 data class PinnedEntity(
   val type: String, // "track" | "album" | "artist"
@@ -94,6 +163,7 @@ object WidgetStore {
 
   private const val PREFIX_STATS_PERIOD = "stats_period_"
   private const val PREFIX_PINNED_ENTITY = "pinned_entity_"
+  private const val PREFIX_WIDGET_CFG = "widget_cfg_"
 
   private fun prefs(context: Context) =
     context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -193,9 +263,9 @@ object WidgetStore {
 
   private fun saveBitmapToFile(bitmap: Bitmap, file: File) {
     try {
-      val scaled = WidgetGraphics.downscaleIfNeeded(bitmap, 280)
+      val scaled = WidgetGraphics.downscaleIfNeeded(bitmap, 340)
       FileOutputStream(file).use { out ->
-        scaled.compress(Bitmap.CompressFormat.JPEG, 88, out)
+        scaled.compress(Bitmap.CompressFormat.JPEG, 90, out)
         out.flush()
       }
     } catch (_: Exception) {
@@ -212,6 +282,32 @@ object WidgetStore {
     }
   }
 
+  fun getWidgetConfig(context: Context, appWidgetId: Int, kind: String): WidgetConfig {
+    val p = prefs(context)
+    val raw = p.getString("$PREFIX_WIDGET_CFG$appWidgetId", null)
+    if (!raw.isNullOrBlank()) {
+      try {
+        return WidgetConfig.fromJson(JSONObject(raw), kind)
+      } catch (_: Exception) {
+        // fallback below
+      }
+    }
+    val legacyPeriod = p.getString("$PREFIX_STATS_PERIOD$appWidgetId", null)
+    val base = WidgetConfig.defaultForKind(kind)
+    return if (legacyPeriod in listOf("today", "week", "month", "all")) {
+      base.copy(statsPeriod = legacyPeriod!!)
+    } else {
+      base
+    }
+  }
+
+  fun setWidgetConfig(context: Context, appWidgetId: Int, config: WidgetConfig) {
+    prefs(context).edit()
+      .putString("$PREFIX_WIDGET_CFG$appWidgetId", config.toJson().toString())
+      .putString("$PREFIX_STATS_PERIOD$appWidgetId", config.statsPeriod)
+      .apply()
+  }
+
   fun saveStatsJson(context: Context, rawJson: String) {
     prefs(context).edit().putString(KEY_STATS_JSON, rawJson).apply()
   }
@@ -225,6 +321,7 @@ object WidgetStore {
         period = period,
         totalSeconds = obj.optLong("totalSeconds", 0L),
         totalPlays = obj.optInt("totalPlays", 0),
+        streakDays = obj.optInt("streakDays", 0),
         topArtist = obj.optString("topArtist", "").trim(),
         topTrackTitle = obj.optString("topTrackTitle", "").trim(),
         topTrackArtist = obj.optString("topTrackArtist", "").trim(),
@@ -235,20 +332,16 @@ object WidgetStore {
     }
   }
 
-  fun getStatsPeriod(context: Context, appWidgetId: Int): String {
-    val raw = prefs(context).getString("$PREFIX_STATS_PERIOD$appWidgetId", "week") ?: "week"
-    return when (raw) {
-      "today", "week", "month", "all" -> raw
-      else -> "week"
-    }
-  }
+  fun getStatsPeriod(context: Context, appWidgetId: Int): String =
+    getWidgetConfig(context, appWidgetId, "stats").statsPeriod
 
   fun setStatsPeriod(context: Context, appWidgetId: Int, period: String) {
+    val cur = getWidgetConfig(context, appWidgetId, "stats")
     val normalized = when (period) {
       "today", "week", "month", "all" -> period
       else -> "week"
     }
-    prefs(context).edit().putString("$PREFIX_STATS_PERIOD$appWidgetId", normalized).apply()
+    setWidgetConfig(context, appWidgetId, cur.copy(statsPeriod = normalized))
   }
 
   fun saveCatalogJson(context: Context, rawJson: String) {
@@ -284,6 +377,7 @@ object WidgetStore {
     prefs(context).edit()
       .remove("$PREFIX_STATS_PERIOD$appWidgetId")
       .remove("$PREFIX_PINNED_ENTITY$appWidgetId")
+      .remove("$PREFIX_WIDGET_CFG$appWidgetId")
       .apply()
     val coverFile = pinnedCoverFile(context, appWidgetId)
     if (coverFile.exists()) {

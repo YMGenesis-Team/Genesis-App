@@ -137,6 +137,7 @@ export async function refreshAndroidWidgetStats(force = false): Promise<void> {
       {
         totalSeconds: number;
         totalPlays: number;
+        streakDays: number;
         topArtist: string;
         topTrackTitle: string;
         topTrackArtist: string;
@@ -153,6 +154,7 @@ export async function refreshAndroidWidgetStats(force = false): Promise<void> {
           payload[period] = {
             totalSeconds: Math.round(stats.totalSeconds ?? 0),
             totalPlays: Math.round(stats.totalPlays ?? 0),
+            streakDays: Math.round(stats.streakDays ?? 0),
             topArtist: stats.topArtists?.[0]?.artist ?? "",
             topTrackTitle: stats.topTracks?.[0]?.title ?? "",
             topTrackArtist: stats.topTracks?.[0]?.artist ?? "",
