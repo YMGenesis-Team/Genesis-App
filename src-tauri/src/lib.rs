@@ -12,11 +12,13 @@ mod updater;
 mod win_media;
 mod window_state;
 
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use serde::Serialize;
 use tauri::{Emitter, Manager};
-use tokio::sync::RwLock;
+use tokio::sync::{mpsc, oneshot, RwLock};
 use ym_api::auth::{
     extract_token_from_redirect_url, oauth_authorize_url, poll_device_token, request_device_code,
     DeviceCodeResponse, DevicePollResult,
@@ -30,8 +32,8 @@ use ym_api::{ClientIdentity, YmClient};
 use ym_storage::{ListeningStatsDto, StorageDb, StoragePaths, TokenStore};
 use ym_stream::{PreparedTrackStream, StreamProxyConfig, StreamProxyHandle};
 use ym_ynison::{
-    StateCallback, YnisonConnectionState, YnisonDeviceDto, YnisonLocalStateUpdate, YnisonManager,
-    YnisonRemoteCommand, YnisonSnapshotDto,
+    monotonic_now_ms, StateCallback, YnisonConnectionState, YnisonDeviceDto,
+    YnisonLocalStateUpdate, YnisonManager, YnisonRemoteCommand, YnisonSnapshotDto,
 };
 
 use crate::cast::CastManager;
@@ -42,28 +44,418 @@ use crate::stats_sync::{
 };
 use crate::updater::{UpdateChannel, UpdateManager, UpdateStateDto};
 
+const TRACK_CACHE_MAX_ENTRIES: usize = 5000;
+
+fn format_os_label(os: &str) -> String {
+    match os {
+        "android" => "Android".to_string(),
+        "windows" => "Windows".to_string(),
+        "macos" => "macOS".to_string(),
+        "linux" => "Linux".to_string(),
+        "ios" => "iOS".to_string(),
+        other => {
+            let mut chars = other.chars();
+            match chars.next() {
+                Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
+                None => "Device".to_string(),
+            }
+        }
+    }
+}
+
 fn build_device_title() -> String {
     let host = std::env::var("COMPUTERNAME")
         .or_else(|_| std::env::var("HOSTNAME"))
         .ok()
         .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
+        .filter(|s| {
+            !s.is_empty() && !(cfg!(target_os = "android") && s.eq_ignore_ascii_case("localhost"))
+        });
     match host {
         Some(h) => format!("Genesis · {h}"),
-        None => format!("Genesis ({})", std::env::consts::OS),
+        None => format!("Genesis ({})", format_os_label(std::env::consts::OS)),
     }
 }
 
-fn make_ynison_callback(app: tauri::AppHandle) -> StateCallback {
-    Arc::new(move |mut snapshot| {
-        let handle = app.clone();
-        tauri::async_runtime::spawn(async move {
-            if let Some(state) = handle.try_state::<AppState>() {
-                state.merge_glagol_into_snapshot(&mut snapshot).await;
-            }
-            let _ = handle.emit("ynison:state", snapshot);
+fn is_cast_or_glagol_id(id: &str) -> bool {
+    id.starts_with("dlna:") || id.starts_with("chromecast:") || id.starts_with("glagol:")
+}
+
+fn is_same_or_cast_glagol_id(ynison_active_id: &str, active_cast_id: &str) -> bool {
+    if ynison_active_id == active_cast_id || is_cast_or_glagol_id(ynison_active_id) {
+        return true;
+    }
+    if let Some(raw_station) = active_cast_id.strip_prefix("glagol:") {
+        if raw_station == ynison_active_id {
+            return true;
+        }
+    }
+    false
+}
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct CastActivationContext {
+    pub ynison_active_at_cast_start: Option<String>,
+    pub cast_start_snapshot_seq: u64,
+    pub activating: bool,
+}
+
+async fn yield_ynison_if_local_active_with_vol(ynison: &YnisonManager, vol: f64) {
+    let snap = ynison.snapshot().await;
+    let self_id = snap.self_device_id.as_str();
+    let is_local_active =
+        !self_id.is_empty() && snap.active_device_id.as_deref() == Some(self_id);
+    if !is_local_active {
+        return;
+    }
+    let (
+        track_ids,
+        current_index,
+        entity_id,
+        entity_type,
+        progress_ms,
+        duration_ms,
+        repeat_mode,
+    ) = if let Some(ps) = snap.player_state {
+        (
+            ps.track_ids,
+            ps.current_index,
+            ps.entity_id,
+            ps.entity_type,
+            ps.progress_ms,
+            ps.duration_ms,
+            ps.repeat_mode,
+        )
+    } else {
+        (
+            Vec::new(),
+            -1,
+            String::new(),
+            "VARIOUS".to_string(),
+            0,
+            0,
+            "NONE".to_string(),
+        )
+    };
+    let _ = ynison
+        .send_command(YnisonRemoteCommand::ReportLocalState(
+            YnisonLocalStateUpdate {
+                track_ids,
+                current_index,
+                entity_id,
+                entity_type,
+                paused: true,
+                progress_ms,
+                duration_ms,
+                volume: vol,
+                repeat_mode,
+                status_timestamp_ms: 0,
+                queue_timestamp_ms: 0,
+                volume_timestamp_ms: 0,
+                is_currently_active: Some(false),
+            },
+        ))
+        .await;
+    let _ = ynison
+        .send_command(YnisonRemoteCommand::SetActiveDevice {
+            device_id: String::new(),
+        })
+        .await;
+}
+
+async fn begin_cast_or_glagol_activation(
+    ynison: &YnisonManager,
+    cast_ctx: &RwLock<CastActivationContext>,
+) {
+    let ynison_snap = ynison.snapshot().await;
+    *cast_ctx.write().await = CastActivationContext {
+        ynison_active_at_cast_start: ynison_snap.active_device_id.clone(),
+        cast_start_snapshot_seq: ynison_snap.snapshot_seq,
+        activating: true,
+    };
+}
+
+async fn finish_cast_or_glagol_activation(
+    ynison: &YnisonManager,
+    cast_ctx: &RwLock<CastActivationContext>,
+    local_vol: f64,
+) {
+    yield_ynison_if_local_active_with_vol(ynison, local_vol).await;
+    let ynison_snap = ynison.snapshot().await;
+    let mut guard = cast_ctx.write().await;
+    guard.ynison_active_at_cast_start = ynison_snap.active_device_id;
+    guard.cast_start_snapshot_seq = ynison_snap.snapshot_seq;
+    guard.activating = false;
+}
+
+pub(crate) type SnapshotSink = Arc<dyn Fn(YnisonSnapshotDto) + Send + Sync>;
+
+enum EmitterCommand {
+    CallbackSnapshot(YnisonSnapshotDto),
+    FlushMerged(oneshot::Sender<YnisonSnapshotDto>),
+    QueryMerged(oneshot::Sender<YnisonSnapshotDto>),
+}
+
+struct SnapshotPipelineInner {
+    ynison: Arc<YnisonManager>,
+    glagol: Arc<GlagolManager>,
+    cast: Arc<CastManager>,
+    cast_ctx: Arc<RwLock<CastActivationContext>>,
+    activation_lock: tokio::sync::Mutex<()>,
+    self_device_id: String,
+    device_title: String,
+    is_mobile: bool,
+    last_raw_ynison_seq: AtomicU64,
+    emit_seq: AtomicU64,
+    sink: SnapshotSink,
+}
+
+pub(crate) struct SnapshotPipeline {
+    inner: Arc<SnapshotPipelineInner>,
+    tx: mpsc::UnboundedSender<EmitterCommand>,
+}
+
+impl SnapshotPipeline {
+    pub(crate) fn new(
+        ynison: Arc<YnisonManager>,
+        glagol: Arc<GlagolManager>,
+        cast: Arc<CastManager>,
+        cast_ctx: Arc<RwLock<CastActivationContext>>,
+        self_device_id: String,
+        device_title: String,
+        is_mobile: bool,
+        sink: SnapshotSink,
+    ) -> (Arc<Self>, impl std::future::Future<Output = ()> + Send + 'static) {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let inner = Arc::new(SnapshotPipelineInner {
+            ynison,
+            glagol,
+            cast,
+            cast_ctx,
+            activation_lock: tokio::sync::Mutex::new(()),
+            self_device_id,
+            device_title,
+            is_mobile,
+            last_raw_ynison_seq: AtomicU64::new(0),
+            emit_seq: AtomicU64::new(0),
+            sink,
         });
-    })
+        let actor_inner = Arc::clone(&inner);
+        let pipeline = Arc::new(Self { inner, tx });
+        let actor_fut = async move {
+            actor_inner.run_actor(rx).await;
+        };
+        (pipeline, actor_fut)
+    }
+
+    pub(crate) async fn activate_local_cast_device(&self, device_id: String, local_vol: f64) {
+        let _guard = self.inner.activation_lock.lock().await;
+        begin_cast_or_glagol_activation(&self.inner.ynison, &self.inner.cast_ctx).await;
+        self.inner.glagol.set_active_station(None).await;
+        self.inner.cast.set_active_device(Some(device_id)).await;
+        finish_cast_or_glagol_activation(&self.inner.ynison, &self.inner.cast_ctx, local_vol)
+            .await;
+    }
+
+    pub(crate) async fn activate_local_glagol_station(&self, station_id: String, local_vol: f64) {
+        let _guard = self.inner.activation_lock.lock().await;
+        begin_cast_or_glagol_activation(&self.inner.ynison, &self.inner.cast_ctx).await;
+        self.inner.cast.set_active_device(None).await;
+        self.inner.glagol.set_active_station(Some(station_id)).await;
+        finish_cast_or_glagol_activation(&self.inner.ynison, &self.inner.cast_ctx, local_vol)
+            .await;
+    }
+
+    pub(crate) async fn deactivate_local_cast_and_glagol(&self) {
+        let _guard = self.inner.activation_lock.lock().await;
+        self.inner.cast.set_active_device(None).await;
+        self.inner.glagol.set_active_station(None).await;
+        *self.inner.cast_ctx.write().await = CastActivationContext::default();
+    }
+
+    pub(crate) fn callback(&self) -> StateCallback {
+        let tx = self.tx.clone();
+        Arc::new(move |snapshot| {
+            let _ = tx.send(EmitterCommand::CallbackSnapshot(snapshot));
+        })
+    }
+
+    pub(crate) async fn emit_merged(&self) -> YnisonSnapshotDto {
+        let (tx, rx) = oneshot::channel();
+        if self.tx.send(EmitterCommand::FlushMerged(tx)).is_ok() {
+            if let Ok(snap) = rx.await {
+                return snap;
+            }
+        }
+        let raw = self.inner.ynison.snapshot().await;
+        let merged = self.inner.prepare_snapshot(raw).await;
+        (self.inner.sink)(merged.clone());
+        merged
+    }
+
+    pub(crate) async fn query_merged(&self) -> YnisonSnapshotDto {
+        let (tx, rx) = oneshot::channel();
+        if self.tx.send(EmitterCommand::QueryMerged(tx)).is_ok() {
+            if let Ok(snap) = rx.await {
+                return snap;
+            }
+        }
+        let raw = self.inner.ynison.snapshot().await;
+        self.inner.prepare_snapshot(raw).await
+    }
+}
+
+impl SnapshotPipelineInner {
+    async fn run_actor(self: Arc<Self>, mut rx: mpsc::UnboundedReceiver<EmitterCommand>) {
+        while let Some(cmd) = rx.recv().await {
+            match cmd {
+                EmitterCommand::CallbackSnapshot(snap) => {
+                    if let Some(merged) = self.try_prepare_callback_snapshot(snap).await {
+                        (self.sink)(merged);
+                    }
+                }
+                EmitterCommand::FlushMerged(reply) => {
+                    let raw = self.ynison.snapshot().await;
+                    let merged = self.prepare_snapshot(raw).await;
+                    (self.sink)(merged.clone());
+                    let _ = reply.send(merged);
+                }
+                EmitterCommand::QueryMerged(reply) => {
+                    let raw = self.ynison.snapshot().await;
+                    let merged = self.prepare_snapshot(raw).await;
+                    let _ = reply.send(merged);
+                }
+            }
+        }
+    }
+
+    async fn try_prepare_callback_snapshot(
+        &self,
+        snap: YnisonSnapshotDto,
+    ) -> Option<YnisonSnapshotDto> {
+        let raw_seq = snap.snapshot_seq;
+        let prev = self.last_raw_ynison_seq.fetch_max(raw_seq, Ordering::SeqCst);
+        if raw_seq < prev {
+            return None;
+        }
+        Some(self.prepare_snapshot(snap).await)
+    }
+
+    async fn prepare_snapshot(&self, mut snap: YnisonSnapshotDto) -> YnisonSnapshotDto {
+        self.last_raw_ynison_seq
+            .fetch_max(snap.snapshot_seq, Ordering::SeqCst);
+        if snap.devices.is_empty() && snap.connection_state == YnisonConnectionState::Disconnected {
+            snap.devices = vec![YnisonDeviceDto {
+                device_id: self.self_device_id.clone(),
+                title: self.device_title.clone(),
+                device_type: if self.is_mobile {
+                    "mobile".to_string()
+                } else {
+                    "desktop".to_string()
+                },
+                app_name: "Genesis".to_string(),
+                is_current: true,
+                is_active: false,
+                can_be_player: true,
+                can_be_remote_controller: true,
+                volume: 1.0,
+                is_offline: false,
+                volume_timestamp_ms: 0,
+                volume_from_device_id: None,
+                raw_device_type: if self.is_mobile {
+                    "ANDROID".to_string()
+                } else {
+                    "DESKTOP".to_string()
+                },
+            }];
+            if snap.self_device_id.is_empty() {
+                snap.self_device_id = self.self_device_id.clone();
+            }
+        } else if snap.self_device_id.is_empty() {
+            snap.self_device_id = self.self_device_id.clone();
+        }
+
+        self.merge_glagol_and_cast_into_snapshot(&mut snap).await;
+        snap.snapshot_seq = self.emit_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        snap
+    }
+
+    async fn merge_glagol_and_cast_into_snapshot(&self, snap: &mut YnisonSnapshotDto) {
+        let raw_ynison_seq = snap.snapshot_seq;
+
+        let cast_active = self.cast.active_device_id().await;
+        let glagol_active = self
+            .glagol
+            .active_station_id()
+            .await
+            .map(|sid| format!("glagol:{sid}"));
+        let current_local_cast = cast_active.or(glagol_active);
+
+        if let Some(ref active_cast_id) = current_local_cast {
+            let ctx = self.cast_ctx.read().await.clone();
+            if !ctx.activating && raw_ynison_seq > ctx.cast_start_snapshot_seq {
+                match snap.active_device_id.as_deref() {
+                    None => {
+                        let mut ctx_guard = self.cast_ctx.write().await;
+                        ctx_guard.ynison_active_at_cast_start = None;
+                    }
+                    Some(new_ynison_id) => {
+                        if !is_same_or_cast_glagol_id(new_ynison_id, active_cast_id)
+                            && snap.active_device_id != ctx.ynison_active_at_cast_start
+                        {
+                            if let Some(prev_cast_id) = self.cast.yield_active_device().await {
+                                let cast_bg = Arc::clone(&self.cast);
+                                tokio::spawn(async move {
+                                    cast_bg.stop_device_if_inactive(&prev_cast_id).await;
+                                });
+                            }
+                            self.glagol.set_active_station(None).await;
+                            *self.cast_ctx.write().await = CastActivationContext::default();
+                        }
+                    }
+                }
+            }
+        }
+
+        let glagol_devices = self.glagol.to_ynison_devices().await;
+        for gd in glagol_devices {
+            let raw_id = gd.device_id.strip_prefix("glagol:").unwrap_or(&gd.device_id);
+            let exists = snap.devices.iter().any(|d| {
+                d.device_id == gd.device_id
+                    || d.device_id == raw_id
+                    || (d.device_type == "speaker" && d.title.eq_ignore_ascii_case(&gd.title))
+            });
+            if !exists {
+                snap.devices.push(gd);
+            }
+        }
+
+        let cast_devices = self.cast.to_ynison_devices().await;
+        for cd in cast_devices {
+            if !snap.devices.iter().any(|d| d.device_id == cd.device_id) {
+                snap.devices.push(cd);
+            }
+        }
+
+        if let Some(cid) = self.cast.active_device_id().await {
+            snap.active_device_id = Some(cid);
+            if let Some(cps) = self.cast.active_player_state().await {
+                snap.player_state = Some(cps);
+                snap.received_at_monotonic_ms = monotonic_now_ms();
+            }
+        } else if let Some(sid) = self.glagol.active_station_id().await {
+            let gid = format!("glagol:{sid}");
+            snap.active_device_id = Some(gid);
+            if let Some(gps) = self.glagol.active_player_state().await {
+                snap.player_state = Some(gps);
+                snap.received_at_monotonic_ms = monotonic_now_ms();
+            }
+        }
+
+        for dev in &mut snap.devices {
+            dev.is_active = snap.active_device_id.as_deref() == Some(dev.device_id.as_str());
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -98,6 +490,9 @@ pub struct AppState {
     pub ynison: Arc<YnisonManager>,
     pub glagol: Arc<GlagolManager>,
     pub cast: Arc<CastManager>,
+    pub(crate) cast_ctx: Arc<RwLock<CastActivationContext>>,
+    pub(crate) snapshot_pipeline: Arc<SnapshotPipeline>,
+    pub track_cache: RwLock<HashMap<String, TrackSummary>>,
     pub stats_sync: Arc<StatsSyncService>,
     pub updater: Arc<UpdateManager>,
 }
@@ -112,77 +507,36 @@ impl AppState {
             .filter(|s| !s.trim().is_empty())
     }
 
-    async fn merge_glagol_into_snapshot(&self, snap: &mut YnisonSnapshotDto) {
-        let glagol_devices = self.glagol.to_ynison_devices().await;
-        for gd in glagol_devices {
-            let raw_id = gd.device_id.strip_prefix("glagol:").unwrap_or(&gd.device_id);
-            let exists = snap.devices.iter().any(|d| {
-                d.device_id == gd.device_id
-                    || d.device_id == raw_id
-                    || (d.device_type == "speaker" && d.title.eq_ignore_ascii_case(&gd.title))
-            });
-            if !exists {
-                snap.devices.push(gd);
-            }
+    async fn persisted_local_volume(&self) -> f64 {
+        let vol = self
+            .db
+            .get_json::<serde_json::Value>("app_settings")
+            .ok()
+            .flatten()
+            .and_then(|v| v.get("volume").and_then(|x| x.as_f64()))
+            .unwrap_or(0.78);
+        if vol.is_finite() {
+            vol.clamp(0.0, 1.0)
+        } else {
+            0.78
         }
-        if let Some(sid) = self.glagol.active_station_id().await {
-            let gid = format!("glagol:{sid}");
-            snap.active_device_id = Some(gid.clone());
-            for dev in &mut snap.devices {
-                dev.is_active = dev.device_id == gid;
-            }
-            if let Some(gps) = self.glagol.active_player_state().await {
-                snap.player_state = Some(gps);
-            }
-        }
-        let cast_devices = self.cast.to_ynison_devices().await;
-        for cd in cast_devices {
-            if !snap.devices.iter().any(|d| d.device_id == cd.device_id) {
-                snap.devices.push(cd);
-            }
-        }
-        if let Some(cid) = self.cast.active_device_id().await {
-            snap.active_device_id = Some(cid.clone());
-            for dev in &mut snap.devices {
-                dev.is_active = dev.device_id == cid;
-            }
-            if let Some(cps) = self.cast.active_player_state().await {
-                snap.player_state = Some(cps);
-            }
-        }
+    }
+
+    fn make_ynison_callback(&self) -> StateCallback {
+        self.snapshot_pipeline.callback()
     }
 
     async fn merged_ynison_snapshot(&self) -> YnisonSnapshotDto {
-        let mut snap = self.ynison.snapshot().await;
-        if snap.devices.is_empty() && snap.connection_state == YnisonConnectionState::Disconnected
-        {
-            let client = self.client.read().await;
-            snap.devices = vec![YnisonDeviceDto {
-                device_id: client.identity().device_id.clone(),
-                title: build_device_title(),
-                device_type: if cfg!(target_os = "android") {
-                    "mobile".to_string()
-                } else {
-                    "desktop".to_string()
-                },
-                app_name: "Genesis".to_string(),
-                is_current: true,
-                is_active: true,
-                can_be_player: true,
-                can_be_remote_controller: true,
-                volume: 1.0,
-                is_offline: false,
-                volume_timestamp_ms: 0,
-                volume_from_device_id: None,
-            }];
-        }
-        self.merge_glagol_into_snapshot(&mut snap).await;
-        snap
+        self.snapshot_pipeline.query_merged().await
     }
 
-    async fn emit_merged_ynison_snapshot(&self, app: &tauri::AppHandle) {
-        let snap = self.merged_ynison_snapshot().await;
-        let _ = app.emit("ynison:state", snap);
+    async fn emit_merged_ynison_snapshot(&self) -> YnisonSnapshotDto {
+        self.snapshot_pipeline.emit_merged().await
+    }
+
+    async fn yield_ynison_if_local_active(&self) {
+        let vol = self.persisted_local_volume().await;
+        yield_ynison_if_local_active_with_vol(&self.ynison, vol).await;
     }
 
     async fn resolve_uid(&self) -> Result<u64, String> {
@@ -223,13 +577,15 @@ impl AppState {
         *self.cached_uid.write().await = Some(status.account.uid);
         self.stats_sync.set_account_uid(Some(status.account.uid)).await;
         let _ = self.db.set_json("account_status", &status);
+        let local_vol = self.persisted_local_volume().await;
         self.ynison
-            .connect(
+            .connect_with_volume(
                 trimmed.clone(),
                 device_id,
                 build_device_title(),
                 cfg!(target_os = "android"),
-                Some(make_ynison_callback(app.clone())),
+                local_vol,
+                Some(self.make_ynison_callback()),
             )
             .await;
         let glagol_bg = Arc::clone(&self.glagol);
@@ -237,7 +593,7 @@ impl AppState {
         tauri::async_runtime::spawn(async move {
             if glagol_bg.discover(&trimmed).await.is_ok() {
                 if let Some(st) = app_bg.try_state::<AppState>() {
-                    st.emit_merged_ynison_snapshot(&app_bg).await;
+                    let _ = st.emit_merged_ynison_snapshot().await;
                 }
             }
         });
@@ -361,6 +717,9 @@ async fn auth_logout(state: tauri::State<'_, AppState>) -> Result<(), String> {
     state.stats_sync.set_account_uid(None).await;
     state.ynison.disconnect().await;
     state.glagol.clear().await;
+    state.cast.clear().await;
+    *state.cast_ctx.write().await = CastActivationContext::default();
+    state.track_cache.write().await.clear();
     let _ = state.db.delete_kv("account_status");
     let _ = state.db.delete_kv("liked_tracks");
     let _ = state.db.delete_kv("liked_albums");
@@ -370,7 +729,6 @@ async fn auth_logout(state: tauri::State<'_, AppState>) -> Result<(), String> {
 
 #[tauri::command]
 async fn get_account_status(
-    app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
 ) -> Result<AccountStatus, String> {
     let client = state.client.read().await.clone();
@@ -379,14 +737,16 @@ async fn get_account_status(
             *state.cached_uid.write().await = Some(status.account.uid);
             state.stats_sync.set_account_uid(Some(status.account.uid)).await;
             if let Some(tok) = client.token() {
+                let local_vol = state.persisted_local_volume().await;
                 state
                     .ynison
-                    .connect(
+                    .connect_with_volume(
                         tok.to_string(),
                         client.identity().device_id.clone(),
                         build_device_title(),
                         cfg!(target_os = "android"),
-                        Some(make_ynison_callback(app)),
+                        local_vol,
+                        Some(state.make_ynison_callback()),
                     )
                     .await;
             }
@@ -1216,6 +1576,9 @@ async fn save_app_settings(
     state: tauri::State<'_, AppState>,
     settings: serde_json::Value,
 ) -> Result<(), String> {
+    if let Some(vol) = settings.get("volume").and_then(|v| v.as_f64()) {
+        state.ynison.set_local_volume(vol);
+    }
     state
         .db
         .set_json("app_settings", &settings)
@@ -1412,30 +1775,7 @@ async fn remove_local_folder(
 async fn get_ynison_devices(
     state: tauri::State<'_, AppState>,
 ) -> Result<Vec<YnisonDeviceDto>, String> {
-    let snap = state.ynison.snapshot().await;
-    if !snap.devices.is_empty() {
-        return Ok(snap.devices);
-    }
-    let client = state.client.read().await;
-    let current = YnisonDeviceDto {
-        device_id: client.identity().device_id.clone(),
-        title: build_device_title(),
-        device_type: if cfg!(target_os = "android") {
-            "mobile".to_string()
-        } else {
-            "desktop".to_string()
-        },
-        app_name: "Genesis".to_string(),
-        is_current: true,
-        is_active: true,
-        can_be_player: true,
-        can_be_remote_controller: true,
-        volume: 1.0,
-        is_offline: false,
-        volume_timestamp_ms: 0,
-        volume_from_device_id: None,
-    };
-    Ok(vec![current])
+    Ok(state.merged_ynison_snapshot().await.devices)
 }
 
 #[tauri::command]
@@ -1445,7 +1785,6 @@ async fn get_ynison_state(state: tauri::State<'_, AppState>) -> Result<YnisonSna
 
 #[tauri::command]
 async fn refresh_devices(
-    app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
 ) -> Result<YnisonSnapshotDto, String> {
     if let Some(tok) = state.oauth_token().await {
@@ -1453,14 +1792,11 @@ async fn refresh_devices(
     } else {
         let _ = state.cast.discover().await;
     }
-    let snap = state.merged_ynison_snapshot().await;
-    let _ = app.emit("ynison:state", snap.clone());
-    Ok(snap)
+    Ok(state.emit_merged_ynison_snapshot().await)
 }
 
 #[tauri::command]
 async fn ynison_sync_now(
-    app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
 ) -> Result<YnisonSnapshotDto, String> {
     if let Some(tok) = state.oauth_token().await {
@@ -1472,74 +1808,81 @@ async fn ynison_sync_now(
             .poll_active(&state.stream_proxy, &state.client)
             .await;
     }
-    let snap = state.merged_ynison_snapshot().await;
-    let _ = app.emit("ynison:state", snap.clone());
-    Ok(snap)
+    Ok(state.emit_merged_ynison_snapshot().await)
 }
 
 #[tauri::command]
-async fn ynison_disconnect(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, AppState>,
-) -> Result<(), String> {
-    state.glagol.set_active_station(None).await;
-    state.cast.set_active_device(None).await;
+async fn ynison_disconnect(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    state
+        .snapshot_pipeline
+        .deactivate_local_cast_and_glagol()
+        .await;
     state.ynison.disconnect().await;
-    state.emit_merged_ynison_snapshot(&app).await;
+    let _ = state.emit_merged_ynison_snapshot().await;
     Ok(())
 }
 
 #[tauri::command]
-async fn ynison_reconnect(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, AppState>,
-) -> Result<(), String> {
+async fn ynison_reconnect(state: tauri::State<'_, AppState>) -> Result<(), String> {
     let tok = state
         .oauth_token()
         .await
         .ok_or_else(|| "Не выполнен вход в Яндекс ID".to_string())?;
     let device_id = state.client.read().await.identity().device_id.clone();
-    state
-        .ynison
-        .connect(
-            tok.clone(),
-            device_id,
-            build_device_title(),
-            cfg!(target_os = "android"),
-            Some(make_ynison_callback(app.clone())),
-        )
-        .await;
+    let local_vol = state.persisted_local_volume().await;
+    state.ynison.set_local_volume(local_vol);
+    if state.ynison.reconnect().await.is_err() {
+        state
+            .ynison
+            .connect_with_volume(
+                tok.clone(),
+                device_id,
+                build_device_title(),
+                cfg!(target_os = "android"),
+                local_vol,
+                Some(state.make_ynison_callback()),
+            )
+            .await;
+    }
     let _ = state.glagol.discover(&tok).await;
-    state.emit_merged_ynison_snapshot(&app).await;
+    let _ = state.emit_merged_ynison_snapshot().await;
     Ok(())
 }
 
 #[tauri::command]
 async fn ynison_set_active_device(
-    app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
     device_id: String,
 ) -> Result<(), String> {
     if device_id.starts_with("dlna:") || device_id.starts_with("chromecast:") {
-        state.glagol.set_active_station(None).await;
-        state.cast.set_active_device(Some(device_id)).await;
-        state.emit_merged_ynison_snapshot(&app).await;
+        let local_vol = state.persisted_local_volume().await;
+        state
+            .snapshot_pipeline
+            .activate_local_cast_device(device_id, local_vol)
+            .await;
+        let _ = state.emit_merged_ynison_snapshot().await;
         return Ok(());
     }
-    state.cast.set_active_device(None).await;
     if let Some(sid) = device_id.strip_prefix("glagol:") {
         let sid_owned = sid.to_string();
-        state.glagol.set_active_station(Some(sid_owned.clone())).await;
+        let local_vol = state.persisted_local_volume().await;
+        state
+            .snapshot_pipeline
+            .activate_local_glagol_station(sid_owned.clone(), local_vol)
+            .await;
         if let Some(tok) = state.oauth_token().await {
             let _ = state
                 .glagol
                 .send_command(&tok, &sid_owned, serde_json::json!({ "command": "ping" }))
                 .await;
         }
-        state.emit_merged_ynison_snapshot(&app).await;
+        let _ = state.emit_merged_ynison_snapshot().await;
         return Ok(());
     }
-    state.glagol.set_active_station(None).await;
+    state
+        .snapshot_pipeline
+        .deactivate_local_cast_and_glagol()
+        .await;
     state
         .ynison
         .send_command(YnisonRemoteCommand::SetActiveDevice { device_id })
@@ -1549,19 +1892,24 @@ async fn ynison_set_active_device(
 
 #[tauri::command]
 async fn ynison_remote_control(
-    app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
     command: YnisonRemoteCommand,
 ) -> Result<(), String> {
     if state.cast.active_device_id().await.is_some() {
+        if matches!(command, YnisonRemoteCommand::PlayQueue { .. }) {
+            state.yield_ynison_if_local_active().await;
+        }
         state
             .cast
             .handle_remote_command(&state.stream_proxy, &state.client, &command)
             .await?;
-        state.emit_merged_ynison_snapshot(&app).await;
+        let _ = state.emit_merged_ynison_snapshot().await;
         return Ok(());
     }
     if let Some(sid) = state.glagol.active_station_id().await {
+        if matches!(command, YnisonRemoteCommand::PlayQueue { .. }) {
+            state.yield_ynison_if_local_active().await;
+        }
         let tok = state
             .oauth_token()
             .await
@@ -1570,7 +1918,7 @@ async fn ynison_remote_control(
             .glagol
             .handle_remote_command(&tok, &sid, &command)
             .await?;
-        state.emit_merged_ynison_snapshot(&app).await;
+        let _ = state.emit_merged_ynison_snapshot().await;
         return Ok(());
     }
     state
@@ -1582,7 +1930,6 @@ async fn ynison_remote_control(
 
 #[tauri::command]
 async fn ynison_set_volume(
-    app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
     device_id: String,
     volume: f64,
@@ -1596,7 +1943,7 @@ async fn ynison_set_volume(
                 &YnisonRemoteCommand::SetVolume { device_id, volume },
             )
             .await?;
-        state.emit_merged_ynison_snapshot(&app).await;
+        let _ = state.emit_merged_ynison_snapshot().await;
         return Ok(());
     }
     if let Some(sid) = device_id.strip_prefix("glagol:") {
@@ -1615,8 +1962,11 @@ async fn ynison_set_volume(
                 },
             )
             .await?;
-        state.emit_merged_ynison_snapshot(&app).await;
+        let _ = state.emit_merged_ynison_snapshot().await;
         return Ok(());
+    }
+    if device_id.is_empty() || device_id == state.client.read().await.identity().device_id {
+        state.ynison.set_local_volume(volume);
     }
     state
         .ynison
@@ -1834,20 +2184,107 @@ async fn refresh_fck_censor_list(
     state.stream_proxy.refresh_fck_censor_list().await
 }
 
+fn cache_lookup_track(map: &HashMap<String, TrackSummary>, req_id: &str) -> Option<TrackSummary> {
+    if let Some(hit) = map.get(req_id) {
+        return Some(hit.clone());
+    }
+    if let Some((base, album)) = req_id.split_once(':') {
+        if let Some(hit) = map.get(base) {
+            if hit.album_id.map(|a| a.to_string()).as_deref() == Some(album) {
+                return Some(hit.clone());
+            }
+        }
+    }
+    None
+}
+
+async fn resolve_tracks_by_ids_with_cache(
+    client: &YmClient,
+    cache: &RwLock<HashMap<String, TrackSummary>>,
+    track_ids: &[String],
+) -> Result<Vec<TrackSummary>, String> {
+    let mut unique_ids = Vec::with_capacity(track_ids.len());
+    let mut seen = HashSet::new();
+    for raw in track_ids {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || trimmed.starts_with("local:") {
+            continue;
+        }
+        if seen.insert(trimmed.to_string()) {
+            unique_ids.push(trimmed.to_string());
+        }
+    }
+    if unique_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let missing_ids: Vec<String> = {
+        let map = cache.read().await;
+        unique_ids
+            .iter()
+            .filter(|id| cache_lookup_track(&map, id).is_none())
+            .cloned()
+            .collect()
+    };
+
+    if !missing_ids.is_empty() {
+        const CHUNK_SIZE: usize = 300;
+        let mut fetched = Vec::with_capacity(missing_ids.len());
+        for chunk in missing_ids.chunks(CHUNK_SIZE) {
+            let batch = client.tracks_by_ids(chunk).await.map_err(|e| e.to_string())?;
+            fetched.extend(batch);
+        }
+
+        let mut map = cache.write().await;
+        if map.len() >= TRACK_CACHE_MAX_ENTRIES {
+            map.clear();
+        }
+        for track in fetched {
+            let summary = track.to_summary();
+            let base_id = summary.id.clone();
+            let composite = track.composite_id();
+            if composite != base_id {
+                map.insert(composite, summary.clone());
+            }
+            map.insert(base_id.clone(), summary.clone());
+            for req_id in &missing_ids {
+                let req_base = req_id.split(':').next().unwrap_or(req_id.as_str());
+                if req_base == base_id {
+                    map.entry(req_id.clone()).or_insert_with(|| summary.clone());
+                }
+            }
+        }
+    }
+
+    let map = cache.read().await;
+    let mut resolved = Vec::with_capacity(unique_ids.len());
+    for req_id in &unique_ids {
+        if let Some(summary) = cache_lookup_track(&map, req_id) {
+            resolved.push(summary);
+        }
+    }
+    Ok(resolved)
+}
+
 #[tauri::command]
 async fn get_track_by_id(
     state: tauri::State<'_, AppState>,
     track_id: String,
 ) -> Result<TrackSummary, String> {
     let client = state.client.read().await.clone();
-    let list = client
-        .tracks_by_ids(&[track_id])
-        .await
-        .map_err(|e| e.to_string())?;
+    let list = resolve_tracks_by_ids_with_cache(&client, &state.track_cache, &[track_id]).await?;
     list.into_iter()
         .next()
-        .map(|t| t.to_summary())
         .ok_or_else(|| "Track not found".to_string())
+}
+
+#[tauri::command]
+async fn get_tracks_by_ids(
+    state: tauri::State<'_, AppState>,
+    track_ids: Vec<String>,
+) -> Result<Vec<TrackSummary>, String> {
+    let client = state.client.read().await.clone();
+    resolve_tracks_by_ids_with_cache(&client, &state.track_cache, &track_ids).await
 }
 
 #[tauri::command]
@@ -2032,6 +2469,36 @@ pub fn run() {
             let ynison = YnisonManager::new();
             let glagol = GlagolManager::new();
             let cast = CastManager::new();
+            let cast_ctx = Arc::new(RwLock::new(CastActivationContext::default()));
+            let saved_settings = db
+                .get_json::<serde_json::Value>("app_settings")
+                .ok()
+                .flatten();
+            let saved_local_volume = saved_settings
+                .as_ref()
+                .and_then(|s| s.get("volume"))
+                .and_then(|v| v.as_f64())
+                .filter(|v| v.is_finite())
+                .map(|v| v.clamp(0.0, 1.0))
+                .unwrap_or(0.78);
+            ynison.set_local_volume(saved_local_volume);
+
+            let app_sink_handle = app.handle().clone();
+            let snapshot_sink: SnapshotSink = Arc::new(move |snap| {
+                let _ = app_sink_handle.emit("ynison:state", snap);
+            });
+            let (snapshot_pipeline, pipeline_actor) = SnapshotPipeline::new(
+                Arc::clone(&ynison),
+                Arc::clone(&glagol),
+                Arc::clone(&cast),
+                Arc::clone(&cast_ctx),
+                device_id.clone(),
+                device_title.clone(),
+                cfg!(target_os = "android"),
+                snapshot_sink,
+            );
+            tauri::async_runtime::spawn(pipeline_actor);
+
             let updater = UpdateManager::new(Arc::clone(&db), &storage.cache_dir);
             let stats_sync = StatsSyncService::new(
                 Arc::clone(&db),
@@ -2056,6 +2523,7 @@ pub fn run() {
             if let Some(tok) = saved_token {
                 let ynison_init = Arc::clone(&ynison);
                 let glagol_init = Arc::clone(&glagol);
+                let pipeline_init = Arc::clone(&snapshot_pipeline);
                 let app_init = app.handle().clone();
                 let dev_id = device_id;
                 let dev_title = device_title;
@@ -2065,17 +2533,18 @@ pub fn run() {
                     tauri::async_runtime::spawn(async move {
                         if glagol_init.discover(&tok_glagol).await.is_ok() {
                             if let Some(st) = app_glagol.try_state::<AppState>() {
-                                st.emit_merged_ynison_snapshot(&app_glagol).await;
+                                let _ = st.emit_merged_ynison_snapshot().await;
                             }
                         }
                     });
                     ynison_init
-                        .connect(
+                        .connect_with_volume(
                             tok,
                             dev_id,
                             dev_title,
                             cfg!(target_os = "android"),
-                            Some(make_ynison_callback(app_init)),
+                            saved_local_volume,
+                            Some(pipeline_init.callback()),
                         )
                         .await;
                 });
@@ -2099,6 +2568,9 @@ pub fn run() {
                 ynison,
                 glagol,
                 cast: Arc::clone(&cast),
+                cast_ctx,
+                snapshot_pipeline,
+                track_cache: RwLock::new(HashMap::new()),
                 stats_sync,
                 updater: Arc::clone(&updater),
             });
@@ -2125,7 +2597,7 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 if cast_init.discover().await > 0 {
                     if let Some(st) = app_cast_init.try_state::<AppState>() {
-                        st.emit_merged_ynison_snapshot(&app_cast_init).await;
+                        let _ = st.emit_merged_ynison_snapshot().await;
                     }
                 }
             });
@@ -2138,7 +2610,7 @@ pub fn run() {
                     if let Some(st) = app_cast_poll.try_state::<AppState>() {
                         if st.cast.active_device_id().await.is_some() {
                             if st.cast.poll_active(&st.stream_proxy, &st.client).await {
-                                st.emit_merged_ynison_snapshot(&app_cast_poll).await;
+                                let _ = st.emit_merged_ynison_snapshot().await;
                             }
                             sleep_secs = if is_mobile && st.stats_sync.is_in_background() {
                                 5
@@ -2148,7 +2620,7 @@ pub fn run() {
                         } else if st.glagol.active_station_id().await.is_some() {
                             if let Some(tok) = st.oauth_token().await {
                                 if st.glagol.poll_active(&tok).await {
-                                    st.emit_merged_ynison_snapshot(&app_cast_poll).await;
+                                    let _ = st.emit_merged_ynison_snapshot().await;
                                 }
                             }
                             sleep_secs = if is_mobile && st.stats_sync.is_in_background() {
@@ -2168,12 +2640,6 @@ pub fn run() {
             app.manage(priority::PriorityState::new(boot_priority_flags));
             let _ = tray::init(app.handle());
             win_media::init(app.handle());
-            let saved_settings = app
-                .state::<AppState>()
-                .db
-                .get_json::<serde_json::Value>("app_settings")
-                .ok()
-                .flatten();
             let remember_window_state = saved_settings
                 .as_ref()
                 .and_then(|s| s.get("rememberWindowState"))
@@ -2366,6 +2832,7 @@ pub fn run() {
             get_fck_censor_track_ids,
             refresh_fck_censor_list,
             get_track_by_id,
+            get_tracks_by_ids,
             get_playlist_by_owner_kind,
             report_play_audio,
             send_wave_feedback,
@@ -2424,4 +2891,472 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running Genesis");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::sync::Mutex as TokioMutex;
+    use ym_ynison::YnisonPlayerStateDto;
+
+    fn make_sample_ynison_snapshot(
+        seq: u64,
+        active_device_id: Option<&str>,
+        remote_status_ts: i64,
+    ) -> YnisonSnapshotDto {
+        YnisonSnapshotDto {
+            connection_state: YnisonConnectionState::Connected,
+            active_device_id: active_device_id.map(ToString::to_string),
+            devices: vec![
+                YnisonDeviceDto {
+                    device_id: "self-phone".to_string(),
+                    title: "Genesis (Android)".to_string(),
+                    device_type: "mobile".to_string(),
+                    app_name: "Genesis".to_string(),
+                    is_current: true,
+                    is_active: active_device_id == Some("self-phone"),
+                    can_be_player: true,
+                    can_be_remote_controller: true,
+                    volume: 0.8,
+                    is_offline: false,
+                    volume_timestamp_ms: 0,
+                    volume_from_device_id: None,
+                    raw_device_type: "ANDROID".to_string(),
+                },
+                YnisonDeviceDto {
+                    device_id: "pc-1".to_string(),
+                    title: "Genesis · PC".to_string(),
+                    device_type: "desktop".to_string(),
+                    app_name: "Genesis".to_string(),
+                    is_current: false,
+                    is_active: active_device_id == Some("pc-1"),
+                    can_be_player: true,
+                    can_be_remote_controller: true,
+                    volume: 0.9,
+                    is_offline: false,
+                    volume_timestamp_ms: 0,
+                    volume_from_device_id: None,
+                    raw_device_type: "DESKTOP".to_string(),
+                },
+            ],
+            player_state: Some(YnisonPlayerStateDto {
+                track_id: Some("100".to_string()),
+                duration_ms: 180_000,
+                progress_ms: 12_000,
+                paused: false,
+                playback_speed: 1.0,
+                entity_id: "pl-1".to_string(),
+                entity_type: "PLAYLIST".to_string(),
+                current_index: 0,
+                track_ids: vec!["100".to_string()],
+                repeat_mode: "NONE".to_string(),
+                timestamp_ms: remote_status_ts,
+                from_device_id: active_device_id.map(ToString::to_string),
+                status_timestamp_ms: remote_status_ts,
+                queue_timestamp_ms: remote_status_ts,
+                volume_timestamp_ms: 0,
+                status_device_id: active_device_id.map(ToString::to_string),
+                queue_device_id: active_device_id.map(ToString::to_string),
+            }),
+            last_error: None,
+            snapshot_seq: seq,
+            self_device_id: "self-phone".to_string(),
+            received_at_monotonic_ms: monotonic_now_ms(),
+        }
+    }
+
+    #[tokio::test]
+    async fn serialized_snapshot_emitter_enforces_monotonic_seq_and_fifo_order() {
+        let ynison = YnisonManager::new();
+        let glagol = GlagolManager::new();
+        let cast = CastManager::new();
+        let cast_ctx = Arc::new(RwLock::new(CastActivationContext::default()));
+        let emitted = Arc::new(TokioMutex::new(Vec::<YnisonSnapshotDto>::new()));
+        let emitted_sink = Arc::clone(&emitted);
+        let sink: SnapshotSink = Arc::new(move |snap| {
+            let mut guard = emitted_sink.try_lock().expect("single actor holds no concurrent sink");
+            guard.push(snap);
+        });
+
+        let (pipeline, actor_fut) = SnapshotPipeline::new(
+            ynison,
+            glagol,
+            cast,
+            cast_ctx,
+            "self-phone".to_string(),
+            "Genesis (Android)".to_string(),
+            true,
+            sink,
+        );
+        let actor = tokio::spawn(actor_fut);
+
+        {
+            let cb = pipeline.callback();
+            for i in 1..=25u64 {
+                let snap = make_sample_ynison_snapshot(i, Some("pc-1"), i as i64 * 100);
+                cb(snap);
+            }
+        }
+        let flushed = pipeline.emit_merged().await;
+        assert_eq!(flushed.snapshot_seq, 26);
+
+        drop(pipeline);
+        let _ = actor.await;
+
+        let list = emitted.lock().await;
+        assert_eq!(list.len(), 26);
+        for (idx, item) in list.iter().enumerate() {
+            assert_eq!(item.snapshot_seq, (idx + 1) as u64);
+            if idx < 25 {
+                assert_eq!(
+                    item.player_state.as_ref().map(|p| p.status_timestamp_ms),
+                    Some(((idx + 1) * 100) as i64)
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn cast_yields_on_post_activation_ynison_transition_without_clock_skew() {
+        let ynison = YnisonManager::new();
+        let glagol = GlagolManager::new();
+        let cast = CastManager::new();
+        let cast_ctx = Arc::new(RwLock::new(CastActivationContext::default()));
+        let emitted = Arc::new(TokioMutex::new(Vec::<YnisonSnapshotDto>::new()));
+        let emitted_sink = Arc::clone(&emitted);
+        let sink: SnapshotSink = Arc::new(move |snap| {
+            emitted_sink.try_lock().unwrap().push(snap);
+        });
+
+        let (pipeline, actor_fut) = SnapshotPipeline::new(
+            ynison,
+            Arc::clone(&glagol),
+            Arc::clone(&cast),
+            Arc::clone(&cast_ctx),
+            "self-phone".to_string(),
+            "Genesis (Android)".to_string(),
+            true,
+            sink,
+        );
+        let actor = tokio::spawn(actor_fut);
+
+        // Activate a Glagol speaker while pc-1 was active in Ynison at snapshot_seq = 5.
+        glagol.set_active_station(Some("station-1".to_string())).await;
+        *cast_ctx.write().await = CastActivationContext {
+            ynison_active_at_cast_start: Some("pc-1".to_string()),
+            cast_start_snapshot_seq: 5,
+            activating: false,
+        };
+
+        {
+            let cb = pipeline.callback();
+
+            // 1. Pre-activation / unchanged active_device_id ("pc-1") even with wildly skewed remote timestamp (+10h) -> keep Glagol active.
+            cb(make_sample_ynison_snapshot(6, Some("pc-1"), 9_999_999_999_999));
+
+            // 2. Ynison clears active_device_id to None -> keep Glagol active, but clear ynison_active_at_cast_start.
+            cb(make_sample_ynison_snapshot(7, None, 1000));
+
+            // 3. Ynison transitions to pc-1 (even with remote timestamp far in the past, simulating -10h skew) -> Glagol must yield!
+            cb(make_sample_ynison_snapshot(8, Some("pc-1"), 1));
+        }
+        // Barrier: wait for actor to process all 3 callbacks in FIFO order.
+        let _ = pipeline.query_merged().await;
+        assert_eq!(glagol.active_station_id().await, None);
+
+        drop(pipeline);
+        let _ = actor.await;
+
+        let list = emitted.lock().await;
+        assert_eq!(list.len(), 3);
+        assert_eq!(list[0].active_device_id.as_deref(), Some("glagol:station-1"));
+        assert_eq!(list[1].active_device_id.as_deref(), Some("glagol:station-1"));
+        assert_eq!(list[2].active_device_id.as_deref(), Some("pc-1"));
+    }
+
+    #[tokio::test]
+    async fn merged_snapshot_when_disconnected_and_empty_never_fabricates_active_device() {
+        let ynison = YnisonManager::new();
+        let glagol = GlagolManager::new();
+        let cast = CastManager::new();
+        let cast_ctx = Arc::new(RwLock::new(CastActivationContext::default()));
+        let sink: SnapshotSink = Arc::new(|_| {});
+
+        let (pipeline, actor_fut) = SnapshotPipeline::new(
+            ynison,
+            glagol,
+            cast,
+            cast_ctx,
+            "self-android".to_string(),
+            "Genesis (Android)".to_string(),
+            true,
+            sink,
+        );
+        let actor = tokio::spawn(actor_fut);
+
+        let snap = pipeline.query_merged().await;
+        assert_eq!(snap.connection_state, YnisonConnectionState::Disconnected);
+        assert_eq!(snap.active_device_id, None);
+        assert_eq!(snap.devices.len(), 1);
+        assert!(snap.devices[0].is_current);
+        assert!(!snap.devices[0].is_active);
+        assert_eq!(snap.devices[0].raw_device_type, "ANDROID");
+        assert_eq!(format_os_label("android"), "Android");
+
+        drop(pipeline);
+        let _ = actor.await;
+    }
+
+    #[tokio::test]
+    async fn tracks_cache_lookup_and_dedup_handles_composite_and_local_ids() {
+        let client = YmClient::new(ClientIdentity::new("dev-1", "windows")).expect("client");
+        let cache = RwLock::new(HashMap::new());
+        {
+            let mut w = cache.write().await;
+            w.insert(
+                "100:10".to_string(),
+                TrackSummary {
+                    id: "100".to_string(),
+                    album_id: Some(10),
+                    title: "Track One".to_string(),
+                    artist: "Artist A".to_string(),
+                    artists: Vec::new(),
+                    album: "Album A".to_string(),
+                    duration_ms: 120_000,
+                    cover_url: None,
+                    available: true,
+                    explicit: false,
+                    accent_color: None,
+                },
+            );
+            w.insert(
+                "200".to_string(),
+                TrackSummary {
+                    id: "200".to_string(),
+                    album_id: Some(20),
+                    title: "Track Two".to_string(),
+                    artist: "Artist B".to_string(),
+                    artists: Vec::new(),
+                    album: "Album B".to_string(),
+                    duration_ms: 150_000,
+                    cover_url: None,
+                    available: true,
+                    explicit: false,
+                    accent_color: None,
+                },
+            );
+        }
+
+        let res = resolve_tracks_by_ids_with_cache(
+            &client,
+            &cache,
+            &[
+                "local:0".to_string(),
+                "".to_string(),
+                "100:10".to_string(),
+                "200:20".to_string(),
+                "100:10".to_string(),
+            ],
+        )
+        .await
+        .expect("cached tracks resolve without HTTP");
+        assert_eq!(res.len(), 2);
+        assert_eq!(res[0].id, "100");
+        assert_eq!(res[1].id, "200");
+    }
+
+    #[tokio::test]
+    async fn cast_activation_arms_cast_ctx_before_setting_active_and_pauses_yield_during_activation()
+    {
+        let ynison = YnisonManager::new();
+        let glagol = GlagolManager::new();
+        let cast = CastManager::new();
+        let cast_ctx = Arc::new(RwLock::new(CastActivationContext::default()));
+        let emitted = Arc::new(TokioMutex::new(Vec::<YnisonSnapshotDto>::new()));
+        let emitted_sink = Arc::clone(&emitted);
+        let sink: SnapshotSink = Arc::new(move |snap| {
+            emitted_sink.try_lock().unwrap().push(snap);
+        });
+
+        let (pipeline, actor_fut) = SnapshotPipeline::new(
+            Arc::clone(&ynison),
+            Arc::clone(&glagol),
+            Arc::clone(&cast),
+            Arc::clone(&cast_ctx),
+            "self-phone".to_string(),
+            "Genesis (Android)".to_string(),
+            true,
+            sink,
+        );
+        let actor = tokio::spawn(actor_fut);
+
+        // Simulate mid-activation window: cast_ctx is armed with `activating: true` BEFORE
+        // cast.active_device_id becomes Some(...). A concurrent CallbackSnapshot/FlushMerged
+        // with higher seq and remote pc-1 active must NOT yield the newly selected Cast device.
+        begin_cast_or_glagol_activation(&ynison, &cast_ctx).await;
+        assert!(cast_ctx.read().await.activating);
+        cast.set_active_device(Some("chromecast:living".to_string()))
+            .await;
+
+        pipeline.callback()(make_sample_ynison_snapshot(10, Some("pc-1"), 1000));
+        let mid_flush = pipeline.emit_merged().await;
+        assert_eq!(
+            mid_flush.active_device_id.as_deref(),
+            Some("chromecast:living")
+        );
+        assert_eq!(
+            cast.active_device_id().await.as_deref(),
+            Some("chromecast:living")
+        );
+
+        // Completing activation clears `activating`, and a subsequent Ynison transition yields Cast.
+        finish_cast_or_glagol_activation(&ynison, &cast_ctx, 0.75).await;
+        assert!(!cast_ctx.read().await.activating);
+
+        pipeline.callback()(make_sample_ynison_snapshot(11, Some("pc-2"), 1100));
+        let _ = pipeline.query_merged().await;
+        assert_eq!(cast.active_device_id().await, None);
+
+        // End-to-end helper activation for Cast and Glagol leaves activating == false and device active.
+        pipeline
+            .activate_local_cast_device("chromecast:kitchen".to_string(), 0.75)
+            .await;
+        assert!(!cast_ctx.read().await.activating);
+        assert_eq!(
+            pipeline.query_merged().await.active_device_id.as_deref(),
+            Some("chromecast:kitchen")
+        );
+
+        pipeline
+            .activate_local_glagol_station("station-1".to_string(), 0.75)
+            .await;
+        assert!(!cast_ctx.read().await.activating);
+        assert_eq!(cast.active_device_id().await, None);
+        assert_eq!(
+            pipeline.query_merged().await.active_device_id.as_deref(),
+            Some("glagol:station-1")
+        );
+
+        drop(pipeline);
+        let _ = actor.await;
+    }
+
+    #[tokio::test]
+    async fn out_of_order_callback_snapshot_does_not_overwrite_newer_raw_ynison_seq() {
+        let ynison = YnisonManager::new();
+        let glagol = GlagolManager::new();
+        let cast = CastManager::new();
+        let cast_ctx = Arc::new(RwLock::new(CastActivationContext::default()));
+        let emitted = Arc::new(TokioMutex::new(Vec::<YnisonSnapshotDto>::new()));
+        let emitted_sink = Arc::clone(&emitted);
+        let sink: SnapshotSink = Arc::new(move |snap| {
+            emitted_sink.try_lock().unwrap().push(snap);
+        });
+
+        let (pipeline, actor_fut) = SnapshotPipeline::new(
+            ynison,
+            glagol,
+            cast,
+            cast_ctx,
+            "self-phone".to_string(),
+            "Genesis (Android)".to_string(),
+            true,
+            sink,
+        );
+        let actor = tokio::spawn(actor_fut);
+
+        {
+            let cb = pipeline.callback();
+            cb(make_sample_ynison_snapshot(6, Some("pc-1"), 600));
+            // Stale out-of-order callback from seq 5 must be dropped.
+            cb(make_sample_ynison_snapshot(5, Some("self-phone"), 500));
+            cb(make_sample_ynison_snapshot(7, Some("pc-1"), 700));
+        }
+
+        let _ = pipeline.query_merged().await;
+        drop(pipeline);
+        let _ = actor.await;
+
+        let list = emitted.lock().await;
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].snapshot_seq, 1);
+        assert_eq!(
+            list[0].player_state.as_ref().map(|p| p.status_timestamp_ms),
+            Some(600)
+        );
+        assert_eq!(list[1].snapshot_seq, 2);
+        assert_eq!(
+            list[1].player_state.as_ref().map(|p| p.status_timestamp_ms),
+            Some(700)
+        );
+    }
+
+    #[tokio::test]
+    async fn standalone_playing_glagol_station_never_claims_active_alongside_active_pc() {
+        let ynison = YnisonManager::new();
+        let glagol = GlagolManager::new();
+        glagol
+            .set_stations_for_test(vec![crate::glagol::GlagolStation {
+                id: "st1".to_string(),
+                name: "Station Mini".to_string(),
+                platform: "yandexmini".to_string(),
+                ip: "192.168.1.20".to_string(),
+                port: 1961,
+                volume: 0.5,
+                is_playing: true,
+                current_track_id: Some("100".to_string()),
+                track_ids: vec!["100".to_string()],
+                current_index: 0,
+                entity_id: "pl".to_string(),
+                entity_type: "PLAYLIST".to_string(),
+                repeat_mode: "NONE".to_string(),
+                duration_ms: 180_000,
+                progress_ms: 10_000,
+                last_command_ms: 0,
+                status_timestamp_ms: 0,
+                queue_timestamp_ms: 0,
+                volume_timestamp_ms: 0,
+            }])
+            .await;
+
+        let cast = CastManager::new();
+        let cast_ctx = Arc::new(RwLock::new(CastActivationContext::default()));
+        let emitted = Arc::new(TokioMutex::new(Vec::<YnisonSnapshotDto>::new()));
+        let emitted_sink = Arc::clone(&emitted);
+        let sink: SnapshotSink = Arc::new(move |snap| {
+            emitted_sink.try_lock().unwrap().push(snap);
+        });
+
+        let (pipeline, actor_fut) = SnapshotPipeline::new(
+            ynison,
+            glagol,
+            cast,
+            cast_ctx,
+            "self-phone".to_string(),
+            "Genesis (Android)".to_string(),
+            true,
+            sink,
+        );
+        let actor = tokio::spawn(actor_fut);
+
+        pipeline.callback()(make_sample_ynison_snapshot(1, Some("pc-1"), 100));
+        let _ = pipeline.query_merged().await;
+
+        drop(pipeline);
+        let _ = actor.await;
+
+        let list = emitted.lock().await;
+        assert_eq!(list.len(), 1);
+        let snap = &list[0];
+        assert_eq!(snap.active_device_id.as_deref(), Some("pc-1"));
+        let active_devices: Vec<_> = snap.devices.iter().filter(|d| d.is_active).collect();
+        assert_eq!(active_devices.len(), 1);
+        assert_eq!(active_devices[0].device_id, "pc-1");
+        let glagol_dev = snap
+            .devices
+            .iter()
+            .find(|d| d.device_id == "glagol:st1")
+            .expect("glagol station present");
+        assert!(!glagol_dev.is_active);
+    }
 }

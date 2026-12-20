@@ -19,6 +19,7 @@ import {
   type LyricsProviderId,
   type TrackLyricsSyncMode,
 } from "../../store/appStore";
+import { computePlaybackPositionSec, monotonicNowMs } from "../../utils/deviceSync";
 import { useTranslation } from "react-i18next";
 import i18n from "../../i18n";
 import { addonRuntime } from "../../addons/addonRuntime";
@@ -81,6 +82,7 @@ export function LyricsView({
     hasPlayedTrack,
     isPlaying,
     positionSec,
+    playbackAnchor,
     bootstrap,
     ynisonControlTargetId,
     lyricsProviders,
@@ -99,6 +101,7 @@ export function LyricsView({
       hasPlayedTrack: s.hasPlayedTrack,
       isPlaying: s.isPlaying,
       positionSec: s.positionSec,
+      playbackAnchor: s.playbackAnchor,
       bootstrap: s.bootstrap,
       ynisonControlTargetId: s.ynisonControlTargetId,
       lyricsProviders: s.lyricsProviders,
@@ -131,19 +134,6 @@ export function LyricsView({
   const [isManualScroll, setIsManualScroll] = useState(false);
   const manualTimerRef = useRef<number | null>(null);
   const autoScrollUntilRef = useRef<number>(0);
-  const remoteAnchorRef = useRef<{ sec: number; at: number }>({
-    sec: positionSec,
-    at: typeof performance !== "undefined" ? performance.now() : Date.now(),
-  });
-  const prevSyncMetaRef = useRef<{
-    trackId: string;
-    isPlaying: boolean;
-    isRemote: boolean;
-  }>({
-    trackId: currentTrack.id,
-    isPlaying,
-    isRemote,
-  });
 
   const trackOverride = trackLyricsOverrides[currentTrack.id];
   const overrideProvider = trackOverride?.providerId ?? null;
@@ -171,36 +161,14 @@ export function LyricsView({
     [currentTrack.id, currentTrack.title, currentTrack.artist, currentCoverUrl],
   );
 
-  // Keep liveSec & remote interpolation anchor synced with positionSec
+  // Keep liveSec synced with unified playbackAnchor (skew-free)
   useEffect(() => {
-    const prevMeta = prevSyncMetaRef.current;
-    const metaChanged =
-      prevMeta.trackId !== currentTrack.id ||
-      prevMeta.isPlaying !== isPlaying ||
-      prevMeta.isRemote !== isRemote;
-    prevSyncMetaRef.current = {
-      trackId: currentTrack.id,
-      isPlaying,
-      isRemote,
-    };
-
-    const nowPerf = performance.now();
-    const curInterp =
-      isRemote && isPlaying
-        ? remoteAnchorRef.current.sec +
-          Math.max(0, (nowPerf - remoteAnchorRef.current.at) / 1000)
-        : remoteAnchorRef.current.sec;
-
-    if (
-      metaChanged ||
-      !isRemote ||
-      !isPlaying ||
-      Math.abs(positionSec - curInterp) > 0.35
-    ) {
-      remoteAnchorRef.current = { sec: positionSec, at: nowPerf };
+    if (isRemote && playbackAnchor) {
+      setLiveSec(computePlaybackPositionSec(playbackAnchor, monotonicNowMs()));
+    } else {
       setLiveSec(positionSec);
     }
-  }, [positionSec, isPlaying, currentTrack.id, isRemote]);
+  }, [positionSec, playbackAnchor, isPlaying, currentTrack.id, isRemote]);
 
   const hasSyncedLyrics = Boolean(lyrics && lyrics.hasSync);
 
@@ -208,12 +176,15 @@ export function LyricsView({
   useEffect(() => {
     if (!isPlaying || !hasSyncedLyrics || appInBackground) return;
     let raf = 0;
-    const tick = () => {
+    const tick = (now: number) => {
       if (!document.hidden) {
         if (isRemote) {
-          const elapsed = (performance.now() - remoteAnchorRef.current.at) / 1000;
-          const maxSec = currentTrack.durationSec > 0 ? currentTrack.durationSec : Infinity;
-          setLiveSec(Math.min(maxSec, remoteAnchorRef.current.sec + Math.max(0, elapsed)));
+          const anchor = useAppStore.getState().playbackAnchor;
+          if (anchor) {
+            setLiveSec(computePlaybackPositionSec(anchor, now));
+          } else {
+            setLiveSec(useAppStore.getState().positionSec);
+          }
         } else {
           setLiveSec(audioEngine.currentTime());
         }

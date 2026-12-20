@@ -163,6 +163,7 @@ export interface YnisonDevice {
   deviceId: string;
   title: string;
   deviceType: string;
+  rawDeviceType?: string;
   appName: string;
   isCurrent: boolean;
   isActive: boolean;
@@ -191,6 +192,11 @@ export interface YnisonPlayerState {
   repeatMode?: YnisonRepeatMode;
   timestampMs: number;
   fromDeviceId: string | null;
+  statusTimestampMs?: number;
+  queueTimestampMs?: number;
+  volumeTimestampMs?: number;
+  statusDeviceId?: string | null;
+  queueDeviceId?: string | null;
 }
 
 export interface YnisonSnapshot {
@@ -199,6 +205,9 @@ export interface YnisonSnapshot {
   devices: YnisonDevice[];
   playerState: YnisonPlayerState | null;
   lastError: string | null;
+  snapshotSeq?: number;
+  selfDeviceId?: string;
+  receivedAtMonotonicMs?: number;
 }
 
 export interface YnisonLocalStateUpdate {
@@ -211,6 +220,10 @@ export interface YnisonLocalStateUpdate {
   durationMs: number;
   volume: number;
   repeatMode?: YnisonRepeatMode;
+  statusTimestampMs?: number;
+  queueTimestampMs?: number;
+  volumeTimestampMs?: number;
+  isCurrentlyActive?: boolean;
 }
 
 export type YnisonRemoteCommand =
@@ -582,6 +595,8 @@ export const tauriApi = {
   refreshFckCensorList: () => invoke<number>("refresh_fck_censor_list"),
   getTrackById: (trackId: string) =>
     invoke<TrackItem>("get_track_by_id", { trackId }),
+  getTracksByIds: (trackIds: string[]) =>
+    invoke<TrackItem[]>("get_tracks_by_ids", { trackIds }),
   getPlaylistByOwnerKind: (owner: string, kind: number) =>
     invoke<PlaylistItem>("get_playlist_by_owner_kind", { owner, kind }),
   reportPlayAudio: (params: {

@@ -90,7 +90,7 @@ class MainActivity : TauriActivity() {
     fun pauseWebViewIfBackground() {
       val act = instanceRef?.get() ?: return
       act.runOnUiThread {
-        if (!isActivityVisible) {
+        if (!isActivityVisible && !MediaPlaybackService.shouldKeepBackgroundWebViewAlive()) {
           act.mainWebView?.onPause()
         }
       }
@@ -139,7 +139,7 @@ class MainActivity : TauriActivity() {
 
   override fun dispatchKeyEvent(event: KeyEvent): Boolean {
     if (
-      remoteControlActive &&
+      (remoteControlActive || MediaPlaybackService.isRemoteModeActive()) &&
       (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP || event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)
     ) {
       if (event.action == KeyEvent.ACTION_DOWN) {
@@ -235,6 +235,17 @@ class MainActivity : TauriActivity() {
     captureWidgetCommand(intent)
   }
 
+  private fun dispatchForegroundReconcile() {
+    mainWebView?.evaluateJavascript(
+      "(function(){try{" +
+        "if(window.__genesisSetBackground){window.__genesisSetBackground(false);}" +
+        "if(window.__genesisForegroundReconcile){window.__genesisForegroundReconcile();}" +
+        "else{window.dispatchEvent(new CustomEvent('genesis:foreground-reconcile'));}" +
+      "}catch(e){}})()",
+      null
+    )
+  }
+
   override fun onStart() {
     super.onStart()
     isActivityVisible = true
@@ -249,7 +260,10 @@ class MainActivity : TauriActivity() {
   override fun onResume() {
     super.onResume()
     isActivityVisible = true
+    mainWebView?.onResume()
+    MediaPlaybackService.setActivityVisible(true)
     MediaPlaybackService.pushPositionSnapshotToJs()
+    dispatchForegroundReconcile()
     val pendingApk = pendingInstallApkFile
     if (pendingApk != null && (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls())) {
       pendingInstallApkFile = null
@@ -259,8 +273,8 @@ class MainActivity : TauriActivity() {
 
   override fun onPause() {
     super.onPause()
-    // Keep JS microtasks alive when audio playback is actively playing so queue auto-advance works screen-off
-    if (MediaPlaybackService.isCurrentlyPlaying()) {
+    // Keep JS microtasks alive when local audio is playing or remoteMode && curPlaying && isForeground
+    if (MediaPlaybackService.shouldKeepBackgroundWebViewAlive()) {
       mainWebView?.onResume()
     }
   }
@@ -272,7 +286,9 @@ class MainActivity : TauriActivity() {
       "window.__genesisSetBackground && window.__genesisSetBackground(true)",
       null
     )
-    if (!MediaPlaybackService.isCurrentlyPlaying()) {
+    if (MediaPlaybackService.shouldKeepBackgroundWebViewAlive()) {
+      mainWebView?.onResume()
+    } else {
       mainWebView?.onPause()
     }
     super.onStop()
@@ -586,6 +602,14 @@ class MainActivity : TauriActivity() {
     }
 
     @JavascriptInterface
+    fun setRemoteMode(enabled: Boolean) {
+      setRemoteControlActive(enabled)
+    }
+
+    @JavascriptInterface
+    fun isRemoteMode(): Boolean = remoteControlActive || MediaPlaybackService.isRemoteModeActive()
+
+    @JavascriptInterface
     fun setSystemVolume(fraction: Float) {
       val clamped = fraction.coerceIn(0f, 1f)
       val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
@@ -608,6 +632,33 @@ class MainActivity : TauriActivity() {
       isLiked: Boolean,
       isDisliked: Boolean
     ) {
+      updateRemote(
+        title = title,
+        artist = artist,
+        album = album,
+        coverUrl = coverUrl,
+        isPlaying = isPlaying,
+        positionMs = positionMs,
+        durationMs = durationMs,
+        playbackSpeed = 1.0f,
+        isLiked = isLiked,
+        isDisliked = isDisliked
+      )
+    }
+
+    @JavascriptInterface
+    fun updateRemote(
+      title: String,
+      artist: String,
+      album: String,
+      coverUrl: String,
+      isPlaying: Boolean,
+      positionMs: Long,
+      durationMs: Long,
+      playbackSpeed: Float,
+      isLiked: Boolean,
+      isDisliked: Boolean
+    ) {
       val intent = Intent(this@MainActivity, MediaPlaybackService::class.java).apply {
         action = MediaPlaybackService.ACTION_UPDATE
         putExtra(MediaPlaybackService.EXTRA_TITLE, title)
@@ -617,6 +668,7 @@ class MainActivity : TauriActivity() {
         putExtra(MediaPlaybackService.EXTRA_IS_PLAYING, isPlaying)
         putExtra(MediaPlaybackService.EXTRA_POSITION_MS, positionMs)
         putExtra(MediaPlaybackService.EXTRA_DURATION_MS, durationMs)
+        putExtra(MediaPlaybackService.EXTRA_PLAYBACK_SPEED, playbackSpeed)
         putExtra(MediaPlaybackService.EXTRA_IS_LIKED, isLiked)
         putExtra(MediaPlaybackService.EXTRA_IS_DISLIKED, isDisliked)
       }

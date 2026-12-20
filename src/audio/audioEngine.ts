@@ -84,6 +84,8 @@ declare global {
       seek?: (positionMs: number) => void;
       setVolume?: (volume: number) => void;
       setRemoteControlActive?: (active: boolean) => void;
+      setRemoteMode?: (enabled: boolean) => void;
+      isRemoteMode?: () => boolean;
       setSystemVolume?: (fraction: number) => void;
       update: (
         title: string,
@@ -93,6 +95,18 @@ declare global {
         isPlaying: boolean,
         positionMs: number,
         durationMs: number,
+        isLiked: boolean,
+        isDisliked: boolean,
+      ) => void;
+      updateRemote?: (
+        title: string,
+        artist: string,
+        album: string,
+        coverUrl: string,
+        isPlaying: boolean,
+        positionMs: number,
+        durationMs: number,
+        playbackSpeed: number,
         isLiked: boolean,
         isDisliked: boolean,
       ) => void;
@@ -688,6 +702,22 @@ class GenesisAudioEngine {
     this.syncAndroidMedia(this.useNativeAndroid() ? this.nativePlaying : !this.audio.paused);
   }
 
+  setRemoteMode(enabled: boolean): void {
+    if (enabled && !this.useNativeAndroid() && !this.audio.paused) {
+      this.audio.pause();
+    }
+    if (typeof window === "undefined" || !window.AndroidMedia) return;
+    try {
+      if (typeof window.AndroidMedia.setRemoteMode === "function") {
+        window.AndroidMedia.setRemoteMode(enabled);
+      } else {
+        window.AndroidMedia.setRemoteControlActive?.(enabled);
+      }
+    } catch {
+      // ignore bridge errors
+    }
+  }
+
   syncRemoteAndroidMedia(meta: {
     title: string;
     artist: string;
@@ -695,6 +725,7 @@ class GenesisAudioEngine {
     coverUrl: string;
     durationSec: number;
     positionSec: number;
+    playbackSpeed?: number;
     isPlaying: boolean;
     isLiked: boolean;
     isDisliked: boolean;
@@ -708,18 +739,41 @@ class GenesisAudioEngine {
     this.isLiked = meta.isLiked;
     this.isDisliked = meta.isDisliked;
     if (typeof window === "undefined" || !window.AndroidMedia) return;
+    const posMs = Math.max(0, Math.round(meta.positionSec * 1000));
+    const durMs = Math.max(0, Math.round(meta.durationSec * 1000));
+    const speed =
+      typeof meta.playbackSpeed === "number" &&
+      Number.isFinite(meta.playbackSpeed) &&
+      meta.playbackSpeed > 0
+        ? meta.playbackSpeed
+        : 1.0;
     try {
-      window.AndroidMedia.update(
-        meta.title,
-        meta.artist,
-        meta.album || "",
-        meta.coverUrl || "",
-        meta.isPlaying,
-        Math.max(0, Math.round(meta.positionSec * 1000)),
-        Math.max(0, Math.round(meta.durationSec * 1000)),
-        meta.isLiked,
-        meta.isDisliked,
-      );
+      if (typeof window.AndroidMedia.updateRemote === "function") {
+        window.AndroidMedia.updateRemote(
+          meta.title,
+          meta.artist,
+          meta.album || "",
+          meta.coverUrl || "",
+          meta.isPlaying,
+          posMs,
+          durMs,
+          speed,
+          meta.isLiked,
+          meta.isDisliked,
+        );
+      } else {
+        window.AndroidMedia.update(
+          meta.title,
+          meta.artist,
+          meta.album || "",
+          meta.coverUrl || "",
+          meta.isPlaying,
+          posMs,
+          durMs,
+          meta.isLiked,
+          meta.isDisliked,
+        );
+      }
     } catch {
       // ignore bridge errors
     }

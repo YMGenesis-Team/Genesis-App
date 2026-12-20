@@ -17,6 +17,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -61,6 +62,7 @@ class MediaPlaybackService : Service() {
     const val EXTRA_DURATION_MS = "durationMs"
     const val EXTRA_IS_LIKED = "isLiked"
     const val EXTRA_IS_DISLIKED = "isDisliked"
+    const val EXTRA_PLAYBACK_SPEED = "playbackSpeed"
 
     @Volatile
     private var activeRef: WeakReference<MediaPlaybackService>? = null
@@ -68,6 +70,21 @@ class MediaPlaybackService : Service() {
     fun isServiceAlive(): Boolean = activeRef?.get()?.let { !it.isDestroyed } == true
 
     fun isCurrentlyPlaying(): Boolean = activeRef?.get()?.let { !it.isDestroyed && it.curPlaying } == true
+
+    fun isRemoteModeActive(): Boolean =
+      remoteModeFlag || (activeRef?.get()?.let { !it.isDestroyed && it.remoteMode } == true)
+
+    fun isForegroundActive(): Boolean = activeRef?.get()?.let { !it.isDestroyed && it.isForeground } == true
+
+    fun shouldKeepBackgroundWebViewAlive(): Boolean {
+      val svc = activeRef?.get() ?: return false
+      if (svc.isDestroyed) return false
+      return if (svc.remoteMode || remoteModeFlag) {
+        svc.curPlaying && svc.isForeground
+      } else {
+        svc.curPlaying
+      }
+    }
 
     fun startOrDispatch(context: Context, intent: Intent) {
       val svc = activeRef?.get()
@@ -93,7 +110,7 @@ class MediaPlaybackService : Service() {
     fun playDirect() {
       val svc = activeRef?.get() ?: return
       svc.mainHandler.post {
-        if (!svc.isDestroyed && svc.exoPlayer.mediaItemCount > 0) {
+        if (!svc.isDestroyed && !svc.remoteMode && !remoteModeFlag && svc.exoPlayer.mediaItemCount > 0) {
           svc.exoPlayer.play()
         }
       }
@@ -102,7 +119,7 @@ class MediaPlaybackService : Service() {
     fun pauseDirect() {
       val svc = activeRef?.get() ?: return
       svc.mainHandler.post {
-        if (!svc.isDestroyed) {
+        if (!svc.isDestroyed && !svc.remoteMode && !remoteModeFlag) {
           svc.exoPlayer.pause()
         }
       }
@@ -111,7 +128,7 @@ class MediaPlaybackService : Service() {
     fun seekDirect(positionMs: Long) {
       val svc = activeRef?.get() ?: return
       svc.mainHandler.post {
-        if (!svc.isDestroyed && svc.exoPlayer.mediaItemCount > 0) {
+        if (!svc.isDestroyed && !svc.remoteMode && !remoteModeFlag && svc.exoPlayer.mediaItemCount > 0) {
           val clamped = positionMs.coerceAtLeast(0L)
           svc.exoPlayer.seekTo(clamped)
           svc.curPositionMs = clamped
@@ -124,7 +141,7 @@ class MediaPlaybackService : Service() {
     fun setVolumeDirect(volume: Float) {
       val svc = activeRef?.get() ?: return
       svc.mainHandler.post {
-        if (!svc.isDestroyed) {
+        if (!svc.isDestroyed && !svc.remoteMode && !remoteModeFlag) {
           svc.exoPlayer.volume = volume.coerceIn(0f, 1f)
         }
       }
@@ -138,9 +155,28 @@ class MediaPlaybackService : Service() {
       val svc = activeRef?.get() ?: return
       svc.mainHandler.post {
         if (!svc.isDestroyed) {
+          val wasRemote = svc.remoteMode
           svc.remoteMode = enabled
-          if (enabled && svc.exoPlayer.isPlaying) {
-            svc.exoPlayer.pause()
+          if (enabled) {
+            svc.mainHandler.removeCallbacks(svc.progressTicker)
+            if (!wasRemote) {
+              svc.curPlaying = false
+            }
+            if (svc.exoPlayer.playWhenReady || svc.exoPlayer.isPlaying) {
+              svc.exoPlayer.playWhenReady = false
+              svc.exoPlayer.pause()
+            }
+          } else if (wasRemote) {
+            svc.curPlaying = svc.exoPlayer.isPlaying
+            svc.curPositionMs = if (svc.exoPlayer.mediaItemCount > 0) {
+              svc.exoPlayer.currentPosition.coerceAtLeast(0L)
+            } else {
+              0L
+            }
+            if (svc.exoPlayer.mediaItemCount > 0 && svc.exoPlayer.duration > 0) {
+              svc.curDurationMs = svc.exoPlayer.duration
+            }
+            svc.curPlaybackSpeed = 1.0f
           }
           svc.updateSessionAndNotification()
         }
@@ -150,7 +186,7 @@ class MediaPlaybackService : Service() {
     fun pushPositionSnapshotToJs() {
       val svc = activeRef?.get() ?: return
       svc.mainHandler.post {
-        if (!svc.isDestroyed && svc.exoPlayer.mediaItemCount > 0) {
+        if (!svc.isDestroyed && !svc.remoteMode && !remoteModeFlag && svc.exoPlayer.mediaItemCount > 0) {
           svc.dispatchTimeUpdateToJs()
         }
       }
@@ -161,7 +197,10 @@ class MediaPlaybackService : Service() {
       svc.mainHandler.post {
         if (svc.isDestroyed) return@post
         svc.mainHandler.removeCallbacks(svc.progressTicker)
-        if (visible && svc.exoPlayer.isPlaying) {
+        if (visible && svc.curPlaying && !svc.isForeground) {
+          svc.ensureForeground()
+        }
+        if (visible && !svc.remoteMode && !remoteModeFlag && svc.exoPlayer.isPlaying) {
           svc.dispatchTimeUpdateToJs()
           svc.mainHandler.postDelayed(svc.progressTicker, 500L)
         }
@@ -176,6 +215,7 @@ class MediaPlaybackService : Service() {
 
   @Volatile
   private var isDestroyed = false
+  @Volatile
   private var isForeground = false
   @Volatile
   private var remoteMode = false
@@ -185,16 +225,18 @@ class MediaPlaybackService : Service() {
   private var curAlbum: String = ""
   private var curCoverUrl: String = ""
   private var curBitmap: Bitmap? = null
+  @Volatile
   private var curPlaying: Boolean = false
   private var curPositionMs: Long = 0L
   private var curDurationMs: Long = 0L
+  private var curPlaybackSpeed: Float = 1.0f
   private var curLiked: Boolean = false
   private var curDisliked: Boolean = false
   private var currentMediaUrl: String = ""
 
   private val progressTicker = object : Runnable {
     override fun run() {
-      if (isDestroyed || !exoPlayer.isPlaying || !MainActivity.isActivityVisible) return
+      if (isDestroyed || remoteMode || remoteModeFlag || !exoPlayer.isPlaying || !MainActivity.isActivityVisible) return
       dispatchTimeUpdateToJs()
       mainHandler.postDelayed(this, 500L)
     }
@@ -231,7 +273,7 @@ class MediaPlaybackService : Service() {
 
     exoPlayer.addListener(object : Player.Listener {
       override fun onIsPlayingChanged(isPlaying: Boolean) {
-        if (isDestroyed) return
+        if (isDestroyed || remoteMode || remoteModeFlag) return
         curPlaying = isPlaying
         curPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
         if (exoPlayer.duration > 0) {
@@ -252,7 +294,7 @@ class MediaPlaybackService : Service() {
       }
 
       override fun onPlaybackStateChanged(playbackState: Int) {
-        if (isDestroyed) return
+        if (isDestroyed || remoteMode || remoteModeFlag) return
         if (playbackState == Player.STATE_READY) {
           if (exoPlayer.duration > 0) {
             curDurationMs = exoPlayer.duration
@@ -269,7 +311,7 @@ class MediaPlaybackService : Service() {
       }
 
       override fun onPlayerError(error: PlaybackException) {
-        if (isDestroyed) return
+        if (isDestroyed || remoteMode || remoteModeFlag) return
         curPlaying = false
         mainHandler.removeCallbacks(progressTicker)
         updateSessionAndNotification()
@@ -284,7 +326,7 @@ class MediaPlaybackService : Service() {
         override fun onPlay() {
           mainHandler.post {
             if (!isDestroyed) {
-              if (!remoteMode && exoPlayer.mediaItemCount > 0) {
+              if (!remoteMode && !remoteModeFlag && exoPlayer.mediaItemCount > 0) {
                 exoPlayer.play()
               } else {
                 MainActivity.dispatchMediaAction("play", 0.0)
@@ -296,7 +338,7 @@ class MediaPlaybackService : Service() {
         override fun onPause() {
           mainHandler.post {
             if (!isDestroyed) {
-              if (!remoteMode && exoPlayer.mediaItemCount > 0) {
+              if (!remoteMode && !remoteModeFlag && exoPlayer.mediaItemCount > 0) {
                 exoPlayer.pause()
               } else {
                 MainActivity.dispatchMediaAction("pause", 0.0)
@@ -314,12 +356,15 @@ class MediaPlaybackService : Service() {
         }
 
         override fun onSeekTo(pos: Long) {
-          if (remoteMode || exoPlayer.mediaItemCount == 0) {
-            curPositionMs = pos.coerceAtLeast(0L)
-            updateSessionAndNotification()
-            MainActivity.dispatchMediaAction("seek", pos.coerceAtLeast(0L) / 1000.0)
-          } else {
-            seekDirect(pos)
+          mainHandler.post {
+            if (isDestroyed) return@post
+            if (remoteMode || remoteModeFlag || exoPlayer.mediaItemCount == 0) {
+              curPositionMs = pos.coerceAtLeast(0L)
+              updateSessionAndNotification()
+              MainActivity.dispatchMediaAction("seek", pos.coerceAtLeast(0L) / 1000.0)
+            } else {
+              seekDirect(pos)
+            }
           }
         }
 
@@ -341,7 +386,7 @@ class MediaPlaybackService : Service() {
     ensureForeground()
 
     if (intent == null) {
-      if (exoPlayer.mediaItemCount == 0 && !curPlaying) {
+      if (exoPlayer.mediaItemCount == 0 && !curPlaying && !remoteMode && !remoteModeFlag) {
         stopForegroundCompat()
         stopSelf(startId)
       }
@@ -355,14 +400,14 @@ class MediaPlaybackService : Service() {
   private fun handleCommandIntent(intent: Intent) {
     when (intent.action) {
       ACTION_PLAY -> {
-        if (!remoteMode && exoPlayer.mediaItemCount > 0) {
+        if (!remoteMode && !remoteModeFlag && exoPlayer.mediaItemCount > 0) {
           exoPlayer.play()
         } else {
           MainActivity.dispatchMediaAction("play", 0.0)
         }
       }
       ACTION_PAUSE -> {
-        if (!remoteMode && exoPlayer.mediaItemCount > 0) {
+        if (!remoteMode && !remoteModeFlag && exoPlayer.mediaItemCount > 0) {
           exoPlayer.pause()
         } else {
           MainActivity.dispatchMediaAction("pause", 0.0)
@@ -373,12 +418,14 @@ class MediaPlaybackService : Service() {
       ACTION_LIKE -> MainActivity.dispatchMediaAction("like", 0.0)
       ACTION_DISLIKE -> MainActivity.dispatchMediaAction("dislike", 0.0)
       ACTION_LOAD -> {
+        if (remoteMode || remoteModeFlag) return
         val url = intent.getStringExtra(EXTRA_URL) ?: return
         val startMs = intent.getLongExtra(EXTRA_START_MS, 0L).coerceAtLeast(0L)
         val autoplay = intent.getBooleanExtra(EXTRA_AUTOPLAY, true)
         applyMetadataFromIntent(intent)
         curPlaying = autoplay
         curPositionMs = startMs
+        curPlaybackSpeed = 1.0f
 
         if (url != currentMediaUrl || exoPlayer.mediaItemCount == 0) {
           currentMediaUrl = url
@@ -392,15 +439,23 @@ class MediaPlaybackService : Service() {
       }
       ACTION_UPDATE -> {
         applyMetadataFromIntent(intent)
-        if (remoteMode || exoPlayer.mediaItemCount == 0) {
+        if (remoteMode || remoteModeFlag || exoPlayer.mediaItemCount == 0) {
           curPlaying = intent.getBooleanExtra(EXTRA_IS_PLAYING, curPlaying)
-          curPositionMs = intent.getLongExtra(EXTRA_POSITION_MS, curPositionMs)
-          curDurationMs = intent.getLongExtra(EXTRA_DURATION_MS, curDurationMs)
+          curPositionMs = intent.getLongExtra(EXTRA_POSITION_MS, curPositionMs).coerceAtLeast(0L)
+          val dur = intent.getLongExtra(EXTRA_DURATION_MS, curDurationMs)
+          if (dur >= 0L) {
+            curDurationMs = dur
+          }
+          val spd = intent.getFloatExtra(EXTRA_PLAYBACK_SPEED, curPlaybackSpeed)
+          if (spd > 0f && spd.isFinite()) {
+            curPlaybackSpeed = spd
+          }
         } else {
           curPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
           if (exoPlayer.duration > 0) {
             curDurationMs = exoPlayer.duration
           }
+          curPlaybackSpeed = 1.0f
         }
         updateSessionAndNotification()
       }
@@ -450,7 +505,7 @@ class MediaPlaybackService : Service() {
   }
 
   private fun dispatchTimeUpdateToJs() {
-    if (isDestroyed) return
+    if (isDestroyed || remoteMode || remoteModeFlag) return
     val posSec = (exoPlayer.currentPosition.coerceAtLeast(0L)) / 1000.0
     val durMs = if (exoPlayer.duration > 0) exoPlayer.duration else curDurationMs
     val durSec = durMs.coerceAtLeast(0L) / 1000.0
@@ -476,7 +531,8 @@ class MediaPlaybackService : Service() {
       }
       isForeground = true
     } catch (_: Exception) {
-      // Ignored if system restricts foreground promotion
+      // Ignored if Android 12+ ForegroundServiceStartNotAllowedException or system restriction applies
+      isForeground = false
     }
   }
 
@@ -530,12 +586,14 @@ class MediaPlaybackService : Service() {
     val dislikeIcon = if (curDisliked) R.drawable.ic_media_dislike_filled else R.drawable.ic_media_dislike
     val likeIcon = if (curLiked) R.drawable.ic_media_like_filled else R.drawable.ic_media_like
 
+    val speed = if (curPlaying) curPlaybackSpeed else 0.0f
     val state = PlaybackState.Builder()
       .setActions(actions)
       .setState(
         if (curPlaying) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
         posMs,
-        if (curPlaying) 1.0f else 0.0f
+        speed,
+        SystemClock.elapsedRealtime()
       )
       .addCustomAction(
         PlaybackState.CustomAction.Builder(
@@ -554,26 +612,43 @@ class MediaPlaybackService : Service() {
       .build()
     mediaSession.setPlaybackState(state)
 
+    val hasMediaContent = curPlaying || curTitle != "Genesis" || curArtist.isNotEmpty() || exoPlayer.mediaItemCount > 0
     val notification = buildNotification()
     if (!isForeground) {
-      try {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-          startForeground(
-            NOTIF_ID,
-            notification,
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-          )
-        } else {
-          startForeground(NOTIF_ID, notification)
+      val canPromote = (MainActivity.isActivityVisible || (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && curPlaying)) && hasMediaContent
+      if (canPromote) {
+        try {
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(
+              NOTIF_ID,
+              notification,
+              ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+            )
+          } else {
+            startForeground(NOTIF_ID, notification)
+          }
+          isForeground = true
+        } catch (_: Exception) {
+          isForeground = false
+          try {
+            val nm = getSystemService(NotificationManager::class.java)
+            nm?.notify(NOTIF_ID, notification)
+          } catch (_: Exception) {
+          }
         }
-        isForeground = true
-      } catch (_: Exception) {
-        val nm = getSystemService(NotificationManager::class.java)
-        nm?.notify(NOTIF_ID, notification)
+      } else if (hasMediaContent) {
+        try {
+          val nm = getSystemService(NotificationManager::class.java)
+          nm?.notify(NOTIF_ID, notification)
+        } catch (_: Exception) {
+        }
       }
     } else {
-      val nm = getSystemService(NotificationManager::class.java)
-      nm?.notify(NOTIF_ID, notification)
+      try {
+        val nm = getSystemService(NotificationManager::class.java)
+        nm?.notify(NOTIF_ID, notification)
+      } catch (_: Exception) {
+      }
     }
 
     WidgetStore.savePlayback(

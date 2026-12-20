@@ -10,7 +10,7 @@ use rustls::{DigitallySignedStruct, SignatureScheme};
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpStream, UdpSocket};
-use tokio::sync::{mpsc, Mutex, Notify, RwLock};
+use tokio::sync::{mpsc, watch, Mutex, Notify, RwLock};
 use tokio_rustls::TlsConnector;
 use ym_api::YmClient;
 use ym_stream::{content_type_for_codec, StreamProxyHandle};
@@ -59,6 +59,9 @@ pub struct CastDevice {
     pub duration_ms: i64,
     pub progress_ms: i64,
     pub last_poll_ms: i64,
+    pub status_timestamp_ms: i64,
+    pub queue_timestamp_ms: i64,
+    pub volume_timestamp_ms: i64,
 }
 
 #[derive(Debug, Clone)]
@@ -316,6 +319,7 @@ struct CastSessionShared {
     volume: f64,
     last_media_update_ms: i64,
     track_finished: bool,
+    status_seq: u64,
 }
 
 struct ChromecastSession {
@@ -325,6 +329,7 @@ struct ChromecastSession {
     out_tx: mpsc::UnboundedSender<CastMessage>,
     shared: Arc<RwLock<CastSessionShared>>,
     notify: Arc<Notify>,
+    status_seq_tx: watch::Sender<u64>,
     req_seq: AtomicU64,
 }
 
@@ -353,6 +358,7 @@ impl ChromecastSession {
             ..Default::default()
         }));
         let notify = Arc::new(Notify::new());
+        let (status_seq_tx, _) = watch::channel(0u64);
 
         let writer_shared = Arc::clone(&shared);
         let writer_tx = out_tx.clone();
@@ -384,6 +390,7 @@ impl ChromecastSession {
 
         let reader_shared = Arc::clone(&shared);
         let reader_notify = Arc::clone(&notify);
+        let reader_status_tx = status_seq_tx.clone();
         let reader_tx = out_tx.clone();
         tokio::spawn(async move {
             let mut len_buf = [0u8; 4];
@@ -475,7 +482,10 @@ impl ChromecastSession {
                         }
                         st.last_media_update_ms = now_ms();
                     }
+                    st.status_seq = st.status_seq.saturating_add(1);
+                    let new_seq = st.status_seq;
                     drop(st);
+                    let _ = reader_status_tx.send_replace(new_seq);
                     reader_notify.notify_waiters();
                 }
             }
@@ -490,6 +500,7 @@ impl ChromecastSession {
             out_tx,
             shared,
             notify,
+            status_seq_tx,
             req_seq: AtomicU64::new(1),
         });
 
@@ -701,15 +712,36 @@ impl ChromecastSession {
 
     async fn request_status(&self) {
         let tid = self.shared.read().await.transport_id.clone();
-        if let Some(tid) = tid {
-            let _ = self.send_json(
+        let Some(tid) = tid else {
+            return;
+        };
+        let mut rx = self.status_seq_tx.subscribe();
+        let prev_seq = *rx.borrow_and_update();
+        if self
+            .send_json(
                 &tid,
                 NS_MEDIA,
                 json!({
                     "type": "GET_STATUS",
                     "requestId": self.next_req_id(),
                 }),
-            );
+            )
+            .is_err()
+        {
+            return;
+        }
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(600);
+        loop {
+            if *rx.borrow() > prev_seq || !self.is_alive().await {
+                break;
+            }
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            if tokio::time::timeout(remaining, rx.changed()).await.is_err() {
+                break;
+            }
         }
     }
 }
@@ -718,11 +750,21 @@ impl ChromecastSession {
 // CastManager
 // ---------------------------------------------------------------------------
 
+const CAST_DISCOVERY_COOLDOWN: Duration = Duration::from_secs(5);
+
+pub(crate) fn should_cast_seek(current_progress_ms: i64, target_progress_ms: i64) -> bool {
+    (current_progress_ms - target_progress_ms).abs() > 250
+}
+
 pub struct CastManager {
     http: reqwest::Client,
     devices: RwLock<Vec<CastDevice>>,
     active_device_id: RwLock<Option<String>>,
     cast_session: Mutex<Option<Arc<ChromecastSession>>>,
+    connect_lock: Mutex<()>,
+    poll_lock: Mutex<()>,
+    discover_lock: Mutex<()>,
+    last_discover_at: RwLock<Option<Instant>>,
     last_timestamp_ms: AtomicI64,
 }
 
@@ -738,19 +780,39 @@ impl CastManager {
             devices: RwLock::new(Vec::new()),
             active_device_id: RwLock::new(None),
             cast_session: Mutex::new(None),
+            connect_lock: Mutex::new(()),
+            poll_lock: Mutex::new(()),
+            discover_lock: Mutex::new(()),
+            last_discover_at: RwLock::new(None),
             last_timestamp_ms: AtomicI64::new(0),
         })
     }
 
     fn next_timestamp_ms(&self) -> i64 {
         let now = now_ms();
-        let prev = self.last_timestamp_ms.load(Ordering::SeqCst);
-        let next = now.max(prev + 1);
-        self.last_timestamp_ms.store(next, Ordering::SeqCst);
-        next
+        let mut prev = self.last_timestamp_ms.load(Ordering::SeqCst);
+        loop {
+            let next = now.max(prev + 1);
+            match self.last_timestamp_ms.compare_exchange(
+                prev,
+                next,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            ) {
+                Ok(_) => return next,
+                Err(actual) => prev = actual,
+            }
+        }
     }
 
     pub async fn discover(&self) -> usize {
+        let _flight = self.discover_lock.lock().await;
+        if let Some(last) = *self.last_discover_at.read().await {
+            if last.elapsed() < CAST_DISCOVERY_COOLDOWN {
+                return self.devices.read().await.len();
+            }
+        }
+
         let (dlna_devs, cc_devs) = tokio::join!(
             discover_dlna_devices(&self.http),
             discover_chromecast_devices()
@@ -770,6 +832,9 @@ impl CastManager {
                 dev.duration_ms = prev.duration_ms;
                 dev.progress_ms = prev.progress_ms;
                 dev.last_poll_ms = prev.last_poll_ms;
+                dev.status_timestamp_ms = prev.status_timestamp_ms;
+                dev.queue_timestamp_ms = prev.queue_timestamp_ms;
+                dev.volume_timestamp_ms = prev.volume_timestamp_ms;
             }
             merged.push(dev);
         }
@@ -777,6 +842,7 @@ impl CastManager {
 
         let count = merged.len();
         *self.devices.write().await = merged;
+        *self.last_discover_at.write().await = Some(Instant::now());
         count
     }
 
@@ -785,9 +851,17 @@ impl CastManager {
         let devs = self.devices.read().await;
         devs.iter()
             .map(|d| {
-                let (device_type, app_name) = match d.protocol {
-                    CastProtocol::Dlna => ("dlna".to_string(), "DLNA".to_string()),
-                    CastProtocol::Chromecast => ("chromecast".to_string(), "Chromecast".to_string()),
+                let (device_type, raw_device_type, app_name) = match d.protocol {
+                    CastProtocol::Dlna => (
+                        "dlna".to_string(),
+                        "DLNA".to_string(),
+                        "DLNA".to_string(),
+                    ),
+                    CastProtocol::Chromecast => (
+                        "chromecast".to_string(),
+                        "CHROMECAST".to_string(),
+                        "Chromecast".to_string(),
+                    ),
                 };
                 YnisonDeviceDto {
                     device_id: d.id.clone(),
@@ -800,8 +874,9 @@ impl CastManager {
                     can_be_remote_controller: false,
                     volume: d.volume,
                     is_offline: false,
-                    volume_timestamp_ms: 0,
+                    volume_timestamp_ms: d.volume_timestamp_ms,
                     volume_from_device_id: None,
+                    raw_device_type,
                 }
             })
             .collect()
@@ -812,14 +887,39 @@ impl CastManager {
     }
 
     pub async fn set_active_device(&self, id: Option<String>) {
-        let prev = self.active_device_id.read().await.clone();
-        if prev == id {
+        let prev = {
+            let mut active_guard = self.active_device_id.write().await;
+            if *active_guard == id {
+                return;
+            }
+            let prev = active_guard.clone();
+            *active_guard = id;
+            prev
+        };
+        if let Some(prev_id) = prev {
+            self.stop_device(&prev_id).await;
+        }
+    }
+
+    pub async fn yield_active_device(&self) -> Option<String> {
+        self.active_device_id.write().await.take()
+    }
+
+    pub async fn stop_device_if_inactive(&self, device_id: &str) {
+        if self.active_device_id.read().await.as_deref() == Some(device_id) {
             return;
         }
-        if let Some(ref prev_id) = prev {
-            self.stop_device(prev_id).await;
+        self.stop_device(device_id).await;
+    }
+
+    pub async fn clear(&self) {
+        self.set_active_device(None).await;
+        let sess_opt = self.cast_session.lock().await.take();
+        if let Some(sess) = sess_opt {
+            sess.stop().await;
         }
-        *self.active_device_id.write().await = id;
+        self.devices.write().await.clear();
+        *self.last_discover_at.write().await = None;
     }
 
     async fn stop_device(&self, device_id: &str) {
@@ -840,8 +940,8 @@ impl CastManager {
                 }
             }
             CastProtocol::Chromecast => {
-                let mut sess_guard = self.cast_session.lock().await;
-                if let Some(sess) = sess_guard.take() {
+                let sess_opt = self.cast_session.lock().await.take();
+                if let Some(sess) = sess_opt {
                     sess.stop().await;
                 }
             }
@@ -854,6 +954,7 @@ impl CastManager {
             .find(|d| d.id == device_id)
         {
             d.is_playing = false;
+            d.status_timestamp_ms = self.next_timestamp_ms();
         }
     }
 
@@ -863,6 +964,18 @@ impl CastManager {
         let dev = devs.iter().find(|d| d.id == active_id)?;
         let idx = dev.current_index.max(0) as usize;
         let track_id = dev.track_ids.get(idx).cloned();
+        let fallback_ts = self.next_timestamp_ms();
+        let status_ts = if dev.status_timestamp_ms > 0 {
+            dev.status_timestamp_ms
+        } else {
+            fallback_ts
+        };
+        let queue_ts = if dev.queue_timestamp_ms > 0 {
+            dev.queue_timestamp_ms
+        } else {
+            fallback_ts
+        };
+        let ts = status_ts.max(queue_ts);
         Some(YnisonPlayerStateDto {
             track_id,
             duration_ms: dev.duration_ms,
@@ -874,25 +987,45 @@ impl CastManager {
             current_index: dev.current_index,
             track_ids: dev.track_ids.clone(),
             repeat_mode: dev.repeat_mode.clone(),
-            timestamp_ms: self.next_timestamp_ms(),
+            timestamp_ms: ts,
             from_device_id: Some(dev.id.clone()),
+            status_timestamp_ms: status_ts,
+            queue_timestamp_ms: queue_ts,
+            volume_timestamp_ms: dev.volume_timestamp_ms,
+            status_device_id: Some(dev.id.clone()),
+            queue_device_id: Some(dev.id.clone()),
         })
     }
 
     async fn get_or_connect_chromecast(&self, dev: &CastDevice) -> Result<Arc<ChromecastSession>, String> {
-        let mut guard = self.cast_session.lock().await;
-        if let Some(ref existing) = *guard {
-            if existing.device_id == dev.id
-                && existing.host_ip == dev.host_ip
-                && existing.port == dev.port
-                && existing.is_alive().await
-            {
-                return Ok(Arc::clone(existing));
+        {
+            let existing = self.cast_session.lock().await.clone();
+            if let Some(sess) = existing {
+                if sess.device_id == dev.id
+                    && sess.host_ip == dev.host_ip
+                    && sess.port == dev.port
+                    && sess.is_alive().await
+                {
+                    return Ok(sess);
+                }
+            }
+        }
+        let _connect_guard = self.connect_lock.lock().await;
+        {
+            let existing = self.cast_session.lock().await.clone();
+            if let Some(sess) = existing {
+                if sess.device_id == dev.id
+                    && sess.host_ip == dev.host_ip
+                    && sess.port == dev.port
+                    && sess.is_alive().await
+                {
+                    return Ok(sess);
+                }
             }
         }
         let session =
             ChromecastSession::connect(dev.id.clone(), dev.host_ip.clone(), dev.port).await?;
-        *guard = Some(Arc::clone(&session));
+        *self.cast_session.lock().await = Some(Arc::clone(&session));
         Ok(session)
     }
 
@@ -932,6 +1065,7 @@ impl CastManager {
                     .find(|d| d.id == *device_id)
                 {
                     d.volume = clamped;
+                    d.volume_timestamp_ms = self.next_timestamp_ms();
                 }
                 Ok(())
             }
@@ -969,6 +1103,9 @@ impl CastManager {
                         }
                         d.progress_ms = (*progress_ms).max(0);
                         d.is_playing = !*paused;
+                        let ts = self.next_timestamp_ms();
+                        d.status_timestamp_ms = ts;
+                        d.queue_timestamp_ms = ts;
                     }
                 }
                 let track_id = track_ids[idx as usize].clone();
@@ -1007,6 +1144,7 @@ impl CastManager {
                     d.entity_id = entity_id.clone();
                     d.entity_type = entity_type.clone();
                     d.repeat_mode = norm_repeat;
+                    d.queue_timestamp_ms = self.next_timestamp_ms();
                 }
                 Ok(())
             }
@@ -1021,6 +1159,7 @@ impl CastManager {
                 let mut devs = self.devices.write().await;
                 if let Some(d) = devs.iter_mut().find(|d| d.id == active_id) {
                     d.repeat_mode = norm_repeat;
+                    d.queue_timestamp_ms = self.next_timestamp_ms();
                 }
                 Ok(())
             }
@@ -1044,28 +1183,33 @@ impl CastManager {
                     .cloned()
                     .ok_or_else(|| "Устройство недоступно".to_string())?;
 
-                let seek_delta = (dev.progress_ms - *progress_ms).abs();
+                let should_seek = should_cast_seek(dev.progress_ms, *progress_ms);
+                let play_state_changed = dev.is_playing != !*paused;
                 match dev.protocol {
                     CastProtocol::Dlna => {
                         let av_url = dev
                             .av_transport_url
                             .as_deref()
                             .ok_or_else(|| "AVTransport недоступен".to_string())?;
-                        if seek_delta > 2500 {
+                        if should_seek {
                             let _ = dlna_seek(&self.http, av_url, *progress_ms).await;
                         }
-                        if *paused {
-                            dlna_pause(&self.http, av_url).await?;
-                        } else {
-                            dlna_play(&self.http, av_url).await?;
+                        if !should_seek || play_state_changed {
+                            if *paused {
+                                dlna_pause(&self.http, av_url).await?;
+                            } else {
+                                dlna_play(&self.http, av_url).await?;
+                            }
                         }
                     }
                     CastProtocol::Chromecast => {
                         let sess = self.get_or_connect_chromecast(&dev).await?;
-                        if seek_delta > 2500 {
+                        if should_seek {
                             let _ = sess.seek(*progress_ms as f64 / 1000.0).await;
                         }
-                        sess.set_playing(*paused).await?;
+                        if !should_seek || play_state_changed {
+                            sess.set_playing(*paused).await?;
+                        }
                     }
                 }
                 if let Some(d) = self
@@ -1075,9 +1219,11 @@ impl CastManager {
                     .iter_mut()
                     .find(|d| d.id == active_id)
                 {
+                    let ts = now_ms();
                     d.is_playing = !*paused;
                     d.progress_ms = (*progress_ms).max(0);
-                    d.last_poll_ms = now_ms();
+                    d.last_poll_ms = ts;
+                    d.status_timestamp_ms = self.next_timestamp_ms();
                 }
                 Ok(())
             }
@@ -1117,6 +1263,9 @@ impl CastManager {
             d.current_index = next_idx;
             d.progress_ms = 0;
             d.is_playing = true;
+            let ts = self.next_timestamp_ms();
+            d.status_timestamp_ms = ts;
+            d.queue_timestamp_ms = ts;
             d.track_ids[next_idx as usize].clone()
         };
         self.play_track_on_device(stream_proxy, ym_client, &active_id, &next_track, false, 0)
@@ -1211,6 +1360,7 @@ impl CastManager {
             d.progress_ms = start_ms;
             d.is_playing = !paused;
             d.last_poll_ms = now_ms();
+            d.status_timestamp_ms = self.next_timestamp_ms();
         }
         Ok(())
     }
@@ -1220,6 +1370,9 @@ impl CastManager {
         stream_proxy: &StreamProxyHandle,
         ym_client: &Arc<RwLock<YmClient>>,
     ) -> bool {
+        let Ok(_poll_guard) = self.poll_lock.try_lock() else {
+            return false;
+        };
         let Some(active_id) = self.active_device_id.read().await.clone() else {
             return false;
         };
@@ -1268,6 +1421,9 @@ impl CastManager {
                             changed = true;
                         }
                         d.last_poll_ms = now_ms();
+                        if changed {
+                            d.status_timestamp_ms = self.next_timestamp_ms();
+                        }
 
                         if finished {
                             if let Some(next_idx) = next_index_on_finish(
@@ -1278,6 +1434,9 @@ impl CastManager {
                                 d.current_index = next_idx;
                                 d.progress_ms = 0;
                                 d.is_playing = true;
+                                let ts = self.next_timestamp_ms();
+                                d.status_timestamp_ms = ts;
+                                d.queue_timestamp_ms = ts;
                                 advance_next = Some(d.track_ids[next_idx as usize].clone());
                                 changed = true;
                             }
@@ -1321,9 +1480,13 @@ impl CastManager {
                             }
                             if (d.volume - vol).abs() > 0.01 {
                                 d.volume = vol;
+                                d.volume_timestamp_ms = self.next_timestamp_ms();
                                 changed = true;
                             }
                             d.last_poll_ms = now_ms();
+                            if changed {
+                                d.status_timestamp_ms = self.next_timestamp_ms();
+                            }
 
                             if finished {
                                 if let Some(next_idx) = next_index_on_finish(
@@ -1334,6 +1497,9 @@ impl CastManager {
                                     d.current_index = next_idx;
                                     d.progress_ms = 0;
                                     d.is_playing = true;
+                                    let ts = self.next_timestamp_ms();
+                                    d.status_timestamp_ms = ts;
+                                    d.queue_timestamp_ms = ts;
                                     advance_next = Some(d.track_ids[next_idx as usize].clone());
                                     changed = true;
                                 }
@@ -1536,6 +1702,9 @@ fn parse_dlna_description(location_url: &str, xml: &str) -> Option<CastDevice> {
         duration_ms: 0,
         progress_ms: 0,
         last_poll_ms: 0,
+        status_timestamp_ms: 0,
+        queue_timestamp_ms: 0,
+        volume_timestamp_ms: 0,
     })
 }
 
@@ -1748,7 +1917,7 @@ async fn dlna_set_uri_and_play(
 
     if !paused {
         dlna_play(http, av_url).await?;
-        if start_ms > 1500 {
+        if start_ms > 250 {
             tokio::time::sleep(Duration::from_millis(200)).await;
             let _ = dlna_seek(http, av_url, start_ms).await;
         }
@@ -2082,6 +2251,9 @@ fn mdns_accum_to_devices(acc: &MdnsAccum) -> Vec<CastDevice> {
             duration_ms: 0,
             progress_ms: 0,
             last_poll_ms: 0,
+            status_timestamp_ms: 0,
+            queue_timestamp_ms: 0,
+            volume_timestamp_ms: 0,
         });
     }
 
@@ -2265,5 +2437,68 @@ mod tests {
         assert_eq!(devs[0].model_name, "Nest Audio");
         assert_eq!(devs[0].host_ip, "192.168.1.77");
         assert_eq!(devs[0].port, 8009);
+    }
+
+    #[test]
+    fn cast_seek_threshold_respects_250ms() {
+        assert!(!should_cast_seek(10_000, 10_000));
+        assert!(!should_cast_seek(10_000, 10_250));
+        assert!(should_cast_seek(10_000, 10_251));
+        assert!(should_cast_seek(1_000, 0));
+        assert!(should_cast_seek(0, 300));
+    }
+
+    #[tokio::test]
+    async fn cast_manager_yield_clear_and_raw_device_type() {
+        let mgr = CastManager::new();
+        {
+            let mut devs = mgr.devices.write().await;
+            devs.push(CastDevice {
+                id: "chromecast:living".to_string(),
+                protocol: CastProtocol::Chromecast,
+                friendly_name: "Living Room".to_string(),
+                model_name: "Chromecast".to_string(),
+                host_ip: "127.0.0.1".to_string(),
+                port: 8009,
+                av_transport_url: None,
+                rendering_control_url: None,
+                volume: 0.65,
+                is_playing: true,
+                track_ids: vec!["101".to_string()],
+                current_index: 0,
+                entity_id: "pl".to_string(),
+                entity_type: "PLAYLIST".to_string(),
+                repeat_mode: "NONE".to_string(),
+                duration_ms: 180_000,
+                progress_ms: 12_000,
+                last_poll_ms: 0,
+                status_timestamp_ms: 50,
+                queue_timestamp_ms: 40,
+                volume_timestamp_ms: 30,
+            });
+        }
+        mgr.set_active_device(Some("chromecast:living".to_string()))
+            .await;
+
+        let dtos = mgr.to_ynison_devices().await;
+        assert_eq!(dtos.len(), 1);
+        assert!(dtos[0].is_active);
+        assert_eq!(dtos[0].raw_device_type, "CHROMECAST");
+        assert_eq!(dtos[0].volume_timestamp_ms, 30);
+
+        let ps = mgr.active_player_state().await.expect("player state");
+        assert_eq!(ps.status_timestamp_ms, 50);
+        assert_eq!(ps.queue_timestamp_ms, 40);
+        assert_eq!(ps.volume_timestamp_ms, 30);
+        assert_eq!(ps.status_device_id.as_deref(), Some("chromecast:living"));
+
+        assert_eq!(
+            mgr.yield_active_device().await.as_deref(),
+            Some("chromecast:living")
+        );
+        assert_eq!(mgr.active_device_id().await, None);
+
+        mgr.clear().await;
+        assert!(mgr.to_ynison_devices().await.is_empty());
     }
 }

@@ -7,6 +7,7 @@ import {
   DeviceMobile,
   Eye,
   Globe,
+  PaperPlaneRight,
   Plugs,
   PlugsConnected,
   Screencast,
@@ -16,11 +17,12 @@ import {
 } from "@phosphor-icons/react";
 import { isTauriRuntime, type YnisonDevice } from "../../api/tauriApi";
 import { useAppStore } from "../../store/appStore";
+import { resolveDeviceCategory } from "../../utils/deviceSync";
 import { useTranslation } from "react-i18next";
 import i18n from "../../i18n";
 
-function renderDeviceIcon(type: string) {
-  switch (type) {
+function renderDeviceIcon(dev: YnisonDevice) {
+  switch (resolveDeviceCategory(dev.deviceType, dev.rawDeviceType)) {
     case "speaker":
       return <SpeakerHigh size={17} weight="duotone" />;
     case "mobile":
@@ -29,8 +31,7 @@ function renderDeviceIcon(type: string) {
       return <Television size={17} weight="duotone" />;
     case "web":
       return <Globe size={17} weight="duotone" />;
-    case "dlna":
-    case "chromecast":
+    case "cast":
       return <Screencast size={17} weight="duotone" />;
     default:
       return <Desktop size={17} weight="duotone" />;
@@ -39,7 +40,9 @@ function renderDeviceIcon(type: string) {
 
 function deviceTypeLabel(dev: YnisonDevice): string {
   if (dev.isCurrent) return i18n.t("devices.eto_ustroystvo");
-  switch (dev.deviceType) {
+  if (dev.deviceType === "dlna") return "DLNA";
+  if (dev.deviceType === "chromecast") return "Chromecast";
+  switch (resolveDeviceCategory(dev.deviceType, dev.rawDeviceType)) {
     case "speaker":
       return i18n.t("devices.yandeks_stantsiya");
     case "mobile":
@@ -48,10 +51,8 @@ function deviceTypeLabel(dev: YnisonDevice): string {
       return i18n.t("devices.televizor");
     case "web":
       return i18n.t("devices.brauzer");
-    case "dlna":
-      return "DLNA";
-    case "chromecast":
-      return "Chromecast";
+    case "cast":
+      return dev.appName || "Cast";
     default:
       return dev.appName ? i18n.t("devices.pk_arg0", { arg0: dev.appName }) : i18n.t("devices.kompyuter");
   }
@@ -71,9 +72,13 @@ export function DevicesDrawer({ onSelected }: { onSelected?: () => void }) {
     bootstrap,
     ynisonState,
     ynisonControlTargetId,
+    syncRole,
+    hasPlayedTrack,
+    currentTrackId,
     hiddenYnisonDeviceIds,
-    refreshYnisonState,
+    discoverDevicesIfNeeded,
     selectYnisonDevice,
+    transferPlaybackTo,
     hideYnisonDevice,
     unhideAllYnisonDevices,
     disconnectYnison,
@@ -83,9 +88,13 @@ export function DevicesDrawer({ onSelected }: { onSelected?: () => void }) {
       bootstrap: s.bootstrap,
       ynisonState: s.ynisonState,
       ynisonControlTargetId: s.ynisonControlTargetId,
+      syncRole: s.syncRole,
+      hasPlayedTrack: s.hasPlayedTrack,
+      currentTrackId: s.currentTrack.id,
       hiddenYnisonDeviceIds: s.hiddenYnisonDeviceIds,
-      refreshYnisonState: s.refreshYnisonState,
+      discoverDevicesIfNeeded: s.discoverDevicesIfNeeded,
       selectYnisonDevice: s.selectYnisonDevice,
+      transferPlaybackTo: s.transferPlaybackTo,
       hideYnisonDevice: s.hideYnisonDevice,
       unhideAllYnisonDevices: s.unhideAllYnisonDevices,
       disconnectYnison: s.disconnectYnison,
@@ -113,16 +122,16 @@ export function DevicesDrawer({ onSelected }: { onSelected?: () => void }) {
     }
     try {
       await Promise.all([
-        refreshYnisonState(),
-        new Promise((resolve) => window.setTimeout(resolve, 450)),
+        discoverDevicesIfNeeded(showFeedback),
+        ...(showFeedback
+          ? [new Promise((resolve) => window.setTimeout(resolve, 450))]
+          : []),
       ]);
       if (showFeedback) {
         const state = useAppStore.getState();
         const curTargetId =
           state.ynisonControlTargetId ??
-          state.ynisonState?.activeDeviceId ??
-          state.bootstrap?.deviceId ??
-          null;
+          (state.syncRole === "main" ? state.bootstrap?.deviceId ?? null : null);
         const count = (state.ynisonState?.devices ?? []).filter((d) =>
           isConnectableDevice(d, curTargetId),
         ).length;
@@ -147,8 +156,10 @@ export function DevicesDrawer({ onSelected }: { onSelected?: () => void }) {
   const devices = ynisonState?.devices ?? [];
   const ourId = bootstrap?.deviceId;
   const controlTargetId =
-    ynisonControlTargetId ?? ynisonState?.activeDeviceId ?? ourId ?? null;
+    ynisonControlTargetId ?? (syncRole === "main" ? ourId ?? null : null);
   const connState = ynisonState?.connectionState ?? "disconnected";
+  const canTransferLocal =
+    syncRole === "main" && hasPlayedTrack && currentTrackId !== "idle";
 
   const hiddenSet = new Set(hiddenYnisonDeviceIds);
   const connectableDevices = devices.filter((dev) =>
@@ -247,7 +258,7 @@ export function DevicesDrawer({ onSelected }: { onSelected?: () => void }) {
                           : "bg-fg/[0.06] text-fg/70"
                       }`}
                     >
-                      {renderDeviceIcon(dev.deviceType)}
+                      {renderDeviceIcon(dev)}
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="truncate text-xs font-semibold text-fg">
@@ -270,6 +281,21 @@ export function DevicesDrawer({ onSelected }: { onSelected?: () => void }) {
                       />
                     )}
                   </button>
+
+                  {!dev.isCurrent && canTransferLocal && dev.isActive && !dev.isOffline && dev.canBePlayer && (
+                    <button
+                      type="button"
+                      title={t("devices.peredat_vosproizvedenie")}
+                      aria-label={t("devices.peredat_vosproizvedenie")}
+                      onClick={() => {
+                        void transferPlaybackTo(dev.deviceId);
+                        onSelected?.();
+                      }}
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted/85 transition-colors hover:bg-accent/15 hover:text-accent"
+                    >
+                      <PaperPlaneRight size={13} weight="bold" />
+                    </button>
+                  )}
 
                   {!dev.isCurrent && !isSelected && (
                     <button

@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { audioEngine } from "../../audio/audioEngine";
 import { useAppStore } from "../../store/appStore";
+import { computePlaybackPositionSec } from "../../utils/deviceSync";
 import {
   getScaledDpr,
   getTargetFrameIntervalMs,
@@ -86,6 +87,7 @@ export function FillProgressBackdrop({
     hasPlayedTrack,
     isPlaying,
     positionSec,
+    playbackAnchor,
     durationSec,
     timelineAccentColor,
     playerFillEdgeEffect,
@@ -99,6 +101,7 @@ export function FillProgressBackdrop({
       hasPlayedTrack: s.hasPlayedTrack,
       isPlaying: s.isPlaying,
       positionSec: s.positionSec,
+      playbackAnchor: s.playbackAnchor,
       durationSec: s.currentTrack.durationSec,
       timelineAccentColor: s.timelineAccentColor,
       playerFillEdgeEffect: s.playerFillEdgeEffect,
@@ -113,17 +116,6 @@ export function FillProgressBackdrop({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const cloudCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const cloudImgRef = useRef<ImageData | null>(null);
-  const remoteSyncRef = useRef<{ sec: number; stamp: number }>({
-    sec: positionSec,
-    stamp: typeof performance !== "undefined" ? performance.now() : 0,
-  });
-
-  useEffect(() => {
-    remoteSyncRef.current = {
-      sec: positionSec,
-      stamp: performance.now(),
-    };
-  }, [positionSec]);
 
   const stateRef = useRef({
     compact,
@@ -132,6 +124,7 @@ export function FillProgressBackdrop({
     hasPlayedTrack,
     isPlaying,
     positionSec,
+    playbackAnchor,
     durationSec,
     timelineAccentColor,
     playerFillEdgeEffect,
@@ -147,6 +140,7 @@ export function FillProgressBackdrop({
     hasPlayedTrack,
     isPlaying,
     positionSec,
+    playbackAnchor,
     durationSec,
     timelineAccentColor,
     playerFillEdgeEffect,
@@ -247,11 +241,10 @@ export function FillProgressBackdrop({
       } else if (s.isPlaying && !s.isRemoteControlling) {
         ratio = Math.max(0, Math.min(1, audioEngine.currentTime() / s.durationSec));
       } else if (s.isPlaying && s.isRemoteControlling) {
-        const elapsed = Math.max(0, (now - remoteSyncRef.current.stamp) / 1000);
-        ratio = Math.max(
-          0,
-          Math.min(1, (remoteSyncRef.current.sec + elapsed) / s.durationSec),
-        );
+        const liveSec = s.playbackAnchor
+          ? computePlaybackPositionSec(s.playbackAnchor, now)
+          : s.positionSec;
+        ratio = Math.max(0, Math.min(1, liveSec / s.durationSec));
       } else {
         ratio = Math.max(0, Math.min(1, s.positionSec / s.durationSec));
       }
@@ -441,6 +434,7 @@ export function FillProgressBackdrop({
     drawRef.current?.(performance.now());
   }, [
     positionSec,
+    playbackAnchor,
     durationSec,
     hasPlayedTrack,
     overrideRatio,

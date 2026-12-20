@@ -4,21 +4,27 @@ import {
   ArrowLeft,
   CircleNotch,
   Compass,
+  Desktop,
+  DeviceMobile,
   Disc,
   DownloadSimple,
   GearSix,
+  Globe,
   ListPlus,
   MagnifyingGlass,
   MusicNotes,
   Pause,
   Play,
   Playlist,
+  Screencast,
   SkipForward,
   SpeakerHigh,
+  Television,
   User,
   X,
 } from "@phosphor-icons/react";
-import { isTauriRuntime, tauriApi, type TrackItem } from "../api/tauriApi";
+import { isTauriRuntime, tauriApi, type TrackItem, type YnisonDevice } from "../api/tauriApi";
+import { resolveDeviceCategory } from "../utils/deviceSync";
 import { ExpandableDescription } from "../components/ExpandableDescription";
 import {
   claimGesture,
@@ -93,6 +99,28 @@ const MOBILE_TABS: {
   { route: { view: "wave" }, labelKey: "app.volna", Icon: WaveIcon },
   { route: { view: "playlists" }, labelKey: "app.kollektsiya", Icon: MusicNotes },
 ];
+
+function renderMobileDeviceIcon(
+  dev: YnisonDevice | null,
+  size: number,
+  weight: "regular" | "fill" = "fill",
+) {
+  const cat = resolveDeviceCategory(dev?.deviceType, dev?.rawDeviceType);
+  switch (cat) {
+    case "speaker":
+      return <SpeakerHigh size={size} weight={weight} />;
+    case "mobile":
+      return <DeviceMobile size={size} weight={weight} />;
+    case "tv":
+      return <Television size={size} weight={weight} />;
+    case "web":
+      return <Globe size={size} weight={weight} />;
+    case "cast":
+      return <Screencast size={size} weight={weight} />;
+    default:
+      return <Desktop size={size} weight={weight} />;
+  }
+}
 
 function MiniPlayerProgressBar({
   isRemoteControlling,
@@ -1569,10 +1597,11 @@ export function MobileShell() {
                 isRemoteControlling ? "text-accent" : "text-fg/75"
               }`}
             >
-              <SpeakerHigh
-                size={19}
-                weight={isRemoteControlling ? "fill" : "regular"}
-              />
+              {isRemoteControlling ? (
+                renderMobileDeviceIcon(remoteTargetDevice, 19, "fill")
+              ) : (
+                <SpeakerHigh size={19} weight="regular" />
+              )}
             </button>
 
             <button
@@ -1603,7 +1632,7 @@ export function MobileShell() {
               onClick={() => setDevicesPopoverOpen(true)}
               className="mt-1 flex w-full items-center justify-center gap-1.5 rounded-xl bg-accent px-3 py-1 text-[11px] font-semibold text-accent-fg shadow"
             >
-              <SpeakerHigh size={12} weight="fill" />
+              {renderMobileDeviceIcon(remoteTargetDevice, 12, "fill")}
               <span className="truncate">
                 {remoteTargetDevice?.title ?? t("app.ustroystvo")}
               </span>

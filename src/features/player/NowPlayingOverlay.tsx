@@ -4,8 +4,11 @@ import {
   CaretDown,
   CornersIn,
   CornersOut,
+  Desktop,
+  DeviceMobile,
   Disc,
   DotsThree,
+  Globe,
   Heart,
   HeartBreak,
   Pause,
@@ -14,14 +17,16 @@ import {
   Queue,
   Repeat,
   RepeatOnce,
+  Screencast,
   Shuffle,
   SkipBack,
   SkipForward,
   SpeakerHigh,
+  Television,
   User,
   X,
 } from "@phosphor-icons/react";
-import { tauriApi } from "../../api/tauriApi";
+import { tauriApi, type YnisonDevice } from "../../api/tauriApi";
 import { useAddonStore } from "../../addons/addonStore";
 import { AddonIframeView } from "../../addons/components/AddonIframeView";
 import { AddonIcon } from "../../addons/icons";
@@ -32,6 +37,11 @@ import {
   resolveEffectiveVisualColors,
   useAppStore,
 } from "../../store/appStore";
+import {
+  computePlaybackPositionSec,
+  monotonicNowMs,
+  resolveDeviceCategory,
+} from "../../utils/deviceSync";
 import { usePlaybackSourceBadge } from "../../utils/usePlaybackSourceBadge";
 import {
   claimGesture,
@@ -64,9 +74,32 @@ function formatTime(sec: number): string {
   return `${m}:${r.toString().padStart(2, "0")}`;
 }
 
+function renderRemoteDeviceIcon(
+  dev: YnisonDevice | null,
+  size: number,
+  weight: "regular" | "fill" = "fill",
+) {
+  const cat = resolveDeviceCategory(dev?.deviceType, dev?.rawDeviceType);
+  switch (cat) {
+    case "speaker":
+      return <SpeakerHigh size={size} weight={weight} />;
+    case "mobile":
+      return <DeviceMobile size={size} weight={weight} />;
+    case "tv":
+      return <Television size={size} weight={weight} />;
+    case "web":
+      return <Globe size={size} weight={weight} />;
+    case "cast":
+      return <Screencast size={size} weight={weight} />;
+    default:
+      return <Desktop size={size} weight={weight} />;
+  }
+}
+
 function useLiveProgressRatio(active: boolean): number {
   const {
     positionSec,
+    playbackAnchor,
     durationSec,
     isPlaying,
     bootstrap,
@@ -76,6 +109,7 @@ function useLiveProgressRatio(active: boolean): number {
   } = useAppStore(
     useShallow((s) => ({
       positionSec: s.positionSec,
+      playbackAnchor: s.playbackAnchor,
       durationSec: s.currentTrack.durationSec,
       isPlaying: s.isPlaying,
       bootstrap: s.bootstrap,
@@ -90,22 +124,31 @@ function useLiveProgressRatio(active: boolean): number {
       bootstrap?.deviceId &&
       ynisonControlTargetId !== bootstrap.deviceId,
   );
-  const [ratio, setRatio] = useState(() =>
-    durationSec > 0 ? Math.max(0, Math.min(1, positionSec / durationSec)) : 0,
-  );
+  const [ratio, setRatio] = useState(() => {
+    if (durationSec <= 0) return 0;
+    const sec =
+      isRemote && playbackAnchor
+        ? computePlaybackPositionSec(playbackAnchor, monotonicNowMs())
+        : positionSec;
+    return Math.max(0, Math.min(1, sec / durationSec));
+  });
   const lastRatioRef = useRef(ratio);
 
   useEffect(() => {
-    if (!active || !isPlaying || isRemote || appInBackground || durationSec <= 0) {
+    if (!active || !isPlaying || appInBackground || durationSec <= 0) {
+      const sec =
+        isRemote && playbackAnchor
+          ? computePlaybackPositionSec(playbackAnchor, monotonicNowMs())
+          : positionSec;
       const next =
-        durationSec > 0 ? Math.max(0, Math.min(1, positionSec / durationSec)) : 0;
+        durationSec > 0 ? Math.max(0, Math.min(1, sec / durationSec)) : 0;
       lastRatioRef.current = next;
       setRatio(next);
     }
-  }, [active, isPlaying, isRemote, appInBackground, positionSec, durationSec]);
+  }, [active, isPlaying, isRemote, appInBackground, positionSec, playbackAnchor, durationSec]);
 
   useEffect(() => {
-    if (!active || !isPlaying || isRemote || appInBackground || durationSec <= 0) {
+    if (!active || !isPlaying || appInBackground || durationSec <= 0) {
       return;
     }
     let rafId = 0;
@@ -121,7 +164,12 @@ function useLiveProgressRatio(active: boolean): number {
         return;
       }
       lastDrawMs = now;
-      const r = Math.max(0, Math.min(1, audioEngine.currentTime() / durationSec));
+      const curSec = isRemote
+        ? useAppStore.getState().playbackAnchor
+          ? computePlaybackPositionSec(useAppStore.getState().playbackAnchor, now)
+          : useAppStore.getState().positionSec
+        : audioEngine.currentTime();
+      const r = Math.max(0, Math.min(1, curSec / durationSec));
       if (Math.abs(r - lastRatioRef.current) >= 0.0005) {
         lastRatioRef.current = r;
         setRatio(r);
@@ -357,7 +405,10 @@ export function NowPlayingOverlay() {
     ? ynisonState?.devices.find((d) => d.deviceId === ynisonControlTargetId) ??
       null
     : null;
-  const effectiveRepeat = waveActive && repeat === "all" ? "off" : repeat;
+  const isTargetRadio = isRemoteControlling
+    ? ynisonState?.playerState?.entityType === "RADIO"
+    : waveActive;
+  const effectiveRepeat = isTargetRadio && repeat === "all" ? "off" : repeat;
 
   const sourceBadge = usePlaybackSourceBadge(() => setNowPlayingOpen(false));
   const repeatLabel =
@@ -365,7 +416,7 @@ export function NowPlayingOverlay() {
       ? t("player.povtor_tekushchego_treka")
       : effectiveRepeat === "all"
         ? t("player.povtor_spiska")
-        : waveActive
+        : isTargetRadio
           ? t("player.povtor_vykl_v_potoke_tolko")
           : t("player.povtor_vykl");
 
@@ -1135,10 +1186,11 @@ export function NowPlayingOverlay() {
                     isRemoteControlling ? "text-accent" : "text-fg/85"
                   }`}
                 >
-                  <SpeakerHigh
-                    size={21}
-                    weight={isRemoteControlling ? "fill" : "regular"}
-                  />
+                  {isRemoteControlling ? (
+                    renderRemoteDeviceIcon(remoteTargetDevice, 21, "fill")
+                  ) : (
+                    <SpeakerHigh size={21} weight="regular" />
+                  )}
                 </button>
                 <button
                   type="button"
@@ -1652,12 +1704,24 @@ export function NowPlayingOverlay() {
                 <div className="mx-auto flex w-fit items-center gap-1 rounded-full bg-surface/55 px-2.5 py-1 backdrop-blur-md ring-1 ring-border/40">
                   <button
                     aria-label={t("player.peremeshat")}
+                    title={
+                      isRemoteControlling
+                        ? t("player.peremeshivanie_nedostupno_udalenno")
+                        : t("player.peremeshat")
+                    }
+                    disabled={isRemoteControlling}
+                    aria-disabled={isRemoteControlling}
                     onClick={toggleShuffle}
-                    className={`flex h-11 w-11 items-center justify-center rounded-full transition-colors active:bg-hover ${
-                      shuffle ? "bg-accent/15 text-accent" : "text-muted"
+                    className={`flex h-11 w-11 items-center justify-center rounded-full transition-colors active:bg-hover disabled:cursor-not-allowed disabled:opacity-35 ${
+                      !isRemoteControlling && shuffle
+                        ? "bg-accent/15 text-accent"
+                        : "text-muted"
                     }`}
                   >
-                    <Shuffle size={20} weight={shuffle ? "bold" : "regular"} />
+                    <Shuffle
+                      size={20}
+                      weight={!isRemoteControlling && shuffle ? "bold" : "regular"}
+                    />
                   </button>
 
                   <button
@@ -1913,13 +1977,24 @@ export function NowPlayingOverlay() {
               <div className="mt-3 flex items-center justify-center gap-1 rounded-full bg-surface/55 px-2.5 py-1 backdrop-blur-md ring-1 ring-border/40">
                 <button
                   aria-label={t("player.peremeshat")}
-                  title={t("player.peremeshat")}
+                  title={
+                    isRemoteControlling
+                      ? t("player.peremeshivanie_nedostupno_udalenno")
+                      : t("player.peremeshat")
+                  }
+                  disabled={isRemoteControlling}
+                  aria-disabled={isRemoteControlling}
                   onClick={toggleShuffle}
-                  className={`flex h-9 w-9 items-center justify-center rounded-full transition-colors hover:bg-hover ${
-                    shuffle ? "bg-accent/15 text-accent" : "text-muted hover:text-fg"
+                  className={`flex h-9 w-9 items-center justify-center rounded-full transition-colors hover:bg-hover disabled:cursor-not-allowed disabled:opacity-35 ${
+                    !isRemoteControlling && shuffle
+                      ? "bg-accent/15 text-accent"
+                      : "text-muted hover:text-fg"
                   }`}
                 >
-                  <Shuffle size={18} weight={shuffle ? "bold" : "regular"} />
+                  <Shuffle
+                    size={18}
+                    weight={!isRemoteControlling && shuffle ? "bold" : "regular"}
+                  />
                 </button>
 
                 <button
@@ -2293,13 +2368,24 @@ export function NowPlayingOverlay() {
                 <div className="flex items-center gap-0.5 rounded-full bg-surface/55 px-1.5 py-1 backdrop-blur-md ring-1 ring-border/40">
                   <button
                     aria-label={t("player.peremeshat")}
-                    title={t("player.peremeshat")}
+                    title={
+                      isRemoteControlling
+                        ? t("player.peremeshivanie_nedostupno_udalenno")
+                        : t("player.peremeshat")
+                    }
+                    disabled={isRemoteControlling}
+                    aria-disabled={isRemoteControlling}
                     onClick={toggleShuffle}
-                    className={`flex h-8 w-8 items-center justify-center rounded-full transition-colors hover:bg-hover ${
-                      shuffle ? "bg-accent/15 text-accent" : "text-muted hover:text-fg"
+                    className={`flex h-8 w-8 items-center justify-center rounded-full transition-colors hover:bg-hover disabled:cursor-not-allowed disabled:opacity-35 ${
+                      !isRemoteControlling && shuffle
+                        ? "bg-accent/15 text-accent"
+                        : "text-muted hover:text-fg"
                     }`}
                   >
-                    <Shuffle size={15} weight={shuffle ? "bold" : "regular"} />
+                    <Shuffle
+                      size={15}
+                      weight={!isRemoteControlling && shuffle ? "bold" : "regular"}
+                    />
                   </button>
                   <button
                     aria-label={t("player.tekst_pesni")}
@@ -2414,7 +2500,7 @@ export function NowPlayingOverlay() {
             onClick={() => setDevicesPopoverOpen(true)}
             className="relative z-20 flex h-7 w-full shrink-0 items-center justify-center gap-1.5 bg-accent px-4 text-xs font-semibold text-accent-fg"
           >
-            <SpeakerHigh size={14} weight="fill" />
+            {renderRemoteDeviceIcon(remoteTargetDevice, 14, "fill")}
             <span className="truncate">
               {remoteTargetDevice?.title ?? t("player.drugoe_ustroystvo")}
             </span>

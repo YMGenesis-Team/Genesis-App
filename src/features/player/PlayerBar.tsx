@@ -3,8 +3,10 @@ import {
   ArrowsOutSimple,
   CircleNotch,
   Desktop,
+  DeviceMobile,
   Disc,
   DotsThree,
+  Globe,
   Heart,
   HeartBreak,
   Pause,
@@ -12,15 +14,18 @@ import {
   Queue,
   Repeat,
   RepeatOnce,
+  Screencast,
   Shuffle,
   SkipBack,
   SkipForward,
   SpeakerHigh,
+  Television,
 } from "@phosphor-icons/react";
-import { tauriApi } from "../../api/tauriApi";
+import { tauriApi, type YnisonDevice } from "../../api/tauriApi";
 import { LyricsIcon } from "../../components/GenesisIcons";
 import { MarqueeText } from "../../components/MarqueeText";
 import { useAppStore } from "../../store/appStore";
+import { resolveDeviceCategory } from "../../utils/deviceSync";
 import { DevicesPopoverButton } from "../devices/DevicesPopoverButton";
 import { EqPopoverButton } from "./EqPopoverButton";
 import { FillProgressBackdrop } from "./FillProgressBackdrop";
@@ -30,6 +35,24 @@ import { useTranslation } from "react-i18next";
 import { addonRuntime } from "../../addons/addonRuntime";
 import { useAddonStore } from "../../addons/addonStore";
 import { AddonIcon } from "../../addons/icons";
+
+function renderRemoteBannerIcon(dev: YnisonDevice | null) {
+  const cat = resolveDeviceCategory(dev?.deviceType, dev?.rawDeviceType);
+  switch (cat) {
+    case "speaker":
+      return <SpeakerHigh size={13} weight="fill" />;
+    case "mobile":
+      return <DeviceMobile size={13} weight="fill" />;
+    case "tv":
+      return <Television size={13} weight="fill" />;
+    case "web":
+      return <Globe size={13} weight="fill" />;
+    case "cast":
+      return <Screencast size={13} weight="fill" />;
+    default:
+      return <Desktop size={13} weight="fill" />;
+  }
+}
 
 function formatTime(sec: number): string {
   if (!Number.isFinite(sec) || sec < 0) return "0:00";
@@ -79,17 +102,6 @@ export function PlayerBar() {
 
   const isLiked = hasPlayedTrack && likedIds.has(currentTrack.id);
   const isDisliked = hasPlayedTrack && dislikedIds.has(currentTrack.id);
-  const effectiveRepeat = waveActive && repeat === "all" ? "off" : repeat;
-  const repeatTitle =
-    effectiveRepeat === "one"
-      ? t("player.povtor_tekushchego_treka")
-      : effectiveRepeat === "all"
-        ? t("player.povtor_spiska")
-        : waveActive
-          ? t("player.povtor_vykl_v_potoke_tolko")
-          : t("player.povtor_vykl");
-  const waveInBar = timelineWaveMode === "everywhere";
-  const isFillBar = playerBarStyle === "fill";
   const ourDeviceId = bootstrap?.deviceId;
   const remoteTargetDevice =
     ynisonControlTargetId && ourDeviceId && ynisonControlTargetId !== ourDeviceId
@@ -99,6 +111,20 @@ export function PlayerBar() {
   const isRemoteControlling = Boolean(
     ynisonControlTargetId && ourDeviceId && ynisonControlTargetId !== ourDeviceId,
   );
+  const isTargetRadio = isRemoteControlling
+    ? ynisonState?.playerState?.entityType === "RADIO"
+    : waveActive;
+  const effectiveRepeat = isTargetRadio && repeat === "all" ? "off" : repeat;
+  const repeatTitle =
+    effectiveRepeat === "one"
+      ? t("player.povtor_tekushchego_treka")
+      : effectiveRepeat === "all"
+        ? t("player.povtor_spiska")
+        : isTargetRadio
+          ? t("player.povtor_vykl_v_potoke_tolko")
+          : t("player.povtor_vykl");
+  const waveInBar = timelineWaveMode === "everywhere";
+  const isFillBar = playerBarStyle === "fill";
   const artists = currentTrackRaw?.artists ?? [];
   const seekStripRef = useRef<HTMLDivElement>(null);
   const [draggingSeek, setDraggingSeek] = useState(false);
@@ -309,12 +335,22 @@ export function PlayerBar() {
         <div className={`flex items-center gap-3.5 ${isFillBar ? "mt-2" : ""}`}>
           <button
             aria-label={t("player.peremeshat")}
+            title={
+              isRemoteControlling
+                ? t("player.peremeshivanie_nedostupno_udalenno")
+                : t("player.peremeshat")
+            }
+            disabled={isRemoteControlling}
+            aria-disabled={isRemoteControlling}
             onClick={toggleShuffle}
-            className={`rounded-full p-1.5 transition-colors hover:text-fg ${
-              shuffle ? "text-accent" : "text-fg/75"
+            className={`rounded-full p-1.5 transition-colors hover:text-fg disabled:cursor-not-allowed disabled:opacity-35 ${
+              !isRemoteControlling && shuffle ? "text-accent" : "text-fg/75"
             }`}
           >
-            <Shuffle size={16} weight={shuffle ? "bold" : "regular"} />
+            <Shuffle
+              size={16}
+              weight={!isRemoteControlling && shuffle ? "bold" : "regular"}
+            />
           </button>
 
           <button
@@ -505,11 +541,7 @@ export function PlayerBar() {
         onClick={() => setDevicesPopoverOpen(true)}
         className="flex h-6 w-full items-center justify-end gap-1.5 bg-accent px-5 text-[11px] font-semibold text-accent-fg transition-opacity hover:opacity-95"
       >
-        {remoteTargetDevice?.deviceType === "speaker" ? (
-          <SpeakerHigh size={13} weight="fill" />
-        ) : (
-          <Desktop size={13} weight="fill" />
-        )}
+        {renderRemoteBannerIcon(remoteTargetDevice)}
         <span className="truncate">
           {remoteTargetDevice?.title ?? t("player.drugoe_ustroystvo")}
         </span>

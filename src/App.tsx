@@ -21,6 +21,7 @@ import { AddonToastHost } from "./addons/components/AddonToastHost";
 import { addonRuntime } from "./addons/addonRuntime";
 import { useAddonStore } from "./addons/addonStore";
 import { useAppStore } from "./store/appStore";
+import { computePlaybackPositionSec, monotonicNowMs } from "./utils/deviceSync";
 import { openYandexMusicUrl } from "./utils/yandexLinks";
 import {
   consumePendingWidgetCommand,
@@ -44,6 +45,7 @@ declare global {
     };
     __genesisOpenExternalUrl?: (url: string) => void;
     __genesisRemoteVolumeStep?: (delta: number) => void;
+    __genesisForegroundReconcile?: () => void;
   }
 }
 
@@ -58,6 +60,7 @@ export function App() {
     currentAlbumId,
     isPlaying,
     ynisonControlTargetId,
+    playbackAnchor,
     likedIds,
     dislikedIds,
     closeToTray,
@@ -80,7 +83,6 @@ export function App() {
     setAccount,
     setAuthModalOpen,
     hydrateSettingsFromDb,
-    restoreLastSession,
   } = useAppStore(
     useShallow((s) => ({
       bootstrap: s.bootstrap,
@@ -91,6 +93,7 @@ export function App() {
       currentAlbumId: s.currentAlbumId,
       isPlaying: s.isPlaying,
       ynisonControlTargetId: s.ynisonControlTargetId,
+      playbackAnchor: s.playbackAnchor,
       likedIds: s.likedIds,
       dislikedIds: s.dislikedIds,
       closeToTray: s.closeToTray,
@@ -113,7 +116,6 @@ export function App() {
       setAccount: s.setAccount,
       setAuthModalOpen: s.setAuthModalOpen,
       hydrateSettingsFromDb: s.hydrateSettingsFromDb,
-      restoreLastSession: s.restoreLastSession,
     })),
   );
 
@@ -223,15 +225,59 @@ export function App() {
       }
     };
 
+    const runForegroundReconcile = () => {
+      const s = useAppStore.getState();
+      const liveSec = s.recomputePlaybackPosition();
+      const ourId = s.bootstrap?.deviceId;
+      const isRemote = Boolean(
+        s.ynisonControlTargetId && ourId && s.ynisonControlTargetId !== ourId,
+      );
+      if (
+        s.bootstrap?.platform === "android" &&
+        isRemote &&
+        s.currentTrack.id !== "idle"
+      ) {
+        audioEngine.syncRemoteAndroidMedia({
+          title: s.currentTrack.title,
+          artist: s.currentTrack.artist,
+          album: s.currentTrack.album,
+          coverUrl: s.currentCoverUrl ?? "",
+          durationSec: s.currentTrack.durationSec,
+          positionSec: liveSec,
+          playbackSpeed: s.playbackAnchor?.playbackSpeed ?? 1,
+          isPlaying: s.isPlaying,
+          isLiked: s.likedIds.has(s.currentTrack.id),
+          isDisliked: s.dislikedIds.has(s.currentTrack.id),
+        });
+      }
+      if (isTauriRuntime() && s.account) {
+        if (s.ynisonState?.connectionState === "disconnected") {
+          void s.reconnectYnison();
+        } else {
+          void s.reconcileYnisonSync();
+        }
+      }
+    };
+
     const onWindowFocus = () => {
       if (isTauriRuntime()) {
         void tauriApi.hideGlobalHotkeyHud().catch(() => {});
+      }
+      runForegroundReconcile();
+    };
+
+    const onVisibilityChange = () => {
+      if (!document.hidden) {
+        runForegroundReconcile();
       }
     };
 
     window.addEventListener("contextmenu", onContextMenu);
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("focus", onWindowFocus);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("genesis:foreground-reconcile", runForegroundReconcile);
+    window.__genesisForegroundReconcile = runForegroundReconcile;
     window.__genesisOpenExternalUrl = (url: string) => {
       void openYandexMusicUrl(url);
     };
@@ -250,6 +296,9 @@ export function App() {
         window.removeEventListener("contextmenu", onContextMenu);
         window.removeEventListener("keydown", onKeyDown);
         window.removeEventListener("focus", onWindowFocus);
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+        window.removeEventListener("genesis:foreground-reconcile", runForegroundReconcile);
+        delete window.__genesisForegroundReconcile;
         delete window.__genesisSettingsBackupRestored;
       };
     }
@@ -324,7 +373,7 @@ export function App() {
           }
           if (loadedAcc) {
             setAccount(loadedAcc);
-            await restoreLastSession();
+            await useAppStore.getState().bootstrapYnisonAndSession();
           } else {
             console.warn("Auto-login failed:", lastErr);
             setAuthModalOpen(true);
@@ -332,7 +381,6 @@ export function App() {
         } else {
           setAuthModalOpen(true);
         }
-        void useAppStore.getState().refreshYnisonState();
         void useAppStore.getState().refreshStatsSyncStatus();
         const pendingUrl = window.AndroidLinks?.consumePendingUrl?.();
         if (pendingUrl) {
@@ -459,6 +507,9 @@ export function App() {
       window.removeEventListener("contextmenu", onContextMenu);
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("focus", onWindowFocus);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("genesis:foreground-reconcile", runForegroundReconcile);
+      delete window.__genesisForegroundReconcile;
       delete window.__genesisOpenExternalUrl;
       delete window.__genesisWidgetCommand;
       delete window.__genesisSettingsBackupRestored;
@@ -477,7 +528,6 @@ export function App() {
     setAccount,
     setAuthModalOpen,
     hydrateSettingsFromDb,
-    restoreLastSession,
   ]);
 
   // Sync native Windows SMTC & Taskbar Thumbnail Preview + ThumbBar buttons
@@ -608,7 +658,6 @@ export function App() {
 
   // Bridge Android hardware Volume+/− keys to control the active remote device
   useEffect(() => {
-    window.AndroidMedia?.setRemoteControlActive?.(isRemoteControlling);
     window.__genesisRemoteVolumeStep = (delta: number) => {
       const s = useAppStore.getState();
       const ourId = s.bootstrap?.deviceId;
@@ -628,18 +677,14 @@ export function App() {
       );
     };
     return () => {
-      window.AndroidMedia?.setRemoteControlActive?.(false);
       delete window.__genesisRemoteVolumeStep;
     };
-  }, [isRemoteControlling]);
+  }, [t]);
 
   useEffect(() => {
     if (!isRemoteControlling || !isPlaying || appInBackground) return;
     const id = window.setInterval(() => {
-      useAppStore.setState((s) => {
-        const next = Math.min(s.currentTrack.durationSec, s.positionSec + 1);
-        return { positionSec: next };
-      });
+      useAppStore.getState().recomputePlaybackPosition();
     }, 1000);
     return () => window.clearInterval(id);
   }, [isRemoteControlling, isPlaying, appInBackground]);
@@ -682,13 +727,17 @@ export function App() {
     const syncRemoteNotif = () => {
       const s = useAppStore.getState();
       if (s.currentTrack.id === "idle") return;
+      const liveSec = s.playbackAnchor
+        ? computePlaybackPositionSec(s.playbackAnchor, monotonicNowMs())
+        : s.positionSec;
       audioEngine.syncRemoteAndroidMedia({
         title: s.currentTrack.title,
         artist: s.currentTrack.artist,
         album: s.currentTrack.album,
         coverUrl: s.currentCoverUrl ?? "",
         durationSec: s.currentTrack.durationSec,
-        positionSec: s.positionSec,
+        positionSec: liveSec,
+        playbackSpeed: s.playbackAnchor?.playbackSpeed ?? 1,
         isPlaying: s.isPlaying,
         isLiked: s.likedIds.has(s.currentTrack.id),
         isDisliked: s.dislikedIds.has(s.currentTrack.id),
@@ -709,6 +758,7 @@ export function App() {
     currentTrack.durationSec,
     currentCoverUrl,
     isPlaying,
+    playbackAnchor,
     likedIds,
     dislikedIds,
   ]);

@@ -363,11 +363,18 @@ class AddonRuntimeManager {
         if (mode !== "off" && mode !== "all" && mode !== "one") {
           throw new Error("Repeat mode must be 'off', 'all', or 'one'");
         }
-        useAppStore.setState({ repeat: mode });
-        return mode;
+        useAppStore.getState().setRepeatMode(mode);
+        return useAppStore.getState().repeat;
       }
       case "player.setShuffle": {
         this.requirePerm(inst, "player.control");
+        const ourId = app.bootstrap?.deviceId;
+        const isRemote = Boolean(
+          app.ynisonControlTargetId && ourId && app.ynisonControlTargetId !== ourId,
+        );
+        if (isRemote) {
+          return app.shuffle;
+        }
         const enabled = Boolean(params.enabled);
         useAppStore.setState({ shuffle: enabled });
         return enabled;

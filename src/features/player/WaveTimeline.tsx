@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { audioEngine } from "../../audio/audioEngine";
 import { useAppStore } from "../../store/appStore";
+import { computePlaybackPositionSec } from "../../utils/deviceSync";
 import {
   getScaledDpr,
   getTargetFrameIntervalMs,
@@ -29,6 +30,14 @@ export function WaveTimeline({
   const animationFps = useAppStore((s) => s.animationFps);
   const renderQuality = useAppStore((s) => s.renderQuality);
   const reducedMotionSetting = useAppStore((s) => s.reducedMotion);
+  const playbackAnchor = useAppStore((s) => s.playbackAnchor);
+  const isRemoteControlling = useAppStore((s) =>
+    Boolean(
+      s.ynisonControlTargetId &&
+        s.bootstrap?.deviceId &&
+        s.ynisonControlTargetId !== s.bootstrap.deviceId,
+    ),
+  );
   const reducedMotion = isEffectiveReducedMotion(reducedMotionSetting);
   const effectiveWaveEnabled = waveEnabled && !reducedMotion;
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -42,7 +51,11 @@ export function WaveTimeline({
 
   const stateRef = useRef({
     ratio,
+    dragRatio,
+    safeDur,
     isPlaying,
+    isRemoteControlling,
+    playbackAnchor,
     waveEnabled: effectiveWaveEnabled,
     appInBackground,
     timelineAccentColor,
@@ -51,7 +64,11 @@ export function WaveTimeline({
   });
   stateRef.current = {
     ratio,
+    dragRatio,
+    safeDur,
     isPlaying,
+    isRemoteControlling,
+    playbackAnchor,
     waveEnabled: effectiveWaveEnabled,
     appInBackground,
     timelineAccentColor,
@@ -109,11 +126,21 @@ export function WaveTimeline({
       lastTs = now;
 
       const {
-        ratio: r,
+        ratio: staticRatio,
+        dragRatio: activeDragRatio,
+        safeDur: dur,
         isPlaying: playing,
+        isRemoteControlling: remote,
+        playbackAnchor: anchor,
         waveEnabled: waveOn,
         timelineAccentColor: useAccent,
       } = stateRef.current;
+      const r =
+        activeDragRatio !== null
+          ? activeDragRatio
+          : playing && remote && anchor
+            ? Math.max(0, Math.min(1, computePlaybackPositionSec(anchor, now) / dur))
+            : staticRatio;
       const energy = playing && waveOn ? audioEngine.getAudioEnergy() : { bass: 0, mid: 0, treble: 0, level: 0 };
       const targetAmp =
         waveOn && playing
@@ -199,9 +226,9 @@ export function WaveTimeline({
     };
   }, [renderQuality]);
 
-  // Only run rAF loop when wave animation is actually active and visible; otherwise draw static updates
+  // Only run rAF loop when wave animation or smooth remote playback is active and visible; otherwise draw static updates
   useEffect(() => {
-    if (!isPlaying || !effectiveWaveEnabled || appInBackground) {
+    if (!isPlaying || (!effectiveWaveEnabled && !isRemoteControlling) || appInBackground) {
       drawFrameRef.current?.(performance.now());
       return;
     }
@@ -220,14 +247,14 @@ export function WaveTimeline({
     };
     rafId = window.requestAnimationFrame(loop);
     return () => window.cancelAnimationFrame(rafId);
-  }, [isPlaying, effectiveWaveEnabled, appInBackground, animationFps]);
+  }, [isPlaying, effectiveWaveEnabled, isRemoteControlling, appInBackground, animationFps]);
 
   // Redraw static progress bar when ratio changes while paused/wave off
   useEffect(() => {
-    if (!isPlaying || !effectiveWaveEnabled) {
+    if (!isPlaying || (!effectiveWaveEnabled && !isRemoteControlling)) {
       drawFrameRef.current?.(performance.now());
     }
-  }, [ratio, isPlaying, effectiveWaveEnabled, timelineAccentColor]);
+  }, [ratio, isPlaying, effectiveWaveEnabled, isRemoteControlling, timelineAccentColor, playbackAnchor]);
 
   function calcRatio(clientX: number): number {
     const el = wrapRef.current;

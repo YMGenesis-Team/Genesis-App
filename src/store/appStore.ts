@@ -26,6 +26,35 @@ import {
   type WaveHistoryEntry,
 } from "./waveHelpers";
 import {
+  applyOptimisticVolumeToDevices,
+  assembleQueueFromIds,
+  buildRemoteQueueSlice,
+  computeCycleRepeat,
+  computePlaybackPositionMs,
+  computePlaybackPositionSec,
+  createPlaybackAnchor,
+  createSyncCoordinatorState,
+  createVolumeCoalescer,
+  evaluateSnapshotRoleAndTransitions,
+  findTrackInCache,
+  fromYnisonRepeatMode,
+  indexTrackInCache,
+  isCastDeviceId,
+  monotonicNowMs,
+  normalizeTrackId,
+  planTrackHydrationBatches,
+  resetSyncCoordinatorState,
+  resolveAssembledQueueIndex,
+  resolveDeviceSelectionPlan,
+  resolveRemotePlaybackAnchor,
+  shouldEmitReportLocalState,
+  toYnisonRepeatMode,
+  trackKeyMatches,
+  type MutationSource,
+  type PlaybackPositionAnchor,
+  type SyncRole,
+} from "../utils/deviceSync";
+import {
   isTauriRuntime,
   tauriApi,
   type AccountStatus,
@@ -49,7 +78,6 @@ import {
   type UpdateState,
   type WaveSettingsInput,
   type YnisonPlayerState,
-  type YnisonRepeatMode,
   type YnisonSnapshot,
 } from "../api/tauriApi";
 
@@ -1417,6 +1445,8 @@ interface AppStore {
   account: AccountStatus | null;
   ynisonState: YnisonSnapshot | null;
   ynisonControlTargetId: string | null;
+  syncRole: SyncRole;
+  playbackAnchor: PlaybackPositionAnchor | null;
   statsSyncStatus: StatsSyncStatus | null;
   syncPreferences: SyncPreferences;
   updateState: UpdateState | null;
@@ -1603,6 +1633,7 @@ interface AppStore {
   setQualityMode: (mode: QualityMode) => void;
   setPreferLossless: (prefer: boolean) => void;
   toggleShuffle: () => void;
+  setRepeatMode: (mode: RepeatMode) => void;
   cycleRepeat: () => void;
   setEqEnabled: (enabled: boolean) => void;
   setEqBand: (index: number, gainDb: number) => void;
@@ -1618,6 +1649,8 @@ interface AppStore {
       startSec?: number;
       source?: PlaybackSource;
       _fallbackRole?: "probe_next" | "offline_track" | "retry_original";
+      _syncSource?: MutationSource;
+      _restoredSession?: boolean;
     },
   ) => Promise<void>;
   playList: (
@@ -1638,9 +1671,15 @@ interface AppStore {
 
   // Actions — Endless Wave & Queue
   setYnisonState: (snapshot: YnisonSnapshot) => void;
+  bootstrapYnisonAndSession: () => Promise<void>;
+  recomputePlaybackPosition: () => number;
   refreshYnisonState: () => Promise<void>;
+  discoverDevicesIfNeeded: (force?: boolean) => Promise<void>;
   reconcileYnisonSync: () => Promise<void>;
   selectYnisonDevice: (deviceId: string) => Promise<void>;
+  attachToActiveDevice: (deviceId: string) => Promise<void>;
+  transferPlaybackTo: (deviceId: string) => Promise<void>;
+  takeoverToLocal: () => Promise<void>;
   setRemoteDeviceVolume: (deviceId: string, volume: number) => void;
   disconnectYnison: () => Promise<void>;
   reconnectYnison: () => Promise<void>;
@@ -1777,8 +1816,6 @@ const DEFAULT_WAVE_SETTINGS: WaveSettingsInput = {
 };
 
 let idlePauseTimer: number | null = null;
-let lastRemoteAppliedTs = 0;
-let lastRemoteVolumeTs = 0;
 export interface BatchDownloadState {
   key: string;
   total: number;
@@ -1787,17 +1824,106 @@ export interface BatchDownloadState {
 
 let batchDownloadRunId = 0;
 
-let lastFetchedRemoteTrackId: string | null = null;
-let suppressingYnisonReport = false;
-let pendingTargetSwitch: { deviceId: string; until: number } | null = null;
-let pendingQueuePush: {
-  deviceId: string;
-  trackId: string;
-  queueSig: string;
-  until: number;
-} | null = null;
-let pendingRepeatSync: { mode: RepeatMode; until: number } | null = null;
-let remoteQueueFetchSeq = 0;
+const syncState = createSyncCoordinatorState();
+const DEVICE_DISCOVERY_COOLDOWN_MS = 5000;
+let refreshYnisonInFlight: Promise<void> | null = null;
+let bootstrapYnisonResolve: (() => void) | null = null;
+let startupPullPromise: Promise<boolean> | null = null;
+
+function recordLocalClaimFromState(
+  ps: YnisonPlayerState | null | undefined,
+): void {
+  syncState.pendingRemoteEchoGuard = null;
+  syncState.activeAudioOrigin = "local_user";
+  syncState.localMutationEpoch += 1;
+  const psStatusTs = ps
+    ? (ps.statusTimestampMs ?? 0) > 0
+      ? (ps.statusTimestampMs as number)
+      : ps.timestampMs
+    : 0;
+  const psQueueTs = ps
+    ? (ps.queueTimestampMs ?? 0) > 0
+      ? (ps.queueTimestampMs as number)
+      : ps.timestampMs
+    : 0;
+  if (psStatusTs > syncState.lastAppliedRemoteStatusTs) {
+    syncState.lastAppliedRemoteStatusTs = psStatusTs;
+  }
+  if (psQueueTs > syncState.lastAppliedRemoteQueueTs) {
+    syncState.lastAppliedRemoteQueueTs = psQueueTs;
+  }
+  syncState.localMutationTs = Math.max(Date.now(), psStatusTs, psQueueTs);
+}
+
+function applyLocalAudioVolume(
+  vol: number,
+  platform?: string | null,
+): void {
+  const androidSetSysVol =
+    platform === "android" && typeof window !== "undefined"
+      ? (
+          window as unknown as {
+            AndroidMedia?: { setSystemVolume?: (v: number) => void };
+          }
+        ).AndroidMedia?.setSystemVolume
+      : undefined;
+  if (typeof androidSetSysVol === "function") {
+    // Single volume authority on Android: drive OS stream directly & keep ExoPlayer gain at 1.0
+    audioEngine.setVolume(1.0);
+    androidSetSysVol(vol);
+  } else {
+    audioEngine.setVolume(vol);
+  }
+}
+
+const remoteVolumeCoalescer = createVolumeCoalescer((deviceId, volume) => {
+  if (!isTauriRuntime()) return;
+  void tauriApi.ynisonSetVolume(deviceId, volume).catch(() => {});
+}, 90);
+
+function clearSyncTimers(): void {
+  remoteVolumeCoalescer.cancelAll();
+  if (localVolSyncTimer !== null) {
+    window.clearTimeout(localVolSyncTimer);
+    localVolSyncTimer = null;
+  }
+}
+
+async function fetchTracksBatched(ids: readonly string[]): Promise<TrackItem[]> {
+  if (ids.length === 0 || !isTauriRuntime()) return [];
+  const unique: string[] = [];
+  const seen = new Set<string>();
+  for (const id of ids) {
+    if (!id || id === "idle" || seen.has(id)) continue;
+    seen.add(id);
+    unique.push(id);
+  }
+  if (unique.length === 0) return [];
+  const results: TrackItem[] = [];
+  const CHUNK = 250;
+  for (let i = 0; i < unique.length; i += CHUNK) {
+    const chunk = unique.slice(i, i + CHUNK);
+    try {
+      const tracks = await tauriApi.getTracksByIds(chunk);
+      for (const tr of tracks) {
+        indexTrackInCache(syncState.trackCache, tr);
+        results.push(tr);
+      }
+    } catch {
+      if (chunk.length === 1) {
+        try {
+          const single = await tauriApi.getTrackById(chunk[0]);
+          indexTrackInCache(syncState.trackCache, single);
+          results.push(single);
+        } catch {
+          // ignore transient track fetch error
+        }
+      }
+    }
+  }
+  return results;
+}
+
 let localVolSyncTimer: number | null = null;
 const VOLUME_GESTURE_IDLE_MS = 800;
 let volumeGestureActive = false;
@@ -1835,134 +1961,50 @@ function restoreVolumeIfNeededForPlay(state: AppStore): void {
       : clampPreZeroVolume(state.smartPausePreZeroVolume);
   state.setVolume(target, { skipAutoResume: true });
 }
-let ynisonStartupHandled = false;
-let lastRemoteProgressSig: {
-  deviceId: string;
-  trackId: string;
-  progressMs: number;
-  timestampMs: number;
-  paused: boolean;
-} | null = null;
-
-function toYnisonRepeatMode(r: RepeatMode): YnisonRepeatMode {
-  if (r === "one") return "ONE";
-  if (r === "all") return "ALL";
-  return "NONE";
-}
-
-function fromYnisonRepeatMode(r?: string | null): RepeatMode {
-  const up = (r ?? "").trim().toUpperCase();
-  if (up === "ONE") return "one";
-  if (up === "ALL") return "all";
-  return "off";
-}
-
-function isCastDeviceId(deviceId?: string | null): boolean {
-  return Boolean(
-    deviceId?.startsWith("dlna:") || deviceId?.startsWith("chromecast:"),
-  );
-}
-
-function buildRemoteQueueSlice(
-  queue: TrackItem[],
-  queueIndex: number,
-  currentTrackId: string,
-  allowLocal: boolean,
-): { trackIds: string[]; currentIndex: number } {
-  const filtered: string[] = [];
-  let mappedIdx = -1;
-  for (let i = 0; i < queue.length; i++) {
-    const id = queue[i]?.id;
-    if (!id || id === "idle") continue;
-    if (!allowLocal && id.startsWith("local:")) continue;
-    if (i === queueIndex) {
-      mappedIdx = filtered.length;
-    }
-    filtered.push(id);
-  }
-  if (filtered.length === 0) {
-    if (!currentTrackId || currentTrackId === "idle") {
-      return { trackIds: [], currentIndex: 0 };
-    }
-    if (!allowLocal && currentTrackId.startsWith("local:")) {
-      return { trackIds: [], currentIndex: 0 };
-    }
-    return { trackIds: [currentTrackId], currentIndex: 0 };
-  }
-  if (mappedIdx < 0) {
-    const fallbackIdx = filtered.indexOf(currentTrackId);
-    mappedIdx = fallbackIdx >= 0 ? fallbackIdx : 0;
-  }
-  const MAX_BACK = 50;
-  const MAX_TOTAL = 200;
-  const start = Math.max(
-    0,
-    Math.min(mappedIdx - MAX_BACK, filtered.length - MAX_TOTAL),
-  );
-  const end = Math.min(filtered.length, start + MAX_TOTAL);
-  return {
-    trackIds: filtered.slice(start, end),
-    currentIndex: mappedIdx - start,
-  };
-}
 
 function syncRemoteQueue(s: AppStore) {
   if (!isTauriRuntime() || !isRemoteControlActive(s)) return;
   const targetId = s.ynisonControlTargetId;
   if (!targetId || !s.hasPlayedTrack || s.currentTrack.id === "idle") return;
   const allowLocal = isCastDeviceId(targetId);
+  const queueIds = s.queue.map((t) => t.id);
   const { trackIds, currentIndex } = buildRemoteQueueSlice(
-    s.queue,
+    queueIds,
     s.queueIndex,
     s.currentTrack.id,
     allowLocal,
   );
   if (trackIds.length === 0) return;
-  const { entityId, entityType } = buildLocalYnisonEntity(s);
-  pendingQueuePush = {
+  syncState.fullRemoteQueueIds = [...trackIds];
+  syncState.fullRemoteQueueIndex = currentIndex;
+  const ps = s.ynisonState?.playerState;
+  const entity =
+    ps && ps.entityType
+      ? { entityId: ps.entityId || s.currentTrack.id, entityType: ps.entityType }
+      : buildLocalYnisonEntity(s);
+  syncState.pendingQueuePush = {
     deviceId: targetId,
     trackId: trackIds[currentIndex] ?? s.currentTrack.id,
     queueSig: trackIds.join(","),
-    until: Date.now() + 4000,
+    untilWallMs: Date.now() + 4000,
   };
   void tauriApi
     .ynisonRemoteControl({
       type: "update_queue",
       trackIds,
       currentIndex,
-      entityId,
-      entityType,
+      entityId: entity.entityId,
+      entityType: entity.entityType,
       repeatMode: toYnisonRepeatMode(s.repeat),
     })
     .catch(() => {});
 }
 
-function computeEffectiveRemotePosSec(
-  ps: YnisonPlayerState,
-  fallbackDurationSec: number,
-): number {
-  const baseSec = Math.max(0, ps.progressMs / 1000);
-  let posSec = baseSec;
-  if (!ps.paused && ps.timestampMs > 0) {
-    const elapsedSec = (Date.now() - ps.timestampMs) / 1000;
-    if (elapsedSec > 0 && elapsedSec < 3600) {
-      const speed = ps.playbackSpeed > 0 ? ps.playbackSpeed : 1;
-      posSec += elapsedSec * speed;
-    }
-  }
-  const maxDur =
-    ps.durationMs > 0
-      ? ps.durationMs / 1000
-      : fallbackDurationSec > 0
-        ? fallbackDurationSec
-        : Infinity;
-  return Math.max(0, Math.min(maxDur, posSec));
-}
-
 function isRemoteControlActive(s: AppStore): boolean {
   const ourId = s.bootstrap?.deviceId;
   return Boolean(
-    s.ynisonControlTargetId && ourId && s.ynisonControlTargetId !== ourId,
+    syncState.role === "passive_connected" ||
+      (s.ynisonControlTargetId && ourId && s.ynisonControlTargetId !== ourId),
   );
 }
 
@@ -1988,34 +2030,28 @@ function buildLocalYnisonEntity(s: AppStore): {
 
 function reportLocalStateToYnison(
   s: AppStore,
-  overrides?: { paused?: boolean; progressMs?: number },
+  overrides?: { paused?: boolean; progressMs?: number; forceActive?: boolean },
 ) {
-  if (
-    !isTauriRuntime() ||
-    !s.account ||
-    isRemoteControlActive(s) ||
-    suppressingYnisonReport
-  ) {
-    return;
-  }
-  if (
-    !s.hasPlayedTrack ||
-    s.currentTrack.id === "idle" ||
-    s.currentTrack.id.startsWith("local:")
-  ) {
-    return;
-  }
+  if (!isTauriRuntime()) return;
   const ourId = s.bootstrap?.deviceId;
   if (
-    s.ynisonState?.activeDeviceId &&
-    ourId &&
-    s.ynisonState.activeDeviceId !== ourId &&
-    s.ynisonControlTargetId !== ourId
+    !shouldEmitReportLocalState({
+      accountPresent: Boolean(s.account),
+      connectionState: s.ynisonState?.connectionState,
+      role: syncState.role,
+      playbackActivity: syncState.playbackActivity,
+      hasPlayedTrack: s.hasPlayedTrack,
+      currentTrackId: s.currentTrack.id,
+      activeAudioOrigin: syncState.activeAudioOrigin,
+      activeDeviceId: s.ynisonState?.activeDeviceId,
+      controlTargetId: s.ynisonControlTargetId,
+      ourDeviceId: ourId,
+    })
   ) {
     return;
   }
   const { trackIds, currentIndex } = buildRemoteQueueSlice(
-    s.queue,
+    s.queue.map((t) => t.id),
     s.queueIndex,
     s.currentTrack.id,
     false,
@@ -2024,6 +2060,15 @@ function reportLocalStateToYnison(
     return;
   }
   const { entityId, entityType } = buildLocalYnisonEntity(s);
+  const mutationTs =
+    syncState.localMutationTs > 0 ? syncState.localMutationTs : Date.now();
+  const progressMs =
+    overrides?.progressMs ??
+    Math.round(
+      s.playbackAnchor
+        ? computePlaybackPositionMs(s.playbackAnchor, monotonicNowMs())
+        : s.positionSec * 1000,
+    );
   void tauriApi
     .ynisonReportLocalState({
       trackIds,
@@ -2031,10 +2076,14 @@ function reportLocalStateToYnison(
       entityId,
       entityType,
       paused: overrides?.paused ?? !s.isPlaying,
-      progressMs: overrides?.progressMs ?? Math.round(s.positionSec * 1000),
+      progressMs,
       durationMs: Math.round(s.currentTrack.durationSec * 1000),
       volume: s.volume,
       repeatMode: toYnisonRepeatMode(s.repeat),
+      statusTimestampMs: mutationTs,
+      queueTimestampMs: mutationTs,
+      volumeTimestampMs: mutationTs,
+      isCurrentlyActive: overrides?.forceActive ?? syncState.role === "main",
     })
     .catch(() => {});
 }
@@ -3322,6 +3371,174 @@ export const useAppStore = create<AppStore>((set, get) => {
     return true;
   }
 
+  async function executeDeviceSelection(
+    deviceId: string,
+    opts: { forceAttach?: boolean; forceTransfer?: boolean },
+  ): Promise<void> {
+    const state = get();
+    const ourId = state.bootstrap?.deviceId;
+    const wasRemote = isRemoteControlActive(state);
+    const wasPlaying = state.isPlaying;
+    const prevTargetId = state.ynisonControlTargetId;
+    const prevRole = syncState.role;
+    const prevPendingSwitch = syncState.pendingTargetSwitch;
+    const prevPendingQueuePush = syncState.pendingQueuePush;
+    const prevAnchorSig = syncState.lastRemoteAnchorSig;
+
+    const plan = resolveDeviceSelectionPlan({
+      targetDeviceId: deviceId,
+      ourDeviceId: ourId,
+      activeDeviceId: state.ynisonState?.activeDeviceId,
+      currentControlTargetId: prevTargetId,
+      playbackActivity: syncState.playbackActivity,
+      hasPlayableTrack: state.hasPlayedTrack,
+      currentTrackId: state.currentTrack.id,
+      forceAttach: opts.forceAttach,
+      forceTransfer: opts.forceTransfer,
+    });
+
+    const allowLocal = isCastDeviceId(deviceId);
+    const curPosMs = Math.round(
+      state.playbackAnchor
+        ? computePlaybackPositionMs(state.playbackAnchor, monotonicNowMs())
+        : state.positionSec * 1000,
+    );
+    const pushSlice = plan.shouldPushQueue
+      ? buildRemoteQueueSlice(
+          state.queue.map((t) => t.id),
+          state.queueIndex,
+          state.currentTrack.id,
+          allowLocal,
+        )
+      : null;
+    const pushEntity = plan.shouldPushQueue ? buildLocalYnisonEntity(state) : null;
+
+    syncState.pendingTargetSwitch = {
+      deviceId,
+      untilWallMs: Date.now() + 3000,
+      mode: plan.action === "takeover_local" ? "takeover_to_self" : "remote_switch",
+    };
+    if (plan.shouldPushQueue && pushSlice && pushSlice.trackIds.length > 0) {
+      syncState.pendingQueuePush = {
+        deviceId,
+        trackId: pushSlice.trackIds[pushSlice.currentIndex] ?? state.currentTrack.id,
+        queueSig: pushSlice.trackIds.join(","),
+        untilWallMs: Date.now() + 4000,
+      };
+    } else {
+      syncState.pendingQueuePush = null;
+    }
+    syncState.lastRemoteAnchorSig = null;
+    syncState.role = plan.nextRole;
+    set({
+      ynisonControlTargetId: plan.nextTargetId,
+      syncRole: plan.nextRole,
+    });
+
+    if (plan.action !== "takeover_local") {
+      if (wasPlaying) {
+        audioEngine.pause();
+      }
+      audioEngine.setRemoteMode(true);
+    } else {
+      audioEngine.setRemoteMode(false);
+    }
+
+    if (isTauriRuntime() && plan.shouldSendSetActiveDevice) {
+      try {
+        await tauriApi.ynisonSetActiveDevice(deviceId);
+      } catch {
+        // Roll back target & role on IPC failure (BUG-15)
+        syncState.role = prevRole;
+        syncState.pendingTargetSwitch = prevPendingSwitch;
+        syncState.pendingQueuePush = prevPendingQueuePush;
+        syncState.lastRemoteAnchorSig = prevAnchorSig;
+        audioEngine.setRemoteMode(wasRemote);
+        set({
+          ynisonControlTargetId: prevTargetId,
+          syncRole: prevRole,
+          playbackError: i18n.t("devices.ne_udalos_pereklyuchit_ustroystvo"),
+        });
+        return;
+      }
+    }
+
+    if (plan.action === "takeover_local" && wasRemote) {
+      syncState.pendingQueuePush = null;
+      syncState.pendingRepeatSync = null;
+      recordLocalClaimFromState(state.ynisonState?.playerState);
+      const ps = state.ynisonState?.playerState;
+      if (ps?.trackId && isTauriRuntime()) {
+        try {
+          const tracks = await fetchTracksBatched(
+            ps.trackIds?.length ? ps.trackIds : [ps.trackId],
+          );
+          const track =
+            tracks.find((t) => trackKeyMatches(t.id, ps.trackId)) ??
+            findTrackInCache(syncState.trackCache, ps.trackId) ??
+            (await tauriApi.getTrackById(ps.trackId));
+          const preservedQueue =
+            tracks.length > 0
+              ? tracks
+              : state.queue.some((t) => trackKeyMatches(t.id, track.id))
+                ? state.queue
+                : undefined;
+          const anchor =
+            state.playbackAnchor ??
+            createPlaybackAnchor(
+              ps.progressMs,
+              ps.paused,
+              ps.playbackSpeed,
+              ps.durationMs > 0 ? ps.durationMs : track.durationMs,
+              monotonicNowMs(),
+            );
+          await get().playTrack(track, preservedQueue, {
+            autoplay: !ps.paused,
+            startSec: computePlaybackPositionSec(anchor, monotonicNowMs()),
+            fromWave: ps.entityType === "RADIO",
+            _syncSource: "local_user",
+          });
+        } catch {
+          // ignore
+        }
+      } else if (state.hasPlayedTrack) {
+        syncState.playbackActivity = state.isPlaying ? "active_playing" : "user_paused";
+        reportLocalStateToYnison(get());
+      }
+    } else if (
+      plan.shouldPushQueue &&
+      pushSlice &&
+      pushSlice.trackIds.length > 0 &&
+      pushEntity &&
+      isTauriRuntime()
+    ) {
+      try {
+        await tauriApi.ynisonRemoteControl({
+          type: "play_queue",
+          trackIds: pushSlice.trackIds,
+          currentIndex: pushSlice.currentIndex,
+          entityId: pushEntity.entityId,
+          entityType: pushEntity.entityType,
+          paused: !wasPlaying,
+          progressMs: curPosMs,
+          durationMs: Math.max(0, Math.round(state.currentTrack.durationSec * 1000)),
+          repeatMode: toYnisonRepeatMode(state.repeat),
+        });
+      } catch {
+        syncState.role = prevRole;
+        syncState.pendingTargetSwitch = prevPendingSwitch;
+        syncState.pendingQueuePush = prevPendingQueuePush;
+        syncState.lastRemoteAnchorSig = prevAnchorSig;
+        audioEngine.setRemoteMode(wasRemote);
+        set({
+          ynisonControlTargetId: prevTargetId,
+          syncRole: prevRole,
+          playbackError: i18n.t("devices.ne_udalos_pereklyuchit_ustroystvo"),
+        });
+      }
+    }
+  }
+
   audioEngine.bindCallbacks({
     onTimeUpdate: (currentSec, durationSec) => {
       if (isRemoteControlActive(get())) return;
@@ -3331,13 +3548,26 @@ export const useAppStore = create<AppStore>((set, get) => {
       ) {
         markPlaybackStarted();
       }
-      set((state) => ({
-        positionSec: currentSec,
-        currentTrack:
+      set((state) => {
+        const nextDurSec =
           durationSec > 0 && Math.abs(state.currentTrack.durationSec - durationSec) > 1
-            ? { ...state.currentTrack, durationSec: Math.round(durationSec) }
-            : state.currentTrack,
-      }));
+            ? Math.round(durationSec)
+            : state.currentTrack.durationSec;
+        return {
+          positionSec: currentSec,
+          playbackAnchor: createPlaybackAnchor(
+            currentSec * 1000,
+            !state.isPlaying,
+            1,
+            nextDurSec * 1000,
+            monotonicNowMs(),
+          ),
+          currentTrack:
+            nextDurSec !== state.currentTrack.durationSec
+              ? { ...state.currentTrack, durationSec: nextDurSec }
+              : state.currentTrack,
+        };
+      });
     },
     onPlaying: () => {
       if (isRemoteControlActive(get())) return;
@@ -3385,14 +3615,55 @@ export const useAppStore = create<AppStore>((set, get) => {
         }, 30_000);
       }
 
-      set({ isPlaying: playing });
-      reportLocalStateToYnison(get(), {
-        paused: !playing,
-        progressMs: Math.round(audioEngine.currentTime() * 1000),
+      const guard = syncState.pendingRemoteEchoGuard;
+      const matchedRemoteEcho = Boolean(
+        guard &&
+          guard.paused === !playing &&
+          trackKeyMatches(guard.trackId, state.currentTrack.id),
+      );
+      if (playing) {
+        syncState.playbackActivity = "active_playing";
+      } else if (syncState.playbackActivity !== "restored_paused") {
+        syncState.playbackActivity = "user_paused";
+      }
+      if (matchedRemoteEcho) {
+        syncState.pendingRemoteEchoGuard = null;
+        syncState.activeAudioOrigin = "local_user";
+      } else {
+        syncState.pendingRemoteEchoGuard = null;
+        syncState.activeAudioOrigin = "local_user";
+        if (syncState.playbackActivity !== "restored_paused") {
+          syncState.localMutationEpoch += 1;
+          syncState.localMutationTs = Date.now();
+        }
+      }
+
+      const curSec = audioEngine.currentTime();
+      set({
+        isPlaying: playing,
+        positionSec: curSec,
+        playbackAnchor: createPlaybackAnchor(
+          curSec * 1000,
+          !playing,
+          1,
+          state.currentTrack.durationSec * 1000,
+          monotonicNowMs(),
+        ),
       });
+      if (!matchedRemoteEcho) {
+        reportLocalStateToYnison(get(), {
+          paused: !playing,
+          progressMs: Math.round(curSec * 1000),
+        });
+      }
     },
     onEnded: () => {
       const state = get();
+      if (isRemoteControlActive(state)) return;
+      syncState.activeAudioOrigin = "local_user";
+      syncState.pendingRemoteEchoGuard = null;
+      syncState.localMutationEpoch += 1;
+      syncState.localMutationTs = Date.now();
       if (isTauriRuntime() && state.account && state.currentTrack.id !== "idle") {
         // Auto-save liked track to offline cache after finishing it
         if (
@@ -3445,6 +3716,7 @@ export const useAppStore = create<AppStore>((set, get) => {
     },
     onError: (message) => {
       const cur = get();
+      if (isRemoteControlActive(cur)) return;
       if (
         cur.offlineFallbackEnabled &&
         isTauriRuntime() &&
@@ -3702,6 +3974,8 @@ export const useAppStore = create<AppStore>((set, get) => {
     account: null,
     ynisonState: null,
     ynisonControlTargetId: null,
+    syncRole: "solo",
+    playbackAnchor: null,
     statsSyncStatus: null,
     syncPreferences: { ...DEFAULT_SYNC_PREFERENCES },
     updateState: null,
@@ -4732,6 +5006,50 @@ export const useAppStore = create<AppStore>((set, get) => {
           break;
         }
         case "stop": {
+          if (isRemoteControlActive(state)) {
+            if (state.hasPlayedTrack) {
+              const nowMono = monotonicNowMs();
+              const posMs = Math.round(
+                state.playbackAnchor
+                  ? computePlaybackPositionMs(state.playbackAnchor, nowMono)
+                  : state.positionSec * 1000,
+              );
+              const durMs = Math.round(state.currentTrack.durationSec * 1000);
+              const nextAnchor = createPlaybackAnchor(
+                posMs,
+                true,
+                state.playbackAnchor?.playbackSpeed ?? 1,
+                durMs,
+                nowMono,
+              );
+              set({
+                isPlaying: false,
+                positionSec: posMs / 1000,
+                playbackAnchor: nextAnchor,
+              });
+              if (isTauriRuntime()) {
+                void tauriApi
+                  .ynisonRemoteControl({
+                    type: "set_playing_status",
+                    paused: true,
+                    progressMs: posMs,
+                    durationMs: durMs,
+                  })
+                  .catch(() => {});
+              }
+              state.triggerHotkeyHud(
+                {
+                  kind: "stop",
+                  title: state.currentTrack.title,
+                  subtitle: state.currentTrack.artist,
+                  badge: i18n.t("store.stop"),
+                  coverUrl: state.currentCoverUrl,
+                },
+                mode,
+              );
+            }
+            break;
+          }
           if (state.hasPlayedTrack) {
             audioEngine.pause();
             state.seekTo(0);
@@ -4908,7 +5226,15 @@ export const useAppStore = create<AppStore>((set, get) => {
 
     restoreLastSession: async () => {
       const state = get();
-      if (state.startupMode === "none" || state.hasPlayedTrack) return;
+      if (
+        state.startupMode === "none" ||
+        state.hasPlayedTrack ||
+        syncState.role === "passive_connected" ||
+        syncState.role === "main" ||
+        isRemoteControlActive(state)
+      ) {
+        return;
+      }
       const saved = loadSession();
       if (!saved || !saved.track) return;
 
@@ -4946,6 +5272,7 @@ export const useAppStore = create<AppStore>((set, get) => {
         fromWave: saved.waveActive,
         autoplay: shouldPlay,
         startSec: saved.positionSec,
+        _restoredSession: true,
       });
     },
 
@@ -5009,31 +5336,44 @@ export const useAppStore = create<AppStore>((set, get) => {
       get().setQualityMode(preferLossless ? "lossless" : "high");
     },
 
-    toggleShuffle: () => set((s) => ({ shuffle: !s.shuffle })),
-    cycleRepeat: () => {
+    toggleShuffle: () => {
+      if (isRemoteControlActive(get())) return;
+      set((s) => ({ shuffle: !s.shuffle }));
+    },
+    setRepeatMode: (mode) => {
       const prev = get();
-      const nextRepeat: RepeatMode = prev.waveActive
-        ? prev.repeat === "one"
-          ? "off"
-          : "one"
-        : prev.repeat === "off"
-          ? "all"
-          : prev.repeat === "all"
-            ? "one"
-            : "off";
-      set({ repeat: nextRepeat });
+      const isRemote = isRemoteControlActive(prev);
+      const isTargetRadio = isRemote
+        ? prev.ynisonState?.playerState?.entityType === "RADIO"
+        : prev.waveActive;
+      const effectiveMode: RepeatMode =
+        isTargetRadio && mode === "all" ? "off" : mode;
+      set({ repeat: effectiveMode });
       const cur = get();
-      if (isRemoteControlActive(cur) && isTauriRuntime()) {
-        pendingRepeatSync = { mode: nextRepeat, until: Date.now() + 3000 };
+      if (isRemote && isTauriRuntime()) {
+        syncState.pendingRepeatSync = {
+          mode: effectiveMode,
+          untilWallMs: Date.now() + 3000,
+        };
         void tauriApi
           .ynisonRemoteControl({
             type: "set_repeat_mode",
-            repeatMode: toYnisonRepeatMode(nextRepeat),
+            repeatMode: toYnisonRepeatMode(effectiveMode),
           })
           .catch(() => {});
       } else {
+        recordLocalClaimFromState(cur.ynisonState?.playerState);
         reportLocalStateToYnison(cur);
       }
+    },
+    cycleRepeat: () => {
+      const prev = get();
+      const isRemote = isRemoteControlActive(prev);
+      const isTargetRadio = isRemote
+        ? prev.ynisonState?.playerState?.entityType === "RADIO"
+        : prev.waveActive;
+      const nextRepeat = computeCycleRepeat(prev.repeat, isTargetRadio);
+      get().setRepeatMode(nextRepeat);
     },
 
     setEqEnabled: (eqEnabled) => {
@@ -5062,13 +5402,31 @@ export const useAppStore = create<AppStore>((set, get) => {
       const state = get();
       if (isRemoteControlActive(state)) {
         const nextPaused = state.isPlaying;
-        set({ isPlaying: !nextPaused });
+        const nowMono = monotonicNowMs();
+        const posMs = Math.round(
+          state.playbackAnchor
+            ? computePlaybackPositionMs(state.playbackAnchor, nowMono)
+            : state.positionSec * 1000,
+        );
+        const durMs = Math.round(state.currentTrack.durationSec * 1000);
+        const speed = state.playbackAnchor?.playbackSpeed ?? 1;
+        set({
+          isPlaying: !nextPaused,
+          positionSec: posMs / 1000,
+          playbackAnchor: createPlaybackAnchor(
+            posMs,
+            nextPaused,
+            speed,
+            durMs,
+            nowMono,
+          ),
+        });
         void tauriApi
           .ynisonRemoteControl({
             type: "set_playing_status",
             paused: nextPaused,
-            progressMs: Math.round(state.positionSec * 1000),
-            durationMs: Math.round(state.currentTrack.durationSec * 1000),
+            progressMs: posMs,
+            durationMs: durMs,
           })
           .catch(() => {});
         return;
@@ -5078,11 +5436,38 @@ export const useAppStore = create<AppStore>((set, get) => {
         void state.startWave(false);
         return;
       }
+      recordLocalClaimFromState(state.ynisonState?.playerState);
       if (state.isPlaying) {
         clearOfflineStartTimer();
+        syncState.playbackActivity = "user_paused";
         audioEngine.pause();
       } else {
-        restoreVolumeIfNeededForPlay(state);
+        syncState.playbackActivity = "active_playing";
+        const ourId = state.bootstrap?.deviceId;
+        if (
+          ourId &&
+          (syncState.role === "solo" ||
+            syncState.role === "connecting_bootstrap" ||
+            syncState.role === "main") &&
+          state.currentTrack.id !== "idle" &&
+          !state.currentTrack.id.startsWith("local:")
+        ) {
+          syncState.role = "main";
+          set({ syncRole: "main", ynisonControlTargetId: ourId });
+          if (
+            isTauriRuntime() &&
+            state.ynisonState?.connectionState === "connected" &&
+            state.ynisonState?.activeDeviceId !== ourId
+          ) {
+            syncState.pendingTargetSwitch = {
+              deviceId: ourId,
+              untilWallMs: Date.now() + 3000,
+              mode: "takeover_to_self",
+            };
+            void tauriApi.ynisonSetActiveDevice(ourId).catch(() => {});
+          }
+        }
+        restoreVolumeIfNeededForPlay(get());
         void audioEngine.play().catch((err) => {
           set({ playbackError: String(err) });
         });
@@ -5097,7 +5482,10 @@ export const useAppStore = create<AppStore>((set, get) => {
       const startSec = opts?.startSec ?? 0;
       const fallbackRole = opts?._fallbackRole;
       const isOfflineFallbackTrack = fallbackRole === "offline_track";
+      const isRestoredSession = Boolean(opts?._restoredSession);
+      const syncSource: MutationSource = opts?._syncSource ?? "local_user";
       lastRequestedStartSec = startSec;
+      indexTrackInCache(syncState.trackCache, track);
 
       if (!fallbackRole) {
         resetOfflineFallback();
@@ -5130,6 +5518,7 @@ export const useAppStore = create<AppStore>((set, get) => {
 
       if (
         autoplay &&
+        syncSource !== "remote_sync" &&
         isTauriRuntime() &&
         prevState.account &&
         prevState.currentTrack.id !== "idle" &&
@@ -5250,7 +5639,17 @@ export const useAppStore = create<AppStore>((set, get) => {
           userQueueCount: nextUserQueueCount,
           playHistory: nextHistory,
           positionSec: startSec,
+          playbackAnchor: createPlaybackAnchor(
+            startSec * 1000,
+            !autoplay,
+            1,
+            summary.durationSec * 1000,
+            monotonicNowMs(),
+          ),
           isBuffering: autoplay,
+          ...(!autoplay && !isRemoteControlActive(prevState)
+            ? { isPlaying: false }
+            : {}),
           playbackError: null,
         };
       });
@@ -5268,47 +5667,131 @@ export const useAppStore = create<AppStore>((set, get) => {
       }
 
       if (!isTauriRuntime()) {
+        if (isRestoredSession && !autoplay) {
+          syncState.playbackActivity = "restored_paused";
+        } else {
+          syncState.playbackActivity = autoplay ? "active_playing" : "user_paused";
+        }
         set({ isBuffering: false });
         return;
       }
 
       const isCastTarget = isCastDeviceId(prevState.ynisonControlTargetId);
-      if (
-        isRemoteControlActive(prevState) &&
-        (isCastTarget || !track.id.startsWith("local:"))
-      ) {
-        const st = get();
-        const { trackIds, currentIndex: qIdx } = buildRemoteQueueSlice(
-          st.queue,
-          st.queueIndex,
-          track.id,
-          isCastTarget,
-        );
-        const safeIds = trackIds.length > 0 ? trackIds : [track.id];
-        const { entityId, entityType } = buildLocalYnisonEntity(st);
-        if (prevState.ynisonControlTargetId) {
-          pendingQueuePush = {
-            deviceId: prevState.ynisonControlTargetId,
-            trackId: track.id,
-            queueSig: safeIds.join(","),
-            until: Date.now() + 4000,
-          };
+      if (isRemoteControlActive(prevState) && !isRestoredSession) {
+        if (!isCastTarget && track.id.startsWith("local:")) {
+          // BUG-11: Local-only track cannot play on Ynison target; cleanly transition to local main
+          const ourId = prevState.bootstrap?.deviceId ?? null;
+          syncState.role = ourId ? "main" : "solo";
+          syncState.playbackActivity = autoplay ? "active_playing" : "user_paused";
+          recordLocalClaimFromState(prevState.ynisonState?.playerState);
+          audioEngine.setRemoteMode(false);
+          set({
+            syncRole: syncState.role,
+            ynisonControlTargetId: ourId,
+          });
+          if (ourId) {
+            if (
+              prevState.ynisonState?.connectionState === "connected" &&
+              prevState.ynisonState?.activeDeviceId !== ourId
+            ) {
+              syncState.pendingTargetSwitch = {
+                deviceId: ourId,
+                untilWallMs: Date.now() + 3000,
+                mode: "takeover_to_self",
+              };
+            }
+            void tauriApi.ynisonSetActiveDevice(ourId).catch(() => {});
+          }
+        } else {
+          const st = get();
+          const { trackIds, currentIndex: qIdx } = buildRemoteQueueSlice(
+            st.queue.map((t) => t.id),
+            st.queueIndex,
+            track.id,
+            isCastTarget,
+          );
+          const safeIds = trackIds.length > 0 ? trackIds : [track.id];
+          syncState.fullRemoteQueueIds = [...safeIds];
+          syncState.fullRemoteQueueIndex = qIdx;
+          const ps = st.ynisonState?.playerState;
+          const entity =
+            !list && ps?.entityType
+              ? { entityId: ps.entityId || track.id, entityType: ps.entityType }
+              : buildLocalYnisonEntity(st);
+          if (prevState.ynisonControlTargetId) {
+            syncState.pendingQueuePush = {
+              deviceId: prevState.ynisonControlTargetId,
+              trackId: track.id,
+              queueSig: safeIds.join(","),
+              untilWallMs: Date.now() + 4000,
+            };
+          }
+          const nowMono = monotonicNowMs();
+          set({
+            isBuffering: false,
+            isPlaying: autoplay,
+            playbackAnchor: createPlaybackAnchor(
+              startSec * 1000,
+              !autoplay,
+              1,
+              Math.max(0, Math.round(track.durationMs)),
+              nowMono,
+            ),
+          });
+          void tauriApi
+            .ynisonRemoteControl({
+              type: "play_queue",
+              trackIds: safeIds,
+              currentIndex: qIdx,
+              entityId: entity.entityId,
+              entityType: entity.entityType,
+              paused: !autoplay,
+              progressMs: Math.round(startSec * 1000),
+              durationMs: Math.max(0, Math.round(track.durationMs)),
+              repeatMode: toYnisonRepeatMode(st.repeat),
+            })
+            .catch(() => {});
+          return;
         }
-        set({ isBuffering: false, isPlaying: autoplay });
-        void tauriApi
-          .ynisonRemoteControl({
-            type: "play_queue",
-            trackIds: safeIds,
-            currentIndex: qIdx,
-            entityId,
-            entityType,
-            paused: !autoplay,
-            progressMs: Math.round(startSec * 1000),
-            durationMs: Math.max(0, Math.round(track.durationMs)),
-            repeatMode: toYnisonRepeatMode(st.repeat),
-          })
-          .catch(() => {});
-        return;
+      }
+
+      if (isRestoredSession && !autoplay) {
+        syncState.playbackActivity = "restored_paused";
+        syncState.activeAudioOrigin = "local_user";
+        syncState.pendingRemoteEchoGuard = null;
+      } else if (syncSource === "remote_sync") {
+        syncState.activeAudioOrigin = autoplay ? "remote_sync" : "local_user";
+        syncState.pendingRemoteEchoGuard = {
+          trackId: track.id,
+          paused: !autoplay,
+          statusTs: syncState.lastAppliedRemoteStatusTs,
+        };
+        syncState.playbackActivity = autoplay ? "active_playing" : "user_paused";
+      } else {
+        recordLocalClaimFromState(prevState.ynisonState?.playerState);
+        syncState.playbackActivity = autoplay ? "active_playing" : "user_paused";
+        const ourId = prevState.bootstrap?.deviceId;
+        if (
+          ourId &&
+          !track.id.startsWith("local:") &&
+          (syncState.role === "solo" ||
+            syncState.role === "connecting_bootstrap" ||
+            syncState.role === "main")
+        ) {
+          syncState.role = "main";
+          set({ syncRole: "main", ynisonControlTargetId: ourId });
+          if (
+            prevState.ynisonState?.connectionState === "connected" &&
+            prevState.ynisonState?.activeDeviceId !== ourId
+          ) {
+            syncState.pendingTargetSwitch = {
+              deviceId: ourId,
+              untilWallMs: Date.now() + 3000,
+              mode: "takeover_to_self",
+            };
+            void tauriApi.ynisonSetActiveDevice(ourId).catch(() => {});
+          }
+        }
       }
 
       const shouldStartWatchdog =
@@ -5391,10 +5874,12 @@ export const useAppStore = create<AppStore>((set, get) => {
         }
 
         const curAfter = get();
-        reportLocalStateToYnison(curAfter, {
-          paused: !autoplay,
-          progressMs: Math.round(startSec * 1000),
-        });
+        if (syncSource !== "remote_sync" && !(isRestoredSession && !autoplay)) {
+          reportLocalStateToYnison(curAfter, {
+            paused: !autoplay,
+            progressMs: Math.round(startSec * 1000),
+          });
+        }
         if (!isOfflineFallbackTrack) {
           const q = curAfter.queue;
           const curIdx = curAfter.queueIndex;
@@ -5426,6 +5911,10 @@ export const useAppStore = create<AppStore>((set, get) => {
         }
       } catch (err) {
         const msg = String(err);
+        if (syncSource === "remote_sync" && reqSeq === playTrackSeq) {
+          syncState.activeAudioOrigin = "local_user";
+          syncState.pendingRemoteEchoGuard = null;
+        }
         if (reqSeq !== playTrackSeq || msg.includes("AbortError")) {
           return;
         }
@@ -5481,82 +5970,78 @@ export const useAppStore = create<AppStore>((set, get) => {
       const state = get();
       if (isRemoteControlActive(state)) {
         const allowLocal = isCastDeviceId(state.ynisonControlTargetId);
-        if (state.queue.length > 0) {
-          const curIdx = Math.max(0, state.queueIndex);
+        const ps = state.ynisonState?.playerState;
+        const entityId = ps?.entityId || state.currentTrack.id;
+        const entityType = ps?.entityType || buildLocalYnisonEntity(state).entityType;
+        const fullIds =
+          syncState.fullRemoteQueueIds.length >= state.queue.length
+            ? syncState.fullRemoteQueueIds
+            : state.queue.map((t) => t.id);
+
+        if (fullIds.length > 0) {
+          let curIdx =
+            syncState.fullRemoteQueueIds.length >= state.queue.length
+              ? Math.max(0, syncState.fullRemoteQueueIndex)
+              : Math.max(0, state.queueIndex);
+          if (
+            curIdx >= fullIds.length ||
+            (state.currentTrack.id !== "idle" &&
+              !trackKeyMatches(fullIds[curIdx], state.currentTrack.id))
+          ) {
+            const matched = fullIds.findIndex((id) =>
+              trackKeyMatches(id, state.currentTrack.id),
+            );
+            if (matched >= 0) curIdx = matched;
+          }
           const nextIdx =
-            curIdx + 1 < state.queue.length
+            curIdx + 1 < fullIds.length
               ? curIdx + 1
               : state.repeat === "all"
                 ? 0
                 : -1;
           if (nextIdx >= 0) {
-            const targetTrack = state.queue[nextIdx];
+            const targetId = fullIds[nextIdx];
+            const targetTrack =
+              state.queue.find((t) => trackKeyMatches(t.id, targetId)) ??
+              findTrackInCache(syncState.trackCache, targetId);
             const { trackIds, currentIndex } = buildRemoteQueueSlice(
-              state.queue,
+              fullIds,
               nextIdx,
-              targetTrack.id,
+              targetId,
               allowLocal,
             );
             if (trackIds.length > 0) {
-              const { entityId, entityType } = buildLocalYnisonEntity(state);
               if (state.ynisonControlTargetId) {
-                pendingQueuePush = {
+                syncState.pendingQueuePush = {
                   deviceId: state.ynisonControlTargetId,
-                  trackId: targetTrack.id,
+                  trackId: targetId,
                   queueSig: trackIds.join(","),
-                  until: Date.now() + 4000,
+                  untilWallMs: Date.now() + 4000,
                 };
               }
-              set({ queueIndex: nextIdx });
+              syncState.fullRemoteQueueIndex = nextIdx;
+              const hydratedIdx = state.queue.findIndex((t) =>
+                trackKeyMatches(t.id, targetId),
+              );
+              if (hydratedIdx >= 0) {
+                set({ queueIndex: hydratedIdx });
+              }
               void tauriApi
                 .ynisonRemoteControl({
                   type: "play_queue",
                   trackIds,
                   currentIndex,
-                  entityId,
+                  entityId: entityId || targetId,
                   entityType,
                   paused: false,
                   progressMs: 0,
-                  durationMs: Math.max(0, Math.round(targetTrack.durationMs)),
+                  durationMs: targetTrack
+                    ? Math.max(0, Math.round(targetTrack.durationMs))
+                    : 0,
                   repeatMode: toYnisonRepeatMode(state.repeat),
                 })
                 .catch(() => {});
             }
-          }
-          return;
-        }
-        const ps = state.ynisonState?.playerState;
-        const remoteIds = ps?.trackIds ?? [];
-        if (remoteIds.length > 0) {
-          const curIdx = ps ? Math.max(0, ps.currentIndex) : 0;
-          const nextIdx =
-            curIdx + 1 < remoteIds.length
-              ? curIdx + 1
-              : state.repeat === "all"
-                ? 0
-                : -1;
-          if (nextIdx >= 0) {
-            if (state.ynisonControlTargetId) {
-              pendingQueuePush = {
-                deviceId: state.ynisonControlTargetId,
-                trackId: remoteIds[nextIdx],
-                queueSig: remoteIds.join(","),
-                until: Date.now() + 4000,
-              };
-            }
-            void tauriApi
-              .ynisonRemoteControl({
-                type: "play_queue",
-                trackIds: remoteIds,
-                currentIndex: nextIdx,
-                entityId: ps?.entityId || remoteIds[nextIdx],
-                entityType: ps?.entityType || "VARIOUS",
-                paused: false,
-                progressMs: 0,
-                durationMs: 0,
-                repeatMode: toYnisonRepeatMode(state.repeat),
-              })
-              .catch(() => {});
           }
           return;
         }
@@ -5568,6 +6053,7 @@ export const useAppStore = create<AppStore>((set, get) => {
           void tauriApi.ynisonRemoteControl({ type: "next" }).catch(() => {});
           return;
         }
+        return;
       }
       if (offlineFallbackState.phase === "playing_offline") {
         if (await tryReturnToOriginalQueue()) {
@@ -5697,89 +6183,86 @@ export const useAppStore = create<AppStore>((set, get) => {
       const { queue, queueIndex, positionSec, repeat, waveActive, playTrack } =
         state;
       if (isRemoteControlActive(state)) {
-        if (positionSec >= 10) {
+        const liveSec = state.playbackAnchor
+          ? computePlaybackPositionSec(state.playbackAnchor, monotonicNowMs())
+          : positionSec;
+        if (liveSec >= 10) {
           state.seekTo(0);
           return;
         }
         const allowLocal = isCastDeviceId(state.ynisonControlTargetId);
-        if (state.queue.length > 0) {
-          const curIdx = Math.max(0, state.queueIndex);
+        const ps = state.ynisonState?.playerState;
+        const entityId = ps?.entityId || state.currentTrack.id;
+        const entityType = ps?.entityType || buildLocalYnisonEntity(state).entityType;
+        const fullIds =
+          syncState.fullRemoteQueueIds.length >= state.queue.length
+            ? syncState.fullRemoteQueueIds
+            : state.queue.map((t) => t.id);
+
+        if (fullIds.length > 0) {
+          let curIdx =
+            syncState.fullRemoteQueueIds.length >= state.queue.length
+              ? Math.max(0, syncState.fullRemoteQueueIndex)
+              : Math.max(0, state.queueIndex);
+          if (
+            curIdx >= fullIds.length ||
+            (state.currentTrack.id !== "idle" &&
+              !trackKeyMatches(fullIds[curIdx], state.currentTrack.id))
+          ) {
+            const matched = fullIds.findIndex((id) =>
+              trackKeyMatches(id, state.currentTrack.id),
+            );
+            if (matched >= 0) curIdx = matched;
+          }
           const prevIdx =
             curIdx - 1 >= 0
               ? curIdx - 1
-              : repeat === "all" && state.queue.length > 1
-                ? state.queue.length - 1
+              : repeat === "all" && fullIds.length > 1
+                ? fullIds.length - 1
                 : -1;
           if (prevIdx >= 0) {
-            const targetTrack = state.queue[prevIdx];
+            const targetId = fullIds[prevIdx];
+            const targetTrack =
+              state.queue.find((t) => trackKeyMatches(t.id, targetId)) ??
+              findTrackInCache(syncState.trackCache, targetId);
             const { trackIds, currentIndex } = buildRemoteQueueSlice(
-              state.queue,
+              fullIds,
               prevIdx,
-              targetTrack.id,
+              targetId,
               allowLocal,
             );
             if (trackIds.length > 0) {
-              const { entityId, entityType } = buildLocalYnisonEntity(state);
               if (state.ynisonControlTargetId) {
-                pendingQueuePush = {
+                syncState.pendingQueuePush = {
                   deviceId: state.ynisonControlTargetId,
-                  trackId: targetTrack.id,
+                  trackId: targetId,
                   queueSig: trackIds.join(","),
-                  until: Date.now() + 4000,
+                  untilWallMs: Date.now() + 4000,
                 };
               }
-              set({ queueIndex: prevIdx });
+              syncState.fullRemoteQueueIndex = prevIdx;
+              const hydratedIdx = state.queue.findIndex((t) =>
+                trackKeyMatches(t.id, targetId),
+              );
+              if (hydratedIdx >= 0) {
+                set({ queueIndex: hydratedIdx });
+              }
               void tauriApi
                 .ynisonRemoteControl({
                   type: "play_queue",
                   trackIds,
                   currentIndex,
-                  entityId,
+                  entityId: entityId || targetId,
                   entityType,
                   paused: false,
                   progressMs: 0,
-                  durationMs: Math.max(0, Math.round(targetTrack.durationMs)),
+                  durationMs: targetTrack
+                    ? Math.max(0, Math.round(targetTrack.durationMs))
+                    : 0,
                   repeatMode: toYnisonRepeatMode(repeat),
                 })
                 .catch(() => {});
             }
-          } else {
-            state.seekTo(0);
-          }
-          return;
-        }
-        const ps = state.ynisonState?.playerState;
-        const remoteIds = ps?.trackIds ?? [];
-        if (remoteIds.length > 0) {
-          const curIdx = ps ? Math.max(0, ps.currentIndex) : 0;
-          const prevIdx =
-            curIdx - 1 >= 0
-              ? curIdx - 1
-              : repeat === "all" && remoteIds.length > 1
-                ? remoteIds.length - 1
-                : -1;
-          if (prevIdx >= 0) {
-            if (state.ynisonControlTargetId) {
-              pendingQueuePush = {
-                deviceId: state.ynisonControlTargetId,
-                trackId: remoteIds[prevIdx],
-                queueSig: remoteIds.join(","),
-                until: Date.now() + 4000,
-              };
-            }
-            void tauriApi
-              .ynisonRemoteControl({
-                type: "play_queue",
-                trackIds: remoteIds,
-                currentIndex: prevIdx,
-                entityId: ps?.entityId || remoteIds[prevIdx],
-                entityType: ps?.entityType || "VARIOUS",
-                paused: false,
-                progressMs: 0,
-                durationMs: 0,
-                repeatMode: toYnisonRepeatMode(repeat),
-              })
-              .catch(() => {});
           } else {
             state.seekTo(0);
           }
@@ -5793,6 +6276,7 @@ export const useAppStore = create<AppStore>((set, get) => {
           void tauriApi.ynisonRemoteControl({ type: "prev" }).catch(() => {});
           return;
         }
+        return;
       }
       // If >= 10 seconds have elapsed, restart the current track
       if (positionSec >= 10) {
@@ -5843,10 +6327,20 @@ export const useAppStore = create<AppStore>((set, get) => {
         state.smartPauseResumeOnSeek &&
         !state.isPlaying &&
         (isRemote ? state.currentTrack.id !== "idle" : state.hasPlayedTrack);
+      const nowMono = monotonicNowMs();
+      const durMs = Math.round(state.currentTrack.durationSec * 1000);
       if (isRemote) {
         const nextIsPlaying = shouldResume ? true : state.isPlaying;
+        const speed = state.playbackAnchor?.playbackSpeed ?? 1;
         set({
           positionSec: sec,
+          playbackAnchor: createPlaybackAnchor(
+            sec * 1000,
+            !nextIsPlaying,
+            speed,
+            durMs,
+            nowMono,
+          ),
           ...(shouldResume ? { isPlaying: true } : {}),
         });
         void tauriApi
@@ -5854,23 +6348,59 @@ export const useAppStore = create<AppStore>((set, get) => {
             type: "set_playing_status",
             paused: !nextIsPlaying,
             progressMs: Math.round(sec * 1000),
-            durationMs: Math.round(state.currentTrack.durationSec * 1000),
+            durationMs: durMs,
           })
           .catch(() => {});
         return;
       }
+      recordLocalClaimFromState(state.ynisonState?.playerState);
       audioEngine.seek(sec);
-      set({ positionSec: sec });
-      reportLocalStateToYnison(get(), { progressMs: Math.round(sec * 1000) });
+      set({
+        positionSec: sec,
+        playbackAnchor: createPlaybackAnchor(
+          sec * 1000,
+          !(shouldResume || state.isPlaying),
+          1,
+          durMs,
+          nowMono,
+        ),
+      });
       if (shouldResume) {
+        syncState.playbackActivity = "active_playing";
+        const ourId = state.bootstrap?.deviceId;
+        if (
+          ourId &&
+          (syncState.role === "solo" ||
+            syncState.role === "connecting_bootstrap" ||
+            syncState.role === "main") &&
+          state.currentTrack.id !== "idle" &&
+          !state.currentTrack.id.startsWith("local:")
+        ) {
+          syncState.role = "main";
+          set({ syncRole: "main", ynisonControlTargetId: ourId });
+          if (
+            isTauriRuntime() &&
+            state.ynisonState?.connectionState === "connected" &&
+            state.ynisonState?.activeDeviceId !== ourId
+          ) {
+            syncState.pendingTargetSwitch = {
+              deviceId: ourId,
+              untilWallMs: Date.now() + 3000,
+              mode: "takeover_to_self",
+            };
+            void tauriApi.ynisonSetActiveDevice(ourId).catch(() => {});
+          }
+        }
         restoreVolumeIfNeededForPlay(get());
         void audioEngine.play().catch((err) => {
           set({ playbackError: String(err) });
         });
       }
+      reportLocalStateToYnison(get(), { progressMs: Math.round(sec * 1000) });
     },
 
     setVolume: (volume, opts) => {
+      if (!Number.isFinite(volume)) return;
       const clamped = Math.max(0, Math.min(1, volume));
       const state = get();
       if (isRemoteControlActive(state) && state.ynisonControlTargetId) {
@@ -5899,7 +6429,7 @@ export const useAppStore = create<AppStore>((set, get) => {
         }
       }
 
-      audioEngine.setVolume(clamped);
+      applyLocalAudioVolume(clamped, state.bootstrap?.platform);
       set({
         volume: clamped,
         ...(nextPreZeroVolume !== undefined
@@ -5931,126 +6461,201 @@ export const useAppStore = create<AppStore>((set, get) => {
       }
       const ourId = state.bootstrap?.deviceId;
       if (isTauriRuntime() && state.account && ourId) {
-        if (localVolSyncTimer !== null) {
-          window.clearTimeout(localVolSyncTimer);
-        }
-        localVolSyncTimer = window.setTimeout(() => {
-          localVolSyncTimer = null;
-          void tauriApi.ynisonSetVolume(ourId, clamped).catch(() => {});
-        }, 120);
+        remoteVolumeCoalescer.schedule(ourId, clamped);
       }
     },
 
     setYnisonState: (snapshot) => {
       const prev = get();
-      const ourId = prev.bootstrap?.deviceId;
-      const wasActiveLocal = !isRemoteControlActive(prev);
+      if (!prev.account) return;
+      const nowMono = monotonicNowMs();
+      const nowWall = Date.now();
+      const ourId = prev.bootstrap?.deviceId ?? (snapshot.selfDeviceId || undefined);
+      const wasRemote = isRemoteControlActive(prev);
 
-      let nextTarget: string | null;
-      const isInitialConnect =
-        snapshot.connectionState === "connected" &&
-        Boolean(ourId) &&
-        !ynisonStartupHandled;
+      const effectiveDevices = applyOptimisticVolumeToDevices(
+        snapshot.devices,
+        syncState.pendingRemoteVolume,
+        nowMono,
+      );
+      const effectiveSnapshot =
+        effectiveDevices === snapshot.devices
+          ? snapshot
+          : { ...snapshot, devices: effectiveDevices };
 
-      if (isInitialConnect && ourId) {
-        ynisonStartupHandled = true;
-        pendingTargetSwitch = null;
-        if (prev.ynisonStartupMode === "off") {
-          nextTarget = ourId;
-        } else if (prev.ynisonStartupMode === "follow_remote") {
-          nextTarget = snapshot.activeDeviceId ?? ourId;
-        } else {
-          nextTarget = ourId;
-          if (snapshot.activeDeviceId && snapshot.activeDeviceId !== ourId) {
-            pendingTargetSwitch = { deviceId: ourId, until: Date.now() + 3000 };
-            if (isTauriRuntime()) {
-              void tauriApi.ynisonSetActiveDevice(ourId).catch(() => {});
-              const ps = snapshot.playerState;
-              if (ps?.trackId) {
-                void tauriApi
-                  .getTrackById(ps.trackId)
-                  .then((track) => {
-                    void get().playTrack(track, undefined, {
-                      autoplay: !ps.paused,
-                      startSec: computeEffectiveRemotePosSec(ps, track.durationMs / 1000),
-                    });
-                  })
-                  .catch(() => {});
-              }
-            }
-          }
-        }
-      } else if (pendingTargetSwitch) {
-        if (
-          snapshot.activeDeviceId === pendingTargetSwitch.deviceId ||
-          Date.now() >= pendingTargetSwitch.until
-        ) {
-          pendingTargetSwitch = null;
-          nextTarget =
-            snapshot.activeDeviceId ?? prev.ynisonControlTargetId ?? ourId ?? null;
-        } else {
-          nextTarget = pendingTargetSwitch.deviceId;
-        }
-      } else if (snapshot.activeDeviceId === ourId) {
-        nextTarget = ourId ?? null;
-      } else if (
-        prev.ynisonControlTargetId &&
-        ourId &&
-        prev.ynisonControlTargetId !== ourId
+      const evalRes = evaluateSnapshotRoleAndTransitions(
+        syncState,
+        effectiveSnapshot,
+        {
+          ourDeviceId: ourId,
+          ynisonStartupMode: prev.ynisonStartupMode,
+          currentControlTargetId: prev.ynisonControlTargetId,
+          hasPlayedTrack: prev.hasPlayedTrack,
+          isPlaying: prev.isPlaying,
+          currentTrackId: prev.currentTrack.id,
+          positionSec: prev.positionSec,
+          currentDurationSec: prev.currentTrack.durationSec,
+          repeat: prev.repeat,
+          waveActive: prev.waveActive,
+          queueTrackIds: prev.queue.map((t) => t.id),
+          queueIndex: prev.queueIndex,
+        },
+        nowWall,
+        nowMono,
+      );
+
+      if (!evalRes.accepted) {
+        return;
+      }
+
+      if (
+        bootstrapYnisonResolve &&
+        (effectiveSnapshot.connectionState === "connected" ||
+          effectiveSnapshot.connectionState === "disconnected")
       ) {
-        nextTarget = snapshot.activeDeviceId ?? prev.ynisonControlTargetId;
-      } else if (
-        prev.ynisonControlTargetId === ourId &&
-        !prev.isPlaying &&
-        !prev.hasPlayedTrack &&
-        prev.ynisonStartupMode === "off"
-      ) {
-        nextTarget = ourId ?? null;
-      } else {
-        nextTarget =
-          snapshot.activeDeviceId ?? prev.ynisonControlTargetId ?? ourId ?? null;
+        const resolve = bootstrapYnisonResolve;
+        bootstrapYnisonResolve = null;
+        resolve();
       }
 
       set({
-        ynisonState: snapshot,
-        ynisonControlTargetId: nextTarget,
+        ynisonState: effectiveSnapshot,
+        ynisonControlTargetId: evalRes.nextTargetId,
+        syncRole: evalRes.nextRole,
       });
 
-      const controllingRemote = Boolean(
-        nextTarget && ourId && nextTarget !== ourId,
-      );
+      if (evalRes.shouldPauseLocalAudio) {
+        audioEngine.pause();
+      }
+      audioEngine.setRemoteMode(evalRes.controllingRemote);
 
-      if (controllingRemote) {
-        if (wasActiveLocal && prev.isPlaying) {
-          audioEngine.pause();
+      if (evalRes.shouldClearRemoteUi) {
+        if (evalRes.targetVanished) {
+          syncState.playbackActivity = "idle";
         }
-        const ps = snapshot.playerState;
+        syncState.fullRemoteQueueIds = [];
+        syncState.fullRemoteQueueIndex = 0;
+        syncState.lastFetchedRemoteTrackId = null;
+        syncState.remoteQueueHydrationSeq += 1;
+        syncState.remoteTrackHydrationSeq += 1;
+        syncState.mainQueueHydrationSeq += 1;
+        syncState.lastRemoteAnchorSig = null;
+        set({
+          currentTrack: IDLE_TRACK,
+          currentTrackRaw: null,
+          currentCoverUrl: null,
+          currentAlbumId: null,
+          hasPlayedTrack: false,
+          isPlaying: false,
+          positionSec: 0,
+          playbackAnchor: null,
+          queue: [],
+          queueIndex: -1,
+          userQueueCount: 0,
+          waveActive: false,
+          waveSessionId: null,
+          waveStationLabel: null,
+          wavePinnedTitle: null,
+          playbackSource: null,
+          playHistory: [],
+          offlineFallbackActive: false,
+        });
+      }
+
+      if (evalRes.shouldClaimActiveDeviceOnStartup && ourId && isTauriRuntime()) {
+        void tauriApi.ynisonSetActiveDevice(ourId).catch(() => {});
+        const ps = effectiveSnapshot.playerState;
+        if (evalRes.shouldPullRemoteOnStartup && ps?.trackId) {
+          const pullTrackId = ps.trackId;
+          const ids = ps.trackIds?.length ? ps.trackIds : [pullTrackId];
+          let pullRun: Promise<boolean> | null = null;
+          pullRun = (async (): Promise<boolean> => {
+            try {
+              const tracks = await fetchTracksBatched(ids);
+              const cur = get();
+              if (syncState.role !== "main" || cur.hasPlayedTrack || !cur.account) {
+                return false;
+              }
+              const target =
+                tracks.find((t) => trackKeyMatches(t.id, pullTrackId)) ??
+                findTrackInCache(syncState.trackCache, pullTrackId) ??
+                (await tauriApi.getTrackById(pullTrackId).catch(() => null));
+              if (!target) return false;
+              const anchor = createPlaybackAnchor(
+                ps.progressMs,
+                ps.paused,
+                ps.playbackSpeed,
+                ps.durationMs > 0 ? ps.durationMs : target.durationMs,
+                monotonicNowMs(),
+              );
+              await cur.playTrack(target, tracks.length > 0 ? tracks : undefined, {
+                autoplay: !ps.paused,
+                startSec: computePlaybackPositionSec(anchor, monotonicNowMs()),
+                fromWave: ps.entityType === "RADIO",
+                _syncSource: "remote_sync",
+              });
+              return true;
+            } catch {
+              return false;
+            } finally {
+              if (startupPullPromise === pullRun) {
+                startupPullPromise = null;
+              }
+            }
+          })();
+          startupPullPromise = pullRun;
+        }
+      }
+
+      if (evalRes.controllingRemote) {
+        if (!wasRemote) {
+          syncState.lastFetchedRemoteTrackId = null;
+          syncState.remoteQueueHydrationSeq += 1;
+          syncState.remoteTrackHydrationSeq += 1;
+          syncState.mainQueueHydrationSeq += 1;
+          set({
+            waveActive: false,
+            waveSessionId: null,
+            waveStationLabel: null,
+            wavePinnedTitle: null,
+            playbackSource: null,
+            playHistory: [],
+            userQueueCount: 0,
+            offlineFallbackActive: false,
+          });
+        }
+
+        const ps = effectiveSnapshot.playerState;
         if (!ps) return;
-        const targetKey = nextTarget ?? "";
+        const targetKey = evalRes.nextTargetId ?? "";
         const remoteIds = ps.trackIds ?? [];
 
-        if (pendingQueuePush) {
-          const expired = Date.now() >= pendingQueuePush.until;
-          const wrongDevice = pendingQueuePush.deviceId !== targetKey;
+        if (syncState.pendingQueuePush) {
+          const expired = nowWall >= syncState.pendingQueuePush.untilWallMs;
+          const wrongDevice = syncState.pendingQueuePush.deviceId !== targetKey;
           const confirmed =
-            ps.trackId === pendingQueuePush.trackId &&
-            remoteIds.join(",") === pendingQueuePush.queueSig;
+            trackKeyMatches(ps.trackId, syncState.pendingQueuePush.trackId) &&
+            remoteIds.join(",") === syncState.pendingQueuePush.queueSig;
           if (expired || wrongDevice || confirmed) {
-            pendingQueuePush = null;
+            syncState.pendingQueuePush = null;
           }
         }
 
-        if (pendingRepeatSync && Date.now() >= pendingRepeatSync.until) {
-          pendingRepeatSync = null;
+        if (
+          syncState.pendingRepeatSync &&
+          nowWall >= syncState.pendingRepeatSync.untilWallMs
+        ) {
+          syncState.pendingRepeatSync = null;
         }
         let nextRepeat = prev.repeat;
         if (ps.repeatMode) {
           const mappedRepeat = fromYnisonRepeatMode(ps.repeatMode);
+          const isTargetRadio = ps.entityType === "RADIO";
           const clampedRepeat =
-            prev.waveActive && mappedRepeat === "all" ? "off" : mappedRepeat;
-          if (pendingRepeatSync) {
-            if (clampedRepeat === pendingRepeatSync.mode) {
-              pendingRepeatSync = null;
+            isTargetRadio && mappedRepeat === "all" ? "off" : mappedRepeat;
+          if (syncState.pendingRepeatSync) {
+            if (clampedRepeat === syncState.pendingRepeatSync.mode) {
+              syncState.pendingRepeatSync = null;
             }
           } else if (clampedRepeat !== prev.repeat) {
             nextRepeat = clampedRepeat;
@@ -6058,7 +6663,8 @@ export const useAppStore = create<AppStore>((set, get) => {
         }
 
         const waitingDifferentTrack = Boolean(
-          pendingQueuePush && ps.trackId !== pendingQueuePush.trackId,
+          syncState.pendingQueuePush &&
+            !trackKeyMatches(ps.trackId, syncState.pendingQueuePush.trackId),
         );
         if (waitingDifferentTrack) {
           if (nextRepeat !== prev.repeat) {
@@ -6067,118 +6673,196 @@ export const useAppStore = create<AppStore>((set, get) => {
           return;
         }
 
-        const ignoreStaleRemoteQueue = Boolean(pendingQueuePush);
+        const ignoreStaleRemoteQueue = Boolean(syncState.pendingQueuePush);
         const nextPlaying = !ps.paused;
-        const sigTrackId = ps.trackId ?? "";
-        const prevSig = lastRemoteProgressSig;
-        const isDuplicateSnapshot = Boolean(
-          prevSig &&
-            prevSig.deviceId === targetKey &&
-            prevSig.trackId === sigTrackId &&
-            prevSig.progressMs === ps.progressMs &&
-            prevSig.timestampMs === ps.timestampMs &&
-            prevSig.paused === ps.paused,
-        );
-        const isOlderOutOfOrder = Boolean(
-          prevSig &&
-            prevSig.deviceId === targetKey &&
-            prevSig.trackId === sigTrackId &&
-            !prevSig.paused &&
-            !ps.paused &&
-            ps.timestampMs > 0 &&
-            ps.timestampMs < prevSig.timestampMs,
-        );
+        const fallbackDurMs =
+          prev.currentTrack.durationSec > 0
+            ? prev.currentTrack.durationSec * 1000
+            : 0;
+        const { anchor, isDuplicate, isOlderOutOfOrder } =
+          resolveRemotePlaybackAnchor(
+            syncState,
+            targetKey,
+            ps,
+            effectiveSnapshot.receivedAtMonotonicMs ?? 0,
+            nowMono,
+            fallbackDurMs,
+          );
 
-        const trackChanged = Boolean(ps.trackId && ps.trackId !== prev.currentTrack.id);
+        const trackChanged = Boolean(
+          ps.trackId && !trackKeyMatches(ps.trackId, prev.currentTrack.id),
+        );
         const playStateChanged = nextPlaying !== prev.isPlaying;
-        const nextPos = computeEffectiveRemotePosSec(ps, prev.currentTrack.durationSec);
+        const nextPos = computePlaybackPositionSec(anchor, nowMono);
         const posDrift = Math.abs(nextPos - prev.positionSec);
 
         let shouldSnapPos = false;
         if (trackChanged || playStateChanged) {
           shouldSnapPos = true;
-        } else if (!isDuplicateSnapshot && !isOlderOutOfOrder) {
+        } else if (!isDuplicate && !isOlderOutOfOrder) {
           shouldSnapPos = !nextPlaying ? posDrift > 0.25 : posDrift > 1.8;
-        }
-
-        if (!isOlderOutOfOrder) {
-          lastRemoteProgressSig = {
-            deviceId: targetKey,
-            trackId: sigTrackId,
-            progressMs: ps.progressMs,
-            timestampMs: ps.timestampMs,
-            paused: ps.paused,
-          };
         }
 
         let nextRemoteQueue = prev.queue;
         let nextRemoteIdx = prev.queueIndex;
         if (!ignoreStaleRemoteQueue) {
-          if (
-            remoteIds.length > 0 &&
-            (remoteIds.length !== prev.queue.length ||
-              remoteIds.some((id, i) => prev.queue[i]?.id !== id))
-          ) {
-            const byId = new Map(prev.queue.map((t) => [t.id, t]));
-            const knownTracks: TrackItem[] = [];
-            for (const id of remoteIds) {
-              const found = byId.get(id);
-              if (found) knownTracks.push(found);
+          if (remoteIds.length > 0) {
+            syncState.fullRemoteQueueIds = [...remoteIds];
+            syncState.fullRemoteQueueIndex =
+              ps.currentIndex >= 0 ? ps.currentIndex : 0;
+
+            const queueChanged =
+              remoteIds.length !== prev.queue.length ||
+              remoteIds.some((id, i) => !trackKeyMatches(prev.queue[i]?.id, id));
+
+            const byId = new Map<string, TrackItem>();
+            for (const t of prev.queue) {
+              indexTrackInCache(syncState.trackCache, t);
+              byId.set(t.id, t);
+              const base = normalizeTrackId(t.id);
+              if (base) byId.set(base, t);
             }
-            if (knownTracks.length > 0) {
-              nextRemoteQueue = knownTracks;
-              const tid = ps.trackId || remoteIds[ps.currentIndex] || "";
-              const mappedIdx = knownTracks.findIndex((t) => t.id === tid);
-              if (mappedIdx >= 0) nextRemoteIdx = mappedIdx;
-            }
-            if (remoteIds.some((id) => !byId.has(id)) && isTauriRuntime()) {
-              const center = Math.max(
-                0,
-                Math.min(
-                  remoteIds.length - 1,
-                  ps.currentIndex >= 0 ? ps.currentIndex : 0,
-                ),
+
+            if (queueChanged) {
+              const knownTracks = assembleQueueFromIds(
+                remoteIds,
+                syncState.trackCache,
+                byId,
               );
-              const start = Math.max(0, center - 15);
-              const end = Math.min(remoteIds.length, start + 50);
-              const windowIds = remoteIds.slice(start, end);
-              const fetchSeq = ++remoteQueueFetchSeq;
-              void Promise.all(
-                windowIds.map((id) =>
-                  byId.has(id)
-                    ? Promise.resolve(byId.get(id)!)
-                    : tauriApi.getTrackById(id).catch(() => null),
-                ),
-              ).then((loaded) => {
-                if (fetchSeq !== remoteQueueFetchSeq || pendingQueuePush) return;
-                const cur = get();
-                if (!isRemoteControlActive(cur)) return;
-                const clean = loaded.filter((t): t is TrackItem => t !== null);
-                if (clean.length === 0) return;
-                const activeTid =
-                  cur.ynisonState?.playerState?.trackId || cur.currentTrack.id;
-                const activeIdx = Math.max(
-                  0,
-                  clean.findIndex((t) => t.id === activeTid),
+              if (knownTracks.length > 0) {
+                nextRemoteQueue = knownTracks;
+                const tid = ps.trackId || remoteIds[ps.currentIndex] || "";
+                nextRemoteIdx = resolveAssembledQueueIndex(
+                  remoteIds,
+                  knownTracks,
+                  ps.currentIndex >= 0
+                    ? ps.currentIndex
+                    : syncState.fullRemoteQueueIndex,
+                  tid,
                 );
-                set({ queue: clean, queueIndex: activeIdx });
-              });
+              }
+              const { windowMissingIds, backgroundMissingIds } =
+                planTrackHydrationBatches(
+                  remoteIds,
+                  ps.currentIndex >= 0 ? ps.currentIndex : 0,
+                  syncState.trackCache,
+                  byId,
+                );
+
+              if (
+                (windowMissingIds.length > 0 || backgroundMissingIds.length > 0) &&
+                isTauriRuntime()
+              ) {
+                const fetchSeq = ++syncState.remoteQueueHydrationSeq;
+                void (async () => {
+                  if (windowMissingIds.length > 0) {
+                    await fetchTracksBatched(windowMissingIds);
+                    if (
+                      fetchSeq !== syncState.remoteQueueHydrationSeq ||
+                      syncState.pendingQueuePush ||
+                      syncState.role !== "passive_connected"
+                    ) {
+                      return;
+                    }
+                    const cur = get();
+                    if (!isRemoteControlActive(cur)) return;
+                    const assembled = assembleQueueFromIds(
+                      syncState.fullRemoteQueueIds,
+                      syncState.trackCache,
+                      byId,
+                    );
+                    if (assembled.length > 0) {
+                      const activeTid =
+                        cur.ynisonState?.playerState?.trackId ||
+                        cur.currentTrack.id;
+                      const targetRemoteIdx =
+                        cur.ynisonState?.playerState?.currentIndex ??
+                        syncState.fullRemoteQueueIndex;
+                      const activeIdx = resolveAssembledQueueIndex(
+                        syncState.fullRemoteQueueIds,
+                        assembled,
+                        targetRemoteIdx,
+                        activeTid,
+                      );
+                      set({ queue: assembled, queueIndex: activeIdx });
+                    }
+                  }
+                  if (backgroundMissingIds.length > 0) {
+                    await fetchTracksBatched(backgroundMissingIds);
+                    if (
+                      fetchSeq !== syncState.remoteQueueHydrationSeq ||
+                      syncState.pendingQueuePush ||
+                      syncState.role !== "passive_connected"
+                    ) {
+                      return;
+                    }
+                    const cur = get();
+                    if (!isRemoteControlActive(cur)) return;
+                    const fullAssembled = assembleQueueFromIds(
+                      syncState.fullRemoteQueueIds,
+                      syncState.trackCache,
+                      byId,
+                    );
+                    if (fullAssembled.length > 0) {
+                      const activeTid =
+                        cur.ynisonState?.playerState?.trackId ||
+                        cur.currentTrack.id;
+                      const targetRemoteIdx =
+                        cur.ynisonState?.playerState?.currentIndex ??
+                        syncState.fullRemoteQueueIndex;
+                      const activeIdx = resolveAssembledQueueIndex(
+                        syncState.fullRemoteQueueIds,
+                        fullAssembled,
+                        targetRemoteIdx,
+                        activeTid,
+                      );
+                      set({ queue: fullAssembled, queueIndex: activeIdx });
+                    }
+                  }
+                })();
+              }
+            } else if (ps.trackId) {
+              const targetRemoteIdx =
+                ps.currentIndex >= 0
+                  ? ps.currentIndex
+                  : syncState.fullRemoteQueueIndex;
+              if (
+                targetRemoteIdx >= 0 &&
+                targetRemoteIdx < remoteIds.length
+              ) {
+                nextRemoteIdx = resolveAssembledQueueIndex(
+                  remoteIds,
+                  prev.queue,
+                  targetRemoteIdx,
+                  ps.trackId,
+                );
+              } else {
+                const curAtIdx = prev.queue[prev.queueIndex];
+                if (trackKeyMatches(curAtIdx?.id, ps.trackId)) {
+                  nextRemoteIdx = prev.queueIndex;
+                } else {
+                  const foundIdx = prev.queue.findIndex((t) =>
+                    trackKeyMatches(t.id, ps.trackId),
+                  );
+                  if (foundIdx >= 0) nextRemoteIdx = foundIdx;
+                }
+              }
             }
-          } else if (ps.trackId) {
-            const curAtIdx = prev.queue[prev.queueIndex];
-            if (curAtIdx?.id === ps.trackId) {
-              nextRemoteIdx = prev.queueIndex;
-            } else {
-              const foundIdx = prev.queue.findIndex((t) => t.id === ps.trackId);
-              if (foundIdx >= 0) nextRemoteIdx = foundIdx;
-            }
+          } else {
+            syncState.fullRemoteQueueIds = [];
+            syncState.fullRemoteQueueIndex = 0;
           }
+        }
+
+        if (!ps.trackId) {
+          return;
         }
 
         set((cur) => ({
           isPlaying: nextPlaying,
           repeat: nextRepeat,
           positionSec: shouldSnapPos ? nextPos : cur.positionSec,
+          playbackAnchor: anchor,
           queue: nextRemoteQueue,
           queueIndex: nextRemoteIdx,
           hasPlayedTrack: ps.trackId ? true : cur.hasPlayedTrack,
@@ -6191,19 +6875,60 @@ export const useAppStore = create<AppStore>((set, get) => {
               : cur.currentTrack,
         }));
 
-        if (
-          ps.trackId &&
-          ps.trackId !== prev.currentTrack.id &&
-          ps.trackId !== lastFetchedRemoteTrackId &&
+        const cachedTrack =
+          nextRemoteQueue.find((t) => trackKeyMatches(t.id, ps.trackId)) ??
+          findTrackInCache(syncState.trackCache, ps.trackId);
+
+        if (cachedTrack && (!trackKeyMatches(prev.currentTrack.id, cachedTrack.id) || !prev.hasPlayedTrack)) {
+          syncState.lastFetchedRemoteTrackId = ps.trackId;
+          const cur = get();
+          const { primaryRgb: coverRgb, secondaryRgb } = applyTrackAccent(
+            cachedTrack,
+            !cur.isPlaying,
+            cur.activeCoverRgb,
+          );
+          set({
+            currentTrack: {
+              id: cachedTrack.id,
+              title: cachedTrack.title,
+              artist: cachedTrack.artist,
+              album: cachedTrack.album,
+              durationSec: Math.max(1, Math.round(cachedTrack.durationMs / 1000)),
+              qualityLabel: "YNISON",
+            },
+            currentTrackRaw: cachedTrack,
+            currentCoverUrl: cachedTrack.coverUrl,
+            currentAlbumId: cachedTrack.albumId,
+            activeCoverRgb: coverRgb,
+            activeSecondaryRgb: secondaryRgb,
+            hasPlayedTrack: true,
+          });
+        } else if (
+          !cachedTrack &&
+          !trackKeyMatches(ps.trackId, prev.currentTrack.id) &&
+          !trackKeyMatches(ps.trackId, syncState.lastFetchedRemoteTrackId) &&
           isTauriRuntime()
         ) {
-          lastFetchedRemoteTrackId = ps.trackId;
           const targetTrackId = ps.trackId;
-          void tauriApi
-            .getTrackById(targetTrackId)
-            .then((track) => {
+          const hydrationSeq = ++syncState.remoteTrackHydrationSeq;
+          void fetchTracksBatched([targetTrackId])
+            .then((tracks) => {
+              const track =
+                tracks.find((t) => trackKeyMatches(t.id, targetTrackId)) ??
+                tracks[0];
+              if (!track) return;
               const cur = get();
-              if (!isRemoteControlActive(cur)) return;
+              if (
+                hydrationSeq !== syncState.remoteTrackHydrationSeq ||
+                !isRemoteControlActive(cur) ||
+                !trackKeyMatches(
+                  cur.ynisonState?.playerState?.trackId,
+                  targetTrackId,
+                )
+              ) {
+                return;
+              }
+              syncState.lastFetchedRemoteTrackId = targetTrackId;
               const { primaryRgb: coverRgb, secondaryRgb } = applyTrackAccent(
                 track,
                 !cur.isPlaying,
@@ -6226,93 +6951,275 @@ export const useAppStore = create<AppStore>((set, get) => {
                 hasPlayedTrack: true,
               });
             })
-            .catch(() => {});
+            .catch(() => {
+              if (syncState.lastFetchedRemoteTrackId === targetTrackId) {
+                syncState.lastFetchedRemoteTrackId = null;
+              }
+            });
         }
         return;
       }
 
-      // Apply incoming volume changes directed at our own device
+      // Apply incoming volume changes directed at our own device (BUG-12 single authority on Android)
       if (ourId) {
-        const selfDev = snapshot.devices.find((d) => d.deviceId === ourId);
+        const selfDev = effectiveSnapshot.devices.find(
+          (d) => d.deviceId === ourId,
+        );
         if (
           selfDev &&
           selfDev.volumeFromDeviceId &&
           selfDev.volumeFromDeviceId !== ourId &&
-          (selfDev.volumeTimestampMs ?? 0) > lastRemoteVolumeTs
+          (selfDev.volumeTimestampMs ?? 0) > syncState.lastRemoteVolumeTs
         ) {
-          lastRemoteVolumeTs = selfDev.volumeTimestampMs ?? 0;
-          const remoteVol = Math.max(0, Math.min(1, selfDev.volume));
-          audioEngine.setVolume(remoteVol);
+          syncState.lastRemoteVolumeTs = selfDev.volumeTimestampMs ?? 0;
+          const remoteVol = Number.isFinite(selfDev.volume)
+            ? Math.max(0, Math.min(1, selfDev.volume))
+            : prev.volume;
+          applyLocalAudioVolume(remoteVol, prev.bootstrap?.platform);
           set({ volume: remoteVol });
           persistCurrentSettings();
-          if (prev.bootstrap?.platform === "android") {
-            (
-              window as unknown as {
-                AndroidMedia?: { setSystemVolume?: (v: number) => void };
-              }
-            ).AndroidMedia?.setSystemVolume?.(remoteVol);
-          }
         }
       }
 
-      const ps = snapshot.playerState;
-      if (!ps) return;
+      const ps = effectiveSnapshot.playerState;
+      const effect = evalRes.mainEffect;
+      if (!ps || !effect) return;
 
-      const transferredToUs =
-        Boolean(ourId) &&
-        !wasActiveLocal &&
-        snapshot.activeDeviceId === ourId;
-      const remoteCommandForUs =
-        Boolean(ourId) &&
-        snapshot.activeDeviceId === ourId &&
-        Boolean(ps.fromDeviceId) &&
-        ps.fromDeviceId !== ourId &&
-        ps.timestampMs > lastRemoteAppliedTs;
+      if (effect.shouldUpdateRepeat !== null) {
+        set({ repeat: effect.shouldUpdateRepeat });
+      }
 
-      if (transferredToUs || remoteCommandForUs) {
-        lastRemoteAppliedTs = Math.max(lastRemoteAppliedTs, ps.timestampMs);
-        suppressingYnisonReport = true;
-        window.setTimeout(() => {
-          suppressingYnisonReport = false;
-        }, 900);
-
-        if (
-          ps.trackId &&
-          (ps.trackId !== prev.currentTrack.id || !prev.hasPlayedTrack) &&
-          isTauriRuntime()
-        ) {
-          void tauriApi
-            .getTrackById(ps.trackId)
-            .then((track) => {
-              void get().playTrack(track, undefined, {
-                autoplay: !ps.paused,
-                startSec: computeEffectiveRemotePosSec(ps, track.durationMs / 1000),
-              });
-            })
-            .catch(() => {});
+      if (effect.shouldUpdateQueueIds && effect.shouldUpdateQueueIds.length > 0) {
+        const incomingIds = effect.shouldUpdateQueueIds;
+        const incomingIdx = effect.shouldUpdateQueueIndex ?? 0;
+        const byId = new Map<string, TrackItem>();
+        for (const t of get().queue) {
+          indexTrackInCache(syncState.trackCache, t);
+          byId.set(t.id, t);
+          const base = normalizeTrackId(t.id);
+          if (base) byId.set(base, t);
+        }
+        const missing = incomingIds.filter(
+          (id) => !findTrackInCache(syncState.trackCache, id) && !byId.has(id),
+        );
+        const mainQueueSeq = ++syncState.mainQueueHydrationSeq;
+        const expectedEpoch = syncState.localMutationEpoch;
+        const applyQueue = () => {
+          const cur = get();
+          if (
+            mainQueueSeq !== syncState.mainQueueHydrationSeq ||
+            expectedEpoch !== syncState.localMutationEpoch ||
+            syncState.role !== "main" ||
+            isRemoteControlActive(cur)
+          ) {
+            return;
+          }
+          const assembled = assembleQueueFromIds(
+            incomingIds,
+            syncState.trackCache,
+            byId,
+          );
+          if (assembled.length > 0) {
+            const activeId = ps.trackId || cur.currentTrack.id;
+            const resolvedIdx = resolveAssembledQueueIndex(
+              incomingIds,
+              assembled,
+              incomingIdx,
+              activeId,
+            );
+            set({ queue: assembled, queueIndex: resolvedIdx });
+          }
+        };
+        if (missing.length > 0 && isTauriRuntime()) {
+          void fetchTracksBatched(missing).then(() => applyQueue());
         } else {
-          const targetSec = computeEffectiveRemotePosSec(ps, prev.currentTrack.durationSec);
-          if (Math.abs(targetSec - prev.positionSec) > 2.0) {
-            audioEngine.seek(targetSec);
-            set({ positionSec: targetSec });
+          applyQueue();
+        }
+      }
+
+      if (effect.shouldLoadTrackId) {
+        const targetId = effect.shouldLoadTrackId;
+        const startSec = Math.max(0, ps.progressMs / 1000);
+        const cached =
+          get().queue.find((t) => trackKeyMatches(t.id, targetId)) ??
+          findTrackInCache(syncState.trackCache, targetId);
+        if (cached) {
+          void get().playTrack(cached, undefined, {
+            autoplay: !ps.paused,
+            startSec,
+            fromWave: effect.preserveWave,
+            _syncSource: "remote_sync",
+          });
+        } else if (isTauriRuntime()) {
+          const trackHydrationSeq = ++syncState.remoteTrackHydrationSeq;
+          const expectedEpoch = syncState.localMutationEpoch;
+          void fetchTracksBatched([targetId]).then((tracks) => {
+            const cur = get();
+            if (
+              trackHydrationSeq !== syncState.remoteTrackHydrationSeq ||
+              expectedEpoch !== syncState.localMutationEpoch ||
+              syncState.role !== "main" ||
+              isRemoteControlActive(cur)
+            ) {
+              return;
+            }
+            const track =
+              tracks.find((t) => trackKeyMatches(t.id, targetId)) ?? tracks[0];
+            if (!track) return;
+            void cur.playTrack(track, undefined, {
+              autoplay: !ps.paused,
+              startSec,
+              fromWave: effect.preserveWave,
+              _syncSource: "remote_sync",
+            });
+          });
+        }
+      } else {
+        if (effect.shouldSeekSec !== null) {
+          const cur = get();
+          audioEngine.seek(effect.shouldSeekSec);
+          set({
+            positionSec: effect.shouldSeekSec,
+            playbackAnchor: createPlaybackAnchor(
+              effect.shouldSeekSec * 1000,
+              effect.shouldSetPaused !== null ? effect.shouldSetPaused : !cur.isPlaying,
+              1,
+              cur.currentTrack.durationSec * 1000,
+              monotonicNowMs(),
+            ),
+          });
+        }
+        if (effect.shouldSetPaused === true) {
+          syncState.pendingRemoteEchoGuard = {
+            trackId: get().currentTrack.id,
+            paused: true,
+            statusTs: syncState.lastAppliedRemoteStatusTs,
+          };
+          if (get().isPlaying) {
+            syncState.activeAudioOrigin = "remote_sync";
           }
-          if (ps.paused && prev.isPlaying) {
-            audioEngine.pause();
-          } else if (!ps.paused && !prev.isPlaying && prev.hasPlayedTrack) {
-            void audioEngine.play().catch(() => {});
-          }
+          audioEngine.pause();
+        } else if (effect.shouldSetPaused === false) {
+          syncState.pendingRemoteEchoGuard = {
+            trackId: get().currentTrack.id,
+            paused: false,
+            statusTs: syncState.lastAppliedRemoteStatusTs,
+          };
+          syncState.activeAudioOrigin = "remote_sync";
+          void audioEngine.play().catch(() => {
+            syncState.activeAudioOrigin = "local_user";
+            syncState.pendingRemoteEchoGuard = null;
+          });
         }
       }
     },
 
+    bootstrapYnisonAndSession: async () => {
+      if (!isTauriRuntime()) {
+        await get().restoreLastSession();
+        return;
+      }
+      syncState.role = "connecting_bootstrap";
+      syncState.bootstrapDeadlineMonotonicMs = monotonicNowMs() + 1800;
+      set({ syncRole: "connecting_bootstrap" });
+
+      const waitForInitialSnapshot = new Promise<void>((resolve) => {
+        if (syncState.startupHandled) {
+          resolve();
+          return;
+        }
+        let settled = false;
+        const done = () => {
+          if (settled) return;
+          settled = true;
+          if (bootstrapYnisonResolve === done) {
+            bootstrapYnisonResolve = null;
+          }
+          resolve();
+        };
+        bootstrapYnisonResolve = done;
+        window.setTimeout(done, 1800);
+      });
+
+      await Promise.allSettled([
+        get().refreshYnisonState(),
+        waitForInitialSnapshot,
+      ]);
+
+      if (startupPullPromise) {
+        await startupPullPromise;
+      }
+
+      if (get().syncRole === "connecting_bootstrap") {
+        syncState.role = "solo";
+        set({ syncRole: "solo" });
+      }
+      const afterBootstrap = get();
+      if (
+        afterBootstrap.syncRole !== "passive_connected" &&
+        afterBootstrap.syncRole !== "main" &&
+        (syncState.role as SyncRole) !== "passive_connected" &&
+        (syncState.role as SyncRole) !== "main" &&
+        !afterBootstrap.hasPlayedTrack
+      ) {
+        await get().restoreLastSession();
+      }
+    },
+
+    recomputePlaybackPosition: () => {
+      const s = get();
+      const isRemote = isRemoteControlActive(s);
+      if (isRemote && s.playbackAnchor) {
+        const sec = computePlaybackPositionSec(s.playbackAnchor, monotonicNowMs());
+        set({ positionSec: sec });
+        return sec;
+      }
+      if (!isRemote && s.hasPlayedTrack) {
+        const sec = audioEngine.currentTime();
+        set({
+          positionSec: sec,
+          playbackAnchor: createPlaybackAnchor(
+            sec * 1000,
+            !s.isPlaying,
+            1,
+            s.currentTrack.durationSec * 1000,
+            monotonicNowMs(),
+          ),
+        });
+        return sec;
+      }
+      return s.positionSec;
+    },
+
     refreshYnisonState: async () => {
       if (!isTauriRuntime()) return;
-      try {
-        const snap = await tauriApi.refreshDevices();
-        get().setYnisonState(snap);
-      } catch {
-        // ignore
+      if (refreshYnisonInFlight) return refreshYnisonInFlight;
+      refreshYnisonInFlight = (async () => {
+        try {
+          syncState.lastDeviceDiscoveryMonotonicMs = monotonicNowMs();
+          const snap = await tauriApi.refreshDevices();
+          get().setYnisonState(snap);
+        } catch {
+          // ignore
+        } finally {
+          refreshYnisonInFlight = null;
+        }
+      })();
+      return refreshYnisonInFlight;
+    },
+
+    discoverDevicesIfNeeded: async (force = false) => {
+      if (!isTauriRuntime()) return;
+      const nowMono = monotonicNowMs();
+      if (
+        !force &&
+        syncState.lastDeviceDiscoveryMonotonicMs > 0 &&
+        nowMono - syncState.lastDeviceDiscoveryMonotonicMs <
+          DEVICE_DISCOVERY_COOLDOWN_MS
+      ) {
+        return;
       }
+      await get().refreshYnisonState();
     },
 
     reconcileYnisonSync: async () => {
@@ -6320,6 +7227,7 @@ export const useAppStore = create<AppStore>((set, get) => {
       const state = get();
       if (!state.account) return;
       if (isRemoteControlActive(state)) {
+        state.recomputePlaybackPosition();
         try {
           const snap = await tauriApi.ynisonSyncNow();
           get().setYnisonState(snap);
@@ -6327,7 +7235,9 @@ export const useAppStore = create<AppStore>((set, get) => {
           // ignore
         }
       } else if (
+        syncState.role === "main" &&
         state.ynisonState?.connectionState === "connected" &&
+        state.isPlaying &&
         state.hasPlayedTrack &&
         state.currentTrack.id !== "idle"
       ) {
@@ -6336,12 +7246,55 @@ export const useAppStore = create<AppStore>((set, get) => {
     },
 
     disconnectYnison: async () => {
-      const ourId = get().bootstrap?.deviceId ?? null;
-      pendingTargetSwitch = null;
-      pendingQueuePush = null;
-      pendingRepeatSync = null;
-      lastRemoteProgressSig = null;
-      set({ ynisonControlTargetId: ourId });
+      const wasRemote = isRemoteControlActive(get());
+      clearSyncTimers();
+      syncState.pendingTargetSwitch = null;
+      syncState.pendingQueuePush = null;
+      syncState.pendingRepeatSync = null;
+      syncState.pendingRemoteVolume = {};
+      syncState.positionAnchor = null;
+      syncState.pendingRemoteEchoGuard = null;
+      syncState.activeAudioOrigin = "local_user";
+      syncState.lastRemoteVolumeTs = 0;
+      syncState.lastRemoteAnchorSig = null;
+      syncState.lastAppliedRemoteStatusTs = 0;
+      syncState.lastAppliedRemoteQueueTs = 0;
+      syncState.lastFetchedRemoteTrackId = null;
+      syncState.remoteQueueHydrationSeq += 1;
+      syncState.remoteTrackHydrationSeq += 1;
+      syncState.mainQueueHydrationSeq += 1;
+      syncState.fullRemoteQueueIds = [];
+      syncState.fullRemoteQueueIndex = 0;
+
+      if (wasRemote) {
+        syncState.role = "solo";
+        syncState.playbackActivity = "idle";
+        audioEngine.setRemoteMode(false);
+        set({
+          ynisonControlTargetId: null,
+          syncRole: "solo",
+          currentTrack: IDLE_TRACK,
+          currentTrackRaw: null,
+          currentCoverUrl: null,
+          currentAlbumId: null,
+          hasPlayedTrack: false,
+          isPlaying: false,
+          positionSec: 0,
+          playbackAnchor: null,
+          queue: [],
+          queueIndex: -1,
+          userQueueCount: 0,
+          waveActive: false,
+          waveSessionId: null,
+          waveStationLabel: null,
+          wavePinnedTitle: null,
+          playbackSource: null,
+          playHistory: [],
+        });
+      } else {
+        syncState.role = "solo";
+        set({ ynisonControlTargetId: null, syncRole: "solo" });
+      }
       if (!isTauriRuntime()) return;
       try {
         await tauriApi.ynisonDisconnect();
@@ -6354,103 +7307,43 @@ export const useAppStore = create<AppStore>((set, get) => {
       if (!isTauriRuntime()) return;
       try {
         await tauriApi.ynisonReconnect();
-        const snap = await tauriApi.refreshDevices();
-        get().setYnisonState(snap);
+        await get().refreshYnisonState();
       } catch {
         // ignore
       }
     },
 
+    attachToActiveDevice: async (deviceId) => {
+      await executeDeviceSelection(deviceId, { forceAttach: true });
+    },
+
+    transferPlaybackTo: async (deviceId) => {
+      await executeDeviceSelection(deviceId, { forceTransfer: true });
+    },
+
+    takeoverToLocal: async () => {
+      const ourId = get().bootstrap?.deviceId;
+      if (!ourId) return;
+      await executeDeviceSelection(ourId, {});
+    },
+
     selectYnisonDevice: async (deviceId) => {
-      const state = get();
-      const ourId = state.bootstrap?.deviceId;
-      const wasRemote = isRemoteControlActive(state);
-      const isNowLocal = Boolean(ourId && deviceId === ourId);
-      const wasPlaying = state.isPlaying;
-      const curPosMs = Math.round(state.positionSec * 1000);
-      const allowLocal = isCastDeviceId(deviceId);
-      const shouldPushQueue = Boolean(
-        !isNowLocal &&
-          deviceId !== state.ynisonControlTargetId &&
-          state.hasPlayedTrack &&
-          state.currentTrack.id !== "idle" &&
-          (allowLocal || !state.currentTrack.id.startsWith("local:")),
-      );
-      const pushSlice = shouldPushQueue
-        ? buildRemoteQueueSlice(
-            state.queue,
-            state.queueIndex,
-            state.currentTrack.id,
-            allowLocal,
-          )
-        : null;
-      const pushEntity = shouldPushQueue ? buildLocalYnisonEntity(state) : null;
-
-      pendingTargetSwitch = { deviceId, until: Date.now() + 3000 };
-      if (shouldPushQueue && pushSlice && pushSlice.trackIds.length > 0) {
-        pendingQueuePush = {
-          deviceId,
-          trackId: pushSlice.trackIds[pushSlice.currentIndex] ?? state.currentTrack.id,
-          queueSig: pushSlice.trackIds.join(","),
-          until: Date.now() + 4000,
-        };
-      } else {
-        pendingQueuePush = null;
-      }
-      lastRemoteProgressSig = null;
-      set({ ynisonControlTargetId: deviceId });
-
-      if (!isNowLocal && wasPlaying) {
-        audioEngine.pause();
-      }
-
-      if (isTauriRuntime()) {
-        await tauriApi.ynisonSetActiveDevice(deviceId).catch(() => {});
-      }
-
-      if (isNowLocal && wasRemote) {
-        pendingQueuePush = null;
-        pendingRepeatSync = null;
-        const ps = state.ynisonState?.playerState;
-        if (ps?.trackId && isTauriRuntime()) {
-          try {
-            const track = await tauriApi.getTrackById(ps.trackId);
-            const preservedQueue = state.queue.some((t) => t.id === track.id)
-              ? state.queue
-              : undefined;
-            await get().playTrack(track, preservedQueue, {
-              autoplay: !ps.paused,
-              startSec: computeEffectiveRemotePosSec(ps, track.durationMs / 1000),
-            });
-          } catch {
-            // ignore
-          }
-        }
-      } else if (
-        shouldPushQueue &&
-        pushSlice &&
-        pushSlice.trackIds.length > 0 &&
-        pushEntity &&
-        isTauriRuntime()
-      ) {
-        await tauriApi
-          .ynisonRemoteControl({
-            type: "play_queue",
-            trackIds: pushSlice.trackIds,
-            currentIndex: pushSlice.currentIndex,
-            entityId: pushEntity.entityId,
-            entityType: pushEntity.entityType,
-            paused: !wasPlaying,
-            progressMs: curPosMs,
-            durationMs: Math.max(0, Math.round(state.currentTrack.durationSec * 1000)),
-            repeatMode: toYnisonRepeatMode(state.repeat),
-          })
-          .catch(() => {});
-      }
+      await executeDeviceSelection(deviceId, {});
     },
 
     setRemoteDeviceVolume: (deviceId, volume) => {
+      if (!deviceId || !Number.isFinite(volume)) return;
       const clamped = Math.max(0, Math.min(1, volume));
+      const nowMono = monotonicNowMs();
+      const prevDev = get().ynisonState?.devices.find(
+        (d) => d.deviceId === deviceId,
+      );
+      syncState.pendingRemoteVolume[deviceId] = {
+        volume: clamped,
+        untilMonotonicMs: nowMono + 1500,
+        setAtWallMs: Date.now(),
+        baselineRemoteVolumeTs: prevDev?.volumeTimestampMs ?? 0,
+      };
       set((s) => {
         if (!s.ynisonState) return s;
         return {
@@ -6463,7 +7356,7 @@ export const useAppStore = create<AppStore>((set, get) => {
         };
       });
       if (isTauriRuntime()) {
-        void tauriApi.ynisonSetVolume(deviceId, clamped).catch(() => {});
+        remoteVolumeCoalescer.schedule(deviceId, clamped);
       }
     },
 
@@ -7071,6 +7964,7 @@ export const useAppStore = create<AppStore>((set, get) => {
       if (isRemoteControlActive(updated)) {
         syncRemoteQueue(updated);
       } else {
+        recordLocalClaimFromState(updated.ynisonState?.playerState);
         reportLocalStateToYnison(updated);
       }
     },
@@ -7109,6 +8003,7 @@ export const useAppStore = create<AppStore>((set, get) => {
       if (isRemoteControlActive(updated)) {
         syncRemoteQueue(updated);
       } else {
+        recordLocalClaimFromState(updated.ynisonState?.playerState);
         reportLocalStateToYnison(updated);
       }
     },
@@ -7156,6 +8051,7 @@ export const useAppStore = create<AppStore>((set, get) => {
       if (isRemoteControlActive(updated)) {
         syncRemoteQueue(updated);
       } else {
+        recordLocalClaimFromState(updated.ynisonState?.playerState);
         reportLocalStateToYnison(updated);
       }
     },
@@ -7236,8 +8132,23 @@ export const useAppStore = create<AppStore>((set, get) => {
     setBootstrap: (bootstrap) => set({ bootstrap }),
     setAccount: (account) => {
       if (!account) {
-        ynisonStartupHandled = false;
-        pendingTargetSwitch = null;
+        clearSyncTimers();
+        startupPullPromise = null;
+        if (bootstrapYnisonResolve) {
+          const resolve = bootstrapYnisonResolve;
+          bootstrapYnisonResolve = null;
+          resolve();
+        }
+        resetSyncCoordinatorState(syncState);
+        audioEngine.setRemoteMode(false);
+        set({
+          account,
+          ynisonState: null,
+          ynisonControlTargetId: null,
+          syncRole: "solo",
+          playbackAnchor: null,
+        });
+        return;
       }
       set({ account });
     },

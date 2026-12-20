@@ -1,8 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useShallow } from "zustand/react/shallow";
-import { Desktop, Screencast, SpeakerHigh } from "@phosphor-icons/react";
+import {
+  Desktop,
+  DeviceMobile,
+  Globe,
+  Screencast,
+  SpeakerHigh,
+  Television,
+} from "@phosphor-icons/react";
 import { useAppStore } from "../../store/appStore";
+import { isLocalOnlyDeviceId, resolveDeviceCategory } from "../../utils/deviceSync";
 import { DevicesDrawer } from "./DevicesDrawer";
 import { useTranslation } from "react-i18next";
 
@@ -42,12 +50,19 @@ export function DevicesPopoverButton() {
 
   const ourId = bootstrap?.deviceId;
   const isRemoteControlling = Boolean(
-    ynisonControlTargetId && ourId && ynisonControlTargetId !== ourId,
+    ynisonControlTargetId &&
+      ourId &&
+      ynisonControlTargetId !== ourId &&
+      (isLocalOnlyDeviceId(ynisonControlTargetId) ||
+        ynisonState?.connectionState !== "disconnected"),
   );
   const remoteTarget = isRemoteControlling
     ? ynisonState?.devices.find((d) => d.deviceId === ynisonControlTargetId) ??
       null
     : null;
+  const targetCategory = remoteTarget
+    ? resolveDeviceCategory(remoteTarget.deviceType, remoteTarget.rawDeviceType)
+    : "desktop";
 
   useEffect(() => {
     if (!devicesPopoverOpen) return;
@@ -93,16 +108,36 @@ export function DevicesPopoverButton() {
             : "text-muted hover:text-fg"
         }`}
       >
-        {remoteTarget?.deviceType === "speaker" ? (
+        {targetCategory === "speaker" ? (
           <SpeakerHigh
             size={18}
             weight={
               devicesPopoverOpen || isRemoteControlling ? "fill" : "regular"
             }
           />
-        ) : remoteTarget?.deviceType === "dlna" ||
-          remoteTarget?.deviceType === "chromecast" ? (
+        ) : targetCategory === "cast" ? (
           <Screencast
+            size={18}
+            weight={
+              devicesPopoverOpen || isRemoteControlling ? "fill" : "regular"
+            }
+          />
+        ) : targetCategory === "mobile" ? (
+          <DeviceMobile
+            size={18}
+            weight={
+              devicesPopoverOpen || isRemoteControlling ? "fill" : "regular"
+            }
+          />
+        ) : targetCategory === "tv" ? (
+          <Television
+            size={18}
+            weight={
+              devicesPopoverOpen || isRemoteControlling ? "fill" : "regular"
+            }
+          />
+        ) : targetCategory === "web" ? (
+          <Globe
             size={18}
             weight={
               devicesPopoverOpen || isRemoteControlling ? "fill" : "regular"
