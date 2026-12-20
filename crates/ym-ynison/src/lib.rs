@@ -569,6 +569,47 @@ impl YnisonManager {
         self.emit_snapshot().await;
     }
 
+    /// Suspends the active WebSocket connection to save battery in background
+    /// while preserving `current_config` so `resume()` can seamlessly reconnect.
+    pub async fn suspend(&self) {
+        if self.current_config.read().await.is_none() {
+            return;
+        }
+        let already_disconnected = self.snapshot.read().await.connection_state
+            == YnisonConnectionState::Disconnected
+            && self.cmd_tx.lock().await.is_none();
+        if already_disconnected {
+            return;
+        }
+        let seq = self.session_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        self.cancel_tx.send_replace(seq);
+        *self.cmd_tx.lock().await = None;
+        *self.cached_versions.write().await = CachedWireVersions::default();
+        {
+            let mut snap = self.snapshot.write().await;
+            snap.connection_state = YnisonConnectionState::Disconnected;
+            snap.last_error = None;
+            snap.snapshot_seq = self.next_snapshot_seq();
+            snap.received_at_monotonic_ms = monotonic_now_ms();
+        }
+        self.emit_snapshot().await;
+    }
+
+    /// Resumes a previously suspended Ynison session if a config is stored and
+    /// no active session is currently running.
+    pub async fn resume(&self) {
+        let cfg = match self.current_config.read().await.clone() {
+            Some(c) => c,
+            None => return,
+        };
+        let is_running = self.cmd_tx.lock().await.is_some()
+            && self.snapshot.read().await.connection_state != YnisonConnectionState::Disconnected;
+        if is_running {
+            return;
+        }
+        self.spawn_epoch(cfg).await;
+    }
+
     pub async fn send_command(&self, cmd: YnisonRemoteCommand) -> Result<(), YnisonError> {
         let tx = self.cmd_tx.lock().await.clone();
         match tx {

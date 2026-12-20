@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { ArrowCounterClockwise } from "@phosphor-icons/react";
 import { EQ_FREQUENCIES } from "../../audio/audioEngine";
 import { useAppStore } from "../../store/appStore";
@@ -59,7 +60,15 @@ function buildSmoothCurvePath(points: { x: number; y: number }[]): string {
 export function GraphicEqualizer() {
   const { t } = useTranslation();
   const { eqEnabled, eqBands, setEqEnabled, setEqBand, setEqPreset } =
-    useAppStore();
+    useAppStore(
+      useShallow((s) => ({
+        eqEnabled: s.eqEnabled,
+        eqBands: s.eqBands,
+        setEqEnabled: s.setEqEnabled,
+        setEqBand: s.setEqBand,
+        setEqPreset: s.setEqPreset,
+      })),
+    );
   const [draggingIdx, setDraggingIdx] = useState<number | null>(null);
   const faderRefs = useRef<(HTMLDivElement | null)[]>([]);
 

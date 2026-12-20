@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { Check, Copy, Key, QrCode, SignIn, X } from "@phosphor-icons/react";
 import {
@@ -24,7 +25,14 @@ declare global {
 export function AuthModal() {
   const { t } = useTranslation();
   const { authModalOpen, bootstrap, setAuthModalOpen, setAccount } =
-    useAppStore();
+    useAppStore(
+      useShallow((s) => ({
+        authModalOpen: s.authModalOpen,
+        bootstrap: s.bootstrap,
+        setAuthModalOpen: s.setAuthModalOpen,
+        setAccount: s.setAccount,
+      })),
+    );
   const isAndroid = bootstrap?.platform === "android";
 
   const [tab, setTab] = useState<AuthTab>("oauth");

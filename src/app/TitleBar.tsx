@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   CaretLeft,
@@ -32,7 +33,23 @@ export function TitleBar() {
     toggleSidebar,
     navigate,
     runSearch,
-  } = useAppStore();
+  } = useAppStore(
+    useShallow((s) => ({
+      route: s.route,
+      history: s.history,
+      historyIndex: s.historyIndex,
+      searchQuery: s.searchQuery,
+      useNativeTitlebar: s.useNativeTitlebar,
+      titlebarShowPlaybackInfo: s.titlebarShowPlaybackInfo,
+      titlebarShowVersion: s.titlebarShowVersion,
+      bootstrap: s.bootstrap,
+      goBack: s.goBack,
+      goForward: s.goForward,
+      toggleSidebar: s.toggleSidebar,
+      navigate: s.navigate,
+      runSearch: s.runSearch,
+    })),
+  );
 
   const sourceBadge = usePlaybackSourceBadge();
   const appVersion = bootstrap?.version ?? pkg.version;

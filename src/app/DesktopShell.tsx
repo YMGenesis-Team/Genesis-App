@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import {
   ArrowClockwise,
+  Camera,
   Check,
   CopySimple,
   Disc,
@@ -55,6 +56,7 @@ import { LikedTracksView } from "../features/tracks/LikedTracksView";
 import { TrackContextMenu } from "../features/tracks/TrackContextMenu";
 import { TrackList } from "../features/tracks/TrackList";
 import { WhatsNewModal } from "../features/updates/WhatsNewModal";
+import { PlaylistCoverModal } from "../features/playlists/PlaylistCoverModal";
 import { WaveSettingsModal } from "../features/wave/WaveSettingsModal";
 import {
   playlistKey,
@@ -205,10 +207,13 @@ export function DesktopShell() {
   const [confirmDeletePl, setConfirmDeletePl] = useState(false);
   const [renamingPl, setRenamingPl] = useState(false);
   const [renameValue, setRenameValue] = useState("");
+  const [coverModalOpen, setCoverModalOpen] = useState(false);
   const [dedupingPl, setDedupingPl] = useState(false);
 
   useEffect(() => {
     setListFilter("");
+    setRenamingPl(false);
+    setCoverModalOpen(false);
     mainScrollRef.current?.scrollTo({ top: 0 });
   }, [route]);
 
@@ -571,7 +576,7 @@ export function DesktopShell() {
                   )}
 
                   <div className="relative mx-auto flex max-w-6xl flex-col gap-6 sm:flex-row sm:items-end">
-                    <div className="h-44 w-44 shrink-0 overflow-hidden rounded-2xl bg-surface shadow-2xl">
+                    <div className="group/plcover relative h-44 w-44 shrink-0 overflow-hidden rounded-2xl bg-surface shadow-2xl">
                       {route.playlist.coverUrl ? (
                         <img
                           src={route.playlist.coverUrl}
@@ -582,6 +587,18 @@ export function DesktopShell() {
                         <div className="flex h-full w-full items-center justify-center text-subtle">
                           <Playlist size={52} weight="duotone" />
                         </div>
+                      )}
+                      {account && route.playlist.uid === account.account.uid && (
+                        <button
+                          type="button"
+                          onClick={() => setCoverModalOpen(true)}
+                          title={t("playlists.izmenit_oblozhku")}
+                          aria-label={t("playlists.izmenit_oblozhku")}
+                          className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-bg/60 text-xs font-semibold text-fg opacity-0 backdrop-blur-[2px] transition-opacity group-hover/plcover:opacity-100 focus-visible:opacity-100"
+                        >
+                          <Camera size={24} weight="duotone" />
+                          <span>{t("playlists.izmenit_oblozhku")}</span>
+                        </button>
                       )}
                     </div>
                     <div className="min-w-0 flex-1 space-y-3">
@@ -604,6 +621,12 @@ export function DesktopShell() {
                             autoFocus
                             value={renameValue}
                             onChange={(e) => setRenameValue(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Escape") {
+                                e.stopPropagation();
+                                setRenamingPl(false);
+                              }
+                            }}
                             aria-label={t("app.novoe_nazvanie_pleylista")}
                             className="min-w-[220px] rounded-xl bg-surface-2 px-3.5 py-2 font-display text-xl font-bold text-fg focus-visible:ring-2 focus-visible:ring-accent"
                           />
@@ -1136,6 +1159,12 @@ export function DesktopShell() {
       <TitleBar />
       <AuthModal />
       <WaveSettingsModal />
+      <PlaylistCoverModal
+        playlist={
+          coverModalOpen && route.view === "playlist" ? route.playlist : null
+        }
+        onClose={() => setCoverModalOpen(false)}
+      />
       <WhatsNewModal />
       <NowPlayingOverlay />
       <TrackContextMenu />

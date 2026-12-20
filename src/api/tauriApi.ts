@@ -425,6 +425,14 @@ export const tauriApi = {
     }),
   renamePlaylist: (kind: number, title: string) =>
     invoke<PlaylistItem>("rename_playlist", { kind, title }),
+  uploadPlaylistCover: (kind: number, imageBase64: string, mimeType?: string) =>
+    invoke<PlaylistItem>("upload_playlist_cover", {
+      kind,
+      imageBase64,
+      mimeType: mimeType ?? "image/jpeg",
+    }),
+  clearPlaylistCover: (kind: number) =>
+    invoke<PlaylistItem>("clear_playlist_cover", { kind }),
   movePlaylistTrack: (kind: number, from: number, to: number) =>
     invoke<PlaylistItem>("move_playlist_track", { kind, from, to }),
   removePlaylistDuplicates: (kind: number) =>

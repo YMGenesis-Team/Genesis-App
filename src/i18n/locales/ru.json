@@ -620,7 +620,22 @@
     "voydi_v_akkaunt_yandeks_id": "Войди в аккаунт Яндекс ID, чтобы видеть свои и сохранённые плейлисты и закреплять нужные в боковой панели.",
     "voyti_v_akkaunt": "Войти в аккаунт",
     "vse_arg0": "Все ({{arg0}})",
-    "zakrepit_v_paneli": "Закрепить в панели"
+    "zakrepit_v_paneli": "Закрепить в панели",
+    "izmenit_oblozhku": "Изменить обложку",
+    "oblozhka_pleylista": "Обложка плейлиста",
+    "vybrat_novuyu_oblozhku": "Выбрать новую обложку",
+    "vybrat_izobrazhenie": "Выбрать изображение",
+    "peretashchi_fayl_ili_nazhmi": "Перетащи файл сюда или нажми",
+    "vybrat_drugoe_izobrazhenie": "Выбрать другое",
+    "vybrat_fayl": "Выбрать файл",
+    "sbrosit_oblozhku": "Сбросить обложку",
+    "masshtab": "Масштаб",
+    "umenshit": "Уменьшить",
+    "uvelichit": "Увеличить",
+    "vyberi_izobrazhenie": "Выбери файл изображения (JPG, PNG, WebP)",
+    "ne_udalos_prochitat_izobrazhenie": "Не удалось прочитать изображение",
+    "ne_udalos_zagruzit_oblozhku_arg0": "Не удалось загрузить обложку: {{arg0}}",
+    "ne_udalos_sbrosit_oblozhku_arg0": "Не удалось сбросить обложку: {{arg0}}"
   },
   "settings": {
     "0_1s": "-0.1с",

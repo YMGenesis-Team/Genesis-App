@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import {
   Check,
   Disc,
@@ -60,7 +61,21 @@ export function Sidebar() {
     reorderSidebarSections,
     applyWaveSettings,
     startStationWave,
-  } = useAppStore();
+  } = useAppStore(
+    useShallow((s) => ({
+      route: s.route,
+      sidebarCollapsed: s.sidebarCollapsed,
+      playerBarInset: s.playerBarInset,
+      pinnedItems: s.pinnedItems,
+      sidebarSectionOrder: s.sidebarSectionOrder,
+      navigate: s.navigate,
+      togglePinItem: s.togglePinItem,
+      reorderPinnedItems: s.reorderPinnedItems,
+      reorderSidebarSections: s.reorderSidebarSections,
+      applyWaveSettings: s.applyWaveSettings,
+      startStationWave: s.startStationWave,
+    })),
+  );
 
   const [editingTabs, setEditingTabs] = useState(false);
 

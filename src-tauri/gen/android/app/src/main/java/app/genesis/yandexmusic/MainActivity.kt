@@ -54,7 +54,17 @@ class MainActivity : TauriActivity() {
     @Volatile
     var isActivityVisible: Boolean = false
 
+    @Volatile
+    var webViewPaused: Boolean = false
+
+    fun isWebViewActiveForJs(): Boolean {
+      if (!isActivityVisible || webViewPaused) return false
+      val act = instanceRef?.get() ?: return false
+      return !act.isDestroyed && !act.isFinishing && act.mainWebView != null
+    }
+
     fun dispatchWidgetCommandIfAlive(commandJson: String): Boolean {
+      if (!isWebViewActiveForJs()) return false
       val act = instanceRef?.get() ?: return false
       val wv = act.mainWebView ?: return false
       val quoted = org.json.JSONObject.quote(commandJson)
@@ -69,8 +79,13 @@ class MainActivity : TauriActivity() {
 
     fun dispatchMediaAction(action: String, seekSec: Double) {
       val act = instanceRef?.get() ?: return
+      if (act.isDestroyed || act.isFinishing) return
       act.runOnUiThread {
-        act.mainWebView?.evaluateJavascript(
+        val wv = act.mainWebView ?: return@runOnUiThread
+        if (!isActivityVisible && webViewPaused) {
+          act.wakeWebViewBrieflyForBackgroundJs(wv)
+        }
+        wv.evaluateJavascript(
           "window.__genesisMediaAction && window.__genesisMediaAction('$action', $seekSec)",
           null
         )
@@ -78,6 +93,7 @@ class MainActivity : TauriActivity() {
     }
 
     fun dispatchNativeAudioEvent(eventType: String, jsonPayload: String) {
+      if (!isWebViewActiveForJs()) return
       val act = instanceRef?.get() ?: return
       act.runOnUiThread {
         act.mainWebView?.evaluateJavascript(
@@ -87,10 +103,28 @@ class MainActivity : TauriActivity() {
       }
     }
 
+    fun dispatchNativeAudioEventWakeIfAlive(eventType: String, jsonPayload: String): Boolean {
+      val act = instanceRef?.get() ?: return false
+      if (act.isDestroyed || act.isFinishing) return false
+      act.runOnUiThread {
+        val wv = act.mainWebView ?: return@runOnUiThread
+        if (!isActivityVisible && webViewPaused) {
+          act.wakeWebViewBrieflyForBackgroundJs(wv, 5000L)
+        }
+        wv.evaluateJavascript(
+          "window.__genesisNativeAudioEvent && window.__genesisNativeAudioEvent('$eventType', $jsonPayload)",
+          null
+        )
+      }
+      return true
+    }
+
     fun pauseWebViewIfBackground() {
       val act = instanceRef?.get() ?: return
       act.runOnUiThread {
         if (!isActivityVisible && !MediaPlaybackService.shouldKeepBackgroundWebViewAlive()) {
+          act.cancelBackgroundRePause()
+          webViewPaused = true
           act.mainWebView?.onPause()
         }
       }
@@ -111,6 +145,26 @@ class MainActivity : TauriActivity() {
 
   @Volatile
   private var pendingInstallApkFile: File? = null
+
+  private val backgroundRePauseRunnable = Runnable {
+    if (!isActivityVisible && !MediaPlaybackService.shouldKeepBackgroundWebViewAlive() && !isDestroyed && !isFinishing) {
+      webViewPaused = true
+      mainWebView?.onPause()
+    }
+  }
+
+  private fun cancelBackgroundRePause() {
+    mainWebView?.removeCallbacks(backgroundRePauseRunnable)
+  }
+
+  private fun wakeWebViewBrieflyForBackgroundJs(wv: WebView, durationMs: Long = 4000L) {
+    wv.removeCallbacks(backgroundRePauseRunnable)
+    if (webViewPaused) {
+      webViewPaused = false
+      wv.onResume()
+    }
+    wv.postDelayed(backgroundRePauseRunnable, durationMs)
+  }
 
   private val restoreSettingsLauncher = registerForActivityResult(
     ActivityResultContracts.OpenDocument()
@@ -174,13 +228,23 @@ class MainActivity : TauriActivity() {
     if (!raw.isNullOrEmpty()) {
       intent.removeExtra(EXTRA_WIDGET_COMMAND)
       pendingWidgetCommand = raw
-      val wv = mainWebView ?: return
-      val quoted = org.json.JSONObject.quote(raw)
-      runOnUiThread {
-        wv.evaluateJavascript(
-          "window.__genesisWidgetCommand && window.__genesisWidgetCommand($quoted)",
-          null
-        )
+      flushPendingWidgetCommand()
+    }
+  }
+
+  private fun flushPendingWidgetCommand() {
+    val raw = pendingWidgetCommand ?: return
+    if (!isWebViewActiveForJs()) return
+    val wv = mainWebView ?: return
+    val quoted = org.json.JSONObject.quote(raw)
+    runOnUiThread {
+      if (!isWebViewActiveForJs() || pendingWidgetCommand != raw) return@runOnUiThread
+      wv.evaluateJavascript(
+        "(function(){try{if(typeof window.__genesisWidgetCommand==='function'){window.__genesisWidgetCommand($quoted);return true;}}catch(e){}return false;})()"
+      ) { result ->
+        if (result == "true" && pendingWidgetCommand == raw) {
+          pendingWidgetCommand = null
+        }
       }
     }
   }
@@ -248,7 +312,10 @@ class MainActivity : TauriActivity() {
 
   override fun onStart() {
     super.onStart()
+    cancelBackgroundRePause()
     isActivityVisible = true
+    webViewPaused = false
+    mainWebView?.onResume()
     MediaPlaybackService.setActivityVisible(true)
     mainWebView?.evaluateJavascript(
       "window.__genesisSetBackground && window.__genesisSetBackground(false)",
@@ -259,11 +326,14 @@ class MainActivity : TauriActivity() {
 
   override fun onResume() {
     super.onResume()
+    cancelBackgroundRePause()
     isActivityVisible = true
+    webViewPaused = false
     mainWebView?.onResume()
     MediaPlaybackService.setActivityVisible(true)
     MediaPlaybackService.pushPositionSnapshotToJs()
     dispatchForegroundReconcile()
+    flushPendingWidgetCommand()
     val pendingApk = pendingInstallApkFile
     if (pendingApk != null && (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls())) {
       pendingInstallApkFile = null
@@ -273,8 +343,8 @@ class MainActivity : TauriActivity() {
 
   override fun onPause() {
     super.onPause()
-    // Keep JS microtasks alive when local audio is playing or remoteMode && curPlaying && isForeground
     if (MediaPlaybackService.shouldKeepBackgroundWebViewAlive()) {
+      webViewPaused = false
       mainWebView?.onResume()
     }
   }
@@ -282,16 +352,41 @@ class MainActivity : TauriActivity() {
   override fun onStop() {
     isActivityVisible = false
     MediaPlaybackService.setActivityVisible(false)
-    mainWebView?.evaluateJavascript(
-      "window.__genesisSetBackground && window.__genesisSetBackground(true)",
-      null
-    )
+    val wv = mainWebView
     if (MediaPlaybackService.shouldKeepBackgroundWebViewAlive()) {
-      mainWebView?.onResume()
-    } else {
-      mainWebView?.onPause()
+      wv?.evaluateJavascript(
+        "window.__genesisSetBackground && window.__genesisSetBackground(true)",
+        null
+      )
+      webViewPaused = false
+      wv?.onResume()
+    } else if (wv != null) {
+      var pausedAlready = false
+      val pauseNow = Runnable {
+        if (!pausedAlready && !isActivityVisible && !MediaPlaybackService.shouldKeepBackgroundWebViewAlive()) {
+          pausedAlready = true
+          webViewPaused = true
+          wv.onPause()
+        }
+      }
+      wv.evaluateJavascript(
+        "window.__genesisSetBackground && window.__genesisSetBackground(true)"
+      ) {
+        wv.post(pauseNow)
+      }
+      wv.postDelayed(pauseNow, 120L)
     }
     super.onStop()
+  }
+
+  override fun onDestroy() {
+    cancelBackgroundRePause()
+    isActivityVisible = false
+    webViewPaused = true
+    if (instanceRef?.get() === this) {
+      instanceRef = null
+    }
+    super.onDestroy()
   }
 
   override fun onWebViewCreate(webView: WebView) {
@@ -593,6 +688,16 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun setVolume(volume: Float) {
       MediaPlaybackService.setVolumeDirect(volume)
+    }
+
+    @JavascriptInterface
+    fun syncQueue(queueJson: String, currentIndex: Int, repeatMode: String) {
+      MediaPlaybackService.syncQueueDirect(queueJson, currentIndex, repeatMode)
+    }
+
+    @JavascriptInterface
+    fun getPlaybackSnapshot(consumeChanged: Boolean): String {
+      return MediaPlaybackService.getPlaybackSnapshotJson(consumeChanged)
     }
 
     @JavascriptInterface

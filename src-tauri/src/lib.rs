@@ -495,6 +495,7 @@ pub struct AppState {
     pub track_cache: RwLock<HashMap<String, TrackSummary>>,
     pub stats_sync: Arc<StatsSyncService>,
     pub updater: Arc<UpdateManager>,
+    pub bg_wake: Arc<tokio::sync::Notify>,
 }
 
 impl AppState {
@@ -1140,6 +1141,22 @@ async fn remove_track_from_playlist(
         .map_err(|e| e.to_string())
 }
 
+fn update_cached_user_playlist(db: &StorageDb, updated: &PlaylistDto) {
+    if let Ok(Some(mut list)) = db.get_json::<Vec<PlaylistDto>>("user_playlists") {
+        let mut found = false;
+        for item in &mut list {
+            if item.uid == updated.uid && item.kind == updated.kind {
+                *item = updated.clone();
+                found = true;
+                break;
+            }
+        }
+        if found {
+            let _ = db.set_json("user_playlists", &list);
+        }
+    }
+}
+
 #[tauri::command]
 async fn rename_playlist(
     state: tauri::State<'_, AppState>,
@@ -1152,10 +1169,71 @@ async fn rename_playlist(
     }
     let uid = state.resolve_uid().await?;
     let client = state.client.read().await.clone();
-    client
+    let updated = client
         .rename_playlist(uid, kind, trimmed)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    update_cached_user_playlist(&state.db, &updated);
+    Ok(updated)
+}
+
+#[tauri::command]
+async fn upload_playlist_cover(
+    state: tauri::State<'_, AppState>,
+    kind: u64,
+    image_base64: String,
+    mime_type: Option<String>,
+) -> Result<PlaylistDto, String> {
+    use base64::Engine as _;
+
+    let raw = image_base64.trim();
+    let (inferred_mime, b64_payload) = if let Some(rest) = raw.strip_prefix("data:") {
+        if let Some((meta, data)) = rest.split_once(',') {
+            let mime = meta.split(';').next().unwrap_or("image/jpeg").trim();
+            (Some(mime.to_string()), data.trim())
+        } else {
+            (None, raw)
+        }
+    } else {
+        (None, raw)
+    };
+
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(b64_payload)
+        .map_err(|e| format!("Некорректные данные изображения: {e}"))?;
+    if bytes.is_empty() {
+        return Err("Изображение пустое".to_string());
+    }
+    if bytes.len() > 10 * 1024 * 1024 {
+        return Err("Размер изображения превышает 10 МБ".to_string());
+    }
+
+    let mime = mime_type
+        .or(inferred_mime)
+        .unwrap_or_else(|| "image/jpeg".to_string());
+    let uid = state.resolve_uid().await?;
+    let client = state.client.read().await.clone();
+    let updated = client
+        .upload_playlist_cover(uid, kind, bytes, &mime)
+        .await
+        .map_err(|e| e.to_string())?;
+    update_cached_user_playlist(&state.db, &updated);
+    Ok(updated)
+}
+
+#[tauri::command]
+async fn clear_playlist_cover(
+    state: tauri::State<'_, AppState>,
+    kind: u64,
+) -> Result<PlaylistDto, String> {
+    let uid = state.resolve_uid().await?;
+    let client = state.client.read().await.clone();
+    let updated = client
+        .clear_playlist_cover(uid, kind)
+        .await
+        .map_err(|e| e.to_string())?;
+    update_cached_user_playlist(&state.db, &updated);
+    Ok(updated)
 }
 
 #[tauri::command]
@@ -1997,6 +2075,41 @@ async fn get_stats_sync_status(
 #[tauri::command]
 fn set_app_background_state(state: tauri::State<'_, AppState>, in_background: bool) {
     state.stats_sync.set_in_background(in_background);
+    if !in_background {
+        state.bg_wake.notify_waiters();
+    }
+    if cfg!(target_os = "android") {
+        let ynison = Arc::clone(&state.ynison);
+        let cast = Arc::clone(&state.cast);
+        let glagol = Arc::clone(&state.glagol);
+        let stats_sync = Arc::clone(&state.stats_sync);
+        tauri::async_runtime::spawn(async move {
+            if in_background {
+                // Re-check background state inside async task to avoid race with rapid resume
+                if !stats_sync.is_in_background() {
+                    return;
+                }
+                let has_cast = cast.active_device_id().await.is_some();
+                let has_glagol = glagol.active_station_id().await.is_some();
+                let snap = ynison.snapshot().await;
+                let has_remote_ynison = snap
+                    .active_device_id
+                    .as_deref()
+                    .map(|id| !id.is_empty() && id != snap.self_device_id)
+                    .unwrap_or(false)
+                    && snap
+                        .player_state
+                        .as_ref()
+                        .map(|ps| !ps.paused)
+                        .unwrap_or(false);
+                if !has_cast && !has_glagol && !has_remote_ynison && stats_sync.is_in_background() {
+                    ynison.suspend().await;
+                }
+            } else if !stats_sync.is_in_background() {
+                ynison.resume().await;
+            }
+        });
+    }
 }
 
 #[tauri::command]
@@ -2573,6 +2686,7 @@ pub fn run() {
                 track_cache: RwLock::new(HashMap::new()),
                 stats_sync,
                 updater: Arc::clone(&updater),
+                bg_wake: Arc::new(tokio::sync::Notify::new()),
             });
 
             {
@@ -2608,7 +2722,18 @@ pub fn run() {
                 loop {
                     let mut sleep_secs = if is_mobile { 10 } else { 2 };
                     if let Some(st) = app_cast_poll.try_state::<AppState>() {
-                        if st.cast.active_device_id().await.is_some() {
+                        let has_cast = st.cast.active_device_id().await.is_some();
+                        let has_glagol = st.glagol.active_station_id().await.is_some();
+                        if is_mobile && !has_cast && !has_glagol {
+                            let notified = st.bg_wake.notified();
+                            tokio::pin!(notified);
+                            notified.as_mut().enable();
+                            if st.stats_sync.is_in_background() {
+                                notified.await;
+                                continue;
+                            }
+                        }
+                        if has_cast {
                             if st.cast.poll_active(&st.stream_proxy, &st.client).await {
                                 let _ = st.emit_merged_ynison_snapshot().await;
                             }
@@ -2617,7 +2742,7 @@ pub fn run() {
                             } else {
                                 2
                             };
-                        } else if st.glagol.active_station_id().await.is_some() {
+                        } else if has_glagol {
                             if let Some(tok) = st.oauth_token().await {
                                 if st.glagol.poll_active(&tok).await {
                                     let _ = st.emit_merged_ynison_snapshot().await;
@@ -2762,6 +2887,8 @@ pub fn run() {
             add_track_to_playlist,
             remove_track_from_playlist,
             rename_playlist,
+            upload_playlist_cover,
+            clear_playlist_cover,
             move_playlist_track,
             remove_playlist_duplicates,
             upload_local_track_to_playlist,

@@ -853,6 +853,129 @@ impl YmClient {
         Ok(summary.to_dto())
     }
 
+    pub async fn upload_playlist_cover(
+        &self,
+        uid: u64,
+        kind: u64,
+        bytes: Vec<u8>,
+        mime_type: &str,
+    ) -> Result<PlaylistDto, YmApiError> {
+        let normalized_mime = match mime_type.trim().to_ascii_lowercase().as_str() {
+            "image/png" => "image/png",
+            "image/webp" => "image/webp",
+            _ => "image/jpeg",
+        };
+        let filename = match normalized_mime {
+            "image/png" => "cover.png",
+            "image/webp" => "cover.webp",
+            _ => "cover.jpg",
+        };
+        let part = reqwest::multipart::Part::bytes(bytes)
+            .file_name(filename.to_string())
+            .mime_str(normalized_mime)
+            .map_err(|e| YmApiError::Api {
+                status: 400,
+                message: e.to_string(),
+            })?;
+        let form = reqwest::multipart::Form::new().part("image", part);
+        let url = format!("{API_BASE_URL}/users/{uid}/playlists/{kind}/cover/upload");
+        let resp = self
+            .http
+            .post(&url)
+            .headers(self.build_headers()?)
+            .multipart(form)
+            .send()
+            .await?;
+
+        let status = resp.status();
+        if status.as_u16() == 401 {
+            return Err(YmApiError::Unauthorized);
+        }
+        let body = resp.text().await.unwrap_or_default();
+        if !status.is_success() {
+            return Err(YmApiError::Api {
+                status: status.as_u16(),
+                message: format!("Не удалось загрузить обложку плейлиста: {body}"),
+            });
+        }
+
+        if let Some(dto) = Self::parse_playlist_mutation_response(status.as_u16(), &body, kind)? {
+            return Ok(dto);
+        }
+
+        let summary: PlaylistSummary = self
+            .get_json(&format!("/users/{uid}/playlists/{kind}"))
+            .await?;
+        Ok(summary.to_dto())
+    }
+
+    pub async fn clear_playlist_cover(
+        &self,
+        uid: u64,
+        kind: u64,
+    ) -> Result<PlaylistDto, YmApiError> {
+        let url = format!("{API_BASE_URL}/users/{uid}/playlists/{kind}/cover/clear");
+        let resp = self
+            .http
+            .post(&url)
+            .headers(self.build_headers()?)
+            .send()
+            .await?;
+
+        let status = resp.status();
+        if status.as_u16() == 401 {
+            return Err(YmApiError::Unauthorized);
+        }
+        let body = resp.text().await.unwrap_or_default();
+        if !status.is_success() {
+            return Err(YmApiError::Api {
+                status: status.as_u16(),
+                message: format!("Не удалось сбросить обложку плейлиста: {body}"),
+            });
+        }
+
+        if let Some(dto) = Self::parse_playlist_mutation_response(status.as_u16(), &body, kind)? {
+            return Ok(dto);
+        }
+
+        let summary: PlaylistSummary = self
+            .get_json(&format!("/users/{uid}/playlists/{kind}"))
+            .await?;
+        Ok(summary.to_dto())
+    }
+
+    fn parse_playlist_mutation_response(
+        status: u16,
+        body: &str,
+        expected_kind: u64,
+    ) -> Result<Option<PlaylistDto>, YmApiError> {
+        let Ok(root) = serde_json::from_str::<serde_json::Value>(body) else {
+            return Ok(None);
+        };
+        if let Some(err_obj) = root.get("error") {
+            if !err_obj.is_null() {
+                let msg = err_obj
+                    .get("message")
+                    .and_then(|v| v.as_str())
+                    .or_else(|| err_obj.get("name").and_then(|v| v.as_str()))
+                    .map(str::to_string)
+                    .unwrap_or_else(|| err_obj.to_string());
+                return Err(YmApiError::Api {
+                    status,
+                    message: msg,
+                });
+            }
+        }
+        if let Some(result) = root.get("result") {
+            if let Ok(summary) = serde_json::from_value::<PlaylistSummary>(result.clone()) {
+                if summary.kind == expected_kind && summary.uid > 0 {
+                    return Ok(Some(summary.to_dto()));
+                }
+            }
+        }
+        Ok(None)
+    }
+
     pub async fn move_playlist_track(
         &self,
         uid: u64,
@@ -2343,5 +2466,32 @@ mod tests {
             build_rotor_seeds("activity:work", Some(&defaults)),
             vec!["activity:work"]
         );
+    }
+
+    #[test]
+    fn parse_playlist_mutation_response_handles_errors_and_summaries() {
+        let err_body = r#"{"error":{"name":"validate","message":"Invalid image"}}"#;
+        let err = YmClient::parse_playlist_mutation_response(200, err_body, 1001).unwrap_err();
+        match err {
+            YmApiError::Api { status, message } => {
+                assert_eq!(status, 200);
+                assert_eq!(message, "Invalid image");
+            }
+            other => panic!("expected Api error, got {other:?}"),
+        }
+
+        let ok_minimal = r#"{"result":"ok"}"#;
+        assert!(YmClient::parse_playlist_mutation_response(200, ok_minimal, 1001)
+            .unwrap()
+            .is_none());
+
+        let ok_full = r#"{"result":{"uid":42,"kind":1001,"title":"Mix","trackCount":5,"revision":3,"cover":{"uri":"avatars.yandex.net/get-music/1/%%","custom":true}}}"#;
+        let dto = YmClient::parse_playlist_mutation_response(200, ok_full, 1001)
+            .unwrap()
+            .expect("expected PlaylistDto");
+        assert_eq!(dto.uid, 42);
+        assert_eq!(dto.kind, 1001);
+        assert_eq!(dto.title, "Mix");
+        assert!(dto.cover_url.as_deref().unwrap_or("").contains("400x400"));
     }
 }

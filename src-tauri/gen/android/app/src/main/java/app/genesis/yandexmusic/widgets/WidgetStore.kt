@@ -237,6 +237,12 @@ object WidgetStore {
       .apply()
   }
 
+  fun setPlaybackPlaying(context: Context, isPlaying: Boolean) {
+    prefs(context).edit()
+      .putBoolean(KEY_PB_PLAYING, isPlaying)
+      .apply()
+  }
+
   fun saveCurrentCover(context: Context, bitmap: Bitmap?) {
     val file = currentCoverFile(context)
     if (bitmap == null) {

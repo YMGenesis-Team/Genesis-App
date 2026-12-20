@@ -10,14 +10,84 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.View
 import android.widget.RemoteViews
 import androidx.core.content.ContextCompat
+import app.genesis.yandexmusic.MediaPlaybackService
 import app.genesis.yandexmusic.R
+import java.util.concurrent.Executors
 
 object WidgetUpdater {
   private val DARK_BG_START = Color.parseColor("#1D1D26")
   private val DARK_BG_END = Color.parseColor("#0F0F15")
+
+  private val widgetExecutor = Executors.newSingleThreadExecutor { r ->
+    Thread(r, "GenesisWidgetRender").apply { isDaemon = true }
+  }
+  private val debounceHandler = Handler(Looper.getMainLooper())
+  private const val DEBOUNCE_MS = 150L
+
+  @Volatile
+  private var pendingPlayerCtx: Context? = null
+  @Volatile
+  private var pendingStatsCtx: Context? = null
+  @Volatile
+  private var pendingPinnedCtx: Context? = null
+
+  private var cachedPaletteKey: String? = null
+  private var cachedPalette: DynamicPalette = WidgetGraphics.GENESIS_FALLBACK
+
+  private val playerFlushRunnable = Runnable {
+    val ctx = pendingPlayerCtx ?: return@Runnable
+    pendingPlayerCtx = null
+    widgetExecutor.execute {
+      try {
+        updatePlayerWidgetsInternal(ctx, null)
+      } catch (_: Exception) {
+      }
+    }
+  }
+
+  private val statsFlushRunnable = Runnable {
+    val ctx = pendingStatsCtx ?: return@Runnable
+    pendingStatsCtx = null
+    widgetExecutor.execute {
+      try {
+        updateStatsWidgetsInternal(ctx, null)
+      } catch (_: Exception) {
+      }
+    }
+  }
+
+  private val pinnedFlushRunnable = Runnable {
+    val ctx = pendingPinnedCtx ?: return@Runnable
+    pendingPinnedCtx = null
+    widgetExecutor.execute {
+      try {
+        updatePinnedWidgetsInternal(ctx, null)
+      } catch (_: Exception) {
+      }
+    }
+  }
+
+  private fun getCachedCoverAndPalette(appCtx: Context, coverUrl: String): Pair<Bitmap?, DynamicPalette> {
+    val coverFile = WidgetStore.currentCoverFile(appCtx)
+    val fileStamp = if (coverFile.exists()) "${coverFile.lastModified()}|${coverFile.length()}" else "missing"
+    val coverBmp = WidgetStore.loadCurrentCover(appCtx)
+    if (coverBmp == null) {
+      cachedPaletteKey = null
+      cachedPalette = WidgetGraphics.GENESIS_FALLBACK
+      return null to WidgetGraphics.GENESIS_FALLBACK
+    }
+    val key = "$coverUrl|$fileStamp|${coverBmp.width}x${coverBmp.height}"
+    if (key != cachedPaletteKey) {
+      cachedPalette = WidgetGraphics.extractDynamicColors(coverBmp)
+      cachedPaletteKey = key
+    }
+    return coverBmp to cachedPalette
+  }
 
   fun updateAllWidgets(context: Context) {
     updatePlayerWidgets(context)
@@ -27,49 +97,59 @@ object WidgetUpdater {
 
   fun updatePlayerWidgets(context: Context, specificWidgetId: Int? = null) {
     val appCtx = context.applicationContext
+    if (specificWidgetId != null) {
+      widgetExecutor.execute {
+        try {
+          updatePlayerWidgetsInternal(appCtx, specificWidgetId)
+        } catch (_: Exception) {
+        }
+      }
+      return
+    }
+    pendingPlayerCtx = appCtx
+    debounceHandler.removeCallbacks(playerFlushRunnable)
+    debounceHandler.postDelayed(playerFlushRunnable, DEBOUNCE_MS)
+  }
+
+  private fun updatePlayerWidgetsInternal(appCtx: Context, specificWidgetId: Int?) {
     val manager = AppWidgetManager.getInstance(appCtx)
+    val realCompactIds = manager.getAppWidgetIds(ComponentName(appCtx, PlayerCompactWidgetProvider::class.java))
+    val realLargeIds = manager.getAppWidgetIds(ComponentName(appCtx, PlayerLargeWidgetProvider::class.java))
+    val realWaveIds = manager.getAppWidgetIds(ComponentName(appCtx, MyWaveWidgetProvider::class.java))
+
+    if (realCompactIds.isEmpty() && realLargeIds.isEmpty() && realWaveIds.isEmpty()) {
+      return
+    }
+
     val snapshot = WidgetStore.getPlayback(appCtx)
     val lang = WidgetStore.getLanguage(appCtx)
-    val coverBmp = WidgetStore.loadCurrentCover(appCtx)
-    val palette = WidgetGraphics.extractDynamicColors(coverBmp)
+    val (coverBmp, palette) = getCachedCoverAndPalette(appCtx, snapshot.coverUrl)
 
     // 1. Compact player (4x1)
-    val compactIds = if (specificWidgetId != null) {
-      intArrayOf(specificWidgetId)
-    } else {
-      manager.getAppWidgetIds(ComponentName(appCtx, PlayerCompactWidgetProvider::class.java))
-    }
-    val realCompactIds = manager.getAppWidgetIds(ComponentName(appCtx, PlayerCompactWidgetProvider::class.java)).toSet()
+    val compactIds = if (specificWidgetId != null) intArrayOf(specificWidgetId) else realCompactIds
+    val realCompactSet = realCompactIds.toSet()
     for (id in compactIds) {
-      if (id !in realCompactIds) continue
+      if (id !in realCompactSet) continue
       val cfg = WidgetStore.getWidgetConfig(appCtx, id, "player_compact")
       val views = buildCompactPlayerViews(appCtx, snapshot, lang, coverBmp, palette, cfg)
       manager.updateAppWidget(id, views)
     }
 
     // 2. Expanded player (4x2)
-    val largeIds = if (specificWidgetId != null) {
-      intArrayOf(specificWidgetId)
-    } else {
-      manager.getAppWidgetIds(ComponentName(appCtx, PlayerLargeWidgetProvider::class.java))
-    }
-    val realLargeIds = manager.getAppWidgetIds(ComponentName(appCtx, PlayerLargeWidgetProvider::class.java)).toSet()
+    val largeIds = if (specificWidgetId != null) intArrayOf(specificWidgetId) else realLargeIds
+    val realLargeSet = realLargeIds.toSet()
     for (id in largeIds) {
-      if (id !in realLargeIds) continue
+      if (id !in realLargeSet) continue
       val cfg = WidgetStore.getWidgetConfig(appCtx, id, "player_large")
       val views = buildLargePlayerViews(appCtx, snapshot, lang, coverBmp, palette, cfg)
       manager.updateAppWidget(id, views)
     }
 
     // 3. My Wave (1x1+)
-    val waveIds = if (specificWidgetId != null) {
-      intArrayOf(specificWidgetId)
-    } else {
-      manager.getAppWidgetIds(ComponentName(appCtx, MyWaveWidgetProvider::class.java))
-    }
-    val realWaveIds = manager.getAppWidgetIds(ComponentName(appCtx, MyWaveWidgetProvider::class.java)).toSet()
+    val waveIds = if (specificWidgetId != null) intArrayOf(specificWidgetId) else realWaveIds
+    val realWaveSet = realWaveIds.toSet()
     for (id in waveIds) {
-      if (id !in realWaveIds) continue
+      if (id !in realWaveSet) continue
       val cfg = WidgetStore.getWidgetConfig(appCtx, id, "my_wave")
       val options = manager.getAppWidgetOptions(id)
       val views = buildMyWaveViews(appCtx, snapshot, lang, coverBmp, palette, cfg, options)
@@ -79,16 +159,32 @@ object WidgetUpdater {
 
   fun updateStatsWidgets(context: Context, specificWidgetId: Int? = null) {
     val appCtx = context.applicationContext
-    val manager = AppWidgetManager.getInstance(appCtx)
-    val lang = WidgetStore.getLanguage(appCtx)
-    val coverBmp = WidgetStore.loadCurrentCover(appCtx)
-    val palette = WidgetGraphics.extractDynamicColors(coverBmp)
-    val ids = if (specificWidgetId != null) {
-      intArrayOf(specificWidgetId)
-    } else {
-      manager.getAppWidgetIds(ComponentName(appCtx, StatsWidgetProvider::class.java))
+    if (specificWidgetId != null) {
+      widgetExecutor.execute {
+        try {
+          updateStatsWidgetsInternal(appCtx, specificWidgetId)
+        } catch (_: Exception) {
+        }
+      }
+      return
     }
+    pendingStatsCtx = appCtx
+    debounceHandler.removeCallbacks(statsFlushRunnable)
+    debounceHandler.postDelayed(statsFlushRunnable, DEBOUNCE_MS)
+  }
+
+  private fun updateStatsWidgetsInternal(appCtx: Context, specificWidgetId: Int?) {
+    val manager = AppWidgetManager.getInstance(appCtx)
+    val realIds = manager.getAppWidgetIds(ComponentName(appCtx, StatsWidgetProvider::class.java))
+    if (realIds.isEmpty()) return
+    val ids = if (specificWidgetId != null) intArrayOf(specificWidgetId) else realIds
+    val realSet = realIds.toSet()
+
+    val snapshot = WidgetStore.getPlayback(appCtx)
+    val lang = WidgetStore.getLanguage(appCtx)
+    val (_, palette) = getCachedCoverAndPalette(appCtx, snapshot.coverUrl)
     for (id in ids) {
+      if (id !in realSet) continue
       val cfg = WidgetStore.getWidgetConfig(appCtx, id, "stats")
       val options = manager.getAppWidgetOptions(id)
       val views = buildStatsViews(appCtx, id, lang, palette, cfg, options)
@@ -98,14 +194,30 @@ object WidgetUpdater {
 
   fun updatePinnedWidgets(context: Context, specificWidgetId: Int? = null) {
     val appCtx = context.applicationContext
-    val manager = AppWidgetManager.getInstance(appCtx)
-    val lang = WidgetStore.getLanguage(appCtx)
-    val ids = if (specificWidgetId != null) {
-      intArrayOf(specificWidgetId)
-    } else {
-      manager.getAppWidgetIds(ComponentName(appCtx, PinnedItemWidgetProvider::class.java))
+    if (specificWidgetId != null) {
+      widgetExecutor.execute {
+        try {
+          updatePinnedWidgetsInternal(appCtx, specificWidgetId)
+        } catch (_: Exception) {
+        }
+      }
+      return
     }
+    pendingPinnedCtx = appCtx
+    debounceHandler.removeCallbacks(pinnedFlushRunnable)
+    debounceHandler.postDelayed(pinnedFlushRunnable, DEBOUNCE_MS)
+  }
+
+  private fun updatePinnedWidgetsInternal(appCtx: Context, specificWidgetId: Int?) {
+    val manager = AppWidgetManager.getInstance(appCtx)
+    val realIds = manager.getAppWidgetIds(ComponentName(appCtx, PinnedItemWidgetProvider::class.java))
+    if (realIds.isEmpty()) return
+    val ids = if (specificWidgetId != null) intArrayOf(specificWidgetId) else realIds
+    val realSet = realIds.toSet()
+
+    val lang = WidgetStore.getLanguage(appCtx)
     for (id in ids) {
+      if (id !in realSet) continue
       val cfg = WidgetStore.getWidgetConfig(appCtx, id, "pinned_item")
       val options = manager.getAppWidgetOptions(id)
       val views = buildPinnedItemViews(appCtx, id, lang, cfg, options)
@@ -185,10 +297,32 @@ object WidgetUpdater {
       views.setViewVisibility(R.id.widget_controls_container, View.GONE)
     }
 
+    val serviceAlive = MediaPlaybackService.isServiceAlive()
     views.setOnClickPendingIntent(R.id.widget_root, WidgetActionReceiver.pendingOpenApp(context, 100))
-    views.setOnClickPendingIntent(R.id.widget_btn_like, WidgetActionReceiver.pendingAction(context, WidgetActionReceiver.ACTION_LIKE, 101))
-    views.setOnClickPendingIntent(R.id.widget_play_wrap, WidgetActionReceiver.pendingAction(context, WidgetActionReceiver.ACTION_PLAY_PAUSE, 102))
-    views.setOnClickPendingIntent(R.id.widget_btn_next, WidgetActionReceiver.pendingAction(context, WidgetActionReceiver.ACTION_NEXT, 103))
+    views.setOnClickPendingIntent(
+      R.id.widget_btn_like,
+      if (serviceAlive) {
+        WidgetActionReceiver.pendingAction(context, WidgetActionReceiver.ACTION_LIKE, 101)
+      } else {
+        WidgetActionReceiver.pendingMediaCommand(context, 101, WidgetActionReceiver.ACTION_LIKE, "like")
+      },
+    )
+    views.setOnClickPendingIntent(
+      R.id.widget_play_wrap,
+      if (serviceAlive) {
+        WidgetActionReceiver.pendingAction(context, WidgetActionReceiver.ACTION_PLAY_PAUSE, 102)
+      } else {
+        WidgetActionReceiver.pendingResumeOrWave(context, 102)
+      },
+    )
+    views.setOnClickPendingIntent(
+      R.id.widget_btn_next,
+      if (serviceAlive) {
+        WidgetActionReceiver.pendingAction(context, WidgetActionReceiver.ACTION_NEXT, 103)
+      } else {
+        WidgetActionReceiver.pendingMediaCommand(context, 103, WidgetActionReceiver.ACTION_NEXT, "next")
+      },
+    )
     return views
   }
 
@@ -241,12 +375,48 @@ object WidgetUpdater {
       views.setViewVisibility(R.id.widget_controls_container, View.GONE)
     }
 
+    val serviceAlive = MediaPlaybackService.isServiceAlive()
     views.setOnClickPendingIntent(R.id.widget_root, WidgetActionReceiver.pendingOpenApp(context, 200))
-    views.setOnClickPendingIntent(R.id.widget_btn_dislike, WidgetActionReceiver.pendingAction(context, WidgetActionReceiver.ACTION_DISLIKE, 201))
-    views.setOnClickPendingIntent(R.id.widget_btn_prev, WidgetActionReceiver.pendingAction(context, WidgetActionReceiver.ACTION_PREV, 202))
-    views.setOnClickPendingIntent(R.id.widget_play_wrap, WidgetActionReceiver.pendingAction(context, WidgetActionReceiver.ACTION_PLAY_PAUSE, 203))
-    views.setOnClickPendingIntent(R.id.widget_btn_next, WidgetActionReceiver.pendingAction(context, WidgetActionReceiver.ACTION_NEXT, 204))
-    views.setOnClickPendingIntent(R.id.widget_btn_like, WidgetActionReceiver.pendingAction(context, WidgetActionReceiver.ACTION_LIKE, 205))
+    views.setOnClickPendingIntent(
+      R.id.widget_btn_dislike,
+      if (serviceAlive) {
+        WidgetActionReceiver.pendingAction(context, WidgetActionReceiver.ACTION_DISLIKE, 201)
+      } else {
+        WidgetActionReceiver.pendingMediaCommand(context, 201, WidgetActionReceiver.ACTION_DISLIKE, "dislike")
+      },
+    )
+    views.setOnClickPendingIntent(
+      R.id.widget_btn_prev,
+      if (serviceAlive) {
+        WidgetActionReceiver.pendingAction(context, WidgetActionReceiver.ACTION_PREV, 202)
+      } else {
+        WidgetActionReceiver.pendingMediaCommand(context, 202, WidgetActionReceiver.ACTION_PREV, "prev")
+      },
+    )
+    views.setOnClickPendingIntent(
+      R.id.widget_play_wrap,
+      if (serviceAlive) {
+        WidgetActionReceiver.pendingAction(context, WidgetActionReceiver.ACTION_PLAY_PAUSE, 203)
+      } else {
+        WidgetActionReceiver.pendingResumeOrWave(context, 203)
+      },
+    )
+    views.setOnClickPendingIntent(
+      R.id.widget_btn_next,
+      if (serviceAlive) {
+        WidgetActionReceiver.pendingAction(context, WidgetActionReceiver.ACTION_NEXT, 204)
+      } else {
+        WidgetActionReceiver.pendingMediaCommand(context, 204, WidgetActionReceiver.ACTION_NEXT, "next")
+      },
+    )
+    views.setOnClickPendingIntent(
+      R.id.widget_btn_like,
+      if (serviceAlive) {
+        WidgetActionReceiver.pendingAction(context, WidgetActionReceiver.ACTION_LIKE, 205)
+      } else {
+        WidgetActionReceiver.pendingMediaCommand(context, 205, WidgetActionReceiver.ACTION_LIKE, "like")
+      },
+    )
     return views
   }
 
@@ -293,9 +463,14 @@ object WidgetUpdater {
       views.setViewVisibility(R.id.widget_wave_track, if (trackLine.isBlank()) View.GONE else View.VISIBLE)
     }
 
+    val canToggleWaveInBackground = MediaPlaybackService.isServiceAlive() && snapshot.isWave
     views.setOnClickPendingIntent(
       R.id.widget_root,
-      WidgetActionReceiver.pendingAction(context, WidgetActionReceiver.ACTION_TOGGLE_WAVE, 300),
+      if (canToggleWaveInBackground) {
+        WidgetActionReceiver.pendingAction(context, WidgetActionReceiver.ACTION_TOGGLE_WAVE, 300)
+      } else {
+        WidgetActionReceiver.pendingStartWave(context, 300)
+      },
     )
     return views
   }

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import {
   ArrowCounterClockwise,
   Check,
@@ -70,7 +71,22 @@ export function WaveSettingsModal() {
     setWaveHistoryWindow,
     setWaveNoRepeat,
     togglePinItem,
-  } = useAppStore();
+  } = useAppStore(
+    useShallow((s) => ({
+      waveSettingsOpen: s.waveSettingsOpen,
+      waveSettings: s.waveSettings,
+      waveStationId: s.waveStationId,
+      waveStationLabel: s.waveStationLabel,
+      waveHistoryWindow: s.waveHistoryWindow,
+      waveNoRepeat: s.waveNoRepeat,
+      pinnedItems: s.pinnedItems,
+      setWaveSettingsOpen: s.setWaveSettingsOpen,
+      applyWaveSettings: s.applyWaveSettings,
+      setWaveHistoryWindow: s.setWaveHistoryWindow,
+      setWaveNoRepeat: s.setWaveNoRepeat,
+      togglePinItem: s.togglePinItem,
+    })),
+  );
 
   const [draft, setDraft] = useState<WaveSettingsInput>(waveSettings);
   const [draftHistoryWindow, setDraftHistoryWindow] =
@@ -126,8 +142,11 @@ export function WaveSettingsModal() {
   }, [waveSettingsOpen, waveSettings, waveHistoryWindow, waveNoRepeat]);
 
   useEffect(() => {
-    if (!waveSettingsOpen) return;
-    if (isMobile) return;
+    if (isMobile) {
+      setMounted(false);
+      setVisible(false);
+      return;
+    }
     if (waveSettingsOpen) {
       setMounted(true);
       let raf1 = 0;
@@ -314,6 +333,7 @@ export function WaveSettingsModal() {
                   setPinPromptOpen(false);
                   setPinSavedNotice(true);
                 } else if (e.key === "Escape") {
+                  e.stopPropagation();
                   setPinPromptOpen(false);
                 }
               }}

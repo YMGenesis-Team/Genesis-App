@@ -27,7 +27,7 @@ export function ArtistTracksView({
   scrollContainerRef: React.RefObject<HTMLElement | null>;
 }) {
   const { t } = useTranslation();
-  const { playList } = useAppStore();
+  const playList = useAppStore((s) => s.playList);
   const [tracks, setTracks] = useState<TrackItem[]>([]);
   const [total, setTotal] = useState<number>(0);
   const [page, setPage] = useState(0);

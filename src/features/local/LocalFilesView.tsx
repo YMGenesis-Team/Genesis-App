@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import {
   FolderPlus,
   FolderSimple,
@@ -18,7 +19,9 @@ export function LocalFilesView({
   scrollContainerRef: React.RefObject<HTMLElement | null>;
 }) {
   const { t } = useTranslation();
-  const { wideLayout, playList } = useAppStore();
+  const { wideLayout, playList } = useAppStore(
+    useShallow((s) => ({ wideLayout: s.wideLayout, playList: s.playList })),
+  );
   const [folders, setFolders] = useState<string[]>([]);
   const [tracks, setTracks] = useState<TrackItem[]>([]);
   const [folderInput, setFolderInput] = useState("");

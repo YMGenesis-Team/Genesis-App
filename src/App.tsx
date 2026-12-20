@@ -79,6 +79,9 @@ export function App() {
     waveStationLabel,
     likedTracks,
     likedAlbums,
+    queue,
+    queueIndex,
+    repeat,
     setBootstrap,
     setAccount,
     setAuthModalOpen,
@@ -112,6 +115,9 @@ export function App() {
       waveStationLabel: s.waveStationLabel,
       likedTracks: s.likedTracks,
       likedAlbums: s.likedAlbums,
+      queue: s.queue,
+      queueIndex: s.queueIndex,
+      repeat: s.repeat,
       setBootstrap: s.setBootstrap,
       setAccount: s.setAccount,
       setAuthModalOpen: s.setAuthModalOpen,
@@ -250,6 +256,7 @@ export function App() {
           isDisliked: s.dislikedIds.has(s.currentTrack.id),
         });
       }
+      s.reconcileAndroidNativePlayback();
       if (isTauriRuntime() && s.account) {
         if (s.ynisonState?.connectionState === "disconnected") {
           void s.reconnectYnison();
@@ -310,6 +317,9 @@ export function App() {
       .then(async (info) => {
         setBootstrap(info);
         await hydrateSettingsFromDb();
+        if (info.platform === "android") {
+          useAppStore.getState().reconcileAndroidNativePlayback();
+        }
         void changeAppLanguage(useAppStore.getState().language).then(
           (effective) => {
             if (info.platform !== "android") {
@@ -590,6 +600,20 @@ export function App() {
     dislikedIds,
   ]);
 
+  // Keep Android native ExoPlayer queue synced so background/task-removed auto-advance and Next/Prev work seamlessly
+  useEffect(() => {
+    if (bootstrap?.platform !== "android") return;
+    useAppStore.getState().syncAndroidNativeQueue();
+  }, [
+    bootstrap?.platform,
+    queue,
+    queueIndex,
+    repeat,
+    currentTrack.id,
+    likedIds,
+    dislikedIds,
+  ]);
+
   // Keep tray close behavior synced
   useEffect(() => {
     if (!isTauriRuntime() || bootstrap?.platform === "android") return;
@@ -699,6 +723,9 @@ export function App() {
       return;
     }
     const isAndroidBg = bootstrap?.platform === "android" && appInBackground;
+    if (isAndroidBg && !isRemoteControlling) {
+      return;
+    }
     if (bootstrap?.platform === "android" && !appInBackground) {
       void useAppStore.getState().reconcileYnisonSync();
     }
@@ -711,6 +738,7 @@ export function App() {
     account,
     ynisonConnected,
     glagolRemoteActive,
+    isRemoteControlling,
     bootstrap?.platform,
     appInBackground,
   ]);

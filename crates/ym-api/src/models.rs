@@ -72,6 +72,10 @@ pub struct Artist {
 #[serde(rename_all = "camelCase")]
 pub struct CoverInfo {
     pub uri: Option<String>,
+    #[serde(default)]
+    pub custom: Option<bool>,
+    #[serde(default)]
+    pub items_uri: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -333,7 +337,14 @@ impl PlaylistSummary {
             .cover
             .as_ref()
             .and_then(|c| c.uri.as_deref())
-            .or(self.og_image.as_deref());
+            .or(self.og_image.as_deref())
+            .or_else(|| {
+                self.cover
+                    .as_ref()
+                    .and_then(|c| c.items_uri.as_ref())
+                    .and_then(|items| items.first())
+                    .map(|s| s.as_str())
+            });
         PlaylistDto {
             uid: self.uid,
             kind: self.kind,

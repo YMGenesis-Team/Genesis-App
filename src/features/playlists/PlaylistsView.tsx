@@ -2,10 +2,13 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import {
   ArrowClockwise,
+  Camera,
+  Check,
   Globe,
   ListPlus,
   LockSimple,
   MagnifyingGlass,
+  PencilSimple,
   Play,
   Playlist,
   Plus,
@@ -17,6 +20,7 @@ import { isTauriRuntime, tauriApi, type PlaylistItem } from "../../api/tauriApi"
 import { playlistKey, useAppStore } from "../../store/appStore";
 import { useClampedMenuPosition } from "../../utils/useClampedMenuPosition";
 import { ALBUM_GRID, PlaylistCard } from "../common/Cards";
+import { PlaylistCoverModal } from "./PlaylistCoverModal";
 import { useTranslation } from "react-i18next";
 import { AddonEntityActions } from "../../addons/components/AddonEntityActions";
 
@@ -37,6 +41,7 @@ export function PlaylistsView() {
     pinnedItems,
     togglePinPlaylist,
     createPlaylist,
+    renamePlaylist,
     deletePlaylist,
     playList,
     addTracksToQueue,
@@ -51,6 +56,7 @@ export function PlaylistsView() {
       pinnedItems: s.pinnedItems,
       togglePinPlaylist: s.togglePinPlaylist,
       createPlaylist: s.createPlaylist,
+      renamePlaylist: s.renamePlaylist,
       deletePlaylist: s.deletePlaylist,
       playList: s.playList,
       addTracksToQueue: s.addTracksToQueue,
@@ -70,6 +76,10 @@ export function PlaylistsView() {
   const [creating, setCreating] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [renamingPlaylist, setRenamingPlaylist] = useState<PlaylistItem | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
+  const [renamingBusy, setRenamingBusy] = useState(false);
+  const [coverEditPlaylist, setCoverEditPlaylist] = useState<PlaylistItem | null>(null);
 
   const accountUid = account?.account.uid ?? null;
   useEffect(() => {
@@ -238,6 +248,24 @@ export function PlaylistsView() {
     }
   }
 
+  async function handleRenameSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!renamingPlaylist || renamingBusy) return;
+    const trimmed = renameDraft.trim();
+    if (!trimmed) return;
+    setRenamingBusy(true);
+    setActionError(null);
+    try {
+      await renamePlaylist(renamingPlaylist, trimmed);
+      setRenamingPlaylist(null);
+      setRenameDraft("");
+    } catch (err) {
+      setActionError(String(err));
+    } finally {
+      setRenamingBusy(false);
+    }
+  }
+
   async function handleDeletePlaylist(pl: PlaylistItem) {
     const k = playlistKey(pl);
     if (confirmDeleteKey !== k) {
@@ -350,6 +378,43 @@ export function PlaylistsView() {
             type="button"
             aria-label={t("playlists.otmenit")}
             onClick={() => setCreateOpen(false)}
+            className="flex h-8 w-8 items-center justify-center rounded-xl text-muted hover:bg-surface-2 hover:text-fg"
+          >
+            <X size={15} weight="bold" />
+          </button>
+        </form>
+      )}
+
+      {renamingPlaylist && (
+        <form
+          onSubmit={(e) => void handleRenameSubmit(e)}
+          className="flex flex-wrap items-center gap-3 rounded-2xl bg-surface/80 p-4 ring-1 ring-accent/40"
+        >
+          <input
+            autoFocus
+            value={renameDraft}
+            onChange={(e) => setRenameDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.stopPropagation();
+                setRenamingPlaylist(null);
+              }
+            }}
+            placeholder={t("app.novoe_nazvanie_pleylista")}
+            className="min-w-[220px] flex-1 rounded-xl bg-surface-2 px-3.5 py-2 text-xs font-medium text-fg placeholder:text-subtle focus-visible:ring-2 focus-visible:ring-accent/40"
+          />
+          <button
+            type="submit"
+            disabled={!renameDraft.trim() || renamingBusy}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-4 py-2 text-xs font-bold text-accent-fg disabled:opacity-40"
+          >
+            <Check size={14} weight="bold" />
+            {t("wave.sokhranit")}
+          </button>
+          <button
+            type="button"
+            aria-label={t("playlists.otmenit")}
+            onClick={() => setRenamingPlaylist(null)}
             className="flex h-8 w-8 items-center justify-center rounded-xl text-muted hover:bg-surface-2 hover:text-fg"
           >
             <X size={15} weight="bold" />
@@ -482,6 +547,28 @@ export function PlaylistsView() {
             <>
               <div className="my-1 border-t border-border" />
               <button
+                onClick={() => {
+                  setRenamingPlaylist(menu.playlist);
+                  setRenameDraft(menu.playlist.title);
+                  setActionError(null);
+                  setMenu(null);
+                }}
+                className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-fg transition-colors hover:bg-hover"
+              >
+                <PencilSimple size={15} weight="bold" className="text-muted" />
+                {t("app.pereimenovat_pleylist")}
+              </button>
+              <button
+                onClick={() => {
+                  setCoverEditPlaylist(menu.playlist);
+                  setMenu(null);
+                }}
+                className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-fg transition-colors hover:bg-hover"
+              >
+                <Camera size={15} weight="duotone" className="text-muted" />
+                {t("playlists.izmenit_oblozhku")}
+              </button>
+              <button
                 onClick={() => void handleDeletePlaylist(menu.playlist)}
                 className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-danger transition-colors hover:bg-danger/15"
               >
@@ -494,6 +581,11 @@ export function PlaylistsView() {
           )}
         </div>
       )}
+
+      <PlaylistCoverModal
+        playlist={coverEditPlaylist}
+        onClose={() => setCoverEditPlaylist(null)}
+      />
     </div>
   );
 }

@@ -1782,6 +1782,14 @@ interface AppStore {
     files: File[],
   ) => Promise<{ uploaded: number; failed: string[] }>;
   renamePlaylist: (pl: PlaylistItem, title: string) => Promise<PlaylistItem | null>;
+  uploadPlaylistCover: (
+    pl: PlaylistItem,
+    imageBase64: string,
+    mimeType?: string,
+  ) => Promise<PlaylistItem | null>;
+  clearPlaylistCover: (pl: PlaylistItem) => Promise<PlaylistItem | null>;
+  syncAndroidNativeQueue: () => void;
+  reconcileAndroidNativePlayback: () => void;
   movePlaylistTrack: (
     pl: PlaylistItem,
     from: number,
@@ -3802,8 +3810,14 @@ export const useAppStore = create<AppStore>((set, get) => {
       window as unknown as { __genesisSetBackground?: (bg: boolean) => void }
     ).__genesisSetBackground = (bg: boolean) => {
       set({ appInBackground: bg });
+      if (isTauriRuntime()) {
+        void tauriApi.setAppBackgroundState(bg).catch(() => {});
+      }
       if (bg) persistSnapshot();
     };
+    audioEngine.onStreamProxyReady(() => {
+      get().syncAndroidNativeQueue();
+    });
   }
 
   return {
@@ -8615,6 +8629,180 @@ export const useAppStore = create<AppStore>((set, get) => {
         playlistVersion: s.playlistVersion + 1,
       }));
       return updated;
+    },
+
+    uploadPlaylistCover: async (pl, imageBase64, mimeType) => {
+      if (!isTauriRuntime() || !get().account) return null;
+      const updated = await tauriApi.uploadPlaylistCover(
+        pl.kind,
+        imageBase64,
+        mimeType,
+      );
+      const key = playlistKey(updated);
+      const pinId = `pl:${key}`;
+      const curPins = get().pinnedItems;
+      const changedPin = curPins.some((p) => p.id === pinId);
+      const nextPins = changedPin
+        ? curPins.map((p) => (p.id === pinId ? playlistToQuickAccess(updated) : p))
+        : curPins;
+      if (changedPin) {
+        syncPinnedItemsToDb(nextPins, Date.now());
+      }
+      set((s) => ({
+        playlists: s.playlists.map((p) =>
+          playlistKey(p) === key ? updated : p,
+        ),
+        pinnedItems: nextPins,
+        route:
+          s.route.view === "playlist" && playlistKey(s.route.playlist) === key
+            ? { view: "playlist", playlist: updated }
+            : s.route,
+        playlistVersion: s.playlistVersion + 1,
+      }));
+      return updated;
+    },
+
+    clearPlaylistCover: async (pl) => {
+      if (!isTauriRuntime() || !get().account) return null;
+      const updated = await tauriApi.clearPlaylistCover(pl.kind);
+      const key = playlistKey(updated);
+      const pinId = `pl:${key}`;
+      const curPins = get().pinnedItems;
+      const changedPin = curPins.some((p) => p.id === pinId);
+      const nextPins = changedPin
+        ? curPins.map((p) => (p.id === pinId ? playlistToQuickAccess(updated) : p))
+        : curPins;
+      if (changedPin) {
+        syncPinnedItemsToDb(nextPins, Date.now());
+      }
+      set((s) => ({
+        playlists: s.playlists.map((p) =>
+          playlistKey(p) === key ? updated : p,
+        ),
+        pinnedItems: nextPins,
+        route:
+          s.route.view === "playlist" && playlistKey(s.route.playlist) === key
+            ? { view: "playlist", playlist: updated }
+            : s.route,
+        playlistVersion: s.playlistVersion + 1,
+      }));
+      return updated;
+    },
+
+    syncAndroidNativeQueue: () => {
+      const s = get();
+      if (s.bootstrap?.platform !== "android") return;
+      if (s.queue.length === 0) {
+        // Avoid wiping a live native background queue on cold start before session snapshot is restored
+        const snap = audioEngine.getNativePlaybackSnapshot(false);
+        if (!s.hasPlayedTrack && snap?.hasMedia) {
+          return;
+        }
+        audioEngine.syncNativeQueue([], -1, s.repeat);
+        return;
+      }
+      const mapped = [];
+      let mappedIndex = -1;
+      // Cap native queue window to 250 items around current index to keep IPC lightweight
+      const maxWindow = 250;
+      const start = Math.max(0, Math.min(s.queueIndex - 50, Math.max(0, s.queue.length - maxWindow)));
+      const end = Math.min(s.queue.length, start + maxWindow);
+      for (let i = start; i < end; i++) {
+        const tr = s.queue[i];
+        const streamUrl = audioEngine.buildNativeStreamUrl(tr.id);
+        if (!streamUrl) continue;
+        if (i === s.queueIndex) {
+          mappedIndex = mapped.length;
+        }
+        mapped.push({
+          trackId: tr.id,
+          streamUrl,
+          title: tr.title,
+          artist: tr.artist,
+          album: tr.album,
+          coverUrl: tr.coverUrl ?? "",
+          durationMs: Math.max(0, Math.round(tr.durationMs || 0)),
+          isLiked: s.likedIds.has(tr.id),
+          isDisliked: s.dislikedIds.has(tr.id),
+        });
+      }
+      if (mapped.length > 0) {
+        audioEngine.syncNativeQueue(mapped, mappedIndex, s.repeat);
+      }
+    },
+
+    reconcileAndroidNativePlayback: () => {
+      const s = get();
+      if (s.bootstrap?.platform !== "android") return;
+      if (
+        s.ynisonControlTargetId &&
+        s.bootstrap?.deviceId &&
+        s.ynisonControlTargetId !== s.bootstrap.deviceId
+      ) {
+        return;
+      }
+      const snap = audioEngine.getNativePlaybackSnapshot(true);
+      if (!snap || !snap.hasMedia) return;
+
+      const posSec = Math.max(0, (snap.positionMs ?? 0) / 1000);
+      const isPlaying = Boolean(snap.isPlaying);
+      const trackId = snap.trackId ?? "";
+
+      if (trackId && trackId !== s.currentTrack.id) {
+        const idx = s.queue.findIndex((t) => t.id === trackId);
+        if (idx >= 0) {
+          const tr = s.queue[idx];
+          const durSec =
+            snap.durationMs && snap.durationMs > 0
+              ? snap.durationMs / 1000
+              : Math.max(0, (tr.durationMs || 0) / 1000);
+          set({
+            queueIndex: idx,
+            currentTrack: {
+              id: tr.id,
+              title: tr.title,
+              artist: tr.artist,
+              album: tr.album,
+              durationSec: durSec,
+              qualityLabel: s.currentTrack.qualityLabel,
+            },
+            currentTrackRaw: tr,
+            currentCoverUrl: tr.coverUrl ?? null,
+            currentAlbumId: tr.albumId ?? null,
+            isPlaying,
+            positionSec: posSec,
+            hasPlayedTrack: true,
+          });
+          if (tr.coverUrl) {
+            void extractCoverPalette(tr.coverUrl).then((pal) => {
+              if (!pal) return;
+              const cur = get();
+              if (cur.currentTrack.id !== tr.id) return;
+              const pStr = `${pal.primary[0]}, ${pal.primary[1]}, ${pal.primary[2]}`;
+              const sStr = `${pal.secondary[0]}, ${pal.secondary[1]}, ${pal.secondary[2]}`;
+              applyAccentCss(
+                cur.accentMode,
+                pStr,
+                !cur.hasPlayedTrack || !cur.isPlaying,
+                sStr,
+                cur.customAccentRgb,
+              );
+              set({
+                activeCoverRgb: pStr,
+                activeSecondaryRgb: sStr,
+              });
+            });
+          }
+          return;
+        }
+      }
+
+      if (
+        isPlaying !== s.isPlaying ||
+        Math.abs(posSec - s.positionSec) > 1.0
+      ) {
+        set({ isPlaying, positionSec: posSec });
+      }
     },
 
     movePlaylistTrack: async (pl, from, to) => {

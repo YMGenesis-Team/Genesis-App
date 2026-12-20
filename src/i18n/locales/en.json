@@ -618,7 +618,22 @@
     "voydi_v_akkaunt_yandeks_id": "Sign in with Yandex ID to view your created and saved playlists and pin them to the sidebar.",
     "voyti_v_akkaunt": "Sign in",
     "vse_arg0": "All ({{arg0}})",
-    "zakrepit_v_paneli": "Pin to sidebar"
+    "zakrepit_v_paneli": "Pin to sidebar",
+    "izmenit_oblozhku": "Change cover",
+    "oblozhka_pleylista": "Playlist cover",
+    "vybrat_novuyu_oblozhku": "Choose new cover",
+    "vybrat_izobrazhenie": "Choose image",
+    "peretashchi_fayl_ili_nazhmi": "Drag a file here or click to browse",
+    "vybrat_drugoe_izobrazhenie": "Choose another",
+    "vybrat_fayl": "Choose file",
+    "sbrosit_oblozhku": "Reset cover",
+    "masshtab": "Zoom",
+    "umenshit": "Zoom out",
+    "uvelichit": "Zoom in",
+    "vyberi_izobrazhenie": "Please choose an image file (JPG, PNG, WebP)",
+    "ne_udalos_prochitat_izobrazhenie": "Failed to read image file",
+    "ne_udalos_zagruzit_oblozhku_arg0": "Failed to upload cover: {{arg0}}",
+    "ne_udalos_sbrosit_oblozhku_arg0": "Failed to reset cover: {{arg0}}"
   },
   "settings": {
     "0_1s": "-0.1s",

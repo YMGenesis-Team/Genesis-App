@@ -83,6 +83,12 @@ declare global {
       pause?: () => void;
       seek?: (positionMs: number) => void;
       setVolume?: (volume: number) => void;
+      syncQueue?: (
+        queueJson: string,
+        currentIndex: number,
+        repeatMode: string,
+      ) => void;
+      getPlaybackSnapshot?: (consumeChanged: boolean) => string;
       setRemoteControlActive?: (active: boolean) => void;
       setRemoteMode?: (enabled: boolean) => void;
       isRemoteMode?: () => boolean;
@@ -142,6 +148,9 @@ class GenesisAudioEngine {
   private nativePositionSec = 0;
   private nativePositionStampMs = 0;
   private nativeDurationSec = 0;
+  private nativeStreamOrigin = "";
+  private nativeStreamToken = "";
+  private streamProxyReadyListeners = new Set<() => void>();
   private stallRecoveryTimer: number | null = null;
 
   private nowMs(): number {
@@ -375,6 +384,7 @@ class GenesisAudioEngine {
     meta?: MediaMetadataInput,
   ): Promise<void> {
     if (this.useNativeAndroid() && window.AndroidMedia?.loadSource) {
+      this.captureStreamProxyParams(url);
       if (meta) {
         this.lastMeta = meta;
         if (typeof meta.durationSec === "number" && meta.durationSec > 0) {
@@ -700,6 +710,102 @@ class GenesisAudioEngine {
     this.isLiked = isLiked;
     this.isDisliked = isDisliked;
     this.syncAndroidMedia(this.useNativeAndroid() ? this.nativePlaying : !this.audio.paused);
+  }
+
+  onStreamProxyReady(cb: () => void): () => void {
+    this.streamProxyReadyListeners.add(cb);
+    return () => {
+      this.streamProxyReadyListeners.delete(cb);
+    };
+  }
+
+  private captureStreamProxyParams(url: string): void {
+    try {
+      const parsed = new URL(url);
+      if (parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost") {
+        const token = parsed.searchParams.get("token") ?? "";
+        if (token) {
+          const changed =
+            this.nativeStreamOrigin !== parsed.origin ||
+            this.nativeStreamToken !== token;
+          this.nativeStreamOrigin = parsed.origin;
+          this.nativeStreamToken = token;
+          if (changed) {
+            for (const cb of this.streamProxyReadyListeners) {
+              try {
+                cb();
+              } catch {
+                // ignore listener errors
+              }
+            }
+          }
+        }
+      }
+    } catch {
+      // ignore non-standard URLs
+    }
+  }
+
+  buildNativeStreamUrl(trackId: string): string | null {
+    if (!this.nativeStreamOrigin || !this.nativeStreamToken || !trackId) {
+      return null;
+    }
+    const encodedId = encodeURIComponent(trackId);
+    const tok = encodeURIComponent(this.nativeStreamToken);
+    if (trackId.startsWith("local:")) {
+      return `${this.nativeStreamOrigin}/local/${encodedId}?token=${tok}`;
+    }
+    return `${this.nativeStreamOrigin}/stream/${encodedId}?token=${tok}`;
+  }
+
+  syncNativeQueue(
+    items: Array<{
+      trackId: string;
+      streamUrl: string;
+      title: string;
+      artist: string;
+      album: string;
+      coverUrl: string;
+      durationMs: number;
+      isLiked: boolean;
+      isDisliked: boolean;
+    }>,
+    currentIndex: number,
+    repeatMode: "off" | "all" | "one",
+  ): void {
+    if (!this.useNativeAndroid() || typeof window.AndroidMedia?.syncQueue !== "function") {
+      return;
+    }
+    try {
+      window.AndroidMedia.syncQueue(
+        JSON.stringify(items),
+        currentIndex,
+        repeatMode,
+      );
+    } catch {
+      // ignore bridge errors
+    }
+  }
+
+  getNativePlaybackSnapshot(consumeChanged = false): {
+    hasMedia: boolean;
+    trackId?: string;
+    queueIndex?: number;
+    positionMs?: number;
+    durationMs?: number;
+    isPlaying?: boolean;
+    changedWhileHeadless?: boolean;
+  } | null {
+    if (!this.useNativeAndroid() || typeof window.AndroidMedia?.getPlaybackSnapshot !== "function") {
+      return null;
+    }
+    try {
+      const raw = window.AndroidMedia.getPlaybackSnapshot(consumeChanged);
+      if (!raw) return null;
+      return JSON.parse(raw);
+    } catch {
+      return null;
+    }
   }
 
   setRemoteMode(enabled: boolean): void {

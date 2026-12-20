@@ -1,4 +1,5 @@
 import { Fragment, useEffect, type ReactNode } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { ArrowSquareOut, DownloadSimple, Sparkle, X } from "@phosphor-icons/react";
 import { useAppStore } from "../../store/appStore";
 import { openYandexMusicUrl } from "../../utils/yandexLinks";
@@ -136,7 +137,15 @@ export function WhatsNewModal() {
     closeWhatsNew,
     checkForUpdates,
     installDownloadedUpdate,
-  } = useAppStore();
+  } = useAppStore(
+    useShallow((s) => ({
+      whatsNewModal: s.whatsNewModal,
+      updateState: s.updateState,
+      closeWhatsNew: s.closeWhatsNew,
+      checkForUpdates: s.checkForUpdates,
+      installDownloadedUpdate: s.installDownloadedUpdate,
+    })),
+  );
 
   useEffect(() => {
     if (!whatsNewModal?.open) return;

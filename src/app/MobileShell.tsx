@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type ComponentType } from "react";
 import { useShallow } from "zustand/react/shallow";
 import {
   ArrowLeft,
+  Camera,
+  Check,
   CircleNotch,
   Compass,
   Desktop,
@@ -14,6 +16,7 @@ import {
   MagnifyingGlass,
   MusicNotes,
   Pause,
+  PencilSimple,
   Play,
   Playlist,
   Screencast,
@@ -59,6 +62,7 @@ import { LocalFilesView } from "../features/local/LocalFilesView";
 import { NowPlayingOverlay } from "../features/player/NowPlayingOverlay";
 import { FillProgressBackdrop } from "../features/player/FillProgressBackdrop";
 import { PlaylistsView } from "../features/playlists/PlaylistsView";
+import { PlaylistCoverModal } from "../features/playlists/PlaylistCoverModal";
 import { SettingsView } from "../features/settings/SettingsView";
 import { StatsView } from "../features/stats/StatsView";
 import { AudioBackdrop3D } from "../features/three/AudioBackdrop3D";
@@ -194,6 +198,7 @@ export function MobileShell() {
     refreshWaveFresh,
     refreshLikedTracks,
     refreshPlaylists,
+    renamePlaylist,
     bumpPlaylistVersion,
     waveNotice,
     offlineFallbackActive,
@@ -259,6 +264,7 @@ export function MobileShell() {
       refreshWaveFresh: s.refreshWaveFresh,
       refreshLikedTracks: s.refreshLikedTracks,
       refreshPlaylists: s.refreshPlaylists,
+      renamePlaylist: s.renamePlaylist,
       bumpPlaylistVersion: s.bumpPlaylistVersion,
     })),
   );
@@ -280,7 +286,17 @@ export function MobileShell() {
   const [playlistLoading, setPlaylistLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [playlistCoverZoomOpen, setPlaylistCoverZoomOpen] = useState(false);
+  const [playlistCoverEditOpen, setPlaylistCoverEditOpen] = useState(false);
+  const [renamingPl, setRenamingPl] = useState(false);
+  const [renameValue, setRenameValue] = useState("");
+  const [playlistActionError, setPlaylistActionError] = useState<string | null>(null);
   const [npClosing, setNpClosing] = useState(false);
+
+  useEffect(() => {
+    setRenamingPl(false);
+    setPlaylistCoverEditOpen(false);
+    setPlaylistActionError(null);
+  }, [route]);
   const wasNpOpenRef = useRef(nowPlayingOpen);
 
   const miniHapticRef = useRef(createThresholdHaptic());
@@ -1294,33 +1310,108 @@ export function MobileShell() {
         {route.view === "playlist" && (
           <div className="space-y-5 px-4 pb-12 pt-2">
             <div className="flex items-center gap-4">
-              <div
-                role={route.playlist.coverUrl ? "button" : undefined}
-                tabIndex={route.playlist.coverUrl ? 0 : undefined}
-                onClick={() => {
-                  if (route.playlist.coverUrl) setPlaylistCoverZoomOpen(true);
-                }}
-                className={`h-24 w-24 shrink-0 overflow-hidden rounded-2xl bg-surface shadow-lg ${
-                  route.playlist.coverUrl ? "cursor-zoom-in active:scale-[0.98] transition-transform" : ""
-                }`}
-              >
-                {route.playlist.coverUrl ? (
-                  <img
-                    src={route.playlist.coverUrl}
-                    alt={route.playlist.title}
-                    className="h-full w-full object-cover"
-                  />
-                ) : (
-                  <div className="flex h-full w-full items-center justify-center text-subtle">
-                    <Playlist size={32} />
-                  </div>
+              <div className="relative h-24 w-24 shrink-0">
+                <div
+                  role={route.playlist.coverUrl ? "button" : undefined}
+                  tabIndex={route.playlist.coverUrl ? 0 : undefined}
+                  onClick={() => {
+                    if (route.playlist.coverUrl) setPlaylistCoverZoomOpen(true);
+                  }}
+                  className={`h-24 w-24 overflow-hidden rounded-2xl bg-surface shadow-lg ${
+                    route.playlist.coverUrl ? "cursor-zoom-in active:scale-[0.98] transition-transform" : ""
+                  }`}
+                >
+                  {route.playlist.coverUrl ? (
+                    <img
+                      src={route.playlist.coverUrl}
+                      alt={route.playlist.title}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-full w-full items-center justify-center text-subtle">
+                      <Playlist size={32} />
+                    </div>
+                  )}
+                </div>
+                {account && route.playlist.uid === account.account.uid && (
+                  <button
+                    type="button"
+                    aria-label={t("playlists.izmenit_oblozhku")}
+                    title={t("playlists.izmenit_oblozhku")}
+                    onClick={() => setPlaylistCoverEditOpen(true)}
+                    className="absolute -bottom-1.5 -right-1.5 flex h-8 w-8 items-center justify-center rounded-full bg-bg/95 text-fg shadow-md ring-1 ring-border-strong active:scale-95"
+                  >
+                    <Camera size={15} weight="duotone" />
+                  </button>
                 )}
               </div>
               <div className="min-w-0 flex-1 space-y-2">
                 <div>
-                  <h1 className="font-display text-xl font-extrabold text-fg">
-                    <MarqueeText>{route.playlist.title}</MarqueeText>
-                  </h1>
+                  {renamingPl && account && route.playlist.uid === account.account.uid ? (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const trimmed = renameValue.trim();
+                        if (!trimmed) return;
+                        setRenamingPl(false);
+                        setPlaylistActionError(null);
+                        void renamePlaylist(route.playlist, trimmed).catch((err) =>
+                          setPlaylistActionError(String(err)),
+                        );
+                      }}
+                      className="flex items-center gap-1.5"
+                    >
+                      <input
+                        autoFocus
+                        value={renameValue}
+                        onChange={(e) => setRenameValue(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Escape") {
+                            e.stopPropagation();
+                            setRenamingPl(false);
+                          }
+                        }}
+                        aria-label={t("app.novoe_nazvanie_pleylista")}
+                        className="min-w-0 flex-1 rounded-xl bg-surface-2 px-3 py-1.5 font-display text-base font-bold text-fg focus-visible:ring-2 focus-visible:ring-accent"
+                      />
+                      <button
+                        type="submit"
+                        aria-label={t("app.sokhranit_nazvanie")}
+                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-accent text-accent-fg"
+                      >
+                        <Check size={15} weight="bold" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={t("app.otmenit_pereimenovanie")}
+                        onClick={() => setRenamingPl(false)}
+                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-surface-2 text-muted"
+                      >
+                        <X size={15} weight="bold" />
+                      </button>
+                    </form>
+                  ) : (
+                    <div className="flex items-center gap-2">
+                      <h1 className="font-display min-w-0 flex-1 text-xl font-extrabold text-fg">
+                        <MarqueeText>{route.playlist.title}</MarqueeText>
+                      </h1>
+                      {account && route.playlist.uid === account.account.uid && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRenameValue(route.playlist.title);
+                            setRenamingPl(true);
+                            setPlaylistActionError(null);
+                          }}
+                          aria-label={t("app.pereimenovat_pleylist")}
+                          title={t("app.pereimenovat_pleylist")}
+                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-surface/90 text-muted active:bg-surface-2 active:text-fg"
+                        >
+                          <PencilSimple size={15} weight="bold" />
+                        </button>
+                      )}
+                    </div>
+                  )}
                   <div className="mt-0.5 text-xs text-muted">
                     {playlistLoading
                       ? t("app.zagruzhaem")
@@ -1363,6 +1454,12 @@ export function MobileShell() {
               </div>
             </div>
 
+            {playlistActionError && (
+              <div className="rounded-xl bg-danger/15 px-3.5 py-2 text-xs text-danger">
+                {playlistActionError}
+              </div>
+            )}
+
             <ExpandableDescription text={route.playlist.description} />
 
             <TrackList
@@ -1381,6 +1478,11 @@ export function MobileShell() {
               src={route.playlist.coverUrl}
               alt={route.playlist.title}
               onClose={() => setPlaylistCoverZoomOpen(false)}
+            />
+
+            <PlaylistCoverModal
+              playlist={playlistCoverEditOpen ? route.playlist : null}
+              onClose={() => setPlaylistCoverEditOpen(false)}
             />
           </div>
         )}

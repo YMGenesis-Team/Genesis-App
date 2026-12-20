@@ -28,6 +28,7 @@ import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.exoplayer.ExoPlayer
 import app.genesis.yandexmusic.widgets.WidgetStore
 import app.genesis.yandexmusic.widgets.WidgetUpdater
+import org.json.JSONArray
 import org.json.JSONObject
 import java.lang.ref.WeakReference
 import java.net.URL
@@ -46,6 +47,7 @@ class MediaPlaybackService : Service() {
     const val ACTION_PREV = "app.genesis.yandexmusic.ACTION_PREV"
     const val ACTION_LIKE = "app.genesis.yandexmusic.ACTION_LIKE"
     const val ACTION_DISLIKE = "app.genesis.yandexmusic.ACTION_DISLIKE"
+    const val ACTION_DISMISS = "app.genesis.yandexmusic.ACTION_DISMISS"
 
     const val CUSTOM_ACTION_LIKE = "genesis_like"
     const val CUSTOM_ACTION_DISLIKE = "genesis_dislike"
@@ -79,11 +81,57 @@ class MediaPlaybackService : Service() {
     fun shouldKeepBackgroundWebViewAlive(): Boolean {
       val svc = activeRef?.get() ?: return false
       if (svc.isDestroyed) return false
-      return if (svc.remoteMode || remoteModeFlag) {
-        svc.curPlaying && svc.isForeground
-      } else {
-        svc.curPlaying
+      // Native ExoPlayer + native queue handles local background playback & auto-advance,
+      // so WebView can safely sleep in background unless remote control is actively playing.
+      return (svc.remoteMode || remoteModeFlag) && svc.curPlaying && svc.isForeground
+    }
+
+    fun syncQueueDirect(queueJson: String, currentIndex: Int, repeatMode: String) {
+      val svc = activeRef?.get() ?: return
+      svc.mainHandler.post {
+        if (!svc.isDestroyed) {
+          svc.applyNativeQueue(queueJson, currentIndex, repeatMode)
+        }
       }
+    }
+
+    fun getPlaybackSnapshotJson(consumeChanged: Boolean): String {
+      val svc = activeRef?.get()
+      if (svc == null || svc.isDestroyed) {
+        return JSONObject().put("hasMedia", false).toString()
+      }
+      val hasMedia = svc.curPlaying || svc.exoPlayer.mediaItemCount > 0 || svc.nativeTrackId.isNotEmpty()
+      val posMs = try {
+        if (!svc.remoteMode && svc.exoPlayer.mediaItemCount > 0) {
+          svc.exoPlayer.currentPosition.coerceAtLeast(0L)
+        } else {
+          svc.curPositionMs
+        }
+      } catch (_: Exception) {
+        svc.curPositionMs
+      }
+      val durMs = try {
+        if (!svc.remoteMode && svc.exoPlayer.mediaItemCount > 0 && svc.exoPlayer.duration > 0) {
+          svc.exoPlayer.duration
+        } else {
+          svc.curDurationMs
+        }
+      } catch (_: Exception) {
+        svc.curDurationMs
+      }
+      val changed = svc.nativeChangedWhileHeadless
+      if (consumeChanged) {
+        svc.nativeChangedWhileHeadless = false
+      }
+      return JSONObject()
+        .put("hasMedia", hasMedia)
+        .put("trackId", svc.nativeTrackId)
+        .put("queueIndex", svc.nativeQueueIndex)
+        .put("positionMs", posMs)
+        .put("durationMs", durMs)
+        .put("isPlaying", svc.curPlaying)
+        .put("changedWhileHeadless", changed)
+        .toString()
     }
 
     fun startOrDispatch(context: Context, intent: Intent) {
@@ -111,6 +159,7 @@ class MediaPlaybackService : Service() {
       val svc = activeRef?.get() ?: return
       svc.mainHandler.post {
         if (!svc.isDestroyed && !svc.remoteMode && !remoteModeFlag && svc.exoPlayer.mediaItemCount > 0) {
+          svc.ensureForeground()
           svc.exoPlayer.play()
         }
       }
@@ -220,6 +269,28 @@ class MediaPlaybackService : Service() {
   @Volatile
   private var remoteMode = false
 
+  private data class NativeQueueItem(
+    val trackId: String,
+    val streamUrl: String,
+    val title: String,
+    val artist: String,
+    val album: String,
+    val coverUrl: String,
+    val durationMs: Long,
+    val isLiked: Boolean,
+    val isDisliked: Boolean,
+  )
+
+  private var nativeQueue: List<NativeQueueItem> = emptyList()
+  @Volatile
+  private var nativeQueueIndex: Int = -1
+  private var nativeRepeatMode: String = "off"
+  @Volatile
+  private var nativeTrackId: String = ""
+  @Volatile
+  private var nativeChangedWhileHeadless: Boolean = false
+  private var lastWidgetSignature: String = ""
+
   private var curTitle: String = "Genesis"
   private var curArtist: String = ""
   private var curAlbum: String = ""
@@ -279,6 +350,11 @@ class MediaPlaybackService : Service() {
         if (exoPlayer.duration > 0) {
           curDurationMs = exoPlayer.duration
         }
+        if (isPlaying) {
+          ensureForeground()
+        } else if (!MainActivity.isActivityVisible) {
+          detachForegroundCompat()
+        }
         updateSessionAndNotification()
 
         val payload = JSONObject().put("playing", isPlaying).toString()
@@ -305,8 +381,13 @@ class MediaPlaybackService : Service() {
         } else if (playbackState == Player.STATE_ENDED) {
           curPlaying = false
           mainHandler.removeCallbacks(progressTicker)
-          updateSessionAndNotification()
-          MainActivity.dispatchNativeAudioEvent("ended", "{}")
+          if (MainActivity.isWebViewActiveForJs()) {
+            updateSessionAndNotification()
+            MainActivity.dispatchNativeAudioEvent("ended", "{}")
+          } else if (!advanceNativeQueue(forward = true, fromEnded = true)) {
+            updateSessionAndNotification()
+            MainActivity.dispatchNativeAudioEventWakeIfAlive("ended", "{}")
+          }
         }
       }
 
@@ -327,6 +408,7 @@ class MediaPlaybackService : Service() {
           mainHandler.post {
             if (!isDestroyed) {
               if (!remoteMode && !remoteModeFlag && exoPlayer.mediaItemCount > 0) {
+                ensureForeground()
                 exoPlayer.play()
               } else {
                 MainActivity.dispatchMediaAction("play", 0.0)
@@ -348,11 +430,19 @@ class MediaPlaybackService : Service() {
         }
 
         override fun onSkipToNext() {
-          MainActivity.dispatchMediaAction("next", 0.0)
+          mainHandler.post {
+            if (!isDestroyed) {
+              handleSkipAction(forward = true)
+            }
+          }
         }
 
         override fun onSkipToPrevious() {
-          MainActivity.dispatchMediaAction("prev", 0.0)
+          mainHandler.post {
+            if (!isDestroyed) {
+              handleSkipAction(forward = false)
+            }
+          }
         }
 
         override fun onSeekTo(pos: Long) {
@@ -382,7 +472,12 @@ class MediaPlaybackService : Service() {
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     if (isDestroyed) return START_NOT_STICKY
 
-    // Satisfy Android 8+ startForeground contract on every start command
+    if (intent?.action == ACTION_DISMISS) {
+      handleCommandIntent(intent)
+      return START_NOT_STICKY
+    }
+
+    // Satisfy Android 8+ startForeground contract on foreground start commands
     ensureForeground()
 
     if (intent == null) {
@@ -401,6 +496,7 @@ class MediaPlaybackService : Service() {
     when (intent.action) {
       ACTION_PLAY -> {
         if (!remoteMode && !remoteModeFlag && exoPlayer.mediaItemCount > 0) {
+          ensureForeground()
           exoPlayer.play()
         } else {
           MainActivity.dispatchMediaAction("play", 0.0)
@@ -413,16 +509,34 @@ class MediaPlaybackService : Service() {
           MainActivity.dispatchMediaAction("pause", 0.0)
         }
       }
-      ACTION_NEXT -> MainActivity.dispatchMediaAction("next", 0.0)
-      ACTION_PREV -> MainActivity.dispatchMediaAction("prev", 0.0)
+      ACTION_NEXT -> handleSkipAction(forward = true)
+      ACTION_PREV -> handleSkipAction(forward = false)
       ACTION_LIKE -> MainActivity.dispatchMediaAction("like", 0.0)
       ACTION_DISLIKE -> MainActivity.dispatchMediaAction("dislike", 0.0)
+      ACTION_DISMISS -> {
+        curPlaying = false
+        try {
+          if (exoPlayer.isPlaying || exoPlayer.playWhenReady) {
+            exoPlayer.playWhenReady = false
+            exoPlayer.pause()
+          }
+        } catch (_: Exception) {
+        }
+        stopForegroundCompat()
+        try {
+          val nm = getSystemService(NotificationManager::class.java)
+          nm?.cancel(NOTIF_ID)
+        } catch (_: Exception) {
+        }
+        stopSelf()
+      }
       ACTION_LOAD -> {
         if (remoteMode || remoteModeFlag) return
         val url = intent.getStringExtra(EXTRA_URL) ?: return
         val startMs = intent.getLongExtra(EXTRA_START_MS, 0L).coerceAtLeast(0L)
         val autoplay = intent.getBooleanExtra(EXTRA_AUTOPLAY, true)
         applyMetadataFromIntent(intent)
+        nativeChangedWhileHeadless = false
         curPlaying = autoplay
         curPositionMs = startMs
         curPlaybackSpeed = 1.0f
@@ -462,6 +576,146 @@ class MediaPlaybackService : Service() {
     }
   }
 
+  private fun applyNativeQueue(queueJson: String, currentIndex: Int, repeatMode: String) {
+    try {
+      val arr = JSONArray(queueJson)
+      val list = ArrayList<NativeQueueItem>(arr.length())
+      for (i in 0 until arr.length()) {
+        val obj = arr.optJSONObject(i) ?: continue
+        val url = obj.optString("streamUrl").trim()
+        if (url.isEmpty()) continue
+        list.add(
+          NativeQueueItem(
+            trackId = obj.optString("trackId"),
+            streamUrl = url,
+            title = obj.optString("title"),
+            artist = obj.optString("artist"),
+            album = obj.optString("album"),
+            coverUrl = obj.optString("coverUrl"),
+            durationMs = obj.optLong("durationMs", 0L).coerceAtLeast(0L),
+            isLiked = obj.optBoolean("isLiked", false),
+            isDisliked = obj.optBoolean("isDisliked", false),
+          )
+        )
+      }
+      nativeQueue = list
+      nativeQueueIndex = if (list.isEmpty()) -1 else currentIndex.coerceIn(0, list.size - 1)
+      nativeRepeatMode = when (repeatMode) {
+        "one", "all" -> repeatMode
+        else -> "off"
+      }
+      if (nativeQueueIndex in list.indices) {
+        nativeTrackId = list[nativeQueueIndex].trackId
+      }
+      nativeChangedWhileHeadless = false
+    } catch (_: Exception) {
+    }
+  }
+
+  private fun handleSkipAction(forward: Boolean) {
+    if (remoteMode || remoteModeFlag || MainActivity.isWebViewActiveForJs()) {
+      MainActivity.dispatchMediaAction(if (forward) "next" else "prev", 0.0)
+      return
+    }
+    if (!advanceNativeQueue(forward = forward, fromEnded = false)) {
+      MainActivity.dispatchMediaAction(if (forward) "next" else "prev", 0.0)
+    }
+  }
+
+  private fun advanceNativeQueue(forward: Boolean, fromEnded: Boolean): Boolean {
+    if (remoteMode || remoteModeFlag || nativeQueue.isEmpty()) return false
+    if (fromEnded && nativeRepeatMode == "one") {
+      ensureForeground()
+      exoPlayer.seekTo(0L)
+      curPositionMs = 0L
+      curPlaying = true
+      exoPlayer.playWhenReady = true
+      exoPlayer.play()
+      updateSessionAndNotification()
+      return true
+    }
+    if (!forward && !fromEnded && exoPlayer.mediaItemCount > 0 && exoPlayer.currentPosition > 5000L) {
+      seekDirect(0L)
+      return true
+    }
+
+    val curIdx = if (nativeQueueIndex in nativeQueue.indices) nativeQueueIndex else 0
+    val nextIdx = if (forward) {
+      if (curIdx + 1 < nativeQueue.size) {
+        curIdx + 1
+      } else if (nativeRepeatMode == "all") {
+        0
+      } else {
+        return false
+      }
+    } else {
+      if (curIdx > 0) {
+        curIdx - 1
+      } else if (nativeRepeatMode == "all") {
+        nativeQueue.size - 1
+      } else {
+        seekDirect(0L)
+        return true
+      }
+    }
+
+    val item = nativeQueue[nextIdx]
+    nativeQueueIndex = nextIdx
+    nativeTrackId = item.trackId
+    nativeChangedWhileHeadless = true
+
+    curTitle = item.title.ifEmpty { curTitle }
+    curArtist = item.artist
+    curAlbum = item.album
+    curDurationMs = item.durationMs
+    curLiked = item.isLiked
+    curDisliked = item.isDisliked
+    curPositionMs = 0L
+    curPlaybackSpeed = 1.0f
+    curPlaying = true
+    updateCoverAsync(item.coverUrl)
+
+    ensureForeground()
+    currentMediaUrl = item.streamUrl
+    exoPlayer.setMediaItem(MediaItem.fromUri(item.streamUrl), 0L)
+    exoPlayer.prepare()
+    exoPlayer.playWhenReady = true
+    updateSessionAndNotification()
+    return true
+  }
+
+  private fun updateCoverAsync(newCover: String) {
+    if (newCover == curCoverUrl) return
+    curCoverUrl = newCover
+    curBitmap = null
+    if (newCover.startsWith("http")) {
+      val targetUrl = newCover
+      ioPool.execute {
+        val bmp = try {
+          URL(targetUrl).openStream().use { BitmapFactory.decodeStream(it) }
+        } catch (_: Exception) {
+          null
+        }
+        if (bmp != null && !isDestroyed) {
+          mainHandler.post {
+            if (!isDestroyed && targetUrl == curCoverUrl) {
+              curBitmap = bmp
+              ioPool.execute {
+                WidgetStore.saveCurrentCover(this@MediaPlaybackService, bmp)
+                mainHandler.post {
+                  if (!isDestroyed) {
+                    WidgetUpdater.updatePlayerWidgets(this@MediaPlaybackService)
+                  }
+                }
+              }
+              updateSessionAndNotification()
+            }
+          }
+        }
+      }
+    }
+  }
+
   private fun applyMetadataFromIntent(intent: Intent) {
     curTitle = intent.getStringExtra(EXTRA_TITLE)?.ifEmpty { curTitle } ?: curTitle
     curArtist = intent.getStringExtra(EXTRA_ARTIST) ?: curArtist
@@ -472,40 +726,11 @@ class MediaPlaybackService : Service() {
     if (durExtra > 0L) curDurationMs = durExtra
 
     val newCover = intent.getStringExtra(EXTRA_COVER_URL) ?: ""
-    if (newCover != curCoverUrl) {
-      curCoverUrl = newCover
-      curBitmap = null
-      if (newCover.startsWith("http")) {
-        val targetUrl = newCover
-        ioPool.execute {
-          val bmp = try {
-            URL(targetUrl).openStream().use { BitmapFactory.decodeStream(it) }
-          } catch (_: Exception) {
-            null
-          }
-          if (bmp != null && !isDestroyed) {
-            mainHandler.post {
-              if (!isDestroyed && targetUrl == curCoverUrl) {
-                curBitmap = bmp
-                ioPool.execute {
-                  WidgetStore.saveCurrentCover(this@MediaPlaybackService, bmp)
-                  mainHandler.post {
-                    if (!isDestroyed) {
-                      WidgetUpdater.updatePlayerWidgets(this@MediaPlaybackService)
-                    }
-                  }
-                }
-                updateSessionAndNotification()
-              }
-            }
-          }
-        }
-      }
-    }
+    updateCoverAsync(newCover)
   }
 
   private fun dispatchTimeUpdateToJs() {
-    if (isDestroyed || remoteMode || remoteModeFlag) return
+    if (isDestroyed || remoteMode || remoteModeFlag || !MainActivity.isWebViewActiveForJs()) return
     val posSec = (exoPlayer.currentPosition.coerceAtLeast(0L)) / 1000.0
     val durMs = if (exoPlayer.duration > 0) exoPlayer.duration else curDurationMs
     val durSec = durMs.coerceAtLeast(0L) / 1000.0
@@ -544,6 +769,20 @@ class MediaPlaybackService : Service() {
       } else {
         @Suppress("DEPRECATION")
         stopForeground(true)
+      }
+    } catch (_: Exception) {
+    }
+    isForeground = false
+  }
+
+  private fun detachForegroundCompat() {
+    if (!isForeground) return
+    try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+        stopForeground(STOP_FOREGROUND_DETACH)
+      } else {
+        @Suppress("DEPRECATION")
+        stopForeground(false)
       }
     } catch (_: Exception) {
     }
@@ -651,17 +890,21 @@ class MediaPlaybackService : Service() {
       }
     }
 
-    WidgetStore.savePlayback(
-      context = this,
-      title = curTitle,
-      artist = curArtist,
-      album = curAlbum,
-      coverUrl = curCoverUrl,
-      isPlaying = curPlaying,
-      isLiked = curLiked,
-      isDisliked = curDisliked,
-    )
-    WidgetUpdater.updatePlayerWidgets(this)
+    val widgetSig = "$curTitle|$curArtist|$curAlbum|$curCoverUrl|$curPlaying|$curLiked|$curDisliked"
+    if (widgetSig != lastWidgetSignature) {
+      lastWidgetSignature = widgetSig
+      WidgetStore.savePlayback(
+        context = this,
+        title = curTitle,
+        artist = curArtist,
+        album = curAlbum,
+        coverUrl = curCoverUrl,
+        isPlaying = curPlaying,
+        isLiked = curLiked,
+        isDisliked = curDisliked,
+      )
+      WidgetUpdater.updatePlayerWidgets(this)
+    }
   }
 
   private fun buildNotification(): Notification {
@@ -694,12 +937,15 @@ class MediaPlaybackService : Service() {
       Notification.Builder(this)
     }
 
+    val dismissPi = servicePendingIntent(ACTION_DISMISS, 6)
+
     builder
       .setContentTitle(curTitle)
       .setContentText(curArtist)
       .setSubText(curAlbum.ifEmpty { null })
       .setSmallIcon(R.drawable.ic_media_genesis)
       .setContentIntent(contentPi)
+      .setDeleteIntent(dismissPi)
       .setOngoing(curPlaying)
       .setVisibility(Notification.VISIBILITY_PUBLIC)
       .addAction(
@@ -775,7 +1021,16 @@ class MediaPlaybackService : Service() {
   }
 
   override fun onTaskRemoved(rootIntent: Intent?) {
-    if (!curPlaying) {
+    val hasMediaContent =
+      curPlaying || curTitle != "Genesis" || curArtist.isNotEmpty() || exoPlayer.mediaItemCount > 0
+    if (curPlaying) {
+      // Keep running in foreground when audio is actively playing
+      ensureForeground()
+    } else if (hasMediaContent) {
+      // Keep notification visible while paused until user manually dismisses it or resumes playback
+      detachForegroundCompat()
+      updateSessionAndNotification()
+    } else {
       stopForegroundCompat()
       stopSelf()
     }
@@ -788,6 +1043,11 @@ class MediaPlaybackService : Service() {
     isDestroyed = true
     mainHandler.removeCallbacksAndMessages(null)
     activeRef = null
+    try {
+      WidgetStore.setPlaybackPlaying(this, false)
+      WidgetUpdater.updatePlayerWidgets(this)
+    } catch (_: Exception) {
+    }
     try {
       exoPlayer.release()
     } catch (_: Exception) {
