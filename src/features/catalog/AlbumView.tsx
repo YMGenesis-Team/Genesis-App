@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { Disc, Play, PushPin, Shuffle } from "@phosphor-icons/react";
+import { Disc, Play, PushPin, Shuffle, SquaresFour } from "@phosphor-icons/react";
+import { hasAndroidWidgets, pinEntityToHomeScreen } from "../../utils/androidWidgets";
 import { isTauriRuntime, tauriApi, type AlbumDetails } from "../../api/tauriApi";
 import { ExpandableDescription } from "../../components/ExpandableDescription";
 import { ImageLightbox } from "../../components/ImageLightbox";
@@ -223,6 +224,24 @@ export function AlbumView({ albumId, scrollContainerRef }: AlbumViewProps) {
                 );
               })()}
               <AddonEntityActions entity="album" item={album} />
+              {hasAndroidWidgets() && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    pinEntityToHomeScreen({
+                      type: "album",
+                      id: String(album.id),
+                      title: album.title,
+                      subtitle: album.artist,
+                      coverUrl: album.coverUrl,
+                    })
+                  }
+                  className="flex items-center gap-2 rounded-full bg-surface/85 px-4 py-2.5 text-xs font-semibold text-muted transition-colors hover:bg-surface-2 hover:text-fg"
+                >
+                  <SquaresFour size={15} weight="duotone" />
+                  {t("widgets.add_to_home", { defaultValue: "На рабочий стол" })}
+                </button>
+              )}
             </div>
           </div>
         </div>

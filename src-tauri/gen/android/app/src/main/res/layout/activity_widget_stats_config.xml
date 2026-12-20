@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#FF0F0F13"
+    android:fitsSystemWindows="true"
+    android:orientation="vertical"
+    android:padding="20dp">
+
+    <TextView
+        android:id="@+id/stats_config_title"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:textColor="#FFFFFFFF"
+        android:textSize="22sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/stats_config_subtitle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:textColor="#A8FFFFFF"
+        android:textSize="14sp" />
+
+    <RadioGroup
+        android:id="@+id/stats_period_group"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="20dp"
+        android:background="@drawable/widget_bg_dark"
+        android:orientation="vertical"
+        android:padding="12dp">
+
+        <RadioButton
+            android:id="@+id/rb_period_today"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:buttonTint="@color/widget_accent"
+            android:paddingStart="10dp"
+            android:textColor="#FFFFFFFF"
+            android:textSize="16sp" />
+
+        <RadioButton
+            android:id="@+id/rb_period_week"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:buttonTint="@color/widget_accent"
+            android:paddingStart="10dp"
+            android:textColor="#FFFFFFFF"
+            android:textSize="16sp" />
+
+        <RadioButton
+            android:id="@+id/rb_period_month"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:buttonTint="@color/widget_accent"
+            android:paddingStart="10dp"
+            android:textColor="#FFFFFFFF"
+            android:textSize="16sp" />
+
+        <RadioButton
+            android:id="@+id/rb_period_all"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:buttonTint="@color/widget_accent"
+            android:paddingStart="10dp"
+            android:textColor="#FFFFFFFF"
+            android:textSize="16sp" />
+    </RadioGroup>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1" />
+
+    <Button
+        android:id="@+id/btn_stats_save"
+        android:layout_width="match_parent"
+        android:layout_height="52dp"
+        android:background="@drawable/widget_btn_pill_active"
+        android:textAllCaps="false"
+        android:textColor="@color/widget_on_accent"
+        android:textSize="16sp"
+        android:textStyle="bold" />
+</LinearLayout>

@@ -39,15 +39,33 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import app.genesis.yandexmusic.widgets.PinnedEntity
+import app.genesis.yandexmusic.widgets.WidgetStore
+import app.genesis.yandexmusic.widgets.WidgetUpdater
 import java.io.File
 import java.lang.ref.WeakReference
 
 class MainActivity : TauriActivity() {
   companion object {
+    const val EXTRA_WIDGET_COMMAND = "genesis_widget_command"
+
     private var instanceRef: WeakReference<MainActivity>? = null
 
     @Volatile
     var isActivityVisible: Boolean = false
+
+    fun dispatchWidgetCommandIfAlive(commandJson: String): Boolean {
+      val act = instanceRef?.get() ?: return false
+      val wv = act.mainWebView ?: return false
+      val quoted = org.json.JSONObject.quote(commandJson)
+      act.runOnUiThread {
+        wv.evaluateJavascript(
+          "window.__genesisWidgetCommand && window.__genesisWidgetCommand($quoted)",
+          null
+        )
+      }
+      return true
+    }
 
     fun dispatchMediaAction(action: String, seekSec: Double) {
       val act = instanceRef?.get() ?: return
@@ -87,6 +105,9 @@ class MainActivity : TauriActivity() {
 
   @Volatile
   private var pendingDeepLinkUrl: String? = null
+
+  @Volatile
+  private var pendingWidgetCommand: String? = null
 
   @Volatile
   private var pendingInstallApkFile: File? = null
@@ -148,11 +169,28 @@ class MainActivity : TauriActivity() {
     }
   }
 
+  private fun captureWidgetCommand(intent: Intent?) {
+    val raw = intent?.getStringExtra(EXTRA_WIDGET_COMMAND)?.trim()
+    if (!raw.isNullOrEmpty()) {
+      intent.removeExtra(EXTRA_WIDGET_COMMAND)
+      pendingWidgetCommand = raw
+      val wv = mainWebView ?: return
+      val quoted = org.json.JSONObject.quote(raw)
+      runOnUiThread {
+        wv.evaluateJavascript(
+          "window.__genesisWidgetCommand && window.__genesisWidgetCommand($quoted)",
+          null
+        )
+      }
+    }
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
     instanceRef = WeakReference(this)
     captureDeepLink(intent)
+    captureWidgetCommand(intent)
 
     // Request runtime notification permission on Android 13+ so the media player widget can appear
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -194,6 +232,7 @@ class MainActivity : TauriActivity() {
     super.onNewIntent(intent)
     setIntent(intent)
     captureDeepLink(intent)
+    captureWidgetCommand(intent)
   }
 
   override fun onStart() {
@@ -249,6 +288,7 @@ class MainActivity : TauriActivity() {
     webView.addJavascriptInterface(AndroidLinksBridge(), "AndroidLinks")
     webView.addJavascriptInterface(AndroidSettingsBackupBridge(), "AndroidSettingsBackup")
     webView.addJavascriptInterface(AndroidUpdaterBridge(), "AndroidUpdater")
+    webView.addJavascriptInterface(AndroidWidgetsBridge(), "AndroidWidgets")
   }
 
   private fun launchApkInstaller(apkFile: File): Boolean {
@@ -312,6 +352,69 @@ class MainActivity : TauriActivity() {
     fun installApk(apkPath: String): Boolean {
       if (apkPath.isBlank()) return false
       return launchApkInstaller(File(apkPath))
+    }
+  }
+
+  inner class AndroidWidgetsBridge {
+    @JavascriptInterface
+    fun isSupported(): Boolean = true
+
+    @JavascriptInterface
+    fun canPinWidgets(): Boolean = WidgetUpdater.canPinWidgets(this@MainActivity)
+
+    @JavascriptInterface
+    fun setLanguage(lang: String) {
+      WidgetStore.setLanguage(this@MainActivity, lang)
+      WidgetUpdater.updateAllWidgets(this@MainActivity)
+    }
+
+    @JavascriptInterface
+    fun updateWaveState(isWave: Boolean, waveLabel: String) {
+      WidgetStore.saveWaveState(this@MainActivity, isWave, waveLabel)
+      WidgetUpdater.updatePlayerWidgets(this@MainActivity)
+    }
+
+    @JavascriptInterface
+    fun updateStatsSnapshot(json: String) {
+      WidgetStore.saveStatsJson(this@MainActivity, json)
+      WidgetUpdater.updateStatsWidgets(this@MainActivity)
+    }
+
+    @JavascriptInterface
+    fun updatePickerCatalog(json: String) {
+      WidgetStore.saveCatalogJson(this@MainActivity, json)
+    }
+
+    @JavascriptInterface
+    fun requestPinWidget(kind: String): Boolean {
+      return WidgetUpdater.requestPinWidget(this@MainActivity, kind)
+    }
+
+    @JavascriptInterface
+    fun pinEntityWidget(
+      type: String,
+      id: String,
+      albumId: String,
+      title: String,
+      subtitle: String,
+      coverUrl: String,
+    ): Boolean {
+      val entity = PinnedEntity(
+        type = type.trim(),
+        id = id.trim(),
+        albumId = albumId.trim(),
+        title = title.trim(),
+        subtitle = subtitle.trim(),
+        coverUrl = coverUrl.trim(),
+      )
+      return WidgetUpdater.requestPinWidget(this@MainActivity, "pinned_item", entity)
+    }
+
+    @JavascriptInterface
+    fun consumePendingCommand(): String? {
+      val cmd = pendingWidgetCommand
+      pendingWidgetCommand = null
+      return cmd
     }
   }
 

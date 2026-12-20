@@ -10,6 +10,7 @@ import {
   PlayCircle,
   PuzzlePiece,
   SpeakerHigh,
+  SquaresFour,
 } from "@phosphor-icons/react";
 import type { SettingsTabId } from "../../store/appStore";
 
@@ -20,6 +21,7 @@ export type SettingsSectionId =
   | "lyrics"
   | "data"
   | "addons"
+  | "widgets"
   | "hotkeys"
   | "system"
   | "app";
@@ -65,6 +67,7 @@ export interface SettingsNavItem {
   label: string;
   group: "main" | "desktop" | "app";
   desktopOnly?: boolean;
+  mobileOnly?: boolean;
   disabled?: boolean;
   Icon: ComponentType<{
     size?: number;
@@ -110,6 +113,13 @@ export function getSettingsNavItems(t: TFunction): SettingsNavItem[] {
       label: t("settings.nav_addons", { defaultValue: "Аддоны" }),
       group: "main",
       Icon: PuzzlePiece,
+    },
+    {
+      id: "widgets",
+      label: t("widgets.nav_title", { defaultValue: "Виджеты" }),
+      group: "main",
+      mobileOnly: true,
+      Icon: SquaresFour,
     },
     {
       id: "hotkeys",
@@ -412,6 +422,19 @@ export function getSettingsSearchIndex(t: TFunction): SettingsSearchEntry[] {
       keywords: t("settings.seychas_igraet_fokus_vremya_zaderzhka"),
     },
     {
+      id: "setting-np-focus-button-only",
+      section: "player",
+      subpage: "np-focus",
+      sectionLabel: secPlayer,
+      title: t("settings.vykhod_iz_fokusa_tolko_knopkoy", {
+        defaultValue: "Выходить из фокуса только по кнопке",
+      }),
+      description: t("settings.vykhod_iz_fokusa_tolko_knopkoy_desc", {
+        defaultValue: "Отключает автоматический выход по клику, клавишам и жесту мыши",
+      }),
+      keywords: "фокус выход кнопка focus exit button",
+    },
+    {
       id: "setting-np-focus-gesture",
       section: "player",
       subpage: "np-focus",
@@ -426,8 +449,10 @@ export function getSettingsSearchIndex(t: TFunction): SettingsSearchEntry[] {
       section: "player",
       subpage: "np-focus",
       sectionLabel: secPlayer,
-      title: t("settings.seychas_igraet_vid_fokusirovki"),
-      description: t("settings.standartnyy_chistyy_tekst_ili_modern"),
+      title: t("settings.vid_seychas_igraet_i_fokus", { defaultValue: "Вид и фокус" }),
+      description: t("settings.standartnyy_ili_modern_desc", {
+        defaultValue: "Стандартный или Модерн, чистый текст в фокусе",
+      }),
       keywords: t("settings.seychas_igraet_fokus_standartnyy_chistyy"),
     },
     {
@@ -580,6 +605,32 @@ export function getSettingsSearchIndex(t: TFunction): SettingsSearchEntry[] {
       title: t("settings.zagolovok_okna_taytlbar"),
       description: t("settings.pereklyuchenie_mezhdu_modifitsirovannym_za"),
       keywords: t("settings.taytlbar_zagolovok_okno_ramka_windows"),
+      desktopOnly: true,
+    },
+    {
+      id: "setting-titlebar-playback-info",
+      section: "system",
+      sectionLabel: secSystem,
+      title: t("settings.istochnik_v_taytlbare", {
+        defaultValue: "Источник воспроизведения в тайтлбаре",
+      }),
+      description: t("settings.istochnik_v_taytlbare_desc", {
+        defaultValue: "Показывать источник воспроизведения слева в тайтлбаре",
+      }),
+      keywords: "тайтлбар источник волна плейлист titlebar source badge",
+      desktopOnly: true,
+    },
+    {
+      id: "setting-titlebar-version",
+      section: "system",
+      sectionLabel: secSystem,
+      title: t("settings.versiya_v_taytlbare", {
+        defaultValue: "Версия приложения в тайтлбаре",
+      }),
+      description: t("settings.versiya_v_taytlbare_desc", {
+        defaultValue: "Показывать текущую версию приложения справа в тайтлбаре",
+      }),
+      keywords: "тайтлбар версия titlebar version",
       desktopOnly: true,
     },
     {

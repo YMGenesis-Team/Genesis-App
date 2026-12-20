@@ -13,6 +13,7 @@ import {
   Palette,
   Playlist,
   Queue,
+  SquaresFour,
   Trash,
   UploadSimple,
   User,
@@ -25,6 +26,7 @@ import { useAppStore } from "../../store/appStore";
 import { useIsMobile } from "../../utils/isMobile";
 import { useClampedMenuPosition } from "../../utils/useClampedMenuPosition";
 import { triggerHaptic } from "../../utils/haptics";
+import { hasAndroidWidgets, pinEntityToHomeScreen } from "../../utils/androidWidgets";
 import { addonRuntime } from "../../addons/addonRuntime";
 import { useAddonStore } from "../../addons/addonStore";
 import { AddonIcon } from "../../addons/icons";
@@ -621,6 +623,26 @@ export function TrackContextMenu() {
             void setAccentFromTrack(track);
           }}
         />
+        {hasAndroidWidgets() && !isLocalTrack && (
+          <MenuButton
+            isMobile={isMobile}
+            icon={<SquaresFour size={iconSize} />}
+            label={t("widgets.add_to_home", {
+              defaultValue: "Виджет на рабочий стол",
+            })}
+            onClick={() => {
+              closeTrackMenu();
+              pinEntityToHomeScreen({
+                type: "track",
+                id: track.id,
+                albumId: track.albumId ? String(track.albumId) : "",
+                title: track.title,
+                subtitle: track.artist,
+                coverUrl: track.coverUrl,
+              });
+            }}
+          />
+        )}
         <MenuButton
           isMobile={isMobile}
           icon={<LyricsIcon size={iconSize} />}

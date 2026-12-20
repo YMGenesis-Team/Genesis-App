@@ -58,6 +58,92 @@
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
 
+        <activity
+            android:name=".widgets.StatsWidgetConfigActivity"
+            android:exported="true"
+            android:theme="@style/Theme.yandex_music_genesis">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".widgets.PinnedItemConfigActivity"
+            android:exported="true"
+            android:theme="@style/Theme.yandex_music_genesis">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
+        <receiver
+            android:name=".widgets.WidgetActionReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".widgets.WidgetPinReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".widgets.PlayerCompactWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_player_compact_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_player_compact" />
+        </receiver>
+
+        <receiver
+            android:name=".widgets.PlayerLargeWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_player_large_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_player_large" />
+        </receiver>
+
+        <receiver
+            android:name=".widgets.MyWaveWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_my_wave_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_my_wave" />
+        </receiver>
+
+        <receiver
+            android:name=".widgets.StatsWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_stats_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_stats" />
+        </receiver>
+
+        <receiver
+            android:name=".widgets.PinnedItemWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_pinned_item_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_pinned_item" />
+        </receiver>
+
         <provider
           android:name="androidx.core.content.FileProvider"
           android:authorities="${applicationId}.fileprovider"

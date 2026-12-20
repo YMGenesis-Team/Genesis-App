@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_player_compact_name">Плеер Genesis (4×1)</string>
+    <string name="widget_player_compact_desc">Компактный плеер: обложка, трек, Play/Pause, Next и лайк.</string>
+    <string name="widget_player_large_name">Плеер Genesis (4×2)</string>
+    <string name="widget_player_large_desc">Расширенный плеер с крупной обложкой и полным управлением.</string>
+    <string name="widget_my_wave_name">Моя волна (2×2)</string>
+    <string name="widget_my_wave_desc">Быстрый запуск и управление Моей волной.</string>
+    <string name="widget_stats_name">Статистика (4×2)</string>
+    <string name="widget_stats_desc">Время прослушивания, число треков и топ-артист/трек за выбранный период.</string>
+    <string name="widget_pinned_item_name">Трек / Альбом / Артист (2×2)</string>
+    <string name="widget_pinned_item_desc">Быстрый запуск выбранного трека, альбома или исполнителя в один тап.</string>
+</resources>

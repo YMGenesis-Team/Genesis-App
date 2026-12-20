@@ -5,6 +5,7 @@ import { ArrowLeft, CaretRight, MagnifyingGlass, X } from "@phosphor-icons/react
 import { useAppStore } from "../../store/appStore";
 import { triggerHaptic } from "../../utils/haptics";
 import { useIsMobile } from "../../utils/isMobile";
+import { hasAndroidWidgets } from "../../utils/androidWidgets";
 import { DesktopSystemSettings } from "./DesktopSystemSettings";
 import { GlobalHotkeysSection } from "./GlobalHotkeysSection";
 import {
@@ -23,6 +24,7 @@ import {
 } from "./settingsNavigation";
 import { AccountCard } from "./sections/AccountCard";
 import { AddonsSection } from "./sections/AddonsSection";
+import { WidgetsSection } from "./sections/WidgetsSection";
 import { useAddonStore } from "../../addons/addonStore";
 import {
   AppPerformanceSection,
@@ -111,7 +113,12 @@ export function SettingsView() {
   const highlightTimerRef = useRef<number | null>(null);
 
   const visibleNavItems = useMemo(
-    () => NAV_ITEMS.filter((item) => !isMobile || !item.desktopOnly),
+    () =>
+      NAV_ITEMS.filter((item) => {
+        if (item.desktopOnly && isMobile) return false;
+        if (item.mobileOnly && !hasAndroidWidgets()) return false;
+        return true;
+      }),
     [isMobile, NAV_ITEMS],
   );
 
@@ -311,6 +318,7 @@ export function SettingsView() {
       lyrics: lyricsSummary,
       data: `${enabledSyncCount}/3`,
       addons: addonsCount > 0 ? String(addonsCount) : "",
+      widgets: "Android",
       hotkeys: t("settings.hotkeys_count_short", {
         count: enabledHotkeysCount,
         defaultValue: `${enabledHotkeysCount} активн.`,
@@ -414,6 +422,8 @@ export function SettingsView() {
         return <DataSyncSection highlightedId={highlightedId} />;
       case "addons":
         return <AddonsSection />;
+      case "widgets":
+        return hasAndroidWidgets() ? <WidgetsSection /> : null;
       case "hotkeys":
         return !isMobile ? <GlobalHotkeysSection /> : null;
       case "system":

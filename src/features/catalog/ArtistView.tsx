@@ -13,8 +13,10 @@ import {
   Play,
   PushPin,
   Sparkle,
+  SquaresFour,
   User,
 } from "@phosphor-icons/react";
+import { hasAndroidWidgets, pinEntityToHomeScreen } from "../../utils/androidWidgets";
 import { ExpandableDescription } from "../../components/ExpandableDescription";
 import { WaveIcon } from "../../components/GenesisIcons";
 import { ImageLightbox } from "../../components/ImageLightbox";
@@ -449,6 +451,25 @@ export function ArtistView({ artistId, scrollContainerRef }: ArtistViewProps) {
                 );
               })()}
               <AddonEntityActions entity="artist" item={profile} />
+              {hasAndroidWidgets() && (
+                <button
+                  type="button"
+                  aria-label={t("widgets.add_to_home", { defaultValue: "На рабочий стол" })}
+                  title={t("widgets.add_to_home", { defaultValue: "Виджет на рабочий стол" })}
+                  onClick={() =>
+                    pinEntityToHomeScreen({
+                      type: "artist",
+                      id: String(profile.id),
+                      title: profile.name,
+                      subtitle: "",
+                      coverUrl: profile.coverUrl,
+                    })
+                  }
+                  className="flex h-10 w-10 items-center justify-center rounded-full bg-surface/85 text-muted transition-colors hover:bg-surface-2 hover:text-fg"
+                >
+                  <SquaresFour size={18} weight="duotone" />
+                </button>
+              )}
             </div>
           </div>
         </div>

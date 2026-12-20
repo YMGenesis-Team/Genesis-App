@@ -25,6 +25,8 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.exoplayer.ExoPlayer
+import app.genesis.yandexmusic.widgets.WidgetStore
+import app.genesis.yandexmusic.widgets.WidgetUpdater
 import org.json.JSONObject
 import java.lang.ref.WeakReference
 import java.net.URL
@@ -430,6 +432,14 @@ class MediaPlaybackService : Service() {
             mainHandler.post {
               if (!isDestroyed && targetUrl == curCoverUrl) {
                 curBitmap = bmp
+                ioPool.execute {
+                  WidgetStore.saveCurrentCover(this@MediaPlaybackService, bmp)
+                  mainHandler.post {
+                    if (!isDestroyed) {
+                      WidgetUpdater.updatePlayerWidgets(this@MediaPlaybackService)
+                    }
+                  }
+                }
                 updateSessionAndNotification()
               }
             }
@@ -565,6 +575,18 @@ class MediaPlaybackService : Service() {
       val nm = getSystemService(NotificationManager::class.java)
       nm?.notify(NOTIF_ID, notification)
     }
+
+    WidgetStore.savePlayback(
+      context = this,
+      title = curTitle,
+      artist = curArtist,
+      album = curAlbum,
+      coverUrl = curCoverUrl,
+      isPlaying = curPlaying,
+      isLiked = curLiked,
+      isDisliked = curDisliked,
+    )
+    WidgetUpdater.updatePlayerWidgets(this)
   }
 
   private fun buildNotification(): Notification {

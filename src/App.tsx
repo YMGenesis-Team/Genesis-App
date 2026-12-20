@@ -22,6 +22,15 @@ import { addonRuntime } from "./addons/addonRuntime";
 import { useAddonStore } from "./addons/addonStore";
 import { useAppStore } from "./store/appStore";
 import { openYandexMusicUrl } from "./utils/yandexLinks";
+import {
+  consumePendingWidgetCommand,
+  handleWidgetCommand,
+  hasAndroidWidgets,
+  refreshAndroidWidgetStats,
+  syncWidgetLanguage,
+  syncWidgetPickerCatalog,
+  syncWidgetWaveState,
+} from "./utils/androidWidgets";
 import { buildSystemLabels, changeAppLanguage } from "./i18n";
 import { useTranslation } from "react-i18next";
 
@@ -62,6 +71,11 @@ export function App() {
     reducedMotion,
     appInBackground,
     authModalOpen,
+    language,
+    waveActive,
+    waveStationLabel,
+    likedTracks,
+    likedAlbums,
     setBootstrap,
     setAccount,
     setAuthModalOpen,
@@ -90,6 +104,11 @@ export function App() {
       reducedMotion: s.reducedMotion,
       appInBackground: s.appInBackground,
       authModalOpen: s.authModalOpen,
+      language: s.language,
+      waveActive: s.waveActive,
+      waveStationLabel: s.waveStationLabel,
+      likedTracks: s.likedTracks,
+      likedAlbums: s.likedAlbums,
       setBootstrap: s.setBootstrap,
       setAccount: s.setAccount,
       setAuthModalOpen: s.setAuthModalOpen,
@@ -125,6 +144,26 @@ export function App() {
     if (!bootstrap || !isTauriRuntime()) return;
     void addonRuntime.init();
   }, [bootstrap]);
+
+  useEffect(() => {
+    if (!hasAndroidWidgets()) return;
+    syncWidgetLanguage(language);
+  }, [language]);
+
+  useEffect(() => {
+    if (!hasAndroidWidgets()) return;
+    syncWidgetWaveState(waveActive, waveStationLabel);
+  }, [waveActive, waveStationLabel]);
+
+  useEffect(() => {
+    if (!hasAndroidWidgets()) return;
+    syncWidgetPickerCatalog();
+  }, [currentTrack?.id, likedTracks.length, likedAlbums.length]);
+
+  useEffect(() => {
+    if (!hasAndroidWidgets() || !account) return;
+    void refreshAndroidWidgetStats(false);
+  }, [account, currentTrack?.id]);
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", "obsidian");
@@ -196,6 +235,9 @@ export function App() {
     window.__genesisOpenExternalUrl = (url: string) => {
       void openYandexMusicUrl(url);
     };
+    window.__genesisWidgetCommand = (rawJson: string) => {
+      void handleWidgetCommand(rawJson);
+    };
     window.__genesisSettingsBackupRestored = (rawJson: string) => {
       const ok = useAppStore.getState().importSettingsJson(rawJson);
       window.dispatchEvent(
@@ -225,9 +267,21 @@ export function App() {
               void tauriApi
                 .setAppLanguage(effective, buildSystemLabels())
                 .catch(() => {});
+            } else {
+              syncWidgetLanguage(effective);
             }
           },
         );
+        if (hasAndroidWidgets()) {
+          const pendingWidgetCmd = consumePendingWidgetCommand();
+          if (pendingWidgetCmd) {
+            window.setTimeout(() => {
+              void handleWidgetCommand(pendingWidgetCmd);
+            }, 350);
+          }
+          void refreshAndroidWidgetStats(true);
+          syncWidgetPickerCatalog();
+        }
         void useAppStore.getState().checkPostUpdateWhatsNew();
         await useAppStore.getState().syncGlobalHotkeysToBackend();
         void tauriApi
@@ -406,6 +460,7 @@ export function App() {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("focus", onWindowFocus);
       delete window.__genesisOpenExternalUrl;
+      delete window.__genesisWidgetCommand;
       delete window.__genesisSettingsBackupRestored;
       unlistenPromise.then((unlisten) => unlisten());
       unlistenYnisonPromise.then((unlisten) => unlisten());

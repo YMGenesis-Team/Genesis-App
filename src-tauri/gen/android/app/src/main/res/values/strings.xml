@@ -1,4 +1,14 @@
 <resources>
     <string name="app_name">"Genesis"</string>
     <string name="main_activity_title">"Genesis"</string>
+    <string name="widget_player_compact_name">Genesis Player (4×1)</string>
+    <string name="widget_player_compact_desc">Compact player with cover, track title, Play/Pause, Next, and Like.</string>
+    <string name="widget_player_large_name">Genesis Player (4×2)</string>
+    <string name="widget_player_large_desc">Expanded player with large cover, track info, and full playback controls.</string>
+    <string name="widget_my_wave_name">My Wave (2×2)</string>
+    <string name="widget_my_wave_desc">Quick launch and status for My Wave.</string>
+    <string name="widget_stats_name">Listening Stats (4×2)</string>
+    <string name="widget_stats_desc">Listening time, track count, and top artist/track for your chosen period.</string>
+    <string name="widget_pinned_item_name">Track / Album / Artist (2×2)</string>
+    <string name="widget_pinned_item_desc">One-tap playback shortcut for any track, album, or artist.</string>
 </resources>
