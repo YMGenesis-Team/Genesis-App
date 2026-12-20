@@ -89,7 +89,7 @@ export function SettingsView() {
   );
 
   // Required by AGENTS.md: keep fallback version string synchronized here.
-  const appVersion = bootstrap?.version ?? "1.19.0-alpha.1";
+  const appVersion = bootstrap?.version ?? "1.19.0-alpha.2";
 
   const NAV_ITEMS = useMemo(() => getSettingsNavItems(t), [t]);
   const SETTINGS_SEARCH_INDEX = useMemo(() => getSettingsSearchIndex(t), [t]);
