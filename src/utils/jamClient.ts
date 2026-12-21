@@ -1,3 +1,17 @@
+const envRelayUrl = (
+  import.meta as unknown as { env?: Record<string, string | undefined> }
+)?.env?.VITE_GENESIS_RELAY_URL;
+
+export const DEFAULT_GENESIS_RELAY_URL =
+  envRelayUrl && envRelayUrl.trim() ? envRelayUrl.trim() : "https://jam.ymgenesis.ru";
+
+export interface GenesisProUser {
+  id: string;
+  displayName: string;
+  isPro: boolean;
+  proUntilMs: number;
+}
+
 export interface JamTrack {
   id: string;
   title: string;
@@ -58,7 +72,20 @@ export function normalizeJamRoomCode(raw: string): string {
     .slice(0, 8);
 }
 
-export function buildJamWsUrl(relayUrl: string, roomCode: string): string | null {
+export function buildJamHttpBase(relayUrl: string): string | null {
+  const trimmed = relayUrl.trim().replace(/\/+$/, "");
+  if (!trimmed) return null;
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (/^wss:\/\//i.test(trimmed)) return trimmed.replace(/^wss:\/\//i, "https://");
+  if (/^ws:\/\//i.test(trimmed)) return trimmed.replace(/^ws:\/\//i, "http://");
+  return `https://${trimmed}`;
+}
+
+export function buildJamWsUrl(
+  relayUrl: string,
+  roomCode: string,
+  token?: string | null,
+): string | null {
   const cleanCode = normalizeJamRoomCode(roomCode);
   if (cleanCode.length < 4) return null;
 
@@ -76,7 +103,115 @@ export function buildJamWsUrl(relayUrl: string, roomCode: string): string | null
     wsBase = `wss://${trimmed}`;
   }
 
-  return `${wsBase}/ws/${cleanCode}`;
+  const base = `${wsBase}/ws/${cleanCode}`;
+  return token && token.trim() ? `${base}?token=${encodeURIComponent(token.trim())}` : base;
+}
+
+export async function startProTelegramLink(
+  relayUrl: string,
+): Promise<{ code: string; botUrl: string; expiresAtMs: number }> {
+  const base = buildJamHttpBase(relayUrl);
+  if (!base) throw new Error("Invalid server URL");
+  const res = await fetch(`${base}/api/auth/link/start`, { method: "POST" });
+  const data = (await res.json().catch(() => ({}))) as {
+    code?: string;
+    botUrl?: string;
+    expiresAtMs?: number;
+    error?: string;
+  };
+  if (!res.ok || !data.code || !data.botUrl) {
+    throw new Error(data.error || `HTTP ${res.status}`);
+  }
+  return {
+    code: data.code,
+    botUrl: data.botUrl,
+    expiresAtMs: data.expiresAtMs ?? Date.now() + 600_000,
+  };
+}
+
+export async function pollProTelegramLink(
+  relayUrl: string,
+  code: string,
+): Promise<{
+  status: "pending" | "completed" | "expired";
+  token?: string;
+  user?: GenesisProUser | null;
+}> {
+  const base = buildJamHttpBase(relayUrl);
+  if (!base) throw new Error("Invalid server URL");
+  const res = await fetch(`${base}/api/auth/link/poll/${encodeURIComponent(code)}`);
+  if (!res.ok) return { status: "expired" };
+  return (await res.json()) as {
+    status: "pending" | "completed" | "expired";
+    token?: string;
+    user?: GenesisProUser | null;
+  };
+}
+
+export async function redeemProKey(
+  relayUrl: string,
+  key: string,
+  clientName?: string,
+  existingToken?: string | null,
+): Promise<{ token: string; user: GenesisProUser }> {
+  const base = buildJamHttpBase(relayUrl);
+  if (!base) throw new Error("Invalid server URL");
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (existingToken) headers.Authorization = `Bearer ${existingToken}`;
+  const res = await fetch(`${base}/api/auth/redeem`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ key, clientName }),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    token?: string;
+    user?: GenesisProUser;
+    error?: string;
+  };
+  if (!res.ok || !data.token || !data.user) {
+    throw new Error(data.error || `HTTP ${res.status}`);
+  }
+  return { token: data.token, user: data.user };
+}
+
+export async function fetchProProfile(
+  relayUrl: string,
+  token: string,
+): Promise<{ user: GenesisProUser; refreshedToken: string }> {
+  const base = buildJamHttpBase(relayUrl);
+  if (!base) throw new Error("Invalid server URL");
+  const res = await fetch(`${base}/api/me`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    user?: GenesisProUser;
+    refreshedToken?: string;
+    error?: string;
+  };
+  if (!res.ok || !data.user || !data.refreshedToken) {
+    throw new Error(data.error || `HTTP ${res.status}`);
+  }
+  return { user: data.user, refreshedToken: data.refreshedToken };
+}
+
+export async function createProJamRoom(
+  relayUrl: string,
+  token: string,
+): Promise<{ roomCode: string }> {
+  const base = buildJamHttpBase(relayUrl);
+  if (!base) throw new Error("Invalid server URL");
+  const res = await fetch(`${base}/api/rooms`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    roomCode?: string;
+    error?: string;
+  };
+  if (!res.ok || !data.roomCode) {
+    throw new Error(data.error || `HTTP ${res.status}`);
+  }
+  return { roomCode: data.roomCode };
 }
 
 export function computeJamTargetPositionSec(
@@ -106,6 +241,7 @@ export class JamClient {
   private roomCode = "";
   private clientId = "";
   private clientName = "Listener";
+  private authToken: string | null = null;
   private manualClose = false;
   private reconnectAttempts = 0;
   private reconnectTimer: number | null = null;
@@ -129,8 +265,9 @@ export class JamClient {
     roomCode: string;
     clientId: string;
     clientName: string;
+    token?: string | null;
   }): boolean {
-    const wsUrl = buildJamWsUrl(params.relayUrl, params.roomCode);
+    const wsUrl = buildJamWsUrl(params.relayUrl, params.roomCode, params.token);
     if (!wsUrl) {
       this.callbacks.onStatusChange?.("error", "Invalid relay URL or room code");
       return false;
@@ -141,6 +278,7 @@ export class JamClient {
     this.roomCode = normalizeJamRoomCode(params.roomCode);
     this.clientId = params.clientId;
     this.clientName = params.clientName || "Listener";
+    this.authToken = params.token ?? null;
     this.manualClose = false;
     this.reconnectAttempts = 0;
 
@@ -211,7 +349,7 @@ export class JamClient {
         this.callbacks.onStatusChange?.("reconnecting", null);
         this.reconnectTimer = window.setTimeout(() => {
           this.reconnectTimer = null;
-          const nextUrl = buildJamWsUrl(this.relayUrl, this.roomCode);
+          const nextUrl = buildJamWsUrl(this.relayUrl, this.roomCode, this.authToken);
           if (nextUrl && !this.manualClose) {
             this.openSocket(nextUrl, true);
           }

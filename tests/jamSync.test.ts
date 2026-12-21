@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
+  buildJamHttpBase,
   buildJamWsUrl,
   computeJamTargetPositionSec,
   generateJamRoomCode,
@@ -21,10 +22,22 @@ describe("jamClient helpers", () => {
     assert.equal(normalizeJamRoomCode("abcdef123456"), "ABCDEF12");
   });
 
-  it("builds valid WebSocket URLs from http/https/ws/wss/bare relay URLs", () => {
+  it("builds valid HTTP base URLs", () => {
+    assert.equal(buildJamHttpBase("https://jam.ymgenesis.ru/"), "https://jam.ymgenesis.ru");
+    assert.equal(buildJamHttpBase("wss://jam.ymgenesis.ru"), "https://jam.ymgenesis.ru");
+    assert.equal(buildJamHttpBase("ws://localhost:8787/"), "http://localhost:8787");
+    assert.equal(buildJamHttpBase("jam.ymgenesis.ru"), "https://jam.ymgenesis.ru");
+    assert.equal(buildJamHttpBase(""), null);
+  });
+
+  it("builds valid WebSocket URLs with optional JWT token", () => {
     assert.equal(
       buildJamWsUrl("https://relay.example.com/", "k7m9xp"),
       "wss://relay.example.com/ws/K7M9XP",
+    );
+    assert.equal(
+      buildJamWsUrl("https://relay.example.com/", "k7m9xp", "abc.def.ghi"),
+      "wss://relay.example.com/ws/K7M9XP?token=abc.def.ghi",
     );
     assert.equal(
       buildJamWsUrl("http://localhost:8787", "ab12"),

@@ -6,10 +6,16 @@ import {
   type VolumeCurveMode,
 } from "../audio/audioEngine";
 import {
+  DEFAULT_GENESIS_RELAY_URL,
   computeJamTargetPositionSec,
-  generateJamRoomCode,
+  createProJamRoom,
+  fetchProProfile,
   jamClient,
   normalizeJamRoomCode,
+  pollProTelegramLink,
+  redeemProKey,
+  startProTelegramLink,
+  type GenesisProUser,
   type JamConnectionStatus,
   type JamMember,
   type JamRoomState,
@@ -691,6 +697,8 @@ interface PersistedSettings {
   carModeAutoEnabled: boolean;
   carModeBluetoothDevices: { id: string; name: string }[];
   jamRelayUrl: string;
+  genesisProToken: string | null;
+  genesisProUser: GenesisProUser | null;
 }
 
 export interface AudioDeviceProfile {
@@ -1085,6 +1093,8 @@ function loadSettings(): PersistedSettings {
     carModeAutoEnabled: false,
     carModeBluetoothDevices: [],
     jamRelayUrl: "",
+    genesisProToken: null,
+    genesisProUser: null,
   };
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
@@ -1297,6 +1307,16 @@ function loadSettings(): PersistedSettings {
             .slice(0, 20)
         : [],
       jamRelayUrl: typeof parsed.jamRelayUrl === "string" ? parsed.jamRelayUrl : "",
+      genesisProToken:
+        typeof parsed.genesisProToken === "string" && parsed.genesisProToken.trim()
+          ? parsed.genesisProToken.trim()
+          : null,
+      genesisProUser:
+        parsed.genesisProUser &&
+        typeof parsed.genesisProUser === "object" &&
+        typeof (parsed.genesisProUser as GenesisProUser).id === "string"
+          ? (parsed.genesisProUser as GenesisProUser)
+          : null,
     };
   } catch {
     return defaults;
@@ -1513,6 +1533,9 @@ interface AppStore {
   carModeBluetoothDevices: { id: string; name: string }[];
   jamModalOpen: boolean;
   jamRelayUrl: string;
+  genesisProToken: string | null;
+  genesisProUser: GenesisProUser | null;
+  genesisProLinking: boolean;
   jamStatus: JamConnectionStatus;
   jamError: string | null;
   jamRoomCode: string | null;
@@ -1760,11 +1783,15 @@ interface AppStore {
   removeCarModeBluetoothDevice: (deviceId: string) => void;
   setJamModalOpen: (open: boolean) => void;
   setJamRelayUrl: (url: string) => void;
-  createJamRoom: () => void;
+  createJamRoom: () => Promise<void>;
   joinJamRoom: (roomCode: string) => void;
   leaveJamRoom: () => void;
   addCurrentTrackToJamQueue: () => void;
   setJamGuestCanControl: (allowed: boolean) => void;
+  refreshGenesisProStatus: () => Promise<void>;
+  startGenesisProTelegramLink: () => Promise<{ ok: boolean; error?: string }>;
+  redeemGenesisProKey: (key: string) => Promise<{ ok: boolean; error?: string }>;
+  logoutGenesisPro: () => void;
 
   togglePlay: () => void;
   playTrack: (
@@ -2757,6 +2784,8 @@ export const useAppStore = create<AppStore>((set, get) => {
       carModeAutoEnabled: s.carModeAutoEnabled,
       carModeBluetoothDevices: s.carModeBluetoothDevices,
       jamRelayUrl: s.jamRelayUrl,
+      genesisProToken: s.genesisProToken,
+      genesisProUser: s.genesisProUser,
     };
   }
 
@@ -4319,6 +4348,9 @@ export const useAppStore = create<AppStore>((set, get) => {
     carModeBluetoothDevices: initialSettings.carModeBluetoothDevices ?? [],
     jamModalOpen: false,
     jamRelayUrl: initialSettings.jamRelayUrl ?? "",
+    genesisProToken: initialSettings.genesisProToken ?? null,
+    genesisProUser: initialSettings.genesisProUser ?? null,
+    genesisProLinking: false,
     jamStatus: "disconnected",
     jamError: null,
     jamRoomCode: null,
@@ -6033,44 +6065,58 @@ export const useAppStore = create<AppStore>((set, get) => {
       persistCurrentSettings();
     },
 
-    createJamRoom: () => {
+    createJamRoom: async () => {
       const s = get();
-      if (!s.jamRelayUrl.trim()) {
-        set({ jamStatus: "error", jamError: "Relay URL is required" });
+      const relayUrl = s.jamRelayUrl.trim() || DEFAULT_GENESIS_RELAY_URL;
+      const token = s.genesisProToken;
+      if (!token) {
+        set({
+          jamStatus: "error",
+          jamError: "Для создания Jam-комнаты нужна подписка Genesis Pro",
+        });
         return;
       }
-      const code = generateJamRoomCode();
-      const clientId =
-        s.bootstrap?.deviceId || `jam-${Math.random().toString(36).slice(2, 10)}`;
-      const clientName =
-        s.account?.account.displayName || s.account?.account.login || "Host";
-      set({ jamRoomCode: code, jamRole: "host", jamError: null });
-      const ok = jamClient.connect({
-        relayUrl: s.jamRelayUrl,
-        roomCode: code,
-        clientId,
-        clientName,
-      });
-      if (ok) {
-        window.setTimeout(() => {
-          const cur = get();
-          if (cur.jamStatus === "connected") {
-            jamClient.sendStateUpdate({
-              track: buildLocalJamTrack(cur),
-              isPlaying: cur.isPlaying,
-              positionSec: cur.positionSec,
-            });
-          }
-        }, 700);
+      set({ jamStatus: "connecting", jamError: null });
+      try {
+        const { roomCode } = await createProJamRoom(relayUrl, token);
+        const clientId =
+          s.bootstrap?.deviceId || `jam-${Math.random().toString(36).slice(2, 10)}`;
+        const clientName =
+          s.genesisProUser?.displayName ||
+          s.account?.account.displayName ||
+          s.account?.account.login ||
+          "Host";
+        set({ jamRoomCode: roomCode, jamRole: "host", jamError: null });
+        const ok = jamClient.connect({
+          relayUrl,
+          roomCode,
+          clientId,
+          clientName,
+          token,
+        });
+        if (ok) {
+          window.setTimeout(() => {
+            const cur = get();
+            if (cur.jamStatus === "connected") {
+              jamClient.sendStateUpdate({
+                track: buildLocalJamTrack(cur),
+                isPlaying: cur.isPlaying,
+                positionSec: cur.positionSec,
+              });
+            }
+          }, 700);
+        }
+      } catch (err) {
+        set({
+          jamStatus: "error",
+          jamError: err instanceof Error ? err.message : String(err),
+        });
       }
     },
 
     joinJamRoom: (rawCode) => {
       const s = get();
-      if (!s.jamRelayUrl.trim()) {
-        set({ jamStatus: "error", jamError: "Relay URL is required" });
-        return;
-      }
+      const relayUrl = s.jamRelayUrl.trim() || DEFAULT_GENESIS_RELAY_URL;
       const code = normalizeJamRoomCode(rawCode);
       if (code.length < 4) {
         set({ jamStatus: "error", jamError: "Invalid room code" });
@@ -6079,14 +6125,107 @@ export const useAppStore = create<AppStore>((set, get) => {
       const clientId =
         s.bootstrap?.deviceId || `jam-${Math.random().toString(36).slice(2, 10)}`;
       const clientName =
-        s.account?.account.displayName || s.account?.account.login || "Guest";
+        s.genesisProUser?.displayName ||
+        s.account?.account.displayName ||
+        s.account?.account.login ||
+        "Guest";
       set({ jamRoomCode: code, jamRole: "guest", jamError: null });
       jamClient.connect({
-        relayUrl: s.jamRelayUrl,
+        relayUrl,
         roomCode: code,
         clientId,
         clientName,
+        token: s.genesisProToken,
       });
+    },
+
+    refreshGenesisProStatus: async () => {
+      const s = get();
+      const token = s.genesisProToken;
+      if (!token) return;
+      const relayUrl = s.jamRelayUrl.trim() || DEFAULT_GENESIS_RELAY_URL;
+      try {
+        const { user, refreshedToken } = await fetchProProfile(relayUrl, token);
+        set({ genesisProToken: refreshedToken, genesisProUser: user });
+        persistCurrentSettings();
+      } catch {
+        // Keep cached state on transient network failure
+      }
+    },
+
+    startGenesisProTelegramLink: async () => {
+      const s = get();
+      const relayUrl = s.jamRelayUrl.trim() || DEFAULT_GENESIS_RELAY_URL;
+      set({ genesisProLinking: true, jamError: null });
+      try {
+        const { code, botUrl, expiresAtMs } = await startProTelegramLink(relayUrl);
+        try {
+          if (isTauriRuntime()) {
+            const { openUrl } = await import("@tauri-apps/plugin-opener");
+            await openUrl(botUrl);
+          } else {
+            window.open(botUrl, "_blank", "noopener,noreferrer");
+          }
+        } catch {
+          window.open(botUrl, "_blank", "noopener,noreferrer");
+        }
+
+        const deadline = Math.min(expiresAtMs, Date.now() + 180_000);
+        while (Date.now() < deadline && get().genesisProLinking) {
+          await new Promise((r) => window.setTimeout(r, 2500));
+          if (!get().genesisProLinking) break;
+          const res = await pollProTelegramLink(relayUrl, code);
+          if (res.status === "completed" && res.token && res.user) {
+            set({
+              genesisProToken: res.token,
+              genesisProUser: res.user,
+              genesisProLinking: false,
+              jamError: null,
+            });
+            persistCurrentSettings();
+            return { ok: true };
+          }
+          if (res.status === "expired") break;
+        }
+        set({ genesisProLinking: false });
+        return { ok: false, error: "Link expired" };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        set({ genesisProLinking: false, jamError: msg });
+        return { ok: false, error: msg };
+      }
+    },
+
+    redeemGenesisProKey: async (key) => {
+      const s = get();
+      const relayUrl = s.jamRelayUrl.trim() || DEFAULT_GENESIS_RELAY_URL;
+      const clientName =
+        s.account?.account.displayName || s.account?.account.login || "Genesis Pro";
+      set({ jamError: null });
+      try {
+        const { token, user } = await redeemProKey(
+          relayUrl,
+          key.trim(),
+          clientName,
+          s.genesisProToken,
+        );
+        set({ genesisProToken: token, genesisProUser: user, jamError: null });
+        persistCurrentSettings();
+        return { ok: true };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        set({ jamError: msg });
+        return { ok: false, error: msg };
+      }
+    },
+
+    logoutGenesisPro: () => {
+      set({
+        genesisProToken: null,
+        genesisProUser: null,
+        genesisProLinking: false,
+      });
+      persistCurrentSettings();
     },
 
     leaveJamRoom: () => {

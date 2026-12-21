@@ -1917,6 +1917,16 @@
     "shared_queue": "Общая очередь",
     "add_current": "Добавить текущий",
     "queue_empty": "Очередь пока пуста",
-    "leave": "Покинуть комнату"
+    "leave": "Покинуть комнату",
+    "pro_active": "Genesis Pro · до {{date}}",
+    "pro_required_title": "Создание комнаты — Genesis Pro",
+    "pro_refresh": "Обновить статус",
+    "pro_logout": "Выйти",
+    "pro_desc": "Подписка нужна только хосту — друзья заходят в твою комнату по коду бесплатно.",
+    "pro_tg_btn": "Войти / Оформить в Telegram",
+    "pro_waiting_tg": "Подтверди вход в Telegram...",
+    "pro_have_key": "Есть промокод или ключ?",
+    "pro_activate": "Активировать",
+    "free_for_friends": "Бесплатно для друзей"
   }
 }

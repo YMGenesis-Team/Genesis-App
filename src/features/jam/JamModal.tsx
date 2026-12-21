@@ -1,12 +1,16 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import {
+  ArrowClockwise,
   Check,
+  CircleNotch,
   Copy,
   Crown,
+  Key,
   MusicNotes,
   Plus,
   SignOut,
+  TelegramLogo,
   UsersThree,
   X,
 } from "@phosphor-icons/react";
@@ -15,11 +19,17 @@ import { useShallow } from "zustand/react/shallow";
 import { useAppStore } from "../../store/appStore";
 import { normalizeJamRoomCode } from "../../utils/jamClient";
 
+function formatProExpiry(ms: number): string {
+  const d = new Date(ms);
+  const dd = String(d.getDate()).padStart(2, "0");
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  return `${dd}.${mm}.${d.getFullYear()}`;
+}
+
 export function JamModal() {
   const { t } = useTranslation();
   const {
     jamModalOpen,
-    jamRelayUrl,
     jamStatus,
     jamError,
     jamRoomCode,
@@ -28,17 +38,22 @@ export function JamModal() {
     jamGuestCanControl,
     jamQueue,
     currentTrackId,
+    genesisProToken,
+    genesisProUser,
+    genesisProLinking,
     setJamModalOpen,
-    setJamRelayUrl,
     createJamRoom,
     joinJamRoom,
     leaveJamRoom,
     addCurrentTrackToJamQueue,
     setJamGuestCanControl,
+    refreshGenesisProStatus,
+    startGenesisProTelegramLink,
+    redeemGenesisProKey,
+    logoutGenesisPro,
   } = useAppStore(
     useShallow((s) => ({
       jamModalOpen: s.jamModalOpen,
-      jamRelayUrl: s.jamRelayUrl,
       jamStatus: s.jamStatus,
       jamError: s.jamError,
       jamRoomCode: s.jamRoomCode,
@@ -47,31 +62,47 @@ export function JamModal() {
       jamGuestCanControl: s.jamGuestCanControl,
       jamQueue: s.jamQueue,
       currentTrackId: s.currentTrack.id,
+      genesisProToken: s.genesisProToken,
+      genesisProUser: s.genesisProUser,
+      genesisProLinking: s.genesisProLinking,
       setJamModalOpen: s.setJamModalOpen,
-      setJamRelayUrl: s.setJamRelayUrl,
       createJamRoom: s.createJamRoom,
       joinJamRoom: s.joinJamRoom,
       leaveJamRoom: s.leaveJamRoom,
       addCurrentTrackToJamQueue: s.addCurrentTrackToJamQueue,
       setJamGuestCanControl: s.setJamGuestCanControl,
+      refreshGenesisProStatus: s.refreshGenesisProStatus,
+      startGenesisProTelegramLink: s.startGenesisProTelegramLink,
+      redeemGenesisProKey: s.redeemGenesisProKey,
+      logoutGenesisPro: s.logoutGenesisPro,
     })),
   );
 
   const [joinCode, setJoinCode] = useState("");
+  const [promoOpen, setPromoOpen] = useState(false);
+  const [promoKey, setPromoKey] = useState("");
+  const [promoBusy, setPromoBusy] = useState(false);
+  const [promoOk, setPromoOk] = useState(false);
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     if (!jamModalOpen) return;
+    if (genesisProToken) {
+      void refreshGenesisProStatus();
+    }
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setJamModalOpen(false);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [jamModalOpen, setJamModalOpen]);
+  }, [jamModalOpen, genesisProToken, refreshGenesisProStatus, setJamModalOpen]);
 
   if (!jamModalOpen) return null;
 
   const isConnected = jamStatus === "connected" || jamStatus === "reconnecting";
+  const isProActive = Boolean(
+    genesisProToken && genesisProUser && genesisProUser.proUntilMs > Date.now(),
+  );
 
   const handleCopyCode = async () => {
     if (!jamRoomCode) return;
@@ -84,11 +115,27 @@ export function JamModal() {
     }
   };
 
+  const handleRedeem = async () => {
+    if (!promoKey.trim()) return;
+    setPromoBusy(true);
+    setPromoOk(false);
+    const res = await redeemGenesisProKey(promoKey);
+    setPromoBusy(false);
+    if (res.ok) {
+      setPromoKey("");
+      setPromoOk(true);
+      window.setTimeout(() => {
+        setPromoOk(false);
+        setPromoOpen(false);
+      }, 1500);
+    }
+  };
+
   return createPortal(
     <div
       role="dialog"
       aria-modal="true"
-      aria-label={t("jam.title", { defaultValue: "Совместное прослушивание" })}
+      aria-label={t("jam.title", { defaultValue: "Jam-комната" })}
       onClick={() => setJamModalOpen(false)}
       className="fixed inset-0 z-[120] flex items-end justify-center bg-black/75 backdrop-blur-md sm:items-center sm:p-5"
     >
@@ -141,39 +188,136 @@ export function JamModal() {
 
           {!isConnected ? (
             <>
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-fg/75">
-                  {t("jam.relay_label", { defaultValue: "Адрес Relay-сервера (Cloudflare Workers)" })}
-                </label>
-                <input
-                  type="url"
-                  value={jamRelayUrl}
-                  onChange={(e) => setJamRelayUrl(e.target.value)}
-                  placeholder="https://genesis-jam-relay.workers.dev"
-                  className="w-full rounded-xl bg-surface px-3.5 py-2.5 font-mono text-xs text-fg ring-1 ring-border/50 outline-none focus:ring-accent"
-                />
-                <p className="text-[11px] leading-relaxed text-fg/55">
-                  {t("jam.relay_hint", {
-                    defaultValue:
-                      "Бесплатный шаблон сервера вынесен в репозиторий YMGenesis-Team/Genesis-RoomServer — деплой за 1 команду через wrangler deploy.",
-                  })}
-                </p>
-              </div>
+              {/* Genesis Pro host card */}
+              <div className="space-y-3 rounded-2xl bg-surface/80 p-4 ring-1 ring-border/50">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Crown
+                      size={17}
+                      weight="fill"
+                      className={isProActive ? "text-amber-400" : "text-accent"}
+                    />
+                    <span className="text-sm font-bold text-fg">
+                      {isProActive
+                        ? t("jam.pro_active", {
+                            date: formatProExpiry(genesisProUser!.proUntilMs),
+                            defaultValue: `Genesis Pro · до ${formatProExpiry(genesisProUser!.proUntilMs)}`,
+                          })
+                        : t("jam.pro_required_title", {
+                            defaultValue: "Создание комнаты — Genesis Pro",
+                          })}
+                    </span>
+                  </div>
+                  {genesisProToken && (
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => void refreshGenesisProStatus()}
+                        title={t("jam.pro_refresh", { defaultValue: "Обновить статус" })}
+                        className="flex h-7 w-7 items-center justify-center rounded-full bg-bg/60 text-muted hover:text-fg"
+                      >
+                        <ArrowClockwise size={13} weight="bold" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={logoutGenesisPro}
+                        title={t("jam.pro_logout", { defaultValue: "Выйти" })}
+                        className="flex h-7 w-7 items-center justify-center rounded-full bg-bg/60 text-muted hover:text-danger"
+                      >
+                        <SignOut size={13} weight="bold" />
+                      </button>
+                    </div>
+                  )}
+                </div>
 
-              <button
-                type="button"
-                disabled={jamStatus === "connecting"}
-                onClick={createJamRoom}
-                className="flex w-full items-center justify-center gap-2 rounded-2xl bg-accent px-4 py-3 text-sm font-bold text-accent-fg transition-opacity hover:opacity-90 disabled:opacity-50"
-              >
-                <Plus size={16} weight="bold" />
-                <span>{t("jam.create_room", { defaultValue: "Создать комнату" })}</span>
-              </button>
+                {isProActive ? (
+                  <button
+                    type="button"
+                    disabled={jamStatus === "connecting"}
+                    onClick={() => void createJamRoom()}
+                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-accent px-4 py-2.5 text-sm font-bold text-accent-fg transition-opacity hover:opacity-90 disabled:opacity-50"
+                  >
+                    {jamStatus === "connecting" ? (
+                      <CircleNotch size={16} weight="bold" className="animate-spin" />
+                    ) : (
+                      <Plus size={16} weight="bold" />
+                    )}
+                    <span>{t("jam.create_room", { defaultValue: "Создать комнату" })}</span>
+                  </button>
+                ) : (
+                  <div className="space-y-2.5">
+                    <p className="text-xs leading-relaxed text-muted">
+                      {t("jam.pro_desc", {
+                        defaultValue:
+                          "Подписка нужна только хосту — друзья заходят в твою комнату по коду бесплатно.",
+                      })}
+                    </p>
+                    <button
+                      type="button"
+                      disabled={genesisProLinking}
+                      onClick={() => void startGenesisProTelegramLink()}
+                      className="flex w-full items-center justify-center gap-2 rounded-xl bg-accent px-4 py-2.5 text-xs font-bold text-accent-fg transition-opacity hover:opacity-90 disabled:opacity-60"
+                    >
+                      {genesisProLinking ? (
+                        <CircleNotch size={15} weight="bold" className="animate-spin" />
+                      ) : (
+                        <TelegramLogo size={16} weight="fill" />
+                      )}
+                      <span>
+                        {genesisProLinking
+                          ? t("jam.pro_waiting_tg", { defaultValue: "Подтверди вход в Telegram..." })
+                          : t("jam.pro_tg_btn", {
+                              defaultValue: "Войти / Оформить в Telegram",
+                            })}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setPromoOpen((v) => !v)}
+                      className="inline-flex items-center gap-1.5 text-xs font-semibold text-muted transition-colors hover:text-fg"
+                    >
+                      <Key size={13} weight="bold" />
+                      <span>
+                        {t("jam.pro_have_key", {
+                          defaultValue: "Есть промокод или ключ?",
+                        })}
+                      </span>
+                    </button>
+
+                    {promoOpen && (
+                      <div className="flex gap-2 pt-0.5">
+                        <input
+                          type="text"
+                          value={promoKey}
+                          onChange={(e) => setPromoKey(e.target.value.toUpperCase())}
+                          placeholder="GEN-XXXX-XXXX"
+                          className="min-w-0 flex-1 rounded-xl bg-bg/70 px-3 py-2 font-mono text-xs font-bold uppercase text-fg ring-1 ring-border/50 outline-none focus:ring-accent"
+                        />
+                        <button
+                          type="button"
+                          disabled={promoBusy || promoKey.trim().length < 6}
+                          onClick={() => void handleRedeem()}
+                          className="shrink-0 rounded-xl bg-surface-2 px-3.5 py-2 text-xs font-bold text-fg ring-1 ring-border/50 hover:bg-hover disabled:opacity-45"
+                        >
+                          {promoOk ? (
+                            <Check size={14} weight="bold" className="text-emerald-400" />
+                          ) : promoBusy ? (
+                            <CircleNotch size={14} weight="bold" className="animate-spin" />
+                          ) : (
+                            t("jam.pro_activate", { defaultValue: "Активировать" })
+                          )}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
 
               <div className="flex items-center gap-2">
                 <div className="h-px flex-1 bg-border/50" />
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-fg/45">
-                  {t("jam.or", { defaultValue: "или" })}
+                  {t("jam.free_for_friends", { defaultValue: "Бесплатно для друзей" })}
                 </span>
                 <div className="h-px flex-1 bg-border/50" />
               </div>
