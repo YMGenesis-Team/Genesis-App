@@ -28,10 +28,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionParameters
-import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.audio.AudioSink
-import androidx.media3.exoplayer.audio.DefaultAudioSink
 import app.genesis.yandexmusic.widgets.WidgetStore
 import app.genesis.yandexmusic.widgets.WidgetUpdater
 import org.json.JSONArray
@@ -213,18 +210,6 @@ class MediaPlaybackService : MediaBrowserService() {
       }
     }
 
-    fun setKaraokeDirect(enabled: Boolean, strength: Float) {
-      val svc = activeRef?.get() ?: return
-      svc.mainHandler.post {
-        if (!svc.isDestroyed) {
-          val clamped = strength.coerceIn(0.2f, 1f)
-          svc.karaokeProcessor.enabled = enabled
-          svc.karaokeProcessor.strength = clamped
-          svc.updateAudioOffloadMode()
-        }
-      }
-    }
-
     fun saveAutoCatalog(context: Context, json: String) {
       try {
         context.getSharedPreferences(AUTO_PREFS, Context.MODE_PRIVATE)
@@ -330,7 +315,6 @@ class MediaPlaybackService : MediaBrowserService() {
 
   private val mainHandler = Handler(Looper.getMainLooper())
   private lateinit var mediaSession: MediaSession
-  private val karaokeProcessor = KaraokeAudioProcessor()
   private var systemEqualizer: Equalizer? = null
   private var eqEnabled: Boolean = false
   private var eqBands10: FloatArray = FloatArray(10) { 0f }
@@ -338,7 +322,7 @@ class MediaPlaybackService : MediaBrowserService() {
 
   private fun updateAudioOffloadMode() {
     if (!::exoPlayer.isInitialized || isDestroyed) return
-    val needsSoftware = karaokeProcessor.enabled || (eqEnabled && eqBands10.any { abs(it) > 0.05f })
+    val needsSoftware = eqEnabled && eqBands10.any { abs(it) > 0.05f }
     val offloadMode = if (needsSoftware) {
       TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED
     } else {
@@ -479,21 +463,7 @@ class MediaPlaybackService : MediaBrowserService() {
       .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
       .build()
 
-    val renderersFactory = object : DefaultRenderersFactory(this) {
-      override fun buildAudioSink(
-        context: Context,
-        enableFloatOutput: Boolean,
-        enableAudioTrackPlaybackParams: Boolean,
-      ): AudioSink {
-        return DefaultAudioSink.Builder(context)
-          .setAudioProcessors(arrayOf(karaokeProcessor))
-          .setEnableFloatOutput(enableFloatOutput)
-          .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-          .build()
-      }
-    }
-
-    exoPlayer = ExoPlayer.Builder(this, renderersFactory)
+    exoPlayer = ExoPlayer.Builder(this)
       .setAudioAttributes(audioAttrs, /* handleAudioFocus = */ true)
       .setHandleAudioBecomingNoisy(true)
       .setWakeMode(C.WAKE_MODE_LOCAL)

@@ -1057,11 +1057,6 @@ class MainActivity : TauriActivity() {
     }
 
     @JavascriptInterface
-    fun setKaraoke(enabled: Boolean, strength: Float) {
-      MediaPlaybackService.setKaraokeDirect(enabled, strength)
-    }
-
-    @JavascriptInterface
     fun setEqualizer(enabled: Boolean, gainsJson: String) {
       MediaPlaybackService.setEqualizerDirect(enabled, gainsJson)
     }

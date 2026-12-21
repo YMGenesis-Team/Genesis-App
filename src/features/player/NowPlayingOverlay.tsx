@@ -15,6 +15,7 @@ import {
   Play,
   PuzzlePiece,
   Queue,
+  Quotes,
   Repeat,
   RepeatOnce,
   Screencast,
@@ -23,6 +24,7 @@ import {
   SkipForward,
   SpeakerHigh,
   Television,
+  Translate,
   User,
   X,
 } from "@phosphor-icons/react";
@@ -271,6 +273,7 @@ export function NowPlayingOverlay() {
   const {
     nowPlayingOpen,
     nowPlayingSideMode,
+    lyricsTranslateEnabled,
     currentTrack,
     currentTrackRaw,
     currentCoverUrl,
@@ -311,6 +314,8 @@ export function NowPlayingOverlay() {
     setDevicesPopoverOpen,
     setNowPlayingOpen,
     setNowPlayingSideMode,
+    setLyricsTranslateEnabled,
+    setLyricsQuoteModalOpen,
     togglePlay,
     toggleShuffle,
     cycleRepeat,
@@ -325,6 +330,7 @@ export function NowPlayingOverlay() {
     useShallow((s) => ({
       nowPlayingOpen: s.nowPlayingOpen,
       nowPlayingSideMode: s.nowPlayingSideMode,
+      lyricsTranslateEnabled: s.lyricsTranslateEnabled,
       currentTrack: s.currentTrack,
       currentTrackRaw: s.currentTrackRaw,
       currentCoverUrl: s.currentCoverUrl,
@@ -365,6 +371,8 @@ export function NowPlayingOverlay() {
       setDevicesPopoverOpen: s.setDevicesPopoverOpen,
       setNowPlayingOpen: s.setNowPlayingOpen,
       setNowPlayingSideMode: s.setNowPlayingSideMode,
+      setLyricsTranslateEnabled: s.setLyricsTranslateEnabled,
+      setLyricsQuoteModalOpen: s.setLyricsQuoteModalOpen,
       togglePlay: s.togglePlay,
       toggleShuffle: s.toggleShuffle,
       cycleRepeat: s.cycleRepeat,
@@ -1192,6 +1200,30 @@ export function NowPlayingOverlay() {
                     <SpeakerHigh size={21} weight="regular" />
                   )}
                 </button>
+                {sideMode === "lyrics" && lyricsStatus === "found" && (
+                  <>
+                    <button
+                      type="button"
+                      aria-label={t("lyrics.perevod", { defaultValue: "Перевод" })}
+                      title={t("lyrics.perevod", { defaultValue: "Перевод" })}
+                      onClick={() => setLyricsTranslateEnabled(!lyricsTranslateEnabled)}
+                      className={`flex h-11 w-11 items-center justify-center rounded-full active:bg-hover ${
+                        lyricsTranslateEnabled ? "text-accent" : "text-fg/85"
+                      }`}
+                    >
+                      <Translate size={21} weight={lyricsTranslateEnabled ? "fill" : "regular"} />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={t("lyrics.tsitata", { defaultValue: "Цитата" })}
+                      title={t("lyrics.tsitata", { defaultValue: "Цитата" })}
+                      onClick={() => setLyricsQuoteModalOpen(true)}
+                      className="flex h-11 w-11 items-center justify-center rounded-full text-fg/85 active:bg-hover"
+                    >
+                      <Quotes size={21} weight="regular" />
+                    </button>
+                  </>
+                )}
                 <button
                   type="button"
                   aria-label={t("player.vkhod_v_fokus", { defaultValue: "Режим фокуса" })}
@@ -1257,6 +1289,32 @@ export function NowPlayingOverlay() {
             </div>
 
             <div className="flex items-center gap-2">
+              {sideMode === "lyrics" && lyricsStatus === "found" && (
+                <>
+                  <button
+                    type="button"
+                    aria-label={t("lyrics.perevod", { defaultValue: "Перевод" })}
+                    title={t("lyrics.perevod", { defaultValue: "Перевод" })}
+                    onClick={() => setLyricsTranslateEnabled(!lyricsTranslateEnabled)}
+                    className={`flex h-9 w-9 items-center justify-center rounded-full backdrop-blur-md transition-colors ${
+                      lyricsTranslateEnabled
+                        ? "bg-accent/25 text-accent hover:bg-accent/35"
+                        : "bg-surface/55 text-muted hover:bg-surface-2 hover:text-fg"
+                    }`}
+                  >
+                    <Translate size={17} weight={lyricsTranslateEnabled ? "fill" : "regular"} />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={t("lyrics.tsitata", { defaultValue: "Цитата" })}
+                    title={t("lyrics.tsitata", { defaultValue: "Цитата" })}
+                    onClick={() => setLyricsQuoteModalOpen(true)}
+                    className="flex h-9 w-9 items-center justify-center rounded-full bg-surface/55 text-muted backdrop-blur-md transition-colors hover:bg-surface-2 hover:text-fg"
+                  >
+                    <Quotes size={17} weight="regular" />
+                  </button>
+                </>
+              )}
               <button
                 type="button"
                 aria-label={t("player.vkhod_v_fokus", { defaultValue: "Режим фокуса" })}

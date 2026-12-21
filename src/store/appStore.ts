@@ -668,7 +668,6 @@ interface PersistedSettings {
   simulateWordSync: boolean;
   lyricsOffsetSec: number;
   lyricsTranslateEnabled: boolean;
-  karaokeStrength: number;
   trackLyricsOverrides: Record<string, TrackLyricsOverride>;
   nowPlayingLyricsOpen: boolean;
   globalHotkeys: GlobalHotkeyBinding[];
@@ -1063,7 +1062,6 @@ function loadSettings(): PersistedSettings {
     simulateWordSync: false,
     lyricsOffsetSec: 0,
     lyricsTranslateEnabled: false,
-    karaokeStrength: 0.85,
     trackLyricsOverrides: {},
     nowPlayingLyricsOpen: false,
     globalHotkeys: [],
@@ -1264,15 +1262,6 @@ function loadSettings(): PersistedSettings {
       ),
       lyricsOffsetSec: roundLyricsOffset(Number(parsed.lyricsOffsetSec ?? 0)),
       lyricsTranslateEnabled: Boolean(parsed.lyricsTranslateEnabled),
-      karaokeStrength: Math.max(
-        0.2,
-        Math.min(
-          1,
-          Number.isFinite(Number(parsed.karaokeStrength))
-            ? Number(parsed.karaokeStrength)
-            : 0.85,
-        ),
-      ),
       trackLyricsOverrides: sanitizeTrackLyricsOverrides(
         parsed.trackLyricsOverrides,
       ),
@@ -1482,8 +1471,7 @@ interface AppStore {
   simulateWordSync: boolean;
   lyricsOffsetSec: number;
   lyricsTranslateEnabled: boolean;
-  karaokeEnabled: boolean;
-  karaokeStrength: number;
+  lyricsQuoteModalOpen: boolean;
   trackLyricsOverrides: Record<string, TrackLyricsOverride>;
   globalHotkeys: GlobalHotkeyBinding[];
   hotkeyErrors: Record<string, string>;
@@ -1689,8 +1677,7 @@ interface AppStore {
   setSimulateWordSync: (simulate: boolean) => void;
   setLyricsOffsetSec: (offsetSec: number) => void;
   setLyricsTranslateEnabled: (enabled: boolean) => void;
-  setKaraokeEnabled: (enabled: boolean) => void;
-  setKaraokeStrength: (strength: number) => void;
+  setLyricsQuoteModalOpen: (open: boolean) => void;
   setTrackLyricsOverride: (
     track: {
       id: string;
@@ -2747,7 +2734,6 @@ export const useAppStore = create<AppStore>((set, get) => {
       simulateWordSync: s.simulateWordSync,
       lyricsOffsetSec: s.lyricsOffsetSec,
       lyricsTranslateEnabled: s.lyricsTranslateEnabled,
-      karaokeStrength: s.karaokeStrength,
       trackLyricsOverrides: s.trackLyricsOverrides,
       nowPlayingLyricsOpen: s.nowPlayingSideMode === "lyrics",
       globalHotkeys: s.globalHotkeys,
@@ -3223,10 +3209,6 @@ export const useAppStore = create<AppStore>((set, get) => {
         typeof saved.lyricsTranslateEnabled === "boolean"
           ? saved.lyricsTranslateEnabled
           : cur.lyricsTranslateEnabled,
-      karaokeStrength:
-        typeof saved.karaokeStrength === "number"
-          ? Math.max(0.2, Math.min(1, saved.karaokeStrength))
-          : cur.karaokeStrength,
       trackLyricsOverrides:
         saved.trackLyricsOverrides !== undefined
           ? sanitizeTrackLyricsOverrides(saved.trackLyricsOverrides)
@@ -4294,8 +4276,7 @@ export const useAppStore = create<AppStore>((set, get) => {
     simulateWordSync: initialSettings.simulateWordSync ?? false,
     lyricsOffsetSec: initialSettings.lyricsOffsetSec ?? 0,
     lyricsTranslateEnabled: initialSettings.lyricsTranslateEnabled ?? false,
-    karaokeEnabled: false,
-    karaokeStrength: initialSettings.karaokeStrength ?? 0.85,
+    lyricsQuoteModalOpen: false,
     trackLyricsOverrides: initialSettings.trackLyricsOverrides ?? {},
     globalHotkeys: Array.isArray(initialSettings.globalHotkeys)
       ? initialSettings.globalHotkeys
@@ -5070,16 +5051,8 @@ export const useAppStore = create<AppStore>((set, get) => {
       persistCurrentSettings();
     },
 
-    setKaraokeEnabled: (enabled) => {
-      set({ karaokeEnabled: enabled });
-      audioEngine.setKaraoke(enabled, get().karaokeStrength);
-    },
-
-    setKaraokeStrength: (strength) => {
-      const clamped = Math.max(0.2, Math.min(1, strength));
-      set({ karaokeStrength: clamped });
-      audioEngine.setKaraoke(get().karaokeEnabled, clamped);
-      persistCurrentSettings();
+    setLyricsQuoteModalOpen: (open) => {
+      set({ lyricsQuoteModalOpen: open });
     },
 
     setTrackLyricsOverride: (track, patch) => {

@@ -384,8 +384,6 @@ export function LyricsSection({
     simulateWordSync,
     lyricsOffsetSec,
     lyricsTranslateEnabled,
-    karaokeEnabled,
-    karaokeStrength,
     trackLyricsOverrides,
     moveLyricsProvider,
     toggleLyricsProvider,
@@ -393,8 +391,6 @@ export function LyricsSection({
     setSimulateWordSync,
     setLyricsOffsetSec,
     setLyricsTranslateEnabled,
-    setKaraokeEnabled,
-    setKaraokeStrength,
   } = useAppStore(
     useShallow((s) => ({
       lyricsProviders: s.lyricsProviders,
@@ -402,8 +398,6 @@ export function LyricsSection({
       simulateWordSync: s.simulateWordSync,
       lyricsOffsetSec: s.lyricsOffsetSec,
       lyricsTranslateEnabled: s.lyricsTranslateEnabled,
-      karaokeEnabled: s.karaokeEnabled,
-      karaokeStrength: s.karaokeStrength,
       trackLyricsOverrides: s.trackLyricsOverrides,
       moveLyricsProvider: s.moveLyricsProvider,
       toggleLyricsProvider: s.toggleLyricsProvider,
@@ -411,8 +405,6 @@ export function LyricsSection({
       setSimulateWordSync: s.setSimulateWordSync,
       setLyricsOffsetSec: s.setLyricsOffsetSec,
       setLyricsTranslateEnabled: s.setLyricsTranslateEnabled,
-      setKaraokeEnabled: s.setKaraokeEnabled,
-      setKaraokeStrength: s.setKaraokeStrength,
     })),
   );
 
@@ -437,37 +429,6 @@ export function LyricsSection({
             />
           }
         />
-        <SettingsRow
-          id="setting-karaoke"
-          highlighted={highlightedId === "setting-karaoke"}
-          title={t("lyrics.karaoke", { defaultValue: "Караоке" })}
-          control={
-            <SettingsSwitch
-              checked={karaokeEnabled}
-              label={t("lyrics.karaoke", { defaultValue: "Караоке" })}
-              onChange={setKaraokeEnabled}
-            />
-          }
-        />
-        {karaokeEnabled && (
-          <div className="flex items-center gap-3 px-4 py-3 sm:px-5">
-            <span className="shrink-0 text-xs font-medium text-fg/75">
-              {t("lyrics.oslablenie_vokala", { defaultValue: "Ослабление вокала" })}
-            </span>
-            <input
-              type="range"
-              min={20}
-              max={100}
-              step={5}
-              value={Math.round(karaokeStrength * 100)}
-              onChange={(e) => setKaraokeStrength(Number(e.target.value) / 100)}
-              className="genesis-slider h-1.5 flex-1 cursor-pointer accent-accent"
-            />
-            <span className="w-10 shrink-0 text-right font-mono text-xs font-bold tabular-nums text-fg/90">
-              {Math.round(karaokeStrength * 100)}%
-            </span>
-          </div>
-        )}
       </SettingsGroup>
 
       <SettingsGroup title={t("settings.sinkhronizatsiya_i_offset")}>

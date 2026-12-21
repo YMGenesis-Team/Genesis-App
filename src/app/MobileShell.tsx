@@ -336,6 +336,10 @@ export function MobileShell() {
         return true;
       }
       const s = useAppStore.getState();
+      if (s.lyricsQuoteModalOpen) {
+        s.setLyricsQuoteModalOpen(false);
+        return true;
+      }
       if (s.jamModalOpen) {
         s.setJamModalOpen(false);
         return true;
