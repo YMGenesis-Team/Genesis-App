@@ -1266,7 +1266,17 @@
     "svetovoy_blik": "Light glare",
     "avtoperekalibrovka_nulya": "Auto-recenter",
     "avtoperekalibrovka_nulya_opisanie": "Slowly adjusts the neutral angle when you shift posture",
-    "inversiya_osey": "Invert axes"
+    "inversiya_osey": "Invert axes",
+    "eq_android_hint": "Android system equalizer (auto-mapped to hardware bands)",
+    "device_profiles_title": "Output device auto-profiles",
+    "device_profiles_auto": "Auto-apply profile",
+    "device_profiles_auto_desc": "Restores EQ and volume when switching headphones or speakers",
+    "device_profiles_unknown": "Active device",
+    "device_profiles_save": "Save profile",
+    "device_profiles_active": "Active",
+    "device_profiles_apply": "Apply",
+    "device_profiles_delete": "Delete",
+    "vkl": "On"
   },
   "stats": {
     "adres": "Address:",

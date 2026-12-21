@@ -1,7 +1,13 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
-import { ArrowClockwise } from "@phosphor-icons/react";
+import {
+  ArrowClockwise,
+  FloppyDisk,
+  Headphones,
+  Play,
+  Trash,
+} from "@phosphor-icons/react";
 import { isTauriRuntime } from "../../../api/tauriApi";
 import { useAppStore } from "../../../store/appStore";
 import { useIsMobile } from "../../../utils/isMobile";
@@ -178,6 +184,9 @@ export function PlaybackAudioSection({
     volumeCurve,
     fckCensorEnabled,
     fckCensorIds,
+    deviceAutoProfilesEnabled,
+    deviceAudioProfiles,
+    activeAudioOutput,
     setQualityMode,
     setStartupMode,
     setEndlessStream,
@@ -187,6 +196,10 @@ export function PlaybackAudioSection({
     setVolumeCurve,
     setFckCensorEnabled,
     refreshFckCensorIds,
+    setDeviceAutoProfilesEnabled,
+    saveCurrentDeviceAudioProfile,
+    applyDeviceAudioProfile,
+    deleteDeviceAudioProfile,
   } = useAppStore(
     useShallow((s) => ({
       qualityMode: s.qualityMode,
@@ -203,6 +216,9 @@ export function PlaybackAudioSection({
       volumeCurve: s.volumeCurve,
       fckCensorEnabled: s.fckCensorEnabled,
       fckCensorIds: s.fckCensorIds,
+      deviceAutoProfilesEnabled: s.deviceAutoProfilesEnabled,
+      deviceAudioProfiles: s.deviceAudioProfiles,
+      activeAudioOutput: s.activeAudioOutput,
       setQualityMode: s.setQualityMode,
       setStartupMode: s.setStartupMode,
       setEndlessStream: s.setEndlessStream,
@@ -212,6 +228,10 @@ export function PlaybackAudioSection({
       setVolumeCurve: s.setVolumeCurve,
       setFckCensorEnabled: s.setFckCensorEnabled,
       refreshFckCensorIds: s.refreshFckCensorIds,
+      setDeviceAutoProfilesEnabled: s.setDeviceAutoProfilesEnabled,
+      saveCurrentDeviceAudioProfile: s.saveCurrentDeviceAudioProfile,
+      applyDeviceAudioProfile: s.applyDeviceAudioProfile,
+      deleteDeviceAudioProfile: s.deleteDeviceAudioProfile,
     })),
   );
 
@@ -463,24 +483,141 @@ export function PlaybackAudioSection({
         </div>
       </SettingsGroup>
 
-      {!isMobile && (
-        <div
-          id="setting-equalizer"
-          className={`scroll-mt-20 space-y-3 rounded-2xl transition-colors ${
-            highlightedId === "setting-equalizer" ? "bg-accent/[0.06] p-3" : ""
-          }`}
-        >
-          <div>
-            <h3 className="px-1 text-[11px] font-semibold uppercase tracking-wider text-fg/60">
-              {t("settings.ekvalayzer")}
-            </h3>
-            <p className="mt-1 px-1 text-xs text-fg/68">
-              {t("settings.potyani_tochki_chastot_myshyu_dvoynoy")}
-            </p>
-          </div>
-          <GraphicEqualizer />
+      <div
+        id="setting-equalizer"
+        className={`scroll-mt-20 space-y-3 rounded-2xl transition-colors ${
+          highlightedId === "setting-equalizer" ? "bg-accent/[0.06] p-3" : ""
+        }`}
+      >
+        <div>
+          <h3 className="px-1 text-[11px] font-semibold uppercase tracking-wider text-fg/60">
+            {t("settings.ekvalayzer")}
+          </h3>
+          <p className="mt-1 px-1 text-xs text-fg/68">
+            {isMobile
+              ? t("settings.eq_android_hint", {
+                  defaultValue: "Системный эквалайзер Android (автоподстройка полос под устройство)",
+                })
+              : t("settings.potyani_tochki_chastot_myshyu_dvoynoy")}
+          </p>
         </div>
-      )}
+        <GraphicEqualizer />
+      </div>
+
+      <SettingsGroup
+        title={t("settings.device_profiles_title", {
+          defaultValue: "Авто-профили по устройствам вывода",
+        })}
+      >
+        <SettingsRow
+          id="setting-device-auto-profiles"
+          highlighted={highlightedId === "setting-device-auto-profiles"}
+          title={t("settings.device_profiles_auto", {
+            defaultValue: "Автоматически применять профиль",
+          })}
+          description={t("settings.device_profiles_auto_desc", {
+            defaultValue: "Подставляет EQ и громкость при смене наушников или колонки",
+          })}
+          control={
+            <SettingsSwitch
+              checked={deviceAutoProfilesEnabled}
+              label={t("settings.device_profiles_auto", {
+                defaultValue: "Автоматически применять профиль",
+              })}
+              onChange={setDeviceAutoProfilesEnabled}
+            />
+          }
+        />
+
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-5 sm:py-3.5">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-accent/15 text-accent">
+              <Headphones size={16} weight="duotone" />
+            </div>
+            <div className="min-w-0">
+              <div className="truncate text-sm font-semibold text-fg">
+                {activeAudioOutput?.name ??
+                  t("settings.device_profiles_unknown", {
+                    defaultValue: "Активное устройство",
+                  })}
+              </div>
+              <div className="text-[11px] uppercase tracking-wider text-fg/55">
+                {activeAudioOutput?.kind ?? "default"}
+              </div>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            disabled={!activeAudioOutput}
+            onClick={saveCurrentDeviceAudioProfile}
+            className="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-full bg-accent px-3.5 py-1 text-xs font-bold text-accent-fg transition-opacity hover:opacity-90 disabled:opacity-45"
+          >
+            <FloppyDisk size={14} weight="bold" />
+            <span>
+              {t("settings.device_profiles_save", {
+                defaultValue: "Сохранить профиль",
+              })}
+            </span>
+          </button>
+        </div>
+
+        {Object.values(deviceAudioProfiles).length > 0 && (
+          <div className="divide-y divide-border/35 border-t border-border/35">
+            {Object.values(deviceAudioProfiles).map((profile) => {
+              const isActive = activeAudioOutput?.id === profile.id;
+              return (
+                <div
+                  key={profile.id}
+                  className="flex items-center justify-between gap-3 px-4 py-2.5 sm:px-5"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="truncate text-xs font-semibold text-fg">
+                        {profile.name}
+                      </span>
+                      {isActive && (
+                        <span className="rounded-full bg-accent/20 px-2 py-0.5 text-[10px] font-bold text-accent">
+                          {t("settings.device_profiles_active", {
+                            defaultValue: "Активно",
+                          })}
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-fg/58">
+                      EQ: {profile.eqEnabled ? t("settings.vkl", { defaultValue: "Вкл" }) : t("settings.vykl", { defaultValue: "Выкл" })} ·{" "}
+                      {Math.round(profile.volume * 100)}%
+                    </div>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => applyDeviceAudioProfile(profile.id)}
+                      title={t("settings.device_profiles_apply", {
+                        defaultValue: "Применить",
+                      })}
+                      className="flex h-8 w-8 items-center justify-center rounded-full bg-bg/65 text-fg/80 ring-1 ring-border/45 transition-colors hover:bg-hover hover:text-accent"
+                    >
+                      <Play size={13} weight="fill" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => deleteDeviceAudioProfile(profile.id)}
+                      title={t("settings.device_profiles_delete", {
+                        defaultValue: "Удалить",
+                      })}
+                      className="flex h-8 w-8 items-center justify-center rounded-full bg-bg/65 text-fg/70 ring-1 ring-border/45 transition-colors hover:bg-danger/15 hover:text-danger"
+                    >
+                      <Trash size={13} weight="bold" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </SettingsGroup>
     </div>
   );
 }

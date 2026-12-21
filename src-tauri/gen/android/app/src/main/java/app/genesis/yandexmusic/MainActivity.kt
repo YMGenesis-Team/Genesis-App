@@ -12,6 +12,8 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.Network
@@ -403,6 +405,7 @@ class MainActivity : TauriActivity() {
     instanceRef = WeakReference(this)
     captureDeepLink(intent)
     captureWidgetCommand(intent)
+    registerAudioDeviceObserver()
 
     // Request runtime notification permission on Android 13+ so the media player widget can appear
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -445,6 +448,7 @@ class MainActivity : TauriActivity() {
     setIntent(intent)
     captureDeepLink(intent)
     captureWidgetCommand(intent)
+    registerAudioDeviceObserver()
   }
 
   private fun dispatchForegroundReconcile() {
@@ -531,6 +535,7 @@ class MainActivity : TauriActivity() {
   }
 
   override fun onDestroy() {
+    unregisterAudioDeviceObserver()
     unregisterPowerObservers()
     cancelBackgroundRePause()
     isActivityVisible = false
@@ -888,6 +893,116 @@ class MainActivity : TauriActivity() {
     }
   }
 
+  private var audioDeviceCallback: AudioDeviceCallback? = null
+
+  private fun readActiveAudioOutputJson(): String {
+    return try {
+      val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        ?: return org.json.JSONObject()
+          .put("id", "speaker:default")
+          .put("name", "Speaker")
+          .put("kind", "speaker")
+          .toString()
+
+      val outputs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+      } else {
+        emptyArray()
+      }
+
+      var bestPriority = -1
+      var bestKind = "speaker"
+      var bestName = "Speaker"
+
+      for (dev in outputs) {
+        val (prio, kind) = when (dev.type) {
+          AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+          AudioDeviceInfo.TYPE_BLE_HEADSET,
+          AudioDeviceInfo.TYPE_BLE_SPEAKER,
+          AudioDeviceInfo.TYPE_BLE_BROADCAST -> 40 to "bluetooth"
+          AudioDeviceInfo.TYPE_USB_HEADSET,
+          AudioDeviceInfo.TYPE_USB_DEVICE -> 30 to "usb"
+          AudioDeviceInfo.TYPE_WIRED_HEADSET,
+          AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> 20 to "wired"
+          AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> 10 to "speaker"
+          else -> -1 to "speaker"
+        }
+        if (prio > bestPriority) {
+          bestPriority = prio
+          bestKind = kind
+          val product = dev.productName?.toString()?.trim().orEmpty()
+          bestName = if (product.isNotEmpty()) {
+            product
+          } else {
+            when (kind) {
+              "bluetooth" -> "Bluetooth Audio"
+              "usb" -> "USB Audio"
+              "wired" -> "Wired Headphones"
+              else -> "Speaker"
+            }
+          }
+        }
+      }
+
+      val safeId = bestName.lowercase().replace(Regex("[^a-z0-9а-яё_-]+"), "_").trim('_').ifEmpty { "default" }
+      org.json.JSONObject()
+        .put("id", "$bestKind:$safeId")
+        .put("name", bestName)
+        .put("kind", bestKind)
+        .toString()
+    } catch (_: Exception) {
+      org.json.JSONObject()
+        .put("id", "speaker:default")
+        .put("name", "Speaker")
+        .put("kind", "speaker")
+        .toString()
+    }
+  }
+
+  private fun notifyAudioOutputChanged() {
+    if (!isWebViewActiveForJs()) return
+    val wv = mainWebView ?: return
+    val json = readActiveAudioOutputJson()
+    val quoted = org.json.JSONObject.quote(json)
+    runOnUiThread {
+      wv.evaluateJavascript(
+        "window.__genesisAudioOutputChanged && window.__genesisAudioOutputChanged($quoted)",
+        null
+      )
+    }
+  }
+
+  private fun registerAudioDeviceObserver() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || audioDeviceCallback != null) return
+    val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+    val cb = object : AudioDeviceCallback() {
+      override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+        notifyAudioOutputChanged()
+      }
+
+      override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+        notifyAudioOutputChanged()
+      }
+    }
+    try {
+      am.registerAudioDeviceCallback(cb, null)
+      audioDeviceCallback = cb
+    } catch (_: Exception) {
+    }
+  }
+
+  private fun unregisterAudioDeviceObserver() {
+    val cb = audioDeviceCallback ?: return
+    audioDeviceCallback = null
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+      try {
+        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        am?.unregisterAudioDeviceCallback(cb)
+      } catch (_: Exception) {
+      }
+    }
+  }
+
   inner class AndroidMediaBridge {
     @JavascriptInterface
     fun isNativePlayer(): Boolean = true
@@ -944,6 +1059,16 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun setKaraoke(enabled: Boolean, strength: Float) {
       MediaPlaybackService.setKaraokeDirect(enabled, strength)
+    }
+
+    @JavascriptInterface
+    fun setEqualizer(enabled: Boolean, gainsJson: String) {
+      MediaPlaybackService.setEqualizerDirect(enabled, gainsJson)
+    }
+
+    @JavascriptInterface
+    fun getActiveAudioOutputJson(): String {
+      return readActiveAudioOutputJson()
     }
 
     @JavascriptInterface

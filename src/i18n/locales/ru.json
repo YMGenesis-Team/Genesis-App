@@ -1268,7 +1268,17 @@
     "svetovoy_blik": "Световой блик",
     "avtoperekalibrovka_nulya": "Автоперекалибровка нуля",
     "avtoperekalibrovka_nulya_opisanie": "Медленно подстраивает центр при смене положения",
-    "inversiya_osey": "Инверсия осей"
+    "inversiya_osey": "Инверсия осей",
+    "eq_android_hint": "Системный эквалайзер Android (автоподстройка полос под устройство)",
+    "device_profiles_title": "Авто-профили по устройствам вывода",
+    "device_profiles_auto": "Автоматически применять профиль",
+    "device_profiles_auto_desc": "Подставляет EQ и громкость при смене наушников или колонки",
+    "device_profiles_unknown": "Активное устройство",
+    "device_profiles_save": "Сохранить профиль",
+    "device_profiles_active": "Активно",
+    "device_profiles_apply": "Применить",
+    "device_profiles_delete": "Удалить",
+    "vkl": "Вкл"
   },
   "stats": {
     "adres": "Адрес:",

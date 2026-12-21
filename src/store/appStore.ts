@@ -2,6 +2,7 @@ import { create } from "zustand";
 import {
   audioEngine,
   EQ_FREQUENCIES,
+  type ActiveAudioOutput,
   type VolumeCurveMode,
 } from "../audio/audioEngine";
 import { extractCoverPalette } from "../utils/coverPalette";
@@ -676,6 +677,17 @@ interface PersistedSettings {
   volume: number;
   eqEnabled: boolean;
   eqBands: number[];
+  deviceAutoProfilesEnabled: boolean;
+  deviceAudioProfiles: Record<string, AudioDeviceProfile>;
+}
+
+export interface AudioDeviceProfile {
+  id: string;
+  name: string;
+  kind: string;
+  eqEnabled: boolean;
+  eqBands: number[];
+  volume: number;
 }
 
 interface PersistedSession {
@@ -1057,6 +1069,8 @@ function loadSettings(): PersistedSettings {
     volume: 0.78,
     eqEnabled: true,
     eqBands: Array(EQ_FREQUENCIES.length).fill(0),
+    deviceAutoProfilesEnabled: true,
+    deviceAudioProfiles: {},
   };
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
@@ -1260,6 +1274,14 @@ function loadSettings(): PersistedSettings {
         parsed.eqBands.length === EQ_FREQUENCIES.length
           ? parsed.eqBands
           : defaults.eqBands,
+      deviceAutoProfilesEnabled:
+        typeof parsed.deviceAutoProfilesEnabled === "boolean"
+          ? parsed.deviceAutoProfilesEnabled
+          : true,
+      deviceAudioProfiles:
+        parsed.deviceAudioProfiles && typeof parsed.deviceAudioProfiles === "object"
+          ? (parsed.deviceAudioProfiles as Record<string, AudioDeviceProfile>)
+          : {},
     };
   } catch {
     return defaults;
@@ -1469,6 +1491,9 @@ interface AppStore {
   repeat: RepeatMode;
   eqEnabled: boolean;
   eqBands: number[];
+  deviceAutoProfilesEnabled: boolean;
+  deviceAudioProfiles: Record<string, AudioDeviceProfile>;
+  activeAudioOutput: ActiveAudioOutput | null;
 
   // Current track & queue
   currentTrack: GenesisTrackSummary;
@@ -1699,6 +1724,11 @@ interface AppStore {
   setEqEnabled: (enabled: boolean) => void;
   setEqBand: (index: number, gainDb: number) => void;
   setEqPreset: (gains: number[]) => void;
+  setDeviceAutoProfilesEnabled: (enabled: boolean) => void;
+  saveCurrentDeviceAudioProfile: () => void;
+  applyDeviceAudioProfile: (deviceId: string) => void;
+  deleteDeviceAudioProfile: (deviceId: string) => void;
+  handleAudioOutputChanged: (device: ActiveAudioOutput) => void;
 
   togglePlay: () => void;
   playTrack: (
@@ -2423,6 +2453,10 @@ export const useAppStore = create<AppStore>((set, get) => {
   if (initialSettings.audioOutputId) {
     void audioEngine.setOutputDevice(initialSettings.audioOutputId);
   }
+  let lastAppliedAudioOutputId: string | null = null;
+  audioEngine.subscribeAudioOutputChanges((device) => {
+    get().handleAudioOutputChanged(device);
+  });
 
   function recordLocalPlayStat(
     track: GenesisTrackSummary,
@@ -2552,6 +2586,8 @@ export const useAppStore = create<AppStore>((set, get) => {
       volume: s.volume,
       eqEnabled: s.eqEnabled,
       eqBands: s.eqBands,
+      deviceAutoProfilesEnabled: s.deviceAutoProfilesEnabled,
+      deviceAudioProfiles: s.deviceAudioProfiles,
     };
   }
 
@@ -4111,6 +4147,9 @@ export const useAppStore = create<AppStore>((set, get) => {
     repeat: "off",
     eqEnabled: initialSettings.eqEnabled,
     eqBands: initialSettings.eqBands,
+    deviceAutoProfilesEnabled: initialSettings.deviceAutoProfilesEnabled ?? true,
+    deviceAudioProfiles: initialSettings.deviceAudioProfiles ?? {},
+    activeAudioOutput: null,
 
     currentTrack: IDLE_TRACK,
     currentTrackRaw: null,
@@ -5681,6 +5720,91 @@ export const useAppStore = create<AppStore>((set, get) => {
       audioEngine.setEqAll(gains);
       set({ eqBands: [...gains] });
       persistCurrentSettings();
+    },
+
+    setDeviceAutoProfilesEnabled: (enabled) => {
+      set({ deviceAutoProfilesEnabled: enabled });
+      persistCurrentSettings();
+    },
+
+    saveCurrentDeviceAudioProfile: () => {
+      const s = get();
+      const dev = s.activeAudioOutput;
+      if (!dev) return;
+      const profile: AudioDeviceProfile = {
+        id: dev.id,
+        name: dev.name,
+        kind: dev.kind,
+        eqEnabled: s.eqEnabled,
+        eqBands: [...s.eqBands],
+        volume: Math.max(0.05, Math.min(1, s.volume)),
+      };
+      set({
+        deviceAudioProfiles: {
+          ...s.deviceAudioProfiles,
+          [dev.id]: profile,
+        },
+      });
+      lastAppliedAudioOutputId = dev.id;
+      persistCurrentSettings();
+    },
+
+    applyDeviceAudioProfile: (deviceId) => {
+      const profile = get().deviceAudioProfiles[deviceId];
+      if (!profile) return;
+      const safeBands =
+        Array.isArray(profile.eqBands) && profile.eqBands.length === EQ_FREQUENCIES.length
+          ? [...profile.eqBands]
+          : Array(EQ_FREQUENCIES.length).fill(0);
+      const safeVol = Math.max(0.05, Math.min(1, Number(profile.volume) || 0.78));
+      audioEngine.setEqAll(safeBands);
+      audioEngine.setEqEnabled(Boolean(profile.eqEnabled));
+      audioEngine.setVolume(safeVol);
+      set({
+        eqEnabled: Boolean(profile.eqEnabled),
+        eqBands: safeBands,
+        volume: safeVol,
+      });
+      lastAppliedAudioOutputId = deviceId;
+      persistCurrentSettings();
+    },
+
+    deleteDeviceAudioProfile: (deviceId) => {
+      set((state) => {
+        const next = { ...state.deviceAudioProfiles };
+        delete next[deviceId];
+        return { deviceAudioProfiles: next };
+      });
+      if (lastAppliedAudioOutputId === deviceId) {
+        lastAppliedAudioOutputId = null;
+      }
+      persistCurrentSettings();
+    },
+
+    handleAudioOutputChanged: (device) => {
+      set({ activeAudioOutput: device });
+      const s = get();
+      if (!s.deviceAutoProfilesEnabled) return;
+      if (lastAppliedAudioOutputId === device.id) return;
+      const profile = s.deviceAudioProfiles[device.id];
+      if (!profile) {
+        lastAppliedAudioOutputId = device.id;
+        return;
+      }
+      lastAppliedAudioOutputId = device.id;
+      const safeBands =
+        Array.isArray(profile.eqBands) && profile.eqBands.length === EQ_FREQUENCIES.length
+          ? [...profile.eqBands]
+          : Array(EQ_FREQUENCIES.length).fill(0);
+      const safeVol = Math.max(0.05, Math.min(1, Number(profile.volume) || s.volume));
+      audioEngine.setEqAll(safeBands);
+      audioEngine.setEqEnabled(Boolean(profile.eqEnabled));
+      audioEngine.setVolume(safeVol);
+      set({
+        eqEnabled: Boolean(profile.eqEnabled),
+        eqBands: safeBands,
+        volume: safeVol,
+      });
     },
 
     togglePlay: () => {

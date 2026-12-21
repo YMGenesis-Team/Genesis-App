@@ -11,6 +11,7 @@ import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadata
+import android.media.audiofx.Equalizer
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Build
@@ -36,6 +37,8 @@ import org.json.JSONObject
 import java.lang.ref.WeakReference
 import java.net.URL
 import java.util.concurrent.Executors
+import kotlin.math.abs
+import kotlin.math.ln
 
 class MediaPlaybackService : Service() {
   companion object {
@@ -206,21 +209,28 @@ class MediaPlaybackService : Service() {
           val clamped = strength.coerceIn(0.2f, 1f)
           svc.karaokeProcessor.enabled = enabled
           svc.karaokeProcessor.strength = clamped
-          // Hardware audio offload bypasses custom AudioProcessors; disable offload while karaoke is active.
-          val offloadMode = if (enabled) {
-            TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED
-          } else {
-            TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED
+          svc.updateAudioOffloadMode()
+        }
+      }
+    }
+
+    fun setEqualizerDirect(enabled: Boolean, gainsJson: String) {
+      val svc = activeRef?.get() ?: return
+      svc.mainHandler.post {
+        if (!svc.isDestroyed) {
+          svc.eqEnabled = enabled
+          try {
+            val arr = JSONArray(gainsJson)
+            val next = FloatArray(10) { 0f }
+            val n = minOf(arr.length(), 10)
+            for (i in 0 until n) {
+              next[i] = arr.optDouble(i, 0.0).toFloat().coerceIn(-12f, 12f)
+            }
+            svc.eqBands10 = next
+          } catch (_: Exception) {
           }
-          val offloadPrefs = TrackSelectionParameters.AudioOffloadPreferences.Builder()
-            .setAudioOffloadMode(offloadMode)
-            .setIsGaplessSupportRequired(false)
-            .setIsSpeedChangeSupportRequired(false)
-            .build()
-          svc.exoPlayer.trackSelectionParameters = svc.exoPlayer.trackSelectionParameters
-            .buildUpon()
-            .setAudioOffloadPreferences(offloadPrefs)
-            .build()
+          svc.updateAudioOffloadMode()
+          svc.attachOrUpdateEqualizer()
         }
       }
     }
@@ -289,7 +299,89 @@ class MediaPlaybackService : Service() {
   private val mainHandler = Handler(Looper.getMainLooper())
   private lateinit var mediaSession: MediaSession
   private val karaokeProcessor = KaraokeAudioProcessor()
+  private var systemEqualizer: Equalizer? = null
+  private var eqEnabled: Boolean = false
+  private var eqBands10: FloatArray = FloatArray(10) { 0f }
   private lateinit var exoPlayer: ExoPlayer
+
+  private fun updateAudioOffloadMode() {
+    if (!::exoPlayer.isInitialized || isDestroyed) return
+    val needsSoftware = karaokeProcessor.enabled || (eqEnabled && eqBands10.any { abs(it) > 0.05f })
+    val offloadMode = if (needsSoftware) {
+      TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED
+    } else {
+      TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED
+    }
+    val offloadPrefs = TrackSelectionParameters.AudioOffloadPreferences.Builder()
+      .setAudioOffloadMode(offloadMode)
+      .setIsGaplessSupportRequired(false)
+      .setIsSpeedChangeSupportRequired(false)
+      .build()
+    exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+      .buildUpon()
+      .setAudioOffloadPreferences(offloadPrefs)
+      .build()
+  }
+
+  private fun releaseEqualizer() {
+    try {
+      systemEqualizer?.release()
+    } catch (_: Exception) {
+    }
+    systemEqualizer = null
+  }
+
+  private fun attachOrUpdateEqualizer() {
+    if (!::exoPlayer.isInitialized || isDestroyed) return
+    val sessionId = try {
+      exoPlayer.audioSessionId
+    } catch (_: Exception) {
+      return
+    }
+    if (sessionId == C.AUDIO_SESSION_ID_UNSET || sessionId == 0) return
+
+    val eq = systemEqualizer ?: try {
+      Equalizer(0, sessionId).also { systemEqualizer = it }
+    } catch (_: Exception) {
+      return
+    }
+
+    try {
+      eq.enabled = eqEnabled
+      val numBands = eq.numberOfBands.toInt()
+      if (numBands <= 0) return
+      val range = eq.bandLevelRange
+      val minMb = range[0].toInt()
+      val maxMb = range[1].toInt()
+      val srcFreqs = floatArrayOf(32f, 64f, 125f, 250f, 500f, 1000f, 2000f, 4000f, 8000f, 16000f)
+
+      for (band in 0 until numBands) {
+        val centerHz = (eq.getCenterFreq(band.toShort()) / 1000f).coerceAtLeast(20f)
+        val logCenter = ln(centerHz)
+        var bestGainDb = 0f
+
+        when {
+          centerHz <= srcFreqs.first() -> bestGainDb = eqBands10.first()
+          centerHz >= srcFreqs.last() -> bestGainDb = eqBands10.last()
+          else -> {
+            for (i in 0 until srcFreqs.size - 1) {
+              val f0 = srcFreqs[i]
+              val f1 = srcFreqs[i + 1]
+              if (centerHz >= f0 && centerHz <= f1) {
+                val t = ((logCenter - ln(f0)) / (ln(f1) - ln(f0))).coerceIn(0f, 1f)
+                bestGainDb = eqBands10[i] + (eqBands10[i + 1] - eqBands10[i]) * t
+                break
+              }
+            }
+          }
+        }
+
+        val mb = (bestGainDb * 100f).toInt().coerceIn(minMb, maxMb).toShort()
+        eq.setBandLevel(band.toShort(), mb)
+      }
+    } catch (_: Exception) {
+    }
+  }
   private val ioPool = Executors.newSingleThreadExecutor()
 
   @Volatile
@@ -387,6 +479,12 @@ class MediaPlaybackService : Service() {
       .build()
 
     exoPlayer.addListener(object : Player.Listener {
+      override fun onAudioSessionIdChanged(audioSessionId: Int) {
+        if (isDestroyed) return
+        releaseEqualizer()
+        attachOrUpdateEqualizer()
+      }
+
       override fun onIsPlayingChanged(isPlaying: Boolean) {
         if (isDestroyed || remoteMode || remoteModeFlag) return
         curPlaying = isPlaying
@@ -1095,6 +1193,7 @@ class MediaPlaybackService : Service() {
     isDestroyed = true
     mainHandler.removeCallbacksAndMessages(null)
     activeRef = null
+    releaseEqualizer()
     try {
       WidgetStore.setPlaybackPlaying(this, false)
       WidgetUpdater.updatePlayerWidgets(this)

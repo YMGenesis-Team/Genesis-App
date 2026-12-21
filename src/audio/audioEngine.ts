@@ -63,6 +63,12 @@ export interface AudioOutputDevice {
   label: string;
 }
 
+export interface ActiveAudioOutput {
+  id: string;
+  name: string;
+  kind: "bluetooth" | "wired" | "usb" | "speaker" | "desktop";
+}
+
 declare global {
   interface Window {
     AndroidMedia?: {
@@ -84,6 +90,8 @@ declare global {
       seek?: (positionMs: number) => void;
       setVolume?: (volume: number) => void;
       setKaraoke?: (enabled: boolean, strength: number) => void;
+      setEqualizer?: (enabled: boolean, gainsJson: string) => void;
+      getActiveAudioOutputJson?: () => string;
       syncQueue?: (
         queueJson: string,
         currentIndex: number,
@@ -119,6 +127,7 @@ declare global {
       ) => void;
     };
     __genesisMediaAction?: (action: string, seekSec: number) => void;
+    __genesisAudioOutputChanged?: (json: string) => void;
     __genesisNativeAudioEvent?: (
       eventType: string,
       payload: Record<string, unknown>,
@@ -430,11 +439,108 @@ class GenesisAudioEngine {
     }
   }
 
+  private outputListeners = new Set<(device: ActiveAudioOutput) => void>();
+
+  private parseActiveAudioOutput(raw: string | undefined | null): ActiveAudioOutput | null {
+    if (!raw) return null;
+    try {
+      const parsed = JSON.parse(raw) as Partial<ActiveAudioOutput>;
+      if (!parsed.id || !parsed.name) return null;
+      const kind =
+        parsed.kind === "bluetooth" ||
+        parsed.kind === "wired" ||
+        parsed.kind === "usb" ||
+        parsed.kind === "speaker" ||
+        parsed.kind === "desktop"
+          ? parsed.kind
+          : "speaker";
+      return { id: String(parsed.id), name: String(parsed.name), kind };
+    } catch {
+      return null;
+    }
+  }
+
+  private emitAudioOutput(device: ActiveAudioOutput | null): void {
+    if (!device) return;
+    for (const cb of this.outputListeners) {
+      try {
+        cb(device);
+      } catch {
+        // ignore listener errors
+      }
+    }
+  }
+
+  async getActiveAudioOutput(): Promise<ActiveAudioOutput | null> {
+    if (this.useNativeAndroid()) {
+      const raw = window.AndroidMedia?.getActiveAudioOutputJson?.();
+      return this.parseActiveAudioOutput(raw);
+    }
+    try {
+      const devices = await navigator.mediaDevices?.enumerateDevices?.();
+      const outputs = (devices ?? []).filter((d) => d.kind === "audiooutput");
+      if (outputs.length === 0) {
+        return { id: "default", name: "Default", kind: "desktop" };
+      }
+      const targetId = this.outputDeviceId || "default";
+      const match =
+        outputs.find((d) => d.deviceId === targetId) ??
+        outputs.find((d) => d.deviceId === "default") ??
+        outputs[0];
+      return {
+        id: match.deviceId || "default",
+        name: match.label || "Default",
+        kind: "desktop",
+      };
+    } catch {
+      return { id: this.outputDeviceId || "default", name: "Default", kind: "desktop" };
+    }
+  }
+
+  subscribeAudioOutputChanges(listener: (device: ActiveAudioOutput) => void): () => void {
+    this.outputListeners.add(listener);
+    void this.getActiveAudioOutput().then((dev) => {
+      if (dev && this.outputListeners.has(listener)) {
+        listener(dev);
+      }
+    });
+
+    if (this.useNativeAndroid()) {
+      const prev = window.__genesisAudioOutputChanged;
+      window.__genesisAudioOutputChanged = (json: string) => {
+        prev?.(json);
+        this.emitAudioOutput(this.parseActiveAudioOutput(json));
+      };
+      return () => {
+        this.outputListeners.delete(listener);
+      };
+    }
+
+    const onChange = () => {
+      void this.getActiveAudioOutput().then((dev) => this.emitAudioOutput(dev));
+    };
+    try {
+      navigator.mediaDevices?.addEventListener?.("devicechange", onChange);
+    } catch {
+      // ignore unsupported event
+    }
+    return () => {
+      this.outputListeners.delete(listener);
+      try {
+        navigator.mediaDevices?.removeEventListener?.("devicechange", onChange);
+      } catch {
+        // ignore
+      }
+    };
+  }
+
   async setOutputDevice(deviceId: string): Promise<void> {
     this.outputDeviceId = deviceId;
     if (!this.useNativeAndroid()) {
       await this.applySinkId(deviceId);
     }
+    const active = await this.getActiveAudioOutput();
+    this.emitAudioOutput(active);
   }
 
   async loadAndPlay(url: string, meta?: MediaMetadataInput): Promise<void> {
@@ -597,6 +703,16 @@ class GenesisAudioEngine {
     }
   }
 
+  private syncAndroidEq(): void {
+    if (this.useNativeAndroid()) {
+      try {
+        window.AndroidMedia?.setEqualizer?.(this.eqEnabled, JSON.stringify(this.eqGains));
+      } catch {
+        // ignore bridge errors
+      }
+    }
+  }
+
   setEqBand(index: number, gainDb: number): void {
     if (index < 0 || index >= this.eqGains.length) return;
     const clamped = Math.max(-12, Math.min(12, gainDb));
@@ -604,10 +720,19 @@ class GenesisAudioEngine {
     if (this.filters[index] && this.eqEnabled) {
       this.filters[index].gain.value = clamped;
     }
+    this.syncAndroidEq();
   }
 
   setEqAll(gains: number[]): void {
-    gains.forEach((g, idx) => this.setEqBand(idx, g));
+    gains.forEach((g, idx) => {
+      if (idx < 0 || idx >= this.eqGains.length) return;
+      const clamped = Math.max(-12, Math.min(12, g));
+      this.eqGains[idx] = clamped;
+      if (this.filters[idx] && this.eqEnabled) {
+        this.filters[idx].gain.value = clamped;
+      }
+    });
+    this.syncAndroidEq();
   }
 
   setEqEnabled(enabled: boolean): void {
@@ -615,6 +740,7 @@ class GenesisAudioEngine {
     this.filters.forEach((f, idx) => {
       f.gain.value = enabled ? this.eqGains[idx] : 0;
     });
+    this.syncAndroidEq();
   }
 
   private applyKaraokeGains(): void {
