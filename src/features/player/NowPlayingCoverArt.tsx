@@ -143,7 +143,6 @@ export function NowPlayingCoverArt({
 
   const filterId = useId().replace(/:/g, "_");
   const containerRef = useRef<HTMLDivElement>(null);
-  const auraRef = useRef<HTMLDivElement>(null);
   const artLayerRef = useRef<HTMLDivElement>(null);
   const glareRef = useRef<HTMLDivElement>(null);
   const noiseOffsetRef = useRef<SVGFEOffsetElement>(null);
@@ -184,15 +183,10 @@ export function NowPlayingCoverArt({
 
   useEffect(() => {
     const artEl = artLayerRef.current;
-    const auraEl = auraRef.current;
     const canvas = particleCanvasRef.current;
 
     if (!shouldRunLoop) {
       if (artEl) artEl.style.transform = "";
-      if (auraEl) {
-        auraEl.style.transform = "";
-        auraEl.style.opacity = "";
-      }
       if (canvas) {
         const ctx = canvas.getContext("2d");
         ctx?.clearRect(0, 0, canvas.width, canvas.height);
@@ -232,15 +226,6 @@ export function NowPlayingCoverArt({
         if (artEl) {
           artEl.style.transform = `scale(${s.toFixed(4)})`;
         }
-        if (auraEl) {
-          const auraScale = 1.04 + smoothBass * 0.16 * pulseStrength;
-          const auraOpacity = Math.min(
-            0.95,
-            0.38 + smoothBass * 0.55 * pulseStrength,
-          );
-          auraEl.style.transform = `scale(${auraScale.toFixed(4)})`;
-          auraEl.style.opacity = auraOpacity.toFixed(3);
-        }
         return;
       }
 
@@ -271,16 +256,6 @@ export function NowPlayingCoverArt({
         }
         if (dispMapRef.current) {
           dispMapRef.current.setAttribute("scale", dynDisp.toFixed(2));
-        }
-
-        if (auraEl) {
-          const auraOpacity = Math.min(
-            0.82,
-            0.22 * dissolveStrength +
-              0.05 * Math.sin(phase * 1.1) +
-              (dissolveAudioReactive ? smoothBass * 0.38 * dissolveStrength : 0),
-          );
-          auraEl.style.opacity = auraOpacity.toFixed(3);
         }
 
         // Procedural perimeter particles drifting outward only from cover edges
@@ -383,22 +358,6 @@ export function NowPlayingCoverArt({
         gyroTiltRunning ? "" : "transition-transform duration-300 ease-out"
       } ${className}`}
     >
-      {/* Ambient glow / pulse aura behind artwork */}
-      {(isPulse || isDissolve) && (
-        <div
-          ref={auraRef}
-          aria-hidden="true"
-          style={{
-            background:
-              "radial-gradient(circle at center, rgba(var(--cover-rgb), 0.58) 0%, rgba(var(--cover-rgb-2), 0.28) 52%, transparent 74%)",
-            opacity: isPulse
-              ? 0.45 * pulseStrength + 0.15
-              : 0.26 * dissolveStrength,
-          }}
-          className="pointer-events-none -inset-7 absolute -z-10 rounded-full blur-2xl transition-opacity duration-500"
-        />
-      )}
-
       {/* Edge-only procedural particle canvas for Dissolve */}
       {isDissolve && (
         <canvas
