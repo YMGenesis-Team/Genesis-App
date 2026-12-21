@@ -1,3 +1,9 @@
+import {
+  ClockSyncEstimator,
+  computeTargetPositionFromState,
+  type ClockSyncStats,
+} from "./jamSyncEngine.ts";
+
 const envRelayUrl = (
   import.meta as unknown as { env?: Record<string, string | undefined> }
 )?.env?.VITE_GENESIS_RELAY_URL;
@@ -9,6 +15,7 @@ export const DEFAULT_GENESIS_RELAY_URL =
 
 export const DEFAULT_GENESIS_SITE_URL = "https://genesis.ikuza.space";
 
+export type JamListeningMode = "remote" | "in_person";
 export type JamRoomMode = "radio" | "party" | "round_robin";
 export type JamRoomVisibility = "public" | "friends" | "private";
 export type JamMemberRole = "host" | "dj" | "guest";
@@ -52,13 +59,16 @@ export interface JamPlaybackState {
   track: JamTrack | null;
   isPlaying: boolean;
   positionSec: number;
+  stateUpdatedAtMs?: number;
   updatedAtMs: number;
   updatedById: string;
+  version?: number;
   seq?: number;
 }
 
 export interface JamRoomSettings {
   title: string;
+  listeningMode?: JamListeningMode;
   mode: JamRoomMode;
   visibility: JamRoomVisibility;
   hasPin: boolean;
@@ -71,6 +81,7 @@ export interface JamRoomSettings {
 
 export interface JamRoomSettingsInput {
   title?: string;
+  listeningMode?: JamListeningMode;
   mode?: JamRoomMode;
   visibility?: JamRoomVisibility;
   pin?: string | null;
@@ -86,6 +97,7 @@ export interface JamPublicRoom {
   title: string;
   hostUserId: string;
   hostName: string;
+  listeningMode?: JamListeningMode;
   mode: JamRoomMode;
   visibility: JamRoomVisibility;
   hasPin: boolean;
@@ -118,13 +130,17 @@ export interface JamFriendsPayload {
 export interface JamRoomState {
   type: "room_state";
   roomCode: string;
+  version?: number;
   hostId: string | null;
   hostGraceUntilMs?: number | null;
   guestCanControl: boolean;
+  listeningMode?: JamListeningMode;
   settings?: JamRoomSettings;
   members: JamMember[];
   playback: JamPlaybackState | null;
   queue: Array<JamQueueItem | JamTrack>;
+  contextQueue?: JamTrack[];
+  historyCount?: number;
   voteSkipIds?: string[];
   serverNowMs: number;
 }
@@ -508,19 +524,13 @@ export function computeJamTargetPositionSec(
   nowMs: number,
   serverClockOffsetMs: number,
 ): number {
-  const base = Number.isFinite(playback.positionSec) ? Math.max(0, playback.positionSec) : 0;
-  if (!playback.isPlaying) return base;
-
-  const estimatedServerNow = nowMs + serverClockOffsetMs;
-  const elapsedSec = Math.max(0, (estimatedServerNow - playback.updatedAtMs) / 1000);
-  const rawPos = base + elapsedSec;
-  const duration = playback.track?.durationSec ?? 0;
-  return duration > 0 ? Math.min(duration, rawPos) : rawPos;
+  return computeTargetPositionFromState(playback, nowMs, serverClockOffsetMs);
 }
 
 export interface JamClientCallbacks {
   onStatusChange?: (status: JamConnectionStatus, error?: string | null, errorCode?: string | null) => void;
   onRoomState?: (state: JamRoomState, serverClockOffsetMs: number) => void;
+  onClockSync?: (stats: ClockSyncStats) => void;
   onQueueEmptyFallback?: () => void;
 }
 
@@ -548,7 +558,8 @@ export class JamClient {
   private reconnectAttempts = 0;
   private reconnectTimer: number | null = null;
   private pingTimer: number | null = null;
-  private serverClockOffsetMs = 0;
+  private burstTimers: number[] = [];
+  private clockSync = new ClockSyncEstimator(8);
 
   setCallbacks(callbacks: JamClientCallbacks): void {
     this.callbacks = callbacks;
@@ -559,7 +570,11 @@ export class JamClient {
   }
 
   getServerClockOffsetMs(): number {
-    return this.serverClockOffsetMs;
+    return this.clockSync.getOffsetMs();
+  }
+
+  getClockSyncStats(): ClockSyncStats {
+    return this.clockSync.getStats();
   }
 
   connect(params: {
@@ -586,6 +601,7 @@ export class JamClient {
     this.manualClose = false;
     this.fatalCloseError = null;
     this.reconnectAttempts = 0;
+    this.clockSync.reset();
 
     this.openSocket(wsUrl, false);
     return true;
@@ -623,10 +639,11 @@ export class JamClient {
       try {
         const msg = JSON.parse(event.data) as Record<string, unknown>;
         if (msg.type === "pong") {
-          const clientNow = typeof msg.clientNowMs === "number" ? msg.clientNowMs : Date.now();
-          const serverNow = typeof msg.serverNowMs === "number" ? msg.serverNowMs : Date.now();
-          const rtt = Math.max(0, Date.now() - clientNow);
-          this.serverClockOffsetMs = serverNow + rtt / 2 - Date.now();
+          const recvNow = Date.now();
+          const clientSent = typeof msg.clientNowMs === "number" ? msg.clientNowMs : recvNow;
+          const serverNow = typeof msg.serverNowMs === "number" ? msg.serverNowMs : recvNow;
+          const stats = this.clockSync.addSample(clientSent, serverNow, recvNow);
+          this.callbacks.onClockSync?.(stats);
           return;
         }
         if (msg.type === "error") {
@@ -638,7 +655,7 @@ export class JamClient {
         }
         if (msg.type === "room_state") {
           const state = msg as unknown as JamRoomState;
-          this.callbacks.onRoomState?.(state, this.serverClockOffsetMs);
+          this.callbacks.onRoomState?.(state, this.clockSync.getOffsetMs());
           return;
         }
         if (msg.type === "queue_empty_fallback") {
@@ -699,13 +716,24 @@ export class JamClient {
 
   private startPing(): void {
     this.stopPing();
+    // 4-sample startup burst for fast NTP clock convergence
     this.sendRaw({ type: "ping", clientNowMs: Date.now() });
+    for (const delay of [250, 550, 900]) {
+      const id = window.setTimeout(() => {
+        this.sendRaw({ type: "ping", clientNowMs: Date.now() });
+      }, delay);
+      this.burstTimers.push(id);
+    }
     this.pingTimer = window.setInterval(() => {
       this.sendRaw({ type: "ping", clientNowMs: Date.now() });
-    }, 15_000);
+    }, 10_000);
   }
 
   private stopPing(): void {
+    for (const id of this.burstTimers) {
+      window.clearTimeout(id);
+    }
+    this.burstTimers = [];
     if (this.pingTimer !== null) {
       window.clearInterval(this.pingTimer);
       this.pingTimer = null;
@@ -720,6 +748,49 @@ export class JamClient {
         // ignore transient send errors
       }
     }
+  }
+
+  sendPlay(positionSec?: number): void {
+    this.sendRaw({
+      type: "play",
+      ...(typeof positionSec === "number" && Number.isFinite(positionSec) ? { positionSec } : {}),
+    });
+  }
+
+  sendPause(positionSec?: number): void {
+    this.sendRaw({
+      type: "pause",
+      ...(typeof positionSec === "number" && Number.isFinite(positionSec) ? { positionSec } : {}),
+    });
+  }
+
+  sendSeek(positionSec: number): void {
+    this.sendRaw({ type: "seek", positionSec });
+  }
+
+  sendPlayTrack(
+    track: JamTrack,
+    opts?: { positionSec?: number; isPlaying?: boolean; contextQueue?: JamTrack[] },
+  ): void {
+    this.sendRaw({
+      type: "play_track",
+      track,
+      positionSec: opts?.positionSec ?? 0,
+      isPlaying: opts?.isPlaying ?? true,
+      ...(opts?.contextQueue ? { contextQueue: opts.contextQueue } : {}),
+    });
+  }
+
+  sendNextTrack(): void {
+    this.sendRaw({ type: "next_track" });
+  }
+
+  sendPrevTrack(): void {
+    this.sendRaw({ type: "prev_track" });
+  }
+
+  sendContextSync(tracks: JamTrack[]): void {
+    this.sendRaw({ type: "context_sync", tracks });
   }
 
   sendStateUpdate(state: {
@@ -749,8 +820,20 @@ export class JamClient {
     this.sendRaw({ type: "queue_play_now", uid });
   }
 
-  sendTrackEnded(trackId: string): void {
-    this.sendRaw({ type: "track_ended", trackId });
+  sendTrackEnded(trackId: string, version?: number): void {
+    this.sendRaw({
+      type: "track_ended",
+      trackId,
+      ...(typeof version === "number" && version > 0 ? { version } : {}),
+    });
+  }
+
+  sendTrackUnavailable(trackId: string, version?: number): void {
+    this.sendRaw({
+      type: "track_unavailable",
+      trackId,
+      ...(typeof version === "number" && version > 0 ? { version } : {}),
+    });
   }
 
   sendVoteSkip(): void {

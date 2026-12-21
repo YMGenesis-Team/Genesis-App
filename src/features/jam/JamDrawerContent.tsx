@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import QRCode from "qrcode";
 import {
   ArrowClockwise,
   ArrowDown,
@@ -8,6 +9,7 @@ import {
   CircleNotch,
   Copy,
   Crown,
+  Headphones,
   Key,
   LinkSimple,
   Lock,
@@ -15,12 +17,15 @@ import {
   Play,
   Plus,
   Prohibit,
+  QrCode,
   Shuffle,
   SignOut,
   SkipForward,
   SlidersHorizontal,
+  SpeakerHigh,
   Trash,
   UserPlus,
+  WarningCircle,
   X,
 } from "@phosphor-icons/react";
 import { useShallow } from "zustand/react/shallow";
@@ -28,6 +33,7 @@ import { useAppStore } from "../../store/appStore";
 import {
   buildJamInviteUrl,
   jamClient,
+  type JamListeningMode,
   type JamRoomMode,
   type JamRoomVisibility,
 } from "../../utils/jamClient";
@@ -38,6 +44,19 @@ function formatProExpiry(ms: number): string {
   const mm = String(d.getMonth() + 1).padStart(2, "0");
   return `${dd}.${mm}.${d.getFullYear()}`;
 }
+
+const LISTENING_MODE_META: Record<JamListeningMode, { label: string; short: string; hint: string }> = {
+  remote: {
+    label: "Синхронно (Remote)",
+    short: "Remote",
+    hint: "Музыка синхронно играет на устройствах всех участников (локальная громкость у каждого своя)",
+  },
+  in_person: {
+    label: "У хоста (In-Person)",
+    short: "У хоста",
+    hint: "Звук только на устройстве хоста — гости добавляют треки и управляют очередью",
+  },
+};
 
 const MODE_META: Record<JamRoomMode, { label: string; hint: string }> = {
   radio: { label: "Радио", hint: "Играет только музыка хоста и DJ" },
@@ -95,11 +114,16 @@ export function JamDrawerContent({ onClose }: { onClose?: () => void }) {
     jamError,
     jamRoomCode,
     jamRole,
+    jamListeningMode,
     jamHostGraceUntilMs,
     jamMembers,
     jamSettings,
     jamQueue,
+    jamContextQueue,
     jamVoteSkipIds,
+    jamClockRttMs,
+    jamDriftMs,
+    jamUnavailableTrackId,
     jamPublicRooms,
     jamPublicRoomsLoading,
     jamFriendCode,
@@ -143,11 +167,16 @@ export function JamDrawerContent({ onClose }: { onClose?: () => void }) {
       jamError: s.jamError,
       jamRoomCode: s.jamRoomCode,
       jamRole: s.jamRole,
+      jamListeningMode: s.jamListeningMode,
       jamHostGraceUntilMs: s.jamHostGraceUntilMs,
       jamMembers: s.jamMembers,
       jamSettings: s.jamSettings,
       jamQueue: s.jamQueue,
+      jamContextQueue: s.jamContextQueue,
       jamVoteSkipIds: s.jamVoteSkipIds,
+      jamClockRttMs: s.jamClockRttMs,
+      jamDriftMs: s.jamDriftMs,
+      jamUnavailableTrackId: s.jamUnavailableTrackId,
       jamPublicRooms: s.jamPublicRooms,
       jamPublicRoomsLoading: s.jamPublicRoomsLoading,
       jamFriendCode: s.jamFriendCode,
@@ -194,10 +223,11 @@ export function JamDrawerContent({ onClose }: { onClose?: () => void }) {
   const [pinInput, setPinInput] = useState("");
   const [createExpanded, setCreateExpanded] = useState(false);
   const [newTitle, setNewTitle] = useState("");
+  const [newListeningMode, setNewListeningMode] = useState<JamListeningMode>("remote");
   const [newMode, setNewMode] = useState<JamRoomMode>("party");
   const [newVisibility, setNewVisibility] = useState<JamRoomVisibility>("friends");
   const [newPin, setNewPin] = useState("");
-  const [newMaxMembers, setNewMaxMembers] = useState(20);
+  const [newMaxMembers, setNewMaxMembers] = useState(32);
   const [buyOpen, setBuyOpen] = useState(false);
   const [buyerEmail, setBuyerEmail] = useState("");
   const [awaitingPayment, setAwaitingPayment] = useState(false);
@@ -215,6 +245,8 @@ export function JamDrawerContent({ onClose }: { onClose?: () => void }) {
   const [activeTab, setActiveTab] = useState<"queue" | "members" | "settings">("queue");
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [qrOpen, setQrOpen] = useState(false);
+  const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [graceSecLeft, setGraceSecLeft] = useState(0);
 
   // Settings draft
@@ -262,6 +294,29 @@ export function JamDrawerContent({ onClose }: { onClose?: () => void }) {
     return () => window.clearInterval(id);
   }, [jamHostGraceUntilMs]);
 
+  useEffect(() => {
+    if (!qrOpen || !jamRoomCode) {
+      setQrDataUrl(null);
+      return;
+    }
+    let cancelled = false;
+    const inviteUrl = buildJamInviteUrl(jamRoomCode);
+    void QRCode.toDataURL(inviteUrl, {
+      width: 200,
+      margin: 2,
+      color: { dark: "#111111", light: "#ffffff" },
+    })
+      .then((url) => {
+        if (!cancelled) setQrDataUrl(url);
+      })
+      .catch(() => {
+        if (!cancelled) setQrDataUrl(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [qrOpen, jamRoomCode]);
+
   const isConnected = jamStatus === "connected" || jamStatus === "reconnecting";
   const isProActive = Boolean(
     genesisProToken && genesisProUser && genesisProUser.proUntilMs > Date.now(),
@@ -271,11 +326,18 @@ export function JamDrawerContent({ onClose }: { onClose?: () => void }) {
   const isDj = jamRole === "dj";
   const isStaff = isHost || isDj;
   const mode: JamRoomMode = jamSettings?.mode ?? "party";
+  const canControl = isStaff || (mode !== "radio" && Boolean(jamSettings?.guestCanControl));
   const canAddQueue = isStaff || (mode !== "radio" && (jamSettings?.guestCanAddQueue ?? true));
   const hasVotedSkip = Boolean(myClientId && jamVoteSkipIds.includes(myClientId));
   const skipNeeded = Math.floor(Math.max(1, jamMembers.length) / 2) + 1;
   const friendUserIds = new Set(jamFriends.map((f) => f.userId));
   const onlineFriendsWithRooms = jamFriends.filter((f) => f.activeRoom);
+
+  useEffect(() => {
+    if (!isHost && activeTab === "settings") {
+      setActiveTab("queue");
+    }
+  }, [isHost, activeTab]);
 
   const handleCopy = async (text: string, which: "code" | "link" | "friend") => {
     try {
@@ -340,9 +402,16 @@ export function JamDrawerContent({ onClose }: { onClose?: () => void }) {
               />
             )}
           </div>
-          <p className="mt-0.5 truncate text-[12px] text-muted tabular-nums">
+          <p
+            className="mt-0.5 truncate text-[12px] text-muted tabular-nums"
+            title={
+              isConnected && jamClockRttMs > 0
+                ? `RTT ${jamClockRttMs} мс · рассинхрон ${jamDriftMs} мс`
+                : undefined
+            }
+          >
             {isConnected
-              ? `${MODE_META[mode].label} · ${jamMembers.length} из ${jamSettings?.maxMembers ?? 20}`
+              ? `${LISTENING_MODE_META[jamListeningMode].short} · ${MODE_META[mode].label} · ${jamMembers.length}/${jamSettings?.maxMembers ?? 32}`
               : jamStatus === "connecting"
                 ? "Подключение к комнате..."
                 : "Совместное прослушивание"}
@@ -543,7 +612,35 @@ export function JamDrawerContent({ onClose }: { onClose?: () => void }) {
                             />
 
                             <div className="space-y-1.5">
-                              <div className="text-[11px] font-medium text-muted">Режим</div>
+                              <div className="text-[11px] font-medium text-muted">Формат прослушивания</div>
+                              <div className="grid grid-cols-2 gap-1 rounded-xl bg-bg p-1">
+                                {(["remote", "in_person"] as JamListeningMode[]).map((lm) => (
+                                  <button
+                                    key={lm}
+                                    type="button"
+                                    onClick={() => setNewListeningMode(lm)}
+                                    className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-[11px] font-semibold transition-colors ${
+                                      newListeningMode === lm
+                                        ? "bg-surface-2 text-fg"
+                                        : "text-muted hover:text-fg"
+                                    }`}
+                                  >
+                                    {lm === "remote" ? (
+                                      <Headphones size={12} weight="bold" />
+                                    ) : (
+                                      <SpeakerHigh size={12} weight="bold" />
+                                    )}
+                                    <span>{LISTENING_MODE_META[lm].short}</span>
+                                  </button>
+                                ))}
+                              </div>
+                              <p className="text-[11px] text-subtle">
+                                {LISTENING_MODE_META[newListeningMode].hint}
+                              </p>
+                            </div>
+
+                            <div className="space-y-1.5">
+                              <div className="text-[11px] font-medium text-muted">Очередь</div>
                               <div className="grid grid-cols-3 gap-1 rounded-xl bg-bg p-1">
                                 {(["radio", "party", "round_robin"] as JamRoomMode[]).map((m) => (
                                   <button
@@ -600,16 +697,16 @@ export function JamDrawerContent({ onClose }: { onClose?: () => void }) {
                               </label>
                               <label className="space-y-1">
                                 <span className="block text-[11px] font-medium text-muted">
-                                  Мест (2–50)
+                                  Мест (2–32)
                                 </span>
                                 <input
                                   type="number"
                                   min={2}
-                                  max={50}
+                                  max={32}
                                   value={newMaxMembers}
                                   onChange={(e) =>
                                     setNewMaxMembers(
-                                      Math.max(2, Math.min(50, Number(e.target.value) || 20)),
+                                      Math.max(2, Math.min(32, Number(e.target.value) || 32)),
                                     )
                                   }
                                   className="w-full rounded-xl bg-bg px-3 py-1.5 text-[12px] tabular-nums text-fg outline-none focus:ring-2 focus:ring-accent/60"
@@ -629,6 +726,7 @@ export function JamDrawerContent({ onClose }: { onClose?: () => void }) {
                             onClick={() =>
                               void createJamRoom({
                                 title: newTitle.trim() || undefined,
+                                listeningMode: newListeningMode,
                                 mode: newMode,
                                 visibility: newVisibility,
                                 pin: newPin.trim() || null,
@@ -1023,42 +1121,70 @@ export function JamDrawerContent({ onClose }: { onClose?: () => void }) {
           /* CONNECTED VIEW */
           <>
             {/* Room code bar */}
-            <div className="mb-3.5 flex items-center justify-between gap-2 rounded-2xl bg-surface px-3.5 py-2.5">
-              <div className="min-w-0">
-                <div className="text-[10px] font-medium text-muted">Код приглашения</div>
-                <div className="font-mono text-lg font-extrabold tracking-[0.14em] text-fg tabular-nums">
-                  {jamRoomCode}
+            <div className="mb-3.5 space-y-2.5 rounded-2xl bg-surface px-3.5 py-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-[10px] font-medium text-muted">Код приглашения</div>
+                  <div className="font-mono text-lg font-extrabold tracking-[0.14em] text-fg tabular-nums">
+                    {jamRoomCode}
+                  </div>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setQrOpen((v) => !v)}
+                    title="Показать QR-код приглашения"
+                    aria-pressed={qrOpen}
+                    className={`inline-flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${
+                      qrOpen
+                        ? "bg-accent text-accent-fg"
+                        : "bg-surface-2 text-fg hover:bg-hover"
+                    }`}
+                  >
+                    <QrCode size={15} weight="bold" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => jamRoomCode && void handleCopy(jamRoomCode, "code")}
+                    title="Скопировать код"
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-surface-2 text-fg transition-colors hover:bg-hover"
+                  >
+                    {copiedCode ? (
+                      <Check size={14} className="text-emerald-400" />
+                    ) : (
+                      <Copy size={14} />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      jamRoomCode && void handleCopy(buildJamInviteUrl(jamRoomCode), "link")
+                    }
+                    title="Скопировать ссылку-приглашение"
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3 text-[12px] font-semibold text-accent-fg transition-opacity hover:opacity-90"
+                  >
+                    {copiedLink ? (
+                      <Check size={13} weight="bold" />
+                    ) : (
+                      <LinkSimple size={13} weight="bold" />
+                    )}
+                    <span>{copiedLink ? "Готово" : "Ссылка"}</span>
+                  </button>
                 </div>
               </div>
-              <div className="flex shrink-0 items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => jamRoomCode && void handleCopy(jamRoomCode, "code")}
-                  title="Скопировать код"
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-surface-2 text-fg transition-colors hover:bg-hover"
-                >
-                  {copiedCode ? (
-                    <Check size={14} className="text-emerald-400" />
-                  ) : (
-                    <Copy size={14} />
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    jamRoomCode && void handleCopy(buildJamInviteUrl(jamRoomCode), "link")
-                  }
-                  title="Скопировать ссылку-приглашение"
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3 text-[12px] font-semibold text-accent-fg transition-opacity hover:opacity-90"
-                >
-                  {copiedLink ? (
-                    <Check size={13} weight="bold" />
-                  ) : (
-                    <LinkSimple size={13} weight="bold" />
-                  )}
-                  <span>{copiedLink ? "Готово" : "Ссылка"}</span>
-                </button>
-              </div>
+
+              {qrOpen && qrDataUrl && (
+                <div className="flex flex-col items-center gap-2 border-t border-border/40 pt-3 pb-1">
+                  <img
+                    src={qrDataUrl}
+                    alt={`QR-код комнаты ${jamRoomCode}`}
+                    className="h-40 w-40 rounded-xl bg-white p-1.5 shadow-md"
+                  />
+                  <p className="text-center text-[11px] text-muted">
+                    Отсканируй камерой телефона, чтобы войти в Jam
+                  </p>
+                </div>
+              )}
             </div>
 
             {/* Connected tabs with readable labels */}
@@ -1108,6 +1234,23 @@ export function JamDrawerContent({ onClose }: { onClose?: () => void }) {
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
               {activeTab === "queue" && (
                 <div className="flex min-h-0 flex-1 flex-col gap-2.5">
+                  {jamListeningMode === "in_person" && !isHost && (
+                    <div className="flex items-center gap-2 rounded-xl bg-accent/12 px-3 py-2 text-[11px] font-medium text-accent">
+                      <SpeakerHigh size={14} weight="fill" className="shrink-0" />
+                      <span>
+                        Звук играет на устройстве хоста ·{" "}
+                        {canControl ? "вы управляете плеером и очередью" : "вы добавляете треки в очередь"}
+                      </span>
+                    </div>
+                  )}
+
+                  {jamUnavailableTrackId && jamUnavailableTrackId === currentTrackId && (
+                    <div className="flex items-center gap-2 rounded-xl bg-amber-500/12 px-3 py-2 text-[11px] font-medium text-amber-300">
+                      <WarningCircle size={14} weight="fill" className="shrink-0" />
+                      <span>Трек недоступен в вашем регионе · ожидаем следующий трек</span>
+                    </div>
+                  )}
+
                   <div className="flex items-center gap-2">
                     {canAddQueue && (
                       <button
@@ -1156,7 +1299,7 @@ export function JamDrawerContent({ onClose }: { onClose?: () => void }) {
                       </div>
                     ) : (
                       jamQueue.map((item, i) => {
-                        const canRemove = isStaff || item.addedById === myClientId;
+                        const canRemove = isStaff || canControl || item.addedById === myClientId;
                         return (
                           <div
                             key={item.uid}
@@ -1183,7 +1326,7 @@ export function JamDrawerContent({ onClose }: { onClose?: () => void }) {
                               </div>
                             </div>
                             <div className="flex shrink-0 items-center gap-0.5 opacity-80 transition-opacity group-hover:opacity-100">
-                              {isStaff && (
+                              {canControl && (
                                 <>
                                   <button
                                     type="button"
@@ -1229,6 +1372,40 @@ export function JamDrawerContent({ onClose }: { onClose?: () => void }) {
                           </div>
                         );
                       })
+                    )}
+
+                    {jamContextQueue.length > 0 && (
+                      <div className="mt-3 border-t border-border/35 pt-3">
+                        <div className="mb-1.5 px-2 text-[11px] font-semibold text-muted">
+                          Далее из контекста хоста ({jamContextQueue.length})
+                        </div>
+                        <div className="space-y-0.5 opacity-80">
+                          {jamContextQueue.slice(0, 12).map((tr, idx) => (
+                            <div
+                              key={`ctx-${tr.id}-${idx}`}
+                              className="flex items-center gap-2.5 rounded-xl px-2 py-1.5"
+                            >
+                              <div className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-surface-2 text-subtle">
+                                {tr.coverUrl ? (
+                                  <img
+                                    src={tr.coverUrl}
+                                    alt=""
+                                    className="h-full w-full object-cover"
+                                  />
+                                ) : (
+                                  <MusicNotes size={13} weight="duotone" />
+                                )}
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <div className="truncate text-[12px] font-medium text-fg">
+                                  {tr.title}
+                                </div>
+                                <div className="truncate text-[11px] text-muted">{tr.artist}</div>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
                     )}
                   </div>
                 </div>
@@ -1348,7 +1525,37 @@ export function JamDrawerContent({ onClose }: { onClose?: () => void }) {
 
                   <div className="space-y-1.5">
                     <div className="px-1 text-[11px] font-semibold text-muted">
-                      Режим воспроизведения
+                      Формат прослушивания
+                    </div>
+                    <div className="grid grid-cols-2 gap-1 rounded-xl bg-surface p-1">
+                      {(["remote", "in_person"] as JamListeningMode[]).map((lm) => (
+                        <button
+                          key={lm}
+                          type="button"
+                          onClick={() => updateJamRoomSettings({ listeningMode: lm })}
+                          className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-[11px] font-semibold transition-colors ${
+                            jamListeningMode === lm
+                              ? "bg-surface-2 text-fg"
+                              : "text-muted hover:text-fg"
+                          }`}
+                        >
+                          {lm === "remote" ? (
+                            <Headphones size={12} weight="bold" />
+                          ) : (
+                            <SpeakerHigh size={12} weight="bold" />
+                          )}
+                          <span>{LISTENING_MODE_META[lm].short}</span>
+                        </button>
+                      ))}
+                    </div>
+                    <p className="px-1 text-[11px] text-subtle">
+                      {LISTENING_MODE_META[jamListeningMode].hint}
+                    </p>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="px-1 text-[11px] font-semibold text-muted">
+                      Режим очереди
                     </div>
                     <div className="grid grid-cols-3 gap-1 rounded-xl bg-surface p-1">
                       {(["radio", "party", "round_robin"] as JamRoomMode[]).map((m) => (
@@ -1451,16 +1658,37 @@ export function JamDrawerContent({ onClose }: { onClose?: () => void }) {
               )}
             </div>
 
-            {/* Footer leave button */}
-            <div className="mt-3 border-t border-border/40 pt-3">
-              <button
-                type="button"
-                onClick={leaveJamRoom}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-surface px-3 py-2 text-[12px] font-semibold text-muted transition-colors hover:bg-hover hover:text-danger"
-              >
-                <SignOut size={14} weight="bold" />
-                <span>Покинуть комнату</span>
-              </button>
+            {/* Footer leave / end Jam button */}
+            <div className="mt-3 flex gap-2 border-t border-border/40 pt-3">
+              {isHost ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={closeJamRoom}
+                    className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-danger/14 px-3 py-2 text-[12px] font-semibold text-danger transition-colors hover:bg-danger/22"
+                  >
+                    <Trash size={14} weight="bold" />
+                    <span>Завершить Jam</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={leaveJamRoom}
+                    title="Временно выйти (60 с на возврат)"
+                    className="inline-flex items-center justify-center rounded-xl bg-surface px-3 py-2 text-[12px] font-semibold text-muted transition-colors hover:bg-hover hover:text-fg"
+                  >
+                    <SignOut size={14} weight="bold" />
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={leaveJamRoom}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-surface px-3 py-2 text-[12px] font-semibold text-muted transition-colors hover:bg-hover hover:text-danger"
+                >
+                  <SignOut size={14} weight="bold" />
+                  <span>Покинуть комнату</span>
+                </button>
+              )}
             </div>
           </>
         )}

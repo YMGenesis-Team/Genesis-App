@@ -527,6 +527,9 @@ class GenesisAudioEngine {
       window.clearTimeout(this.stallRecoveryTimer);
       this.stallRecoveryTimer = null;
     }
+    if (this.audio.src) {
+      this.audio.playbackRate = 1.0;
+    }
     if (autoplay) {
       this.ensureGraph();
     }
@@ -551,6 +554,9 @@ class GenesisAudioEngine {
       this.updateMediaSessionMetadata(meta);
     }
 
+    if (this.audio.src) {
+      this.audio.playbackRate = 1.0;
+    }
     if (autoplay) {
       if (this.crossfadeSec > 0 && startSec === 0 && this.gainNode && this.ctx) {
         const now = this.ctx.currentTime;
@@ -592,7 +598,30 @@ class GenesisAudioEngine {
       window.AndroidMedia.pause();
       return;
     }
+    this.audio.playbackRate = 1.0;
     this.audio.pause();
+  }
+
+  supportsPlaybackRate(): boolean {
+    return !this.useNativeAndroid();
+  }
+
+  getPlaybackRate(): number {
+    if (this.useNativeAndroid()) return 1.0;
+    return Number.isFinite(this.audio.playbackRate) ? this.audio.playbackRate : 1.0;
+  }
+
+  setPlaybackRate(rate: number): void {
+    if (this.useNativeAndroid()) return;
+    const clamped = Number.isFinite(rate) ? Math.max(0.9, Math.min(1.1, rate)) : 1.0;
+    if (Math.abs(this.audio.playbackRate - clamped) < 0.0005) return;
+    const el = this.audio as HTMLAudioElement & {
+      preservesPitch?: boolean;
+      webkitPreservesPitch?: boolean;
+    };
+    if ("preservesPitch" in el) el.preservesPitch = true;
+    if ("webkitPreservesPitch" in el) el.webkitPreservesPitch = true;
+    this.audio.playbackRate = clamped;
   }
 
   seek(seconds: number): void {

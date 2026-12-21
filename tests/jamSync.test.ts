@@ -10,7 +10,13 @@ import {
   normalizeJamRoomCode,
   parseJamInviteInput,
   type JamPlaybackState,
+  type JamTrack,
 } from "../src/utils/jamClient.ts";
+import {
+  ClockSyncEstimator,
+  evaluateDriftCorrection,
+  shouldPrefetchNextJamTrack,
+} from "../src/utils/jamSyncEngine.ts";
 
 describe("jamClient helpers", () => {
   it("generates unambiguous 6-char uppercase room codes", () => {
@@ -120,6 +126,202 @@ describe("jamClient helpers", () => {
     assert.equal(
       computeJamTargetPositionSec({ ...base, isPlaying: false }, 50_000, 0),
       100,
+    );
+  });
+});
+
+describe("jamSyncEngine (Spotify Jam NTP + drift correction + prefetch)", () => {
+  it("converges clock offset and rejects high-RTT outlier spikes", () => {
+    const est = new ClockSyncEstimator(8);
+    // True server offset is +500ms, RTT ~40ms
+    est.addSample(1000, 1520, 1040);
+    est.addSample(2000, 2520, 2040);
+    est.addSample(3000, 3520, 3040);
+    // Sudden 800ms latency spike with asymmetric delay
+    const afterSpike = est.addSample(4000, 4600, 4800);
+    assert.ok(Math.abs(afterSpike.offsetMs - 500) < 25, `Expected ~500ms, got ${afterSpike.offsetMs}`);
+    assert.equal(afterSpike.rttMs, 40);
+  });
+
+  it("applies dead zone, smooth playbackRate, hysteresis, and hard seek with cooldown", () => {
+    // Dead zone: 50ms drift -> no action
+    const d1 = evaluateDriftCorrection({
+      localPosSec: 10.0,
+      targetPosSec: 10.05,
+      isPlaying: true,
+      isBuffering: false,
+      supportsPlaybackRate: true,
+      nowMs: 10_000,
+      lastHardSeekAtMs: 0,
+      currentPlaybackRate: 1.0,
+    });
+    assert.equal(d1.action, "none");
+    assert.equal(d1.playbackRate, 1.0);
+
+    // Soft zone: +400ms behind -> speed up slightly (> 1.0, <= 1.05)
+    const d2 = evaluateDriftCorrection({
+      localPosSec: 10.0,
+      targetPosSec: 10.4,
+      isPlaying: true,
+      isBuffering: false,
+      supportsPlaybackRate: true,
+      nowMs: 10_000,
+      lastHardSeekAtMs: 0,
+      currentPlaybackRate: 1.0,
+    });
+    assert.equal(d2.action, "rate");
+    assert.ok(d2.playbackRate > 1.0 && d2.playbackRate <= 1.05);
+
+    // Soft zone: -500ms ahead -> slow down slightly (< 1.0, >= 0.95)
+    const d3 = evaluateDriftCorrection({
+      localPosSec: 10.5,
+      targetPosSec: 10.0,
+      isPlaying: true,
+      isBuffering: false,
+      supportsPlaybackRate: true,
+      nowMs: 10_000,
+      lastHardSeekAtMs: 0,
+      currentPlaybackRate: 1.0,
+    });
+    assert.equal(d3.action, "rate");
+    assert.ok(d3.playbackRate < 1.0 && d3.playbackRate >= 0.95);
+
+    // Hard zone: >1500ms drift -> hard seek
+    const d4 = evaluateDriftCorrection({
+      localPosSec: 10.0,
+      targetPosSec: 12.2,
+      isPlaying: true,
+      isBuffering: false,
+      supportsPlaybackRate: true,
+      nowMs: 10_000,
+      lastHardSeekAtMs: 0,
+      currentPlaybackRate: 1.03,
+    });
+    assert.equal(d4.action, "seek");
+    assert.equal(d4.playbackRate, 1.0);
+    assert.equal(d4.seekToSec, 12.2);
+
+    // Hard zone within cooldown -> no double seek
+    const d5 = evaluateDriftCorrection({
+      localPosSec: 10.0,
+      targetPosSec: 12.2,
+      isPlaying: true,
+      isBuffering: false,
+      supportsPlaybackRate: true,
+      nowMs: 10_500,
+      lastHardSeekAtMs: 10_000,
+      currentPlaybackRate: 1.0,
+    });
+    assert.equal(d5.action, "none");
+
+    // Buffering: never pauses room or seeks while buffering
+    const d6 = evaluateDriftCorrection({
+      localPosSec: 10.0,
+      targetPosSec: 15.0,
+      isPlaying: true,
+      isBuffering: true,
+      supportsPlaybackRate: true,
+      nowMs: 15_000,
+      lastHardSeekAtMs: 0,
+      currentPlaybackRate: 1.0,
+    });
+    assert.equal(d6.action, "none");
+    assert.equal(d6.playbackRate, 1.0);
+
+    // Force catch-up right after buffering finishes
+    const d7 = evaluateDriftCorrection({
+      localPosSec: 10.0,
+      targetPosSec: 10.8,
+      isPlaying: true,
+      isBuffering: false,
+      supportsPlaybackRate: true,
+      nowMs: 15_500,
+      lastHardSeekAtMs: 15_400,
+      currentPlaybackRate: 1.0,
+      forceCatchup: true,
+    });
+    assert.equal(d7.action, "seek");
+    assert.equal(d7.seekToSec, 10.8);
+  });
+
+  it("prefetches next track from manual queue first, then context queue, and skips in_person guests", () => {
+    const manualTrack: JamTrack = {
+      id: "m1",
+      title: "Manual",
+      artist: "A",
+      album: "B",
+      albumId: 1,
+      durationSec: 180,
+      coverUrl: null,
+    };
+    const contextTrack: JamTrack = {
+      id: "c1",
+      title: "Context",
+      artist: "A",
+      album: "B",
+      albumId: 1,
+      durationSec: 180,
+      coverUrl: null,
+    };
+
+    // Not near end yet (> 15s remaining)
+    assert.equal(
+      shouldPrefetchNextJamTrack({
+        currentPosSec: 100,
+        durationSec: 180,
+        isPlaying: true,
+        listeningMode: "remote",
+        role: "guest",
+        queue: [{ uid: "u1", track: manualTrack, addedById: "g1", addedByName: "G1", addedAtMs: 1 }],
+        contextQueue: [contextTrack],
+        prefetchedTrackId: null,
+      }),
+      null,
+    );
+
+    // Within 15s of end -> prioritizes manual queue over context queue
+    assert.equal(
+      shouldPrefetchNextJamTrack({
+        currentPosSec: 168,
+        durationSec: 180,
+        isPlaying: true,
+        listeningMode: "remote",
+        role: "guest",
+        queue: [{ uid: "u1", track: manualTrack, addedById: "g1", addedByName: "G1", addedAtMs: 1 }],
+        contextQueue: [contextTrack],
+        prefetchedTrackId: null,
+      })?.id,
+      "m1",
+    );
+
+    // Manual queue empty -> prefetches context queue head
+    assert.equal(
+      shouldPrefetchNextJamTrack({
+        currentPosSec: 168,
+        durationSec: 180,
+        isPlaying: true,
+        listeningMode: "remote",
+        role: "guest",
+        queue: [],
+        contextQueue: [contextTrack],
+        prefetchedTrackId: null,
+      })?.id,
+      "c1",
+    );
+
+    // In-person guest does NOT prefetch (host plays audio)
+    assert.equal(
+      shouldPrefetchNextJamTrack({
+        currentPosSec: 168,
+        durationSec: 180,
+        isPlaying: true,
+        listeningMode: "in_person",
+        role: "guest",
+        queue: [],
+        contextQueue: [contextTrack],
+        prefetchedTrackId: null,
+      }),
+      null,
     );
   });
 });

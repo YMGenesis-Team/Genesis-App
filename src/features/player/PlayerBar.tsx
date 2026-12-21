@@ -518,6 +518,8 @@ export function PlayerBar() {
           title={
             jamStatus === "connected" || jamStatus === "reconnecting"
               ? `Jam · ${jamSettings?.title || jamRoomCode || ""} (${
+                  jamSettings?.listeningMode === "in_person" ? "У хоста" : "Remote"
+                } · ${
                   jamSettings?.mode === "radio"
                     ? "Радио"
                     : jamSettings?.mode === "round_robin"

@@ -23,8 +23,10 @@ import {
   type GenesisProUser,
   type JamConnectionStatus,
   type JamFriend,
+  type JamListeningMode,
   type JamMember,
   type JamMemberRole,
+  type JamPlaybackState,
   type JamPublicRoom,
   type JamQueueItem,
   type JamRoomSettings,
@@ -32,6 +34,10 @@ import {
   type JamRoomState,
   type JamTrack,
 } from "../utils/jamClient";
+import {
+  evaluateDriftCorrection,
+  shouldPrefetchNextJamTrack,
+} from "../utils/jamSyncEngine";
 import { extractCoverPalette } from "../utils/coverPalette";
 import { isMobilePlatform } from "../utils/isMobile";
 import type { AnimationFpsMode, RenderQuality } from "../utils/animationPerf";
@@ -1551,13 +1557,22 @@ interface AppStore {
   jamError: string | null;
   jamErrorCode: string | null;
   jamRoomCode: string | null;
+  jamVersion: number;
   jamRole: JamMemberRole | null;
+  jamListeningMode: JamListeningMode;
   jamHostGraceUntilMs: number | null;
   jamMembers: JamMember[];
   jamGuestCanControl: boolean;
   jamSettings: JamRoomSettings | null;
+  jamPlayback: JamPlaybackState | null;
   jamQueue: JamQueueItem[];
+  jamContextQueue: JamTrack[];
+  jamHistoryCount: number;
   jamVoteSkipIds: string[];
+  jamClockOffsetMs: number;
+  jamClockRttMs: number;
+  jamDriftMs: number;
+  jamUnavailableTrackId: string | null;
   jamPublicRooms: JamPublicRoom[];
   jamPublicRoomsLoading: boolean;
   jamFriendCode: string | null;
@@ -2587,21 +2602,36 @@ export const useAppStore = create<AppStore>((set, get) => {
   const cachedFriends = loadCachedJamFriends();
 
   let jamRemoteApplyDepth = 0;
-  let lastAppliedRemoteSeq = 0;
-  let lastJamBroadcastAtMs = 0;
-  let lastJamTrackId = "";
-  let lastJamPlaying = false;
-  let lastJamPosSec = 0;
+  let lastAppliedRemoteVersion = 0;
+  let jamApplyToken = 0;
+  let wasInPersonGuest = false;
+  let lastJamHardSeekAtMs = 0;
+  let lastJamPrefetchedTrackId: string | null = null;
+  let wasJamBuffering = false;
   let initialHostStateSentForRoom = "";
 
   const resetJamSyncWatermarks = () => {
-    lastAppliedRemoteSeq = 0;
-    lastJamBroadcastAtMs = 0;
-    lastJamTrackId = "";
-    lastJamPlaying = false;
-    lastJamPosSec = 0;
+    lastAppliedRemoteVersion = 0;
+    jamApplyToken += 1;
+    wasInPersonGuest = false;
+    lastJamHardSeekAtMs = 0;
+    lastJamPrefetchedTrackId = null;
+    wasJamBuffering = false;
     initialHostStateSentForRoom = "";
+    audioEngine.setPlaybackRate(1.0);
   };
+
+  const canControlJamPlayback = (s: AppStore): boolean => {
+    if (s.jamStatus !== "connected") return false;
+    if (s.jamRole === "host" || s.jamRole === "dj") return true;
+    if (s.jamSettings?.mode === "radio") return false;
+    return s.jamGuestCanControl;
+  };
+
+  const isJamInPersonGuest = (s: AppStore): boolean =>
+    s.jamStatus === "connected" &&
+    s.jamListeningMode === "in_person" &&
+    s.jamRole !== "host";
 
   const trackItemToJamTrack = (tr: TrackItem): JamTrack => ({
     id: tr.id,
@@ -2612,6 +2642,18 @@ export const useAppStore = create<AppStore>((set, get) => {
     durationSec: tr.durationMs > 0 ? tr.durationMs / 1000 : 0,
     coverUrl: tr.coverUrl ?? null,
   });
+
+  const buildUpcomingContextTracks = (
+    list: TrackItem[] | undefined,
+    fallbackQueue: TrackItem[],
+    currentId: string,
+  ): JamTrack[] => {
+    const src = list && list.length > 0 ? list : fallbackQueue;
+    if (!src || src.length === 0) return [];
+    const idx = src.findIndex((t) => t.id === currentId);
+    const upcoming = idx >= 0 ? src.slice(idx + 1, idx + 31) : src.slice(0, 30);
+    return upcoming.filter((t) => t.id !== currentId).map(trackItemToJamTrack);
+  };
 
   const buildLocalJamTrack = (s: AppStore): JamTrack | null => {
     if (!s.currentTrack || s.currentTrack.id === "idle") return null;
@@ -2628,7 +2670,7 @@ export const useAppStore = create<AppStore>((set, get) => {
 
   jamClient.setCallbacks({
     onStatusChange: (status, error, errorCode) => {
-      if (status === "disconnected" || status === "error") {
+      if (status === "disconnected" || status === "error" || status === "reconnecting") {
         resetJamSyncWatermarks();
       }
       set((prev) => ({
@@ -2641,17 +2683,32 @@ export const useAppStore = create<AppStore>((set, get) => {
         ...(status === "disconnected"
           ? {
               jamRoomCode: null,
+              jamVersion: 0,
               jamRole: null,
+              jamListeningMode: "remote" as JamListeningMode,
               jamHostGraceUntilMs: null,
               jamMembers: [],
               jamGuestCanControl: false,
               jamSettings: null,
+              jamPlayback: null,
               jamQueue: [],
+              jamContextQueue: [],
+              jamHistoryCount: 0,
               jamVoteSkipIds: [],
+              jamClockOffsetMs: 0,
+              jamClockRttMs: 0,
+              jamDriftMs: 0,
+              jamUnavailableTrackId: null,
               jamPendingPinCode: null,
             }
           : {}),
       }));
+    },
+    onClockSync: (stats) => {
+      set({
+        jamClockOffsetMs: stats.offsetMs,
+        jamClockRttMs: stats.rttMs,
+      });
     },
     onRoomState: (roomState: JamRoomState, serverClockOffsetMs: number) => {
       const clientId = jamClient.getClientId();
@@ -2663,73 +2720,106 @@ export const useAppStore = create<AppStore>((set, get) => {
       );
       const settings = roomState.settings ?? null;
       const guestCanControl = settings?.guestCanControl ?? roomState.guestCanControl;
+      const listeningMode: JamListeningMode =
+        settings?.listeningMode ?? roomState.listeningMode ?? "remote";
+      const roomVersion =
+        typeof roomState.version === "number"
+          ? roomState.version
+          : roomState.playback?.version ?? roomState.playback?.seq ?? 0;
+      const prevPbTrackId = get().jamPlayback?.track?.id ?? "";
+      const nextPbTrackId = roomState.playback?.track?.id ?? "";
 
-      set({
+      set((prev) => ({
         jamRoomCode: roomState.roomCode,
+        jamVersion: roomVersion,
         jamRole: role,
+        jamListeningMode: listeningMode,
         jamHostGraceUntilMs: roomState.hostGraceUntilMs ?? null,
         jamMembers: roomState.members,
         jamGuestCanControl: guestCanControl,
         jamSettings: settings,
+        jamPlayback: roomState.playback ?? null,
         jamQueue: normalizedQueue,
+        jamContextQueue: Array.isArray(roomState.contextQueue) ? roomState.contextQueue : [],
+        jamHistoryCount: typeof roomState.historyCount === "number" ? roomState.historyCount : 0,
         jamVoteSkipIds: roomState.voteSkipIds ?? [],
+        jamUnavailableTrackId:
+          prevPbTrackId !== nextPbTrackId ? null : prev.jamUnavailableTrackId,
         jamPendingPinCode: null,
         jamError: null,
         jamErrorCode: null,
-      });
+      }));
 
       const pb = roomState.playback;
-      // Host immediately pushes current local track when entering a fresh room
+      // Host immediately seeds the room with current local track & upcoming context queue
       if (!pb && role === "host" && initialHostStateSentForRoom !== roomState.roomCode) {
         initialHostStateSentForRoom = roomState.roomCode;
         const cur = get();
         const localTrack = buildLocalJamTrack(cur);
         if (localTrack) {
-          lastJamTrackId = localTrack.id;
-          lastJamPlaying = Boolean(cur.isPlaying);
-          lastJamPosSec = Number.isFinite(cur.positionSec) ? cur.positionSec : 0;
-          lastJamBroadcastAtMs = Date.now();
-          jamClient.sendStateUpdate({
-            track: localTrack,
-            isPlaying: cur.isPlaying,
-            positionSec: lastJamPosSec,
+          const contextQueue = buildUpcomingContextTracks(undefined, cur.queue, localTrack.id);
+          jamClient.sendPlayTrack(localTrack, {
+            positionSec: Number.isFinite(cur.positionSec) ? cur.positionSec : 0,
+            isPlaying: Boolean(cur.isPlaying),
+            contextQueue,
           });
         }
         return;
       }
 
       if (!pb) return;
-      const seq = typeof pb.seq === "number" ? pb.seq : 0;
-      if (seq > 0 && seq <= lastAppliedRemoteSeq) return;
-      if (pb.updatedById === clientId) {
-        if (seq > 0) lastAppliedRemoteSeq = seq;
+
+      // In-Person mode for Guests: audio plays ONLY on Host's device.
+      // Guest stays muted/paused locally and acts as a live remote controller + queue UI.
+      if (listeningMode === "in_person" && role !== "host") {
+        wasInPersonGuest = true;
+        jamApplyToken += 1;
+        audioEngine.setPlaybackRate(1.0);
+        audioEngine.pause();
+        const targetPos = computeJamTargetPositionSec(pb, Date.now(), serverClockOffsetMs);
+        if (pb.track) {
+          set({
+            currentTrack: {
+              id: pb.track.id,
+              title: pb.track.title,
+              artist: pb.track.artist,
+              album: pb.track.album,
+              durationSec: pb.track.durationSec,
+              qualityLabel: "Jam · У хоста",
+            },
+            currentCoverUrl: pb.track.coverUrl,
+            currentAlbumId: pb.track.albumId,
+            hasPlayedTrack: true,
+            isPlaying: pb.isPlaying,
+            isBuffering: false,
+            positionSec: targetPos,
+            jamDriftMs: 0,
+          });
+        } else {
+          set({ isPlaying: false, isBuffering: false, jamDriftMs: 0 });
+        }
         return;
       }
-      const mode = settings?.mode ?? "party";
-      if (
-        role === "host" &&
-        pb.updatedById !== "server" &&
-        (mode === "radio" || !guestCanControl)
-      ) {
-        const sender = roomState.members.find((m) => m.id === pb.updatedById);
-        if (sender?.role !== "dj") return;
-      }
 
-      if (seq > 0) lastAppliedRemoteSeq = seq;
+      const exitedInPersonGuest = wasInPersonGuest;
+      wasInPersonGuest = false;
+
+      const pbVersion = pb.version ?? pb.seq ?? 0;
+      if (!exitedInPersonGuest && pbVersion > 0 && pbVersion <= lastAppliedRemoteVersion) return;
+      if (pbVersion > 0) lastAppliedRemoteVersion = pbVersion;
+
+      const applyToken = ++jamApplyToken;
       const s = get();
       jamRemoteApplyDepth += 1;
-
       const finishRemoteApply = () => {
-        const after = get();
-        lastJamTrackId = after.currentTrack?.id ?? "";
-        lastJamPlaying = Boolean(after.isPlaying);
-        lastJamPosSec = Number.isFinite(after.positionSec) ? after.positionSec : 0;
-        lastJamBroadcastAtMs = Date.now();
         jamRemoteApplyDepth = Math.max(0, jamRemoteApplyDepth - 1);
       };
 
       try {
-        if (pb.track && pb.track.id !== s.currentTrack.id) {
+        const targetPos = computeJamTargetPositionSec(pb, Date.now(), serverClockOffsetMs);
+        const mustLoadTrack = Boolean(pb.track) && (pb.track!.id !== s.currentTrack.id || exitedInPersonGuest);
+        if (mustLoadTrack && pb.track) {
+          lastJamPrefetchedTrackId = null;
           const item: TrackItem = {
             id: pb.track.id,
             title: pb.track.title,
@@ -2744,19 +2834,31 @@ export const useAppStore = create<AppStore>((set, get) => {
             artists: [],
           };
           void s
-            .playTrack(item, undefined, { autoplay: pb.isPlaying })
+            .playTrack(item, undefined, { autoplay: pb.isPlaying, startSec: targetPos })
             .then(() => {
-              const targetPos = computeJamTargetPositionSec(
+              const cur = get();
+              if (
+                applyToken !== jamApplyToken ||
+                cur.jamStatus !== "connected" ||
+                isJamInPersonGuest(cur) ||
+                (pbVersion > 0 && lastAppliedRemoteVersion !== pbVersion) ||
+                cur.currentTrack.id !== pb.track?.id
+              ) {
+                return;
+              }
+              const postTarget = computeJamTargetPositionSec(
                 pb,
                 Date.now(),
-                serverClockOffsetMs,
+                jamClient.getServerClockOffsetMs(),
               );
-              const cur = get();
-              if (targetPos > 1.2 && Math.abs((cur.positionSec || 0) - targetPos) > 1.2) {
-                cur.seekTo(targetPos);
+              if (Math.abs((cur.positionSec || 0) - postTarget) > 0.6) {
+                audioEngine.seek(postTarget);
+                lastJamHardSeekAtMs = Date.now();
               }
-              if (pb.isPlaying !== cur.isPlaying) {
-                cur.togglePlay();
+              if (pb.isPlaying && !cur.isPlaying) {
+                void audioEngine.play().catch(() => {});
+              } else if (!pb.isPlaying && cur.isPlaying) {
+                audioEngine.pause();
               }
             })
             .finally(() => {
@@ -2765,12 +2867,15 @@ export const useAppStore = create<AppStore>((set, get) => {
           return;
         }
 
-        const targetPos = computeJamTargetPositionSec(pb, Date.now(), serverClockOffsetMs);
-        if (pb.isPlaying !== s.isPlaying) {
-          s.togglePlay();
+        if (pb.isPlaying && !s.isPlaying) {
+          void audioEngine.play().catch(() => {});
+        } else if (!pb.isPlaying && s.isPlaying) {
+          audioEngine.pause();
         }
-        if (Math.abs((s.positionSec || 0) - targetPos) > 1.5) {
-          s.seekTo(targetPos);
+        if (Math.abs((s.positionSec || 0) - targetPos) > 0.5) {
+          audioEngine.setPlaybackRate(1.0);
+          audioEngine.seek(targetPos);
+          lastJamHardSeekAtMs = Date.now();
         }
         finishRemoteApply();
       } catch {
@@ -2780,7 +2885,18 @@ export const useAppStore = create<AppStore>((set, get) => {
     onQueueEmptyFallback: () => {
       const s = get();
       if (s.jamRole === "host") {
-        void s.playNext();
+        // Host supplies next track from local queue / My Wave when both manual & context queues are empty
+        const curIdx = s.queue.findIndex((t) => t.id === s.currentTrack.id);
+        const fallbackNext =
+          curIdx >= 0 && curIdx + 1 < s.queue.length ? s.queue[curIdx + 1] : null;
+        if (fallbackNext) {
+          const contextQueue = buildUpcomingContextTracks(s.queue, s.queue, fallbackNext.id);
+          jamClient.sendPlayTrack(trackItemToJamTrack(fallbackNext), {
+            positionSec: 0,
+            isPlaying: true,
+            contextQueue,
+          });
+        }
       }
     },
   });
@@ -2789,37 +2905,77 @@ export const useAppStore = create<AppStore>((set, get) => {
     get().handleAudioOutputChanged(device);
   });
 
+  // Continuous Spotify Jam Sync Engine loop (drift correction, buffering catch-up, in-person UI extrapolation, prefetch)
   if (typeof window !== "undefined") {
     window.setInterval(() => {
       if (jamRemoteApplyDepth > 0) return;
       const s = get();
       if (s.jamStatus !== "connected") return;
-      const mode = s.jamSettings?.mode ?? "party";
-      const isStaff = s.jamRole === "host" || s.jamRole === "dj";
-      const canControl = isStaff || (mode !== "radio" && s.jamGuestCanControl);
-      if (!canControl) return;
+      const pb = s.jamPlayback;
+      if (!pb || !pb.track) return;
 
-      const trackId = s.currentTrack?.id ?? "";
-      const playing = Boolean(s.isPlaying);
-      const posSec = Number.isFinite(s.positionSec) ? s.positionSec : 0;
-      const trackChanged = trackId !== lastJamTrackId;
-      const playChanged = playing !== lastJamPlaying;
-      const posJump = Math.abs(posSec - lastJamPosSec) > 2.2;
       const now = Date.now();
-      const periodic = playing && now - lastJamBroadcastAtMs > 5000;
+      const offsetMs = jamClient.getServerClockOffsetMs();
+      const targetPos = computeJamTargetPositionSec(pb, now, offsetMs);
 
-      if (trackChanged || playChanged || posJump || periodic) {
-        lastJamTrackId = trackId;
-        lastJamPlaying = playing;
-        lastJamPosSec = posSec;
-        lastJamBroadcastAtMs = now;
-        jamClient.sendStateUpdate({
-          track: buildLocalJamTrack(s),
-          isPlaying: playing,
-          positionSec: posSec,
-        });
+      // In-person guest: keep local audio silent and smoothly extrapolate UI progress bar
+      if (isJamInPersonGuest(s)) {
+        audioEngine.setPlaybackRate(1.0);
+        if (s.isPlaying && pb.isPlaying) {
+          set({ positionSec: targetPos });
+        }
+        return;
       }
-    }, 450);
+
+      // Buffering catch-up: never pause room while buffering; jump to live position once resumed
+      const forceCatchup = wasJamBuffering && !s.isBuffering && pb.isPlaying;
+      wasJamBuffering = s.isBuffering;
+
+      // Drift correction (dead zone <=80ms, smooth playbackRate 80..1500ms, hard seek >1500ms)
+      if (s.currentTrack.id === pb.track.id && s.jamUnavailableTrackId !== pb.track.id) {
+        const decision = evaluateDriftCorrection({
+          localPosSec: s.positionSec,
+          targetPosSec: targetPos,
+          isPlaying: s.isPlaying && pb.isPlaying,
+          isBuffering: s.isBuffering,
+          supportsPlaybackRate: audioEngine.supportsPlaybackRate(),
+          nowMs: now,
+          lastHardSeekAtMs: lastJamHardSeekAtMs,
+          currentPlaybackRate: audioEngine.getPlaybackRate(),
+          forceCatchup,
+        });
+
+        if (decision.action === "rate") {
+          audioEngine.setPlaybackRate(decision.playbackRate);
+        } else if (decision.action === "seek" && typeof decision.seekToSec === "number") {
+          audioEngine.setPlaybackRate(1.0);
+          audioEngine.seek(decision.seekToSec);
+          lastJamHardSeekAtMs = now;
+        }
+
+        const roundedDrift = Math.round(decision.driftMs);
+        if (Math.abs(roundedDrift - s.jamDriftMs) >= 15) {
+          set({ jamDriftMs: roundedDrift });
+        }
+      }
+
+      // Prefetch next track (manual queue priority, then context queue) <= 15s before end
+      const nextToPrefetch = shouldPrefetchNextJamTrack({
+        currentPosSec: s.positionSec,
+        durationSec: pb.track.durationSec || s.currentTrack.durationSec,
+        isPlaying: s.isPlaying && pb.isPlaying,
+        listeningMode: s.jamListeningMode,
+        role: s.jamRole,
+        queue: s.jamQueue,
+        contextQueue: s.jamContextQueue,
+        prefetchedTrackId: lastJamPrefetchedTrackId,
+      });
+      if (nextToPrefetch && isTauriRuntime()) {
+        lastJamPrefetchedTrackId = nextToPrefetch.id;
+        const nextLossless = resolvePreferLossless(s.qualityMode, s.preferLossless);
+        void tauriApi.prepareTrackStream(nextToPrefetch.id, nextLossless).catch(() => {});
+      }
+    }, 500);
   }
 
   function recordLocalPlayStat(
@@ -4071,7 +4227,8 @@ export const useAppStore = create<AppStore>((set, get) => {
 
   audioEngine.bindCallbacks({
     onTimeUpdate: (currentSec, durationSec) => {
-      if (isRemoteControlActive(get())) return;
+      const curState = get();
+      if (isRemoteControlActive(curState) || isJamInPersonGuest(curState)) return;
       if (
         playbackStartedSeq !== playTrackSeq &&
         currentSec > lastRequestedStartSec + 0.1
@@ -4100,12 +4257,13 @@ export const useAppStore = create<AppStore>((set, get) => {
       });
     },
     onPlaying: () => {
-      if (isRemoteControlActive(get())) return;
+      const curState = get();
+      if (isRemoteControlActive(curState) || isJamInPersonGuest(curState)) return;
       markPlaybackStarted();
     },
     onPlayStateChange: (playing) => {
       const state = get();
-      if (isRemoteControlActive(state)) return;
+      if (isRemoteControlActive(state) || isJamInPersonGuest(state)) return;
       if (idlePauseTimer !== null) {
         window.clearTimeout(idlePauseTimer);
         idlePauseTimer = null;
@@ -4237,22 +4395,16 @@ export const useAppStore = create<AppStore>((set, get) => {
         return;
       }
 
-      if (state.repeat === "one") {
-        audioEngine.seek(0);
-        void audioEngine.play();
+      if (state.jamStatus === "connected") {
+        if (isJamInPersonGuest(state)) return;
+        const pbVersion = state.jamPlayback?.version ?? state.jamVersion;
+        jamClient.sendTrackEnded(state.currentTrack.id, pbVersion);
         return;
       }
 
-      if (
-        state.jamStatus === "connected" &&
-        state.jamSettings &&
-        state.jamSettings.mode !== "radio"
-      ) {
-        const isStaff = state.jamRole === "host" || state.jamRole === "dj";
-        if (isStaff || state.jamGuestCanControl) {
-          jamClient.sendTrackEnded(state.currentTrack.id);
-          return;
-        }
+      if (state.repeat === "one") {
+        audioEngine.seek(0);
+        void audioEngine.play();
         return;
       }
       void get().playNext();
@@ -4260,6 +4412,23 @@ export const useAppStore = create<AppStore>((set, get) => {
     onError: (message) => {
       const cur = get();
       if (isRemoteControlActive(cur)) return;
+      if (
+        cur.jamStatus === "connected" &&
+        !isJamInPersonGuest(cur) &&
+        cur.currentTrack.id !== "idle" &&
+        cur.jamPlayback?.track?.id === cur.currentTrack.id
+      ) {
+        set({
+          jamUnavailableTrackId: cur.currentTrack.id,
+          isBuffering: false,
+          playbackError: null,
+        });
+        jamClient.sendTrackUnavailable(
+          cur.currentTrack.id,
+          cur.jamPlayback?.version ?? cur.jamVersion,
+        );
+        return;
+      }
       if (
         cur.offlineFallbackEnabled &&
         isTauriRuntime() &&
@@ -4290,6 +4459,10 @@ export const useAppStore = create<AppStore>((set, get) => {
     onDislikeTrack: () => get().executeHotkeyAction("dislike"),
     onRemotePlay: () => {
       const s = get();
+      if (s.jamStatus === "connected") {
+        if (!s.isPlaying) s.togglePlay();
+        return;
+      }
       if (isRemoteControlActive(s)) {
         if (!s.isPlaying) s.togglePlay();
       } else {
@@ -4298,6 +4471,10 @@ export const useAppStore = create<AppStore>((set, get) => {
     },
     onRemotePause: () => {
       const s = get();
+      if (s.jamStatus === "connected") {
+        if (s.isPlaying) s.togglePlay();
+        return;
+      }
       if (isRemoteControlActive(s)) {
         if (s.isPlaying) s.togglePlay();
       } else {
@@ -4306,6 +4483,10 @@ export const useAppStore = create<AppStore>((set, get) => {
     },
     onRemoteSeek: (sec) => {
       const s = get();
+      if (s.jamStatus === "connected") {
+        s.seekTo(sec);
+        return;
+      }
       if (isRemoteControlActive(s)) {
         s.seekTo(sec);
       } else {
@@ -4538,13 +4719,22 @@ export const useAppStore = create<AppStore>((set, get) => {
     jamError: null,
     jamErrorCode: null,
     jamRoomCode: null,
+    jamVersion: 0,
     jamRole: null,
+    jamListeningMode: "remote",
     jamHostGraceUntilMs: null,
     jamMembers: [],
     jamGuestCanControl: false,
     jamSettings: null,
+    jamPlayback: null,
     jamQueue: [],
+    jamContextQueue: [],
+    jamHistoryCount: 0,
     jamVoteSkipIds: [],
+    jamClockOffsetMs: 0,
+    jamClockRttMs: 0,
+    jamDriftMs: 0,
+    jamUnavailableTrackId: null,
     jamPublicRooms: [],
     jamPublicRoomsLoading: false,
     jamFriendCode: cachedFriends.friendCode,
@@ -6491,13 +6681,22 @@ export const useAppStore = create<AppStore>((set, get) => {
         jamError: null,
         jamErrorCode: null,
         jamRoomCode: null,
+        jamVersion: 0,
         jamRole: null,
+        jamListeningMode: "remote",
         jamHostGraceUntilMs: null,
         jamMembers: [],
         jamGuestCanControl: false,
         jamSettings: null,
+        jamPlayback: null,
         jamQueue: [],
+        jamContextQueue: [],
+        jamHistoryCount: 0,
         jamVoteSkipIds: [],
+        jamClockOffsetMs: 0,
+        jamClockRttMs: 0,
+        jamDriftMs: 0,
+        jamUnavailableTrackId: null,
         jamPendingPinCode: null,
       });
     },
@@ -6672,6 +6871,27 @@ export const useAppStore = create<AppStore>((set, get) => {
 
     togglePlay: () => {
       const state = get();
+      if (state.jamStatus === "connected" && jamRemoteApplyDepth === 0) {
+        if (!canControlJamPlayback(state)) return;
+        if (state.jamPlayback?.track) {
+          if (state.isPlaying) {
+            jamClient.sendPause();
+          } else {
+            jamClient.sendPlay();
+          }
+          return;
+        }
+        const localTrack = buildLocalJamTrack(state);
+        if (localTrack) {
+          const contextQueue = buildUpcomingContextTracks(undefined, state.queue, localTrack.id);
+          jamClient.sendPlayTrack(localTrack, {
+            positionSec: Number.isFinite(state.positionSec) ? state.positionSec : 0,
+            isPlaying: true,
+            contextQueue,
+          });
+          return;
+        }
+      }
       if (isRemoteControlActive(state)) {
         const nextPaused = state.isPlaying;
         const nowMono = monotonicNowMs();
@@ -6755,6 +6975,31 @@ export const useAppStore = create<AppStore>((set, get) => {
       const fallbackRole = opts?._fallbackRole;
       const isOfflineFallbackTrack = fallbackRole === "offline_track";
       const isRestoredSession = Boolean(opts?._restoredSession);
+
+      if (
+        prevState.jamStatus === "connected" &&
+        jamRemoteApplyDepth === 0 &&
+        !isRestoredSession &&
+        !isOfflineFallbackTrack
+      ) {
+        if (!canControlJamPlayback(prevState)) {
+          // Guest without playback control: in Jam rooms, add to collaborative queue if allowed
+          if (
+            prevState.jamSettings?.mode !== "radio" &&
+            (prevState.jamSettings?.guestCanAddQueue ?? true)
+          ) {
+            jamClient.sendQueueAdd(trackItemToJamTrack(track));
+          }
+          return;
+        }
+        const contextQueue = buildUpcomingContextTracks(list, prevState.queue, track.id);
+        jamClient.sendPlayTrack(trackItemToJamTrack(track), {
+          positionSec: startSec,
+          isPlaying: autoplay,
+          contextQueue,
+        });
+        return;
+      }
       const syncSource: MutationSource = opts?._syncSource ?? "local_user";
       lastRequestedStartSec = startSec;
       indexTrackInCache(syncState.trackCache, track);
@@ -7240,6 +7485,11 @@ export const useAppStore = create<AppStore>((set, get) => {
 
     playNext: async () => {
       const state = get();
+      if (state.jamStatus === "connected" && jamRemoteApplyDepth === 0) {
+        if (!canControlJamPlayback(state)) return;
+        jamClient.sendNextTrack();
+        return;
+      }
       if (isRemoteControlActive(state)) {
         const allowLocal = isCastDeviceId(state.ynisonControlTargetId);
         const ps = state.ynisonState?.playerState;
@@ -7452,6 +7702,11 @@ export const useAppStore = create<AppStore>((set, get) => {
 
     playPrev: async () => {
       const state = get();
+      if (state.jamStatus === "connected" && jamRemoteApplyDepth === 0) {
+        if (!canControlJamPlayback(state)) return;
+        jamClient.sendPrevTrack();
+        return;
+      }
       const { queue, queueIndex, positionSec, repeat, waveActive, playTrack } =
         state;
       if (isRemoteControlActive(state)) {
@@ -7592,6 +7847,11 @@ export const useAppStore = create<AppStore>((set, get) => {
 
     seekTo: (sec, opts) => {
       const state = get();
+      if (state.jamStatus === "connected" && jamRemoteApplyDepth === 0) {
+        if (!canControlJamPlayback(state)) return;
+        jamClient.sendSeek(sec);
+        return;
+      }
       const isRemote = isRemoteControlActive(state);
       const shouldResume =
         Boolean(opts?.userInitiated) &&
