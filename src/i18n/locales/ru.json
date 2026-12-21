@@ -509,7 +509,12 @@
     "tekst_pesni_ne_nayden": "Текст песни не найден",
     "vklyuchi_trek_chtoby_uvidet_tekst": "Включи трек, чтобы увидеть текст песни.",
     "yandeks": "Яндекс",
-    "tsitata": "Цитата"
+    "tsitata": "Цитата",
+    "perevod": "Перевод",
+    "karaoke": "Караоке",
+    "oslablenie_vokala": "Ослабление вокала",
+    "tekst_uzhe_na_yazyke": "Текст уже на языке интерфейса",
+    "oshibka_perevoda": "Не удалось перевести текст"
   },
   "player": {
     "albom": "Альбом",

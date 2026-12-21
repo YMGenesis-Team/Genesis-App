@@ -942,6 +942,11 @@ class MainActivity : TauriActivity() {
     }
 
     @JavascriptInterface
+    fun setKaraoke(enabled: Boolean, strength: Float) {
+      MediaPlaybackService.setKaraokeDirect(enabled, strength)
+    }
+
+    @JavascriptInterface
     fun syncQueue(queueJson: String, currentIndex: Int, repeatMode: String) {
       MediaPlaybackService.syncQueueDirect(queueJson, currentIndex, repeatMode)
     }

@@ -1597,6 +1597,205 @@ async fn get_track_lyrics(
     Ok(dto)
 }
 
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranslatedLyricsDto {
+    pub target_lang: String,
+    pub detected_lang: Option<String>,
+    pub same_language: bool,
+    pub lines: Vec<String>,
+}
+
+fn normalize_lang_code(raw: &str) -> String {
+    let trimmed = raw.trim().to_ascii_lowercase();
+    let base = trimmed
+        .split(['-', '_'])
+        .next()
+        .unwrap_or("")
+        .trim();
+    if base.is_empty() {
+        "ru".to_string()
+    } else {
+        base.to_string()
+    }
+}
+
+fn fnv1a_hash_lines(lines: &[String]) -> String {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for line in lines {
+        for b in line.as_bytes() {
+            hash ^= *b as u64;
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+        hash ^= b'\n' as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("{hash:016x}")
+}
+
+async fn fetch_google_translate_chunk(
+    client: &reqwest::Client,
+    text: &str,
+    target_lang: &str,
+) -> Result<(String, Option<String>), String> {
+    let resp = client
+        .get("https://translate.googleapis.com/translate_a/single")
+        .query(&[
+            ("client", "gtx"),
+            ("sl", "auto"),
+            ("tl", target_lang),
+            ("dt", "t"),
+            ("q", text),
+        ])
+        .timeout(std::time::Duration::from_secs(10))
+        .send()
+        .await
+        .map_err(|e| format!("Translation request failed: {e}"))?;
+
+    if !resp.status().is_success() {
+        return Err(format!("Translation HTTP status {}", resp.status()));
+    }
+
+    let json: serde_json::Value = resp
+        .json()
+        .await
+        .map_err(|e| format!("Translation JSON parse failed: {e}"))?;
+
+    let mut out = String::new();
+    if let Some(segments) = json.get(0).and_then(|v| v.as_array()) {
+        for seg in segments {
+            if let Some(part) = seg.get(0).and_then(|v| v.as_str()) {
+                out.push_str(part);
+            }
+        }
+    }
+    let detected = json
+        .get(2)
+        .and_then(|v| v.as_str())
+        .map(normalize_lang_code);
+
+    Ok((out, detected))
+}
+
+#[tauri::command]
+async fn translate_lyrics(
+    state: tauri::State<'_, AppState>,
+    track_id: String,
+    lines: Vec<String>,
+    target_lang: String,
+    force_refresh: Option<bool>,
+) -> Result<TranslatedLyricsDto, String> {
+    let lang = normalize_lang_code(&target_lang);
+    let hash = fnv1a_hash_lines(&lines);
+    let cache_key = format!("lyrics_tr_v1:{track_id}:{lang}:{hash}");
+
+    if !force_refresh.unwrap_or(false) {
+        if let Ok(Some(cached)) = state.db.get_json::<TranslatedLyricsDto>(&cache_key) {
+            return Ok(cached);
+        }
+    }
+
+    let mut out_lines: Vec<String> = vec![String::new(); lines.len()];
+    let non_empty: Vec<(usize, String)> = lines
+        .iter()
+        .enumerate()
+        .filter_map(|(i, l)| {
+            let trimmed = l.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some((i, trimmed.to_string()))
+            }
+        })
+        .collect();
+
+    if non_empty.is_empty() {
+        return Ok(TranslatedLyricsDto {
+            target_lang: lang,
+            detected_lang: None,
+            same_language: true,
+            lines: out_lines,
+        });
+    }
+
+    let http_client = reqwest::Client::builder()
+        .user_agent("YandexMusicGenesis/1.0")
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let mut detected_lang: Option<String> = None;
+    let mut chunks: Vec<Vec<(usize, String)>> = Vec::new();
+    let mut cur_chunk: Vec<(usize, String)> = Vec::new();
+    let mut cur_len: usize = 0;
+
+    for item in non_empty {
+        let add_len = item.1.len() + 1;
+        if !cur_chunk.is_empty() && cur_len + add_len > 1500 {
+            chunks.push(cur_chunk);
+            cur_chunk = Vec::new();
+            cur_len = 0;
+        }
+        cur_len += add_len;
+        cur_chunk.push(item);
+    }
+    if !cur_chunk.is_empty() {
+        chunks.push(cur_chunk);
+    }
+
+    for chunk in chunks {
+        let joined = chunk
+            .iter()
+            .map(|(_, s)| s.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let (translated, det) = fetch_google_translate_chunk(&http_client, &joined, &lang).await?;
+        if detected_lang.is_none() {
+            detected_lang = det;
+        }
+        let split_lines: Vec<&str> = translated.split('\n').collect();
+        if split_lines.len() == chunk.len() {
+            for ((idx, _), tr) in chunk.iter().zip(split_lines.iter()) {
+                out_lines[*idx] = tr.trim().to_string();
+            }
+        } else {
+            // Fallback when the translator altered line breaks inside a batch
+            for (idx, orig) in &chunk {
+                if let Ok((single, det_single)) =
+                    fetch_google_translate_chunk(&http_client, orig, &lang).await
+                {
+                    if detected_lang.is_none() {
+                        detected_lang = det_single;
+                    }
+                    out_lines[*idx] = single.trim().to_string();
+                } else {
+                    out_lines[*idx] = orig.clone();
+                }
+            }
+        }
+    }
+
+    let all_unchanged = lines
+        .iter()
+        .zip(out_lines.iter())
+        .filter(|(orig, _)| !orig.trim().is_empty())
+        .all(|(orig, tr)| orig.trim().eq_ignore_ascii_case(tr.trim()));
+
+    let same_language = detected_lang
+        .as_deref()
+        .map(|d| d == lang.as_str())
+        .unwrap_or(false)
+        || all_unchanged;
+
+    let dto = TranslatedLyricsDto {
+        target_lang: lang,
+        detected_lang,
+        same_language,
+        lines: out_lines,
+    };
+    let _ = state.db.set_json(&cache_key, &dto);
+    Ok(dto)
+}
+
 #[tauri::command]
 async fn get_offline_tracks(state: tauri::State<'_, AppState>) -> Result<Vec<TrackSummary>, String> {
     Ok(state
@@ -2915,6 +3114,7 @@ pub fn run() {
             get_artist_albums,
             get_similar_artists,
             get_track_lyrics,
+            translate_lyrics,
             get_offline_tracks,
             download_track_offline,
             remove_offline_track,

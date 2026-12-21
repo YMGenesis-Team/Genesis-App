@@ -159,6 +159,13 @@ export interface TrackLyrics {
   providerId: string;
 }
 
+export interface TranslatedLyricsDto {
+  targetLang: string;
+  detectedLang: string | null;
+  sameLanguage: boolean;
+  lines: string[];
+}
+
 export interface YnisonDevice {
   deviceId: string;
   title: string;
@@ -518,6 +525,12 @@ export const tauriApi = {
     preferWordSync?: boolean;
     forceRefresh?: boolean;
   }) => invoke<TrackLyrics>("get_track_lyrics", params),
+  translateLyrics: (params: {
+    trackId: string;
+    lines: string[];
+    targetLang: string;
+    forceRefresh?: boolean;
+  }) => invoke<TranslatedLyricsDto>("translate_lyrics", params),
   getOfflineTracks: () => invoke<TrackItem[]>("get_offline_tracks"),
   downloadTrackOffline: (track: TrackItem, preferLossless = true) =>
     invoke<PreparedTrackStream>("download_track_offline", {

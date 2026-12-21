@@ -507,7 +507,12 @@
     "tekst_pesni_ne_nayden": "Lyrics not found",
     "vklyuchi_trek_chtoby_uvidet_tekst": "Play a track to view its lyrics.",
     "yandeks": "Yandex",
-    "tsitata": "Quote"
+    "tsitata": "Quote",
+    "perevod": "Translate",
+    "karaoke": "Karaoke",
+    "oslablenie_vokala": "Vocal reduction",
+    "tekst_uzhe_na_yazyke": "Lyrics are already in the interface language",
+    "oshibka_perevoda": "Failed to translate lyrics"
   },
   "player": {
     "albom": "Album",

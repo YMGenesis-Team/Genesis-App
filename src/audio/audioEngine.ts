@@ -83,6 +83,7 @@ declare global {
       pause?: () => void;
       seek?: (positionMs: number) => void;
       setVolume?: (volume: number) => void;
+      setKaraoke?: (enabled: boolean, strength: number) => void;
       syncQueue?: (
         queueJson: string,
         currentIndex: number,
@@ -135,6 +136,10 @@ class GenesisAudioEngine {
   private freqBins: Uint8Array<ArrayBuffer> = new Uint8Array(new ArrayBuffer(64));
   private eqGains: number[] = Array(EQ_FREQUENCIES.length).fill(0);
   private eqEnabled = true;
+  private karaokeEnabled = false;
+  private karaokeStrength = 0.85;
+  private karaokeDryGain: GainNode | null = null;
+  private karaokeWetGain: GainNode | null = null;
   private volume = 0.78;
   private volumeCurve: VolumeCurveMode = "logarithmic";
   private crossfadeSec = 0;
@@ -276,6 +281,64 @@ class GenesisAudioEngine {
     const gain = ctx.createGain();
     gain.gain.value = volumeToGain(this.volume, this.volumeCurve);
 
+    // Real-time DSP Karaoke stage (Mid-Side vocal reduction + bass & air preservation)
+    const karaokeDryGain = ctx.createGain();
+    const karaokeWetGain = ctx.createGain();
+    const initialMix = this.karaokeEnabled ? this.karaokeStrength : 0;
+    karaokeDryGain.gain.value = 1 - initialMix;
+    karaokeWetGain.gain.value = initialMix;
+
+    // Side path: L - R cancels center-panned vocals
+    const splitter = ctx.createChannelSplitter(2);
+    const leftInv = ctx.createGain();
+    leftInv.gain.value = 0.85;
+    const rightInv = ctx.createGain();
+    rightInv.gain.value = -0.85;
+    const sideMono = ctx.createGain();
+    sideMono.gain.value = 1;
+    const sideToLeft = ctx.createGain();
+    sideToLeft.gain.value = 1;
+    const sideToRight = ctx.createGain();
+    sideToRight.gain.value = -1;
+    const merger = ctx.createChannelMerger(2);
+
+    prev.connect(splitter);
+    splitter.connect(leftInv, 0);
+    splitter.connect(rightInv, 1);
+    leftInv.connect(sideMono);
+    rightInv.connect(sideMono);
+    sideMono.connect(sideToLeft);
+    sideMono.connect(sideToRight);
+    sideToLeft.connect(merger, 0, 0);
+    sideToRight.connect(merger, 0, 1);
+    merger.connect(karaokeWetGain);
+
+    // Preserve low-end punch (kick & bass)
+    const bassPreserve = ctx.createBiquadFilter();
+    bassPreserve.type = "lowpass";
+    bassPreserve.frequency.value = 180;
+    bassPreserve.Q.value = 0.707;
+    const bassGain = ctx.createGain();
+    bassGain.gain.value = 0.95;
+    prev.connect(bassPreserve);
+    bassPreserve.connect(bassGain);
+    bassGain.connect(karaokeWetGain);
+
+    // Preserve high-frequency shimmer/air (hats, cymbals)
+    const airPreserve = ctx.createBiquadFilter();
+    airPreserve.type = "highpass";
+    airPreserve.frequency.value = 6500;
+    airPreserve.Q.value = 0.707;
+    const airGain = ctx.createGain();
+    airGain.gain.value = 0.55;
+    prev.connect(airPreserve);
+    airPreserve.connect(airGain);
+    airGain.connect(karaokeWetGain);
+
+    prev.connect(karaokeDryGain);
+    karaokeDryGain.connect(gain);
+    karaokeWetGain.connect(gain);
+
     // Soft brickwall limiter prevents digital clipping/hiss when EQ bands are boosted
     const limiter = ctx.createDynamicsCompressor();
     limiter.threshold.value = -1.0;
@@ -288,12 +351,13 @@ class GenesisAudioEngine {
     analyser.fftSize = 128;
     analyser.smoothingTimeConstant = 0.82;
 
-    prev.connect(gain);
     gain.connect(limiter);
     limiter.connect(analyser);
     analyser.connect(ctx.destination);
 
     this.audio.volume = 1.0;
+    this.karaokeDryGain = karaokeDryGain;
+    this.karaokeWetGain = karaokeWetGain;
     this.gainNode = gain;
     this.analyser = analyser;
     this.freqBins = new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount));
@@ -551,6 +615,30 @@ class GenesisAudioEngine {
     this.filters.forEach((f, idx) => {
       f.gain.value = enabled ? this.eqGains[idx] : 0;
     });
+  }
+
+  private applyKaraokeGains(): void {
+    if (!this.ctx || !this.karaokeDryGain || !this.karaokeWetGain) return;
+    const mix = this.karaokeEnabled ? this.karaokeStrength : 0;
+    const now = this.ctx.currentTime;
+    try {
+      this.karaokeDryGain.gain.setTargetAtTime(1 - mix, now, 0.03);
+      this.karaokeWetGain.gain.setTargetAtTime(mix, now, 0.03);
+    } catch {
+      this.karaokeDryGain.gain.value = 1 - mix;
+      this.karaokeWetGain.gain.value = mix;
+    }
+  }
+
+  setKaraoke(enabled: boolean, strength: number): void {
+    const clamped = Math.max(0.2, Math.min(1, Number.isFinite(strength) ? strength : 0.85));
+    this.karaokeEnabled = Boolean(enabled);
+    this.karaokeStrength = clamped;
+    if (this.useNativeAndroid()) {
+      window.AndroidMedia?.setKaraoke?.(this.karaokeEnabled, clamped);
+      return;
+    }
+    this.applyKaraokeGains();
   }
 
   currentTime(): number {

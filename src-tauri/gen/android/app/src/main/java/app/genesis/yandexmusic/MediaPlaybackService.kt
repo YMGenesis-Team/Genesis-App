@@ -25,7 +25,10 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionParameters
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import app.genesis.yandexmusic.widgets.WidgetStore
 import app.genesis.yandexmusic.widgets.WidgetUpdater
 import org.json.JSONArray
@@ -196,6 +199,32 @@ class MediaPlaybackService : Service() {
       }
     }
 
+    fun setKaraokeDirect(enabled: Boolean, strength: Float) {
+      val svc = activeRef?.get() ?: return
+      svc.mainHandler.post {
+        if (!svc.isDestroyed) {
+          val clamped = strength.coerceIn(0.2f, 1f)
+          svc.karaokeProcessor.enabled = enabled
+          svc.karaokeProcessor.strength = clamped
+          // Hardware audio offload bypasses custom AudioProcessors; disable offload while karaoke is active.
+          val offloadMode = if (enabled) {
+            TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED
+          } else {
+            TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED
+          }
+          val offloadPrefs = TrackSelectionParameters.AudioOffloadPreferences.Builder()
+            .setAudioOffloadMode(offloadMode)
+            .setIsGaplessSupportRequired(false)
+            .setIsSpeedChangeSupportRequired(false)
+            .build()
+          svc.exoPlayer.trackSelectionParameters = svc.exoPlayer.trackSelectionParameters
+            .buildUpon()
+            .setAudioOffloadPreferences(offloadPrefs)
+            .build()
+        }
+      }
+    }
+
     @Volatile
     private var remoteModeFlag: Boolean = false
 
@@ -259,6 +288,7 @@ class MediaPlaybackService : Service() {
 
   private val mainHandler = Handler(Looper.getMainLooper())
   private lateinit var mediaSession: MediaSession
+  private val karaokeProcessor = KaraokeAudioProcessor()
   private lateinit var exoPlayer: ExoPlayer
   private val ioPool = Executors.newSingleThreadExecutor()
 
@@ -325,7 +355,21 @@ class MediaPlaybackService : Service() {
       .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
       .build()
 
-    exoPlayer = ExoPlayer.Builder(this)
+    val renderersFactory = object : DefaultRenderersFactory(this) {
+      override fun buildAudioSink(
+        context: Context,
+        enableFloatOutput: Boolean,
+        enableAudioTrackPlaybackParams: Boolean,
+      ): AudioSink {
+        return DefaultAudioSink.Builder(context)
+          .setAudioProcessors(arrayOf(karaokeProcessor))
+          .setEnableFloatOutput(enableFloatOutput)
+          .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+          .build()
+      }
+    }
+
+    exoPlayer = ExoPlayer.Builder(this, renderersFactory)
       .setAudioAttributes(audioAttrs, /* handleAudioFocus = */ true)
       .setHandleAudioBecomingNoisy(true)
       .setWakeMode(C.WAKE_MODE_LOCAL)
