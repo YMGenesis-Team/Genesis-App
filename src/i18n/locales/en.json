@@ -1895,5 +1895,28 @@
     "wave": "Wave",
     "liked": "Liked",
     "queue": "Player"
+  },
+  "jam": {
+    "title": "Jam Room",
+    "subtitle": "Listen together in sync with friends",
+    "drawer_label": "Jam Room",
+    "status_connected": "Online · {{count}} joined",
+    "status_connecting": "Connecting...",
+    "close": "Close",
+    "relay_label": "Relay server URL (Cloudflare Workers)",
+    "relay_hint": "Free server template is in workers/jam-relay — deploy in 1 command via wrangler deploy.",
+    "create_room": "Create room",
+    "or": "or",
+    "code_placeholder": "ROOM CODE",
+    "join": "Join",
+    "room_code": "Room code",
+    "copy": "Copy",
+    "copied": "Copied",
+    "guest_control": "Guests can control playback",
+    "members": "Members",
+    "shared_queue": "Shared queue",
+    "add_current": "Add current",
+    "queue_empty": "Queue is empty",
+    "leave": "Leave room"
   }
 }

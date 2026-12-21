@@ -5,6 +5,16 @@ import {
   type ActiveAudioOutput,
   type VolumeCurveMode,
 } from "../audio/audioEngine";
+import {
+  computeJamTargetPositionSec,
+  generateJamRoomCode,
+  jamClient,
+  normalizeJamRoomCode,
+  type JamConnectionStatus,
+  type JamMember,
+  type JamRoomState,
+  type JamTrack,
+} from "../utils/jamClient";
 import { extractCoverPalette } from "../utils/coverPalette";
 import { isMobilePlatform } from "../utils/isMobile";
 import type { AnimationFpsMode, RenderQuality } from "../utils/animationPerf";
@@ -681,6 +691,7 @@ interface PersistedSettings {
   deviceAudioProfiles: Record<string, AudioDeviceProfile>;
   carModeAutoEnabled: boolean;
   carModeBluetoothDevices: { id: string; name: string }[];
+  jamRelayUrl: string;
 }
 
 export interface AudioDeviceProfile {
@@ -1075,6 +1086,7 @@ function loadSettings(): PersistedSettings {
     deviceAudioProfiles: {},
     carModeAutoEnabled: false,
     carModeBluetoothDevices: [],
+    jamRelayUrl: "",
   };
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
@@ -1295,6 +1307,7 @@ function loadSettings(): PersistedSettings {
             )
             .slice(0, 20)
         : [],
+      jamRelayUrl: typeof parsed.jamRelayUrl === "string" ? parsed.jamRelayUrl : "",
     };
   } catch {
     return defaults;
@@ -1510,6 +1523,15 @@ interface AppStore {
   carModeOpen: boolean;
   carModeAutoEnabled: boolean;
   carModeBluetoothDevices: { id: string; name: string }[];
+  jamModalOpen: boolean;
+  jamRelayUrl: string;
+  jamStatus: JamConnectionStatus;
+  jamError: string | null;
+  jamRoomCode: string | null;
+  jamRole: "host" | "guest" | null;
+  jamMembers: JamMember[];
+  jamGuestCanControl: boolean;
+  jamQueue: JamTrack[];
 
   // Current track & queue
   currentTrack: GenesisTrackSummary;
@@ -1749,6 +1771,13 @@ interface AppStore {
   setCarModeAutoEnabled: (enabled: boolean) => void;
   toggleCarModeBluetoothDevice: (device: { id: string; name: string }) => void;
   removeCarModeBluetoothDevice: (deviceId: string) => void;
+  setJamModalOpen: (open: boolean) => void;
+  setJamRelayUrl: (url: string) => void;
+  createJamRoom: () => void;
+  joinJamRoom: (roomCode: string) => void;
+  leaveJamRoom: () => void;
+  addCurrentTrackToJamQueue: () => void;
+  setJamGuestCanControl: (allowed: boolean) => void;
 
   togglePlay: () => void;
   playTrack: (
@@ -2475,9 +2504,139 @@ export const useAppStore = create<AppStore>((set, get) => {
   }
   let lastAppliedAudioOutputId: string | null = null;
   let carModeAutoTriggeredById: string | null = null;
+  let applyingRemoteJamState = false;
+  let lastJamBroadcastAtMs = 0;
+  let lastJamTrackId = "";
+  let lastJamPlaying = false;
+  let lastJamPosSec = 0;
+
+  const buildLocalJamTrack = (s: AppStore): JamTrack | null => {
+    if (!s.currentTrack || s.currentTrack.id === "idle") return null;
+    return {
+      id: s.currentTrack.id,
+      title: s.currentTrack.title,
+      artist: s.currentTrack.artist,
+      album: s.currentTrack.album,
+      albumId: s.currentAlbumId,
+      durationSec: s.currentTrack.durationSec,
+      coverUrl: s.currentCoverUrl,
+    };
+  };
+
+  jamClient.setCallbacks({
+    onStatusChange: (status, error) => {
+      set({
+        jamStatus: status,
+        jamError: error ?? null,
+        ...(status === "disconnected"
+          ? {
+              jamRoomCode: null,
+              jamRole: null,
+              jamMembers: [],
+              jamGuestCanControl: false,
+              jamQueue: [],
+            }
+          : {}),
+      });
+    },
+    onRoomState: (roomState: JamRoomState, serverClockOffsetMs: number) => {
+      const clientId = jamClient.getClientId();
+      const myMember = roomState.members.find((m) => m.id === clientId);
+      const role: "host" | "guest" =
+        roomState.hostId === clientId ? "host" : myMember?.role ?? "guest";
+      set({
+        jamRoomCode: roomState.roomCode,
+        jamRole: role,
+        jamMembers: roomState.members,
+        jamGuestCanControl: roomState.guestCanControl,
+        jamQueue: roomState.queue,
+      });
+
+      const pb = roomState.playback;
+      if (!pb || pb.updatedById === clientId) return;
+      if (role === "host" && !roomState.guestCanControl) return;
+
+      const s = get();
+      applyingRemoteJamState = true;
+      try {
+        const targetPos = computeJamTargetPositionSec(pb, Date.now(), serverClockOffsetMs);
+        if (pb.track && pb.track.id !== s.currentTrack.id) {
+          const item: TrackItem = {
+            id: pb.track.id,
+            title: pb.track.title,
+            artist: pb.track.artist,
+            album: pb.track.album,
+            albumId: pb.track.albumId,
+            durationMs: Math.round((pb.track.durationSec || 0) * 1000),
+            coverUrl: pb.track.coverUrl,
+            available: true,
+            explicit: false,
+            accentColor: null,
+            artists: [],
+          };
+          void s
+            .playTrack(item, undefined, { autoplay: pb.isPlaying })
+            .then(() => {
+              if (targetPos > 1.5) {
+                get().seekTo(targetPos);
+              }
+            })
+            .finally(() => {
+              window.setTimeout(() => {
+                applyingRemoteJamState = false;
+              }, 350);
+            });
+          return;
+        }
+
+        if (pb.isPlaying !== s.isPlaying) {
+          s.togglePlay();
+        }
+        if (Math.abs((s.positionSec || 0) - targetPos) > 1.8) {
+          s.seekTo(targetPos);
+        }
+      } finally {
+        window.setTimeout(() => {
+          applyingRemoteJamState = false;
+        }, 350);
+      }
+    },
+  });
+
   audioEngine.subscribeAudioOutputChanges((device) => {
     get().handleAudioOutputChanged(device);
   });
+
+  if (typeof window !== "undefined") {
+    window.setInterval(() => {
+      if (applyingRemoteJamState) return;
+      const s = get();
+      if (s.jamStatus !== "connected") return;
+      const canControl = s.jamRole === "host" || s.jamGuestCanControl;
+      if (!canControl) return;
+
+      const trackId = s.currentTrack?.id ?? "";
+      const playing = Boolean(s.isPlaying);
+      const posSec = Number.isFinite(s.positionSec) ? s.positionSec : 0;
+      const trackChanged = trackId !== lastJamTrackId;
+      const playChanged = playing !== lastJamPlaying;
+      const posJump = Math.abs(posSec - lastJamPosSec) > 2.2;
+      const now = Date.now();
+      const periodic = playing && now - lastJamBroadcastAtMs > 5000;
+
+      if (trackChanged || playChanged || posJump || periodic) {
+        lastJamTrackId = trackId;
+        lastJamPlaying = playing;
+        lastJamPosSec = posSec;
+        lastJamBroadcastAtMs = now;
+        jamClient.sendStateUpdate({
+          track: buildLocalJamTrack(s),
+          isPlaying: playing,
+          positionSec: posSec,
+        });
+      }
+    }, 450);
+  }
 
   function recordLocalPlayStat(
     track: GenesisTrackSummary,
@@ -2611,6 +2770,7 @@ export const useAppStore = create<AppStore>((set, get) => {
       deviceAudioProfiles: s.deviceAudioProfiles,
       carModeAutoEnabled: s.carModeAutoEnabled,
       carModeBluetoothDevices: s.carModeBluetoothDevices,
+      jamRelayUrl: s.jamRelayUrl,
     };
   }
 
@@ -4176,6 +4336,15 @@ export const useAppStore = create<AppStore>((set, get) => {
     carModeOpen: false,
     carModeAutoEnabled: initialSettings.carModeAutoEnabled ?? false,
     carModeBluetoothDevices: initialSettings.carModeBluetoothDevices ?? [],
+    jamModalOpen: false,
+    jamRelayUrl: initialSettings.jamRelayUrl ?? "",
+    jamStatus: "disconnected",
+    jamError: null,
+    jamRoomCode: null,
+    jamRole: null,
+    jamMembers: [],
+    jamGuestCanControl: false,
+    jamQueue: [],
 
     currentTrack: IDLE_TRACK,
     currentTrackRaw: null,
@@ -5882,6 +6051,96 @@ export const useAppStore = create<AppStore>((set, get) => {
         carModeAutoTriggeredById = null;
       }
       persistCurrentSettings();
+    },
+
+    setJamModalOpen: (open) => set({ jamModalOpen: open }),
+
+    setJamRelayUrl: (url) => {
+      set({ jamRelayUrl: url.trim() });
+      persistCurrentSettings();
+    },
+
+    createJamRoom: () => {
+      const s = get();
+      if (!s.jamRelayUrl.trim()) {
+        set({ jamStatus: "error", jamError: "Relay URL is required" });
+        return;
+      }
+      const code = generateJamRoomCode();
+      const clientId =
+        s.bootstrap?.deviceId || `jam-${Math.random().toString(36).slice(2, 10)}`;
+      const clientName =
+        s.account?.account.displayName || s.account?.account.login || "Host";
+      set({ jamRoomCode: code, jamRole: "host", jamError: null });
+      const ok = jamClient.connect({
+        relayUrl: s.jamRelayUrl,
+        roomCode: code,
+        clientId,
+        clientName,
+      });
+      if (ok) {
+        window.setTimeout(() => {
+          const cur = get();
+          if (cur.jamStatus === "connected") {
+            jamClient.sendStateUpdate({
+              track: buildLocalJamTrack(cur),
+              isPlaying: cur.isPlaying,
+              positionSec: cur.positionSec,
+            });
+          }
+        }, 700);
+      }
+    },
+
+    joinJamRoom: (rawCode) => {
+      const s = get();
+      if (!s.jamRelayUrl.trim()) {
+        set({ jamStatus: "error", jamError: "Relay URL is required" });
+        return;
+      }
+      const code = normalizeJamRoomCode(rawCode);
+      if (code.length < 4) {
+        set({ jamStatus: "error", jamError: "Invalid room code" });
+        return;
+      }
+      const clientId =
+        s.bootstrap?.deviceId || `jam-${Math.random().toString(36).slice(2, 10)}`;
+      const clientName =
+        s.account?.account.displayName || s.account?.account.login || "Guest";
+      set({ jamRoomCode: code, jamRole: "guest", jamError: null });
+      jamClient.connect({
+        relayUrl: s.jamRelayUrl,
+        roomCode: code,
+        clientId,
+        clientName,
+      });
+    },
+
+    leaveJamRoom: () => {
+      jamClient.disconnect(true);
+      set({
+        jamStatus: "disconnected",
+        jamError: null,
+        jamRoomCode: null,
+        jamRole: null,
+        jamMembers: [],
+        jamGuestCanControl: false,
+        jamQueue: [],
+      });
+    },
+
+    addCurrentTrackToJamQueue: () => {
+      const s = get();
+      const tr = buildLocalJamTrack(s);
+      if (!tr || s.jamStatus !== "connected") return;
+      jamClient.sendQueueAdd(tr);
+    },
+
+    setJamGuestCanControl: (allowed) => {
+      const s = get();
+      if (s.jamRole !== "host" || s.jamStatus !== "connected") return;
+      set({ jamGuestCanControl: allowed });
+      jamClient.sendSetPermissions(allowed);
     },
 
     togglePlay: () => {

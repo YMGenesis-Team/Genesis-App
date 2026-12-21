@@ -1897,5 +1897,28 @@
     "wave": "Волна",
     "liked": "Любимые",
     "queue": "Плеер"
+  },
+  "jam": {
+    "title": "Jam-комната",
+    "subtitle": "Синхронное прослушивание с друзьями",
+    "drawer_label": "Jam-комната",
+    "status_connected": "В сети · {{count}} уч.",
+    "status_connecting": "Подключение...",
+    "close": "Закрыть",
+    "relay_label": "Адрес Relay-сервера (Cloudflare Workers)",
+    "relay_hint": "Бесплатный шаблон сервера лежит в workers/jam-relay — деплой за 1 команду через wrangler deploy.",
+    "create_room": "Создать комнату",
+    "or": "или",
+    "code_placeholder": "КОД КОМНАТЫ",
+    "join": "Войти",
+    "room_code": "Код комнаты",
+    "copy": "Копировать",
+    "copied": "Скопировано",
+    "guest_control": "Гости могут управлять плеером",
+    "members": "Участники",
+    "shared_queue": "Общая очередь",
+    "add_current": "Добавить текущий",
+    "queue_empty": "Очередь пока пуста",
+    "leave": "Покинуть комнату"
   }
 }
