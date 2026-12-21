@@ -74,6 +74,10 @@ export function TrackContextMenu() {
     resetTrackLyricsOverride,
     navigate,
     setNowPlayingOpen,
+    jamStatus,
+    jamRole,
+    jamSettings,
+    addTrackToJamQueue,
   } = useAppStore(
     useShallow((s) => ({
       route: s.route,
@@ -103,6 +107,10 @@ export function TrackContextMenu() {
       resetTrackLyricsOverride: s.resetTrackLyricsOverride,
       navigate: s.navigate,
       setNowPlayingOpen: s.setNowPlayingOpen,
+      jamStatus: s.jamStatus,
+      jamRole: s.jamRole,
+      jamSettings: s.jamSettings,
+      addTrackToJamQueue: s.addTrackToJamQueue,
     })),
   );
 
@@ -561,6 +569,20 @@ export function TrackContextMenu() {
             closeTrackMenu();
           }}
         />
+        {jamStatus === "connected" &&
+          (jamRole === "host" ||
+            jamRole === "dj" ||
+            (jamSettings?.mode !== "radio" && (jamSettings?.guestCanAddQueue ?? true))) && (
+            <MenuButton
+              isMobile={isMobile}
+              icon={<ListPlus size={iconSize} className="text-accent" />}
+              label="Добавить в Jam-очередь"
+              onClick={() => {
+                addTrackToJamQueue(track);
+                closeTrackMenu();
+              }}
+            />
+          )}
         <MenuButton
           isMobile={isMobile}
           icon={<ListDashes size={iconSize} />}

@@ -10,13 +10,27 @@ import {
   computeJamTargetPositionSec,
   createLavaProCheckout,
   createProJamRoom,
+  fetchFriends,
   fetchProProfile,
+  fetchPublicJamRooms,
   jamClient,
-  normalizeJamRoomCode,
+  normalizeJamQueueItem,
+  parseJamInviteInput,
   redeemProKey,
+  removeFriend as removeJamFriendApi,
+  respondFriendRequest,
+  sendFriendRequest,
   type GenesisProUser,
+  type JamChatMessage,
   type JamConnectionStatus,
+  type JamFriend,
   type JamMember,
+  type JamMemberRole,
+  type JamPublicRoom,
+  type JamQueueItem,
+  type JamReactionEvent,
+  type JamRoomSettings,
+  type JamRoomSettingsInput,
   type JamRoomState,
   type JamTrack,
 } from "../utils/jamClient";
@@ -181,7 +195,7 @@ export interface TrackContextMenuState {
   playbackSource?: PlaybackSource;
 }
 
-export type RightDrawerTab = "closed" | "queue" | "lyrics";
+export type RightDrawerTab = "closed" | "queue" | "lyrics" | "jam";
 export type NowPlayingSideMode = "none" | "queue" | "lyrics";
 export type ForYouSectionId =
   | "personal"
@@ -1537,11 +1551,25 @@ interface AppStore {
   genesisProSyncing: boolean;
   jamStatus: JamConnectionStatus;
   jamError: string | null;
+  jamErrorCode: string | null;
   jamRoomCode: string | null;
-  jamRole: "host" | "guest" | null;
+  jamRole: JamMemberRole | null;
+  jamHostGraceUntilMs: number | null;
   jamMembers: JamMember[];
   jamGuestCanControl: boolean;
-  jamQueue: JamTrack[];
+  jamSettings: JamRoomSettings | null;
+  jamQueue: JamQueueItem[];
+  jamVoteSkipIds: string[];
+  jamChat: JamChatMessage[];
+  jamReactions: JamReactionEvent[];
+  jamPublicRooms: JamPublicRoom[];
+  jamPublicRoomsLoading: boolean;
+  jamFriendCode: string | null;
+  jamFriends: JamFriend[];
+  jamIncomingRequests: JamFriend[];
+  jamOutgoingRequests: JamFriend[];
+  jamFriendsLoading: boolean;
+  jamPendingPinCode: string | null;
 
   // Current track & queue
   currentTrack: GenesisTrackSummary;
@@ -1781,12 +1809,33 @@ interface AppStore {
   toggleCarModeBluetoothDevice: (device: { id: string; name: string }) => void;
   removeCarModeBluetoothDevice: (deviceId: string) => void;
   setJamModalOpen: (open: boolean) => void;
+  openJamPanel: () => void;
   setJamRelayUrl: (url: string) => void;
-  createJamRoom: () => Promise<void>;
-  joinJamRoom: (roomCode: string) => void;
+  createJamRoom: (settings?: JamRoomSettingsInput) => Promise<void>;
+  joinJamRoom: (roomCodeOrUrl: string, pin?: string | null) => void;
+  clearJamPendingPin: () => void;
   leaveJamRoom: () => void;
+  closeJamRoom: () => void;
   addCurrentTrackToJamQueue: () => void;
+  addTrackToJamQueue: (track: TrackItem) => void;
+  removeJamQueueItem: (uid: string) => void;
+  reorderJamQueueItem: (uid: string, toIndex: number) => void;
+  playJamQueueItemNow: (uid: string) => void;
+  voteSkipJamTrack: () => void;
+  sendJamChatMessage: (text: string) => void;
+  sendJamReaction: (emoji: string) => void;
   setJamGuestCanControl: (allowed: boolean) => void;
+  updateJamRoomSettings: (settings: JamRoomSettingsInput) => void;
+  setJamMemberRole: (targetClientId: string, role: "dj" | "guest") => void;
+  kickJamMember: (targetClientId: string) => void;
+  banJamMember: (targetClientId: string) => void;
+  transferJamHost: (targetClientId: string) => void;
+  loadPublicJamRooms: () => Promise<void>;
+  loadJamFriends: () => Promise<void>;
+  sendJamFriendRequest: (params: { query?: string; targetUserId?: string }) => Promise<{ ok: boolean; error?: string; status?: string }>;
+  respondJamFriendRequest: (userId: string, action: "accept" | "decline") => Promise<void>;
+  removeJamFriend: (userId: string) => Promise<void>;
+  handleJamInviteDeepLink: (rawUrl: string) => boolean;
   refreshGenesisProStatus: () => Promise<void>;
   syncGenesisProWithYandex: () => Promise<{ ok: boolean; error?: string }>;
   startGenesisProCheckout: (email: string) => Promise<{ ok: boolean; error?: string }>;
@@ -2518,11 +2567,57 @@ export const useAppStore = create<AppStore>((set, get) => {
   }
   let lastAppliedAudioOutputId: string | null = null;
   let carModeAutoTriggeredById: string | null = null;
-  let applyingRemoteJamState = false;
+  const JAM_FRIENDS_CACHE_KEY = "genesis.jam.friends.v1";
+  const loadCachedJamFriends = (): { friendCode: string | null; friends: JamFriend[] } => {
+    try {
+      const raw = typeof localStorage !== "undefined" ? localStorage.getItem(JAM_FRIENDS_CACHE_KEY) : null;
+      if (!raw) return { friendCode: null, friends: [] };
+      const parsed = JSON.parse(raw) as { friendCode?: string | null; friends?: JamFriend[] };
+      return {
+        friendCode: typeof parsed.friendCode === "string" ? parsed.friendCode : null,
+        friends: Array.isArray(parsed.friends) ? parsed.friends : [],
+      };
+    } catch {
+      return { friendCode: null, friends: [] };
+    }
+  };
+  const saveCachedJamFriends = (friendCode: string | null, friends: JamFriend[]) => {
+    try {
+      if (typeof localStorage !== "undefined") {
+        localStorage.setItem(JAM_FRIENDS_CACHE_KEY, JSON.stringify({ friendCode, friends }));
+      }
+    } catch {
+      // ignore storage errors
+    }
+  };
+  const cachedFriends = loadCachedJamFriends();
+
+  let jamRemoteApplyDepth = 0;
+  let lastAppliedRemoteSeq = 0;
   let lastJamBroadcastAtMs = 0;
   let lastJamTrackId = "";
   let lastJamPlaying = false;
   let lastJamPosSec = 0;
+  let initialHostStateSentForRoom = "";
+
+  const resetJamSyncWatermarks = () => {
+    lastAppliedRemoteSeq = 0;
+    lastJamBroadcastAtMs = 0;
+    lastJamTrackId = "";
+    lastJamPlaying = false;
+    lastJamPosSec = 0;
+    initialHostStateSentForRoom = "";
+  };
+
+  const trackItemToJamTrack = (tr: TrackItem): JamTrack => ({
+    id: tr.id,
+    title: tr.title,
+    artist: tr.artist,
+    album: tr.album,
+    albumId: tr.albumId ?? null,
+    durationSec: tr.durationMs > 0 ? tr.durationMs / 1000 : 0,
+    coverUrl: tr.coverUrl ?? null,
+  });
 
   const buildLocalJamTrack = (s: AppStore): JamTrack | null => {
     if (!s.currentTrack || s.currentTrack.id === "idle") return null;
@@ -2538,42 +2633,111 @@ export const useAppStore = create<AppStore>((set, get) => {
   };
 
   jamClient.setCallbacks({
-    onStatusChange: (status, error) => {
-      set({
+    onStatusChange: (status, error, errorCode) => {
+      if (status === "disconnected" || status === "error") {
+        resetJamSyncWatermarks();
+      }
+      set((prev) => ({
         jamStatus: status,
         jamError: error ?? null,
+        jamErrorCode: errorCode ?? null,
+        ...(errorCode === "invalid_pin" && prev.jamRoomCode
+          ? { jamPendingPinCode: prev.jamRoomCode }
+          : {}),
         ...(status === "disconnected"
           ? {
               jamRoomCode: null,
               jamRole: null,
+              jamHostGraceUntilMs: null,
               jamMembers: [],
               jamGuestCanControl: false,
+              jamSettings: null,
               jamQueue: [],
+              jamVoteSkipIds: [],
+              jamChat: [],
+              jamReactions: [],
+              jamPendingPinCode: null,
             }
           : {}),
-      });
+      }));
     },
     onRoomState: (roomState: JamRoomState, serverClockOffsetMs: number) => {
       const clientId = jamClient.getClientId();
       const myMember = roomState.members.find((m) => m.id === clientId);
-      const role: "host" | "guest" =
+      const role: JamMemberRole =
         roomState.hostId === clientId ? "host" : myMember?.role ?? "guest";
+      const normalizedQueue = (roomState.queue || []).map((item, idx) =>
+        normalizeJamQueueItem(item, idx),
+      );
+      const settings = roomState.settings ?? null;
+      const guestCanControl = settings?.guestCanControl ?? roomState.guestCanControl;
+
       set({
         jamRoomCode: roomState.roomCode,
         jamRole: role,
+        jamHostGraceUntilMs: roomState.hostGraceUntilMs ?? null,
         jamMembers: roomState.members,
-        jamGuestCanControl: roomState.guestCanControl,
-        jamQueue: roomState.queue,
+        jamGuestCanControl: guestCanControl,
+        jamSettings: settings,
+        jamQueue: normalizedQueue,
+        jamVoteSkipIds: roomState.voteSkipIds ?? [],
+        jamChat: roomState.chat ?? [],
+        jamPendingPinCode: null,
+        jamError: null,
+        jamErrorCode: null,
       });
 
       const pb = roomState.playback;
-      if (!pb || pb.updatedById === clientId) return;
-      if (role === "host" && !roomState.guestCanControl) return;
+      // Host immediately pushes current local track when entering a fresh room
+      if (!pb && role === "host" && initialHostStateSentForRoom !== roomState.roomCode) {
+        initialHostStateSentForRoom = roomState.roomCode;
+        const cur = get();
+        const localTrack = buildLocalJamTrack(cur);
+        if (localTrack) {
+          lastJamTrackId = localTrack.id;
+          lastJamPlaying = Boolean(cur.isPlaying);
+          lastJamPosSec = Number.isFinite(cur.positionSec) ? cur.positionSec : 0;
+          lastJamBroadcastAtMs = Date.now();
+          jamClient.sendStateUpdate({
+            track: localTrack,
+            isPlaying: cur.isPlaying,
+            positionSec: lastJamPosSec,
+          });
+        }
+        return;
+      }
 
+      if (!pb) return;
+      const seq = typeof pb.seq === "number" ? pb.seq : 0;
+      if (seq > 0 && seq <= lastAppliedRemoteSeq) return;
+      if (pb.updatedById === clientId) {
+        if (seq > 0) lastAppliedRemoteSeq = seq;
+        return;
+      }
+      const mode = settings?.mode ?? "party";
+      if (
+        role === "host" &&
+        pb.updatedById !== "server" &&
+        (mode === "radio" || !guestCanControl)
+      ) {
+        const sender = roomState.members.find((m) => m.id === pb.updatedById);
+        if (sender?.role !== "dj") return;
+      }
+
+      if (seq > 0) lastAppliedRemoteSeq = seq;
       const s = get();
-      applyingRemoteJamState = true;
+      jamRemoteApplyDepth += 1;
+
+      const finishRemoteApply = () => {
+        const after = get();
+        lastJamTrackId = after.currentTrack?.id ?? "";
+        lastJamPlaying = Boolean(after.isPlaying);
+        lastJamPosSec = Number.isFinite(after.positionSec) ? after.positionSec : 0;
+        lastJamBroadcastAtMs = Date.now();
+        jamRemoteApplyDepth = Math.max(0, jamRemoteApplyDepth - 1);
+      };
+
       try {
-        const targetPos = computeJamTargetPositionSec(pb, Date.now(), serverClockOffsetMs);
         if (pb.track && pb.track.id !== s.currentTrack.id) {
           const item: TrackItem = {
             id: pb.track.id,
@@ -2591,28 +2755,56 @@ export const useAppStore = create<AppStore>((set, get) => {
           void s
             .playTrack(item, undefined, { autoplay: pb.isPlaying })
             .then(() => {
-              if (targetPos > 1.5) {
-                get().seekTo(targetPos);
+              const targetPos = computeJamTargetPositionSec(
+                pb,
+                Date.now(),
+                serverClockOffsetMs,
+              );
+              const cur = get();
+              if (targetPos > 1.2 && Math.abs((cur.positionSec || 0) - targetPos) > 1.2) {
+                cur.seekTo(targetPos);
+              }
+              if (pb.isPlaying !== cur.isPlaying) {
+                cur.togglePlay();
               }
             })
             .finally(() => {
-              window.setTimeout(() => {
-                applyingRemoteJamState = false;
-              }, 350);
+              finishRemoteApply();
             });
           return;
         }
 
+        const targetPos = computeJamTargetPositionSec(pb, Date.now(), serverClockOffsetMs);
         if (pb.isPlaying !== s.isPlaying) {
           s.togglePlay();
         }
-        if (Math.abs((s.positionSec || 0) - targetPos) > 1.8) {
+        if (Math.abs((s.positionSec || 0) - targetPos) > 1.5) {
           s.seekTo(targetPos);
         }
-      } finally {
-        window.setTimeout(() => {
-          applyingRemoteJamState = false;
-        }, 350);
+        finishRemoteApply();
+      } catch {
+        finishRemoteApply();
+      }
+    },
+    onChatMessage: (message: JamChatMessage) => {
+      set((prev) => ({
+        jamChat: [...prev.jamChat, message].slice(-50),
+      }));
+    },
+    onReaction: (event: JamReactionEvent) => {
+      set((prev) => ({
+        jamReactions: [...prev.jamReactions.slice(-14), event],
+      }));
+      window.setTimeout(() => {
+        set((prev) => ({
+          jamReactions: prev.jamReactions.filter((r) => r.id !== event.id),
+        }));
+      }, 2800);
+    },
+    onQueueEmptyFallback: () => {
+      const s = get();
+      if (s.jamRole === "host") {
+        void s.playNext();
       }
     },
   });
@@ -2623,10 +2815,12 @@ export const useAppStore = create<AppStore>((set, get) => {
 
   if (typeof window !== "undefined") {
     window.setInterval(() => {
-      if (applyingRemoteJamState) return;
+      if (jamRemoteApplyDepth > 0) return;
       const s = get();
       if (s.jamStatus !== "connected") return;
-      const canControl = s.jamRole === "host" || s.jamGuestCanControl;
+      const mode = s.jamSettings?.mode ?? "party";
+      const isStaff = s.jamRole === "host" || s.jamRole === "dj";
+      const canControl = isStaff || (mode !== "radio" && s.jamGuestCanControl);
       if (!canControl) return;
 
       const trackId = s.currentTrack?.id ?? "";
@@ -4072,6 +4266,19 @@ export const useAppStore = create<AppStore>((set, get) => {
         void audioEngine.play();
         return;
       }
+
+      if (
+        state.jamStatus === "connected" &&
+        state.jamSettings &&
+        state.jamSettings.mode !== "radio"
+      ) {
+        const isStaff = state.jamRole === "host" || state.jamRole === "dj";
+        if (isStaff || state.jamGuestCanControl) {
+          jamClient.sendTrackEnded(state.currentTrack.id);
+          return;
+        }
+        return;
+      }
       void get().playNext();
     },
     onError: (message) => {
@@ -4353,11 +4560,25 @@ export const useAppStore = create<AppStore>((set, get) => {
     genesisProSyncing: false,
     jamStatus: "disconnected",
     jamError: null,
+    jamErrorCode: null,
     jamRoomCode: null,
     jamRole: null,
+    jamHostGraceUntilMs: null,
     jamMembers: [],
     jamGuestCanControl: false,
+    jamSettings: null,
     jamQueue: [],
+    jamVoteSkipIds: [],
+    jamChat: [],
+    jamReactions: [],
+    jamPublicRooms: [],
+    jamPublicRoomsLoading: false,
+    jamFriendCode: cachedFriends.friendCode,
+    jamFriends: cachedFriends.friends,
+    jamIncomingRequests: [],
+    jamOutgoingRequests: [],
+    jamFriendsLoading: false,
+    jamPendingPinCode: null,
 
     currentTrack: IDLE_TRACK,
     currentTrackRaw: null,
@@ -6058,14 +6279,34 @@ export const useAppStore = create<AppStore>((set, get) => {
       persistCurrentSettings();
     },
 
-    setJamModalOpen: (open) => set({ jamModalOpen: open }),
+    setJamModalOpen: (open) => {
+      if (isMobilePlatform()) {
+        set({ jamModalOpen: open });
+      } else {
+        set((s) => ({
+          jamModalOpen: open,
+          drawer: open ? "jam" : s.drawer === "jam" ? "closed" : s.drawer,
+        }));
+      }
+    },
+
+    openJamPanel: () => {
+      if (isMobilePlatform()) {
+        set({ jamModalOpen: true });
+      } else {
+        set((s) => ({
+          drawer: s.drawer === "jam" ? "closed" : "jam",
+          jamModalOpen: false,
+        }));
+      }
+    },
 
     setJamRelayUrl: (url) => {
       set({ jamRelayUrl: url.trim() });
       persistCurrentSettings();
     },
 
-    createJamRoom: async () => {
+    createJamRoom: async (settings) => {
       const s = get();
       const relayUrl = s.jamRelayUrl.trim() || DEFAULT_GENESIS_RELAY_URL;
       let token = s.genesisProToken;
@@ -6077,12 +6318,18 @@ export const useAppStore = create<AppStore>((set, get) => {
         set({
           jamStatus: "error",
           jamError: "Для создания Jam-комнаты нужна подписка Genesis Pro",
+          jamErrorCode: "pro_required",
         });
         return;
       }
-      set({ jamStatus: "connecting", jamError: null });
+      resetJamSyncWatermarks();
+      set({ jamStatus: "connecting", jamError: null, jamErrorCode: null, jamPendingPinCode: null });
       try {
-        const { roomCode } = await createProJamRoom(relayUrl, token);
+        const { roomCode, settings: createdSettings } = await createProJamRoom(
+          relayUrl,
+          token,
+          settings,
+        );
         const clientId =
           s.bootstrap?.deviceId || `jam-${Math.random().toString(36).slice(2, 10)}`;
         const clientName =
@@ -6090,42 +6337,43 @@ export const useAppStore = create<AppStore>((set, get) => {
           s.account?.account.displayName ||
           s.account?.account.login ||
           "Host";
-        set({ jamRoomCode: roomCode, jamRole: "host", jamError: null });
-        const ok = jamClient.connect({
+        set({
+          jamRoomCode: roomCode,
+          jamRole: "host",
+          jamSettings: createdSettings ?? null,
+          jamError: null,
+          jamErrorCode: null,
+        });
+        jamClient.connect({
           relayUrl,
           roomCode,
           clientId,
           clientName,
           token,
+          pin: settings?.pin ?? null,
         });
-        if (ok) {
-          window.setTimeout(() => {
-            const cur = get();
-            if (cur.jamStatus === "connected") {
-              jamClient.sendStateUpdate({
-                track: buildLocalJamTrack(cur),
-                isPlaying: cur.isPlaying,
-                positionSec: cur.positionSec,
-              });
-            }
-          }, 700);
-        }
       } catch (err) {
         set({
           jamStatus: "error",
           jamError: err instanceof Error ? err.message : String(err),
+          jamErrorCode: "create_failed",
         });
       }
     },
 
-    joinJamRoom: (rawCode) => {
+    joinJamRoom: (rawCodeOrUrl, pin) => {
       const s = get();
       const relayUrl = s.jamRelayUrl.trim() || DEFAULT_GENESIS_RELAY_URL;
-      const code = normalizeJamRoomCode(rawCode);
-      if (code.length < 4) {
-        set({ jamStatus: "error", jamError: "Invalid room code" });
+      const parsed = parseJamInviteInput(rawCodeOrUrl);
+      if (!parsed) {
+        set({
+          jamStatus: "error",
+          jamError: "Неверный код или ссылка комнаты",
+          jamErrorCode: "invalid_code",
+        });
         return;
       }
+      resetJamSyncWatermarks();
       const clientId =
         s.bootstrap?.deviceId || `jam-${Math.random().toString(36).slice(2, 10)}`;
       const clientName =
@@ -6133,15 +6381,24 @@ export const useAppStore = create<AppStore>((set, get) => {
         s.account?.account.displayName ||
         s.account?.account.login ||
         "Guest";
-      set({ jamRoomCode: code, jamRole: "guest", jamError: null });
+      set({
+        jamRoomCode: parsed.code,
+        jamRole: "guest",
+        jamError: null,
+        jamErrorCode: null,
+        jamPendingPinCode: null,
+      });
       jamClient.connect({
         relayUrl,
-        roomCode: code,
+        roomCode: parsed.code,
         clientId,
         clientName,
         token: s.genesisProToken,
+        pin: pin ?? parsed.pin ?? null,
       });
     },
+
+    clearJamPendingPin: () => set({ jamPendingPinCode: null, jamError: null, jamErrorCode: null }),
 
     refreshGenesisProStatus: async () => {
       const s = get();
@@ -6253,16 +6510,30 @@ export const useAppStore = create<AppStore>((set, get) => {
     },
 
     leaveJamRoom: () => {
+      resetJamSyncWatermarks();
       jamClient.disconnect(true);
       set({
         jamStatus: "disconnected",
         jamError: null,
+        jamErrorCode: null,
         jamRoomCode: null,
         jamRole: null,
+        jamHostGraceUntilMs: null,
         jamMembers: [],
         jamGuestCanControl: false,
+        jamSettings: null,
         jamQueue: [],
+        jamVoteSkipIds: [],
+        jamChat: [],
+        jamReactions: [],
+        jamPendingPinCode: null,
       });
+    },
+
+    closeJamRoom: () => {
+      const s = get();
+      if (s.jamRole !== "host" || s.jamStatus !== "connected") return;
+      jamClient.sendCloseRoom();
     },
 
     addCurrentTrackToJamQueue: () => {
@@ -6272,11 +6543,170 @@ export const useAppStore = create<AppStore>((set, get) => {
       jamClient.sendQueueAdd(tr);
     },
 
+    addTrackToJamQueue: (track) => {
+      const s = get();
+      if (s.jamStatus !== "connected") return;
+      jamClient.sendQueueAdd(trackItemToJamTrack(track));
+    },
+
+    removeJamQueueItem: (uid) => {
+      if (get().jamStatus !== "connected") return;
+      jamClient.sendQueueRemove(uid);
+    },
+
+    reorderJamQueueItem: (uid, toIndex) => {
+      if (get().jamStatus !== "connected") return;
+      jamClient.sendQueueReorder(uid, toIndex);
+    },
+
+    playJamQueueItemNow: (uid) => {
+      if (get().jamStatus !== "connected") return;
+      jamClient.sendQueuePlayNow(uid);
+    },
+
+    voteSkipJamTrack: () => {
+      if (get().jamStatus !== "connected") return;
+      jamClient.sendVoteSkip();
+    },
+
+    sendJamChatMessage: (text) => {
+      const clean = text.trim();
+      if (!clean || get().jamStatus !== "connected") return;
+      jamClient.sendChatMessage(clean);
+    },
+
+    sendJamReaction: (emoji) => {
+      if (get().jamStatus !== "connected") return;
+      jamClient.sendReaction(emoji);
+    },
+
     setJamGuestCanControl: (allowed) => {
       const s = get();
       if (s.jamRole !== "host" || s.jamStatus !== "connected") return;
-      set({ jamGuestCanControl: allowed });
-      jamClient.sendSetPermissions(allowed);
+      set({
+        jamGuestCanControl: allowed,
+        jamSettings: s.jamSettings ? { ...s.jamSettings, guestCanControl: allowed } : null,
+      });
+      jamClient.sendUpdateSettings({ guestCanControl: allowed });
+    },
+
+    updateJamRoomSettings: (settings) => {
+      const s = get();
+      if (s.jamRole !== "host" || s.jamStatus !== "connected") return;
+      jamClient.sendUpdateSettings(settings);
+    },
+
+    setJamMemberRole: (targetClientId, role) => {
+      const s = get();
+      if (s.jamRole !== "host" || s.jamStatus !== "connected") return;
+      jamClient.sendSetRole(targetClientId, role);
+    },
+
+    kickJamMember: (targetClientId) => {
+      if (get().jamStatus !== "connected") return;
+      jamClient.sendKickMember(targetClientId);
+    },
+
+    banJamMember: (targetClientId) => {
+      const s = get();
+      if (s.jamRole !== "host" || s.jamStatus !== "connected") return;
+      jamClient.sendBanMember(targetClientId);
+    },
+
+    transferJamHost: (targetClientId) => {
+      const s = get();
+      if (s.jamRole !== "host" || s.jamStatus !== "connected") return;
+      jamClient.sendTransferHost(targetClientId);
+    },
+
+    loadPublicJamRooms: async () => {
+      const relayUrl = get().jamRelayUrl.trim() || DEFAULT_GENESIS_RELAY_URL;
+      set({ jamPublicRoomsLoading: true });
+      try {
+        const rooms = await fetchPublicJamRooms(relayUrl);
+        set({ jamPublicRooms: rooms, jamPublicRoomsLoading: false });
+      } catch {
+        set({ jamPublicRoomsLoading: false });
+      }
+    },
+
+    loadJamFriends: async () => {
+      let s = get();
+      const relayUrl = s.jamRelayUrl.trim() || DEFAULT_GENESIS_RELAY_URL;
+      let token = s.genesisProToken;
+      if (!token && isTauriRuntime()) {
+        const authRes = await get().syncGenesisProWithYandex();
+        if (authRes.ok) token = get().genesisProToken;
+      }
+      if (!token) return;
+      set({ jamFriendsLoading: true });
+      try {
+        const payload = await fetchFriends(relayUrl, token);
+        saveCachedJamFriends(payload.friendCode || null, payload.friends);
+        set({
+          jamFriendCode: payload.friendCode || null,
+          jamFriends: payload.friends,
+          jamIncomingRequests: payload.incoming,
+          jamOutgoingRequests: payload.outgoing,
+          jamFriendsLoading: false,
+        });
+      } catch {
+        set({ jamFriendsLoading: false });
+      }
+    },
+
+    sendJamFriendRequest: async (params) => {
+      let s = get();
+      const relayUrl = s.jamRelayUrl.trim() || DEFAULT_GENESIS_RELAY_URL;
+      let token = s.genesisProToken;
+      if (!token && isTauriRuntime()) {
+        const authRes = await get().syncGenesisProWithYandex();
+        if (authRes.ok) token = get().genesisProToken;
+      }
+      if (!token) return { ok: false, error: "Нужна авторизация в аккаунте Яндекса" };
+      try {
+        const res = await sendFriendRequest(relayUrl, token, params);
+        void get().loadJamFriends();
+        return res;
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    },
+
+    respondJamFriendRequest: async (userId, action) => {
+      const s = get();
+      if (!s.genesisProToken) return;
+      const relayUrl = s.jamRelayUrl.trim() || DEFAULT_GENESIS_RELAY_URL;
+      try {
+        await respondFriendRequest(relayUrl, s.genesisProToken, userId, action);
+        void get().loadJamFriends();
+      } catch {
+        // ignore
+      }
+    },
+
+    removeJamFriend: async (userId) => {
+      const s = get();
+      if (!s.genesisProToken) return;
+      const relayUrl = s.jamRelayUrl.trim() || DEFAULT_GENESIS_RELAY_URL;
+      try {
+        await removeJamFriendApi(relayUrl, s.genesisProToken, userId);
+        void get().loadJamFriends();
+      } catch {
+        // ignore
+      }
+    },
+
+    handleJamInviteDeepLink: (rawUrl) => {
+      const parsed = parseJamInviteInput(rawUrl);
+      if (!parsed) return false;
+      if (isMobilePlatform()) {
+        set({ jamModalOpen: true });
+      } else {
+        set({ drawer: "jam", jamModalOpen: false });
+      }
+      get().joinJamRoom(parsed.code, parsed.pin ?? null);
+      return true;
     },
 
     togglePlay: () => {

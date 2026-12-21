@@ -293,9 +293,13 @@ export function App() {
     document.addEventListener("visibilitychange", onVisibilityChange);
     window.addEventListener("genesis:foreground-reconcile", runForegroundReconcile);
     window.__genesisForegroundReconcile = runForegroundReconcile;
-    window.__genesisOpenExternalUrl = (url: string) => {
+    const handleExternalUrl = (url: string) => {
+      if (useAppStore.getState().handleJamInviteDeepLink(url)) {
+        return;
+      }
       void openYandexMusicUrl(url);
     };
+    window.__genesisOpenExternalUrl = handleExternalUrl;
     window.__genesisWidgetCommand = (rawJson: string) => {
       void handleWidgetCommand(rawJson);
     };
@@ -521,6 +525,15 @@ export function App() {
       },
     );
 
+    const unlistenDeepLinkPromise = listen<string>(
+      "genesis-deep-link",
+      (event) => {
+        if (typeof event.payload === "string" && event.payload.trim()) {
+          handleExternalUrl(event.payload);
+        }
+      },
+    );
+
     return () => {
       window.removeEventListener("contextmenu", onContextMenu);
       window.removeEventListener("keydown", onKeyDown);
@@ -540,6 +553,7 @@ export function App() {
       unlistenWinMediaPromise.then((unlisten) => unlisten());
       unlistenTrayPromise.then((unlisten) => unlisten());
       unlistenWindowVisPromise.then((unlisten) => unlisten());
+      unlistenDeepLinkPromise.then((unlisten) => unlisten());
     };
   }, [
     setBootstrap,

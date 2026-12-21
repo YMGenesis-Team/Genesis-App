@@ -45,6 +45,8 @@ import { LocalFilesView } from "../features/local/LocalFilesView";
 import { AddonPageView } from "../addons/components/AddonPageView";
 import { LyricsView } from "../features/lyrics/LyricsView";
 import { JamModal } from "../features/jam/JamModal";
+import { JamDrawerContent } from "../features/jam/JamDrawerContent";
+import { JamMiniBar } from "../features/jam/JamMiniBar";
 import { CarModeOverlay } from "../features/player/CarModeOverlay";
 import { NowPlayingOverlay } from "../features/player/NowPlayingOverlay";
 import { PlayerBar } from "../features/player/PlayerBar";
@@ -1103,43 +1105,53 @@ export function DesktopShell() {
 
         {/* Right Drawer */}
         {drawer !== "closed" && (
-          <aside className="relative z-20 flex w-76 shrink-0 flex-col bg-bg/65 p-4 pb-24 backdrop-blur-md">
-            <h2 className="mb-3 text-xs font-bold text-muted">
-              {drawer === "queue" ? t("app.ochered") : t("app.teksty")}
-            </h2>
-
-            {drawer === "queue" ? (
-              queue.length > 0 || playHistory.length > 0 ? (
-                <div className="flex-1 space-y-0.5 overflow-y-auto">
-                  {queue.slice(Math.max(0, queueIndex + 1)).map((t, i) => (
-                    <button
-                      key={`q-${t.id}-${i}`}
-                      onClick={() =>
-                        void playTrack(t, queue, { fromWave: waveActive })
-                      }
-                      className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs transition-colors hover:bg-hover"
-                    >
-                      <span className="w-5 text-right font-mono tabular-nums text-subtle">
-                        {i + 1}
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate font-medium text-fg">
-                          {t.title}
-                        </div>
-                        <div className="truncate text-xs text-muted">
-                          {t.artist}
-                        </div>
-                      </div>
-                    </button>
-                  ))}
-                </div>
-              ) : (
-                <div className="flex flex-1 items-center justify-center p-6 text-center text-xs text-muted">
-                  {t("app.ochered_pusta")}
-                </div>
-              )
+          <aside
+            className={`relative z-20 flex shrink-0 flex-col bg-bg/65 p-4 pb-24 backdrop-blur-md ${
+              drawer === "jam" ? "w-88" : "w-76"
+            }`}
+          >
+            {drawer === "jam" ? (
+              <JamDrawerContent onClose={() => useAppStore.getState().toggleDrawer("jam")} />
             ) : (
-              <LyricsView compact />
+              <>
+                <h2 className="mb-3 text-xs font-bold text-muted">
+                  {drawer === "queue" ? t("app.ochered") : t("app.teksty")}
+                </h2>
+
+                {drawer === "queue" ? (
+                  queue.length > 0 || playHistory.length > 0 ? (
+                    <div className="flex-1 space-y-0.5 overflow-y-auto">
+                      {queue.slice(Math.max(0, queueIndex + 1)).map((t, i) => (
+                        <button
+                          key={`q-${t.id}-${i}`}
+                          onClick={() =>
+                            void playTrack(t, queue, { fromWave: waveActive })
+                          }
+                          className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs transition-colors hover:bg-hover"
+                        >
+                          <span className="w-5 text-right font-mono tabular-nums text-subtle">
+                            {i + 1}
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate font-medium text-fg">
+                              {t.title}
+                            </div>
+                            <div className="truncate text-xs text-muted">
+                              {t.artist}
+                            </div>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="flex flex-1 items-center justify-center p-6 text-center text-xs text-muted">
+                      {t("app.ochered_pusta")}
+                    </div>
+                  )
+                ) : (
+                  <LyricsView compact />
+                )}
+              </>
             )}
           </aside>
         )}
@@ -1213,6 +1225,7 @@ export function DesktopShell() {
           <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
             {mainAndDrawer}
             <div className="pointer-events-auto absolute inset-x-0 bottom-0 z-30">
+              <JamMiniBar className="mx-3 mb-1.5" />
               <PlayerBar />
             </div>
           </div>
@@ -1223,6 +1236,7 @@ export function DesktopShell() {
 
       {!playerBarInset && (
         <div className="pointer-events-auto absolute inset-x-0 bottom-0 z-30">
+          <JamMiniBar className="mx-4 mb-1.5" />
           <PlayerBar />
         </div>
       )}

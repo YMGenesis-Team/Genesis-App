@@ -367,7 +367,14 @@ class MainActivity : TauriActivity() {
 
   private fun captureDeepLink(intent: Intent?) {
     val raw = intent?.dataString?.trim()
-    if (!raw.isNullOrEmpty() && (raw.contains("music.yandex.") || raw.startsWith("yandexmusic://"))) {
+    if (
+      !raw.isNullOrEmpty() && (
+        raw.contains("music.yandex.") ||
+        raw.startsWith("yandexmusic://") ||
+        raw.startsWith("ymgenesis://") ||
+        raw.contains("genesis-music.vercel.app/jam")
+      )
+    ) {
       pendingDeepLinkUrl = raw
       val wv = mainWebView ?: return
       val quoted = org.json.JSONObject.quote(raw)
