@@ -9,7 +9,7 @@ import {
   MusicNote,
   Playlist,
   User,
-} from "@phosphor-icons/react";
+} from "../icons";
 import { WaveIcon } from "../components/GenesisIcons";
 import { playlistKey, useAppStore } from "../store/appStore";
 

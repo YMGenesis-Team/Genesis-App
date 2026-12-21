@@ -8,7 +8,7 @@ import {
   Plus,
   User,
   X,
-} from "@phosphor-icons/react";
+} from "../../icons";
 import { useTranslation } from "react-i18next";
 import type { PlaylistItem, TrackItem } from "../../api/tauriApi";
 import i18n from "../../i18n";

@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
-import { ArrowLeft, CaretRight, MagnifyingGlass, X } from "@phosphor-icons/react";
+import { ArrowLeft, CaretRight, MagnifyingGlass, X } from "../../icons";
 import { useAppStore } from "../../store/appStore";
 import { triggerHaptic } from "../../utils/haptics";
 import { useIsMobile } from "../../utils/isMobile";

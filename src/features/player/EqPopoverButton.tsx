@@ -6,7 +6,7 @@ import {
   MoonStars,
   SpeakerHigh,
   Waveform,
-} from "@phosphor-icons/react";
+} from "../../icons";
 import { audioEngine, type AudioOutputDevice } from "../../audio/audioEngine";
 import { useAppStore } from "../../store/appStore";
 import { useIsMobile } from "../../utils/isMobile";

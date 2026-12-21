@@ -1,4 +1,4 @@
-import { CheckCircle, Info, Warning, WarningCircle, X } from "@phosphor-icons/react";
+import { CheckCircle, Info, Warning, WarningCircle, X } from "../../icons";
 import { useAddonStore } from "../addonStore";
 
 export function AddonToastHost() {

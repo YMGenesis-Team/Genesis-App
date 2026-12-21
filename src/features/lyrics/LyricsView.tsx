@@ -7,7 +7,7 @@ import {
   Crosshair,
   Quotes,
   Translate,
-} from "@phosphor-icons/react";
+} from "../../icons";
 import { LyricsIcon } from "../../components/GenesisIcons";
 import {
   isTauriRuntime,

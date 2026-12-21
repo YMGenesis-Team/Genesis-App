@@ -10,7 +10,7 @@ import {
   PuzzlePiece,
   Trash,
   WarningCircle,
-} from "@phosphor-icons/react";
+} from "../../icons";
 import { useTranslation } from "react-i18next";
 import { isTauriRuntime } from "../../api/tauriApi";
 import { addonRuntime } from "../addonRuntime";

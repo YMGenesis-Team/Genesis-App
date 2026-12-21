@@ -1,4 +1,4 @@
-import { ArrowsClockwise, PuzzlePiece } from "@phosphor-icons/react";
+import { ArrowsClockwise, PuzzlePiece } from "../../icons";
 import { useTranslation } from "react-i18next";
 import { addonRuntime } from "../addonRuntime";
 import { useAddonStore } from "../addonStore";

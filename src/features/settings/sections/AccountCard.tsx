@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
-import { SignIn, SignOut, User } from "@phosphor-icons/react";
+import { SignIn, SignOut, User } from "../../../icons";
 import { isTauriRuntime, tauriApi } from "../../../api/tauriApi";
 import { useAppStore } from "../../../store/appStore";
 

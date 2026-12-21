@@ -14,7 +14,7 @@ import {
   SpeakerHigh,
   Television,
   X,
-} from "@phosphor-icons/react";
+} from "../../icons";
 import { isTauriRuntime, type YnisonDevice } from "../../api/tauriApi";
 import { useAppStore } from "../../store/appStore";
 import { resolveDeviceCategory } from "../../utils/deviceSync";

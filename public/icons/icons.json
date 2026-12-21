@@ -1,0 +1,2255 @@
+{
+  "$schema": "Genesis Icon Manifest: paths are relative to public/icons/. Each entry can be a string path (for all weights) or an object { default, variants, colorMode, scale, description, usedIn }. colorMode: \"auto\" (.svg -> tint currentColor, .png/.webp/.jpg -> original colors) | \"tint\" | \"original\".",
+  "version": 1,
+  "ui": {
+    "ArrowCircleUp": {
+      "default": "ui/bold/arrow-circle-up.svg",
+      "variants": {
+        "bold": "ui/bold/arrow-circle-up.svg"
+      },
+      "colorMode": "auto",
+      "description": "Arrow Circle Up",
+      "usedIn": [
+        "src/addons/components/AddonCatalogView.tsx",
+        "src/features/settings/sections/AddonsSection.tsx"
+      ]
+    },
+    "ArrowClockwise": {
+      "default": "ui/regular/arrow-clockwise.svg",
+      "variants": {
+        "bold": "ui/bold/arrow-clockwise.svg",
+        "regular": "ui/regular/arrow-clockwise.svg"
+      },
+      "colorMode": "auto",
+      "description": "Arrow Clockwise",
+      "usedIn": [
+        "src/app/DesktopShell.tsx",
+        "src/features/devices/DevicesDrawer.tsx",
+        "src/features/jam/JamDrawerContent.tsx",
+        "src/features/lyrics/LyricsView.tsx",
+        "src/features/playlists/PlaylistsView.tsx",
+        "src/features/settings/sections/AppPerformanceSection.tsx",
+        "src/features/settings/sections/PlaybackAudioSection.tsx",
+        "src/features/settings/sections/PlayerNowPlayingSection.tsx",
+        "src/features/tracks/LikedTracksView.tsx"
+      ]
+    },
+    "ArrowCounterClockwise": {
+      "default": "ui/bold/arrow-counter-clockwise.svg",
+      "variants": {
+        "bold": "ui/bold/arrow-counter-clockwise.svg"
+      },
+      "colorMode": "auto",
+      "description": "Arrow Counter Clockwise",
+      "usedIn": [
+        "src/addons/components/AddonSettingsForm.tsx",
+        "src/features/lyrics/LyricsView.tsx",
+        "src/features/playlists/PlaylistCoverModal.tsx",
+        "src/features/settings/GraphicEqualizer.tsx",
+        "src/features/settings/sections/AppearanceSection.tsx",
+        "src/features/settings/sections/LyricsSection.tsx",
+        "src/features/stats/StatsView.tsx",
+        "src/features/tracks/TrackContextMenuModals.tsx",
+        "src/features/wave/WaveSettingsModal.tsx"
+      ]
+    },
+    "ArrowDown": {
+      "default": "ui/bold/arrow-down.svg",
+      "variants": {
+        "bold": "ui/bold/arrow-down.svg"
+      },
+      "colorMode": "auto",
+      "description": "Arrow Down",
+      "usedIn": [
+        "src/features/collection/DesktopCollectionView.tsx",
+        "src/features/collection/MobileCollectionView.tsx",
+        "src/features/jam/JamDrawerContent.tsx",
+        "src/features/settings/sections/LyricsSection.tsx",
+        "src/features/tracks/TrackList.tsx"
+      ]
+    },
+    "ArrowLeft": {
+      "default": "ui/bold/arrow-left.svg",
+      "variants": {
+        "bold": "ui/bold/arrow-left.svg"
+      },
+      "colorMode": "auto",
+      "description": "Arrow Left",
+      "usedIn": [
+        "src/app/MobileShell.tsx",
+        "src/features/common/Section.tsx",
+        "src/features/settings/SettingsPrimitives.tsx",
+        "src/features/settings/SettingsView.tsx"
+      ]
+    },
+    "ArrowsClockwise": {
+      "default": "ui/bold/arrows-clockwise.svg",
+      "variants": {
+        "bold": "ui/bold/arrows-clockwise.svg"
+      },
+      "colorMode": "auto",
+      "description": "Arrows Clockwise",
+      "usedIn": [
+        "src/addons/components/AddonCatalogView.tsx",
+        "src/addons/components/AddonPageView.tsx",
+        "src/features/home/HomeView.tsx",
+        "src/features/settings/sections/AddonsSection.tsx"
+      ]
+    },
+    "ArrowsLeftRight": {
+      "default": "ui/bold/arrows-left-right.svg",
+      "variants": {
+        "bold": "ui/bold/arrows-left-right.svg"
+      },
+      "colorMode": "auto",
+      "description": "Arrows Left Right",
+      "usedIn": [
+        "src/features/stats/StatsSyncDialog.tsx",
+        "src/features/stats/StatsView.tsx"
+      ]
+    },
+    "ArrowsOutSimple": {
+      "default": "ui/regular/arrows-out-simple.svg",
+      "variants": {
+        "bold": "ui/bold/arrows-out-simple.svg",
+        "regular": "ui/regular/arrows-out-simple.svg"
+      },
+      "colorMode": "auto",
+      "description": "Arrows Out Simple",
+      "usedIn": [
+        "src/features/player/PlayerBar.tsx"
+      ]
+    },
+    "ArrowSquareOut": {
+      "default": "ui/regular/arrow-square-out.svg",
+      "variants": {
+        "bold": "ui/bold/arrow-square-out.svg",
+        "duotone": "ui/duotone/arrow-square-out.svg",
+        "fill": "ui/fill/arrow-square-out.svg",
+        "regular": "ui/regular/arrow-square-out.svg"
+      },
+      "colorMode": "auto",
+      "description": "Arrow Square Out",
+      "usedIn": [
+        "src/addons/icons.tsx",
+        "src/features/updates/WhatsNewModal.tsx"
+      ]
+    },
+    "ArrowUp": {
+      "default": "ui/bold/arrow-up.svg",
+      "variants": {
+        "bold": "ui/bold/arrow-up.svg"
+      },
+      "colorMode": "auto",
+      "description": "Arrow Up",
+      "usedIn": [
+        "src/features/jam/JamDrawerContent.tsx",
+        "src/features/settings/sections/LyricsSection.tsx"
+      ]
+    },
+    "Bell": {
+      "default": "ui/regular/bell.svg",
+      "variants": {
+        "bold": "ui/bold/bell.svg",
+        "duotone": "ui/duotone/bell.svg",
+        "fill": "ui/fill/bell.svg",
+        "regular": "ui/regular/bell.svg"
+      },
+      "colorMode": "auto",
+      "description": "Bell",
+      "usedIn": [
+        "src/addons/icons.tsx"
+      ]
+    },
+    "BellSimple": {
+      "default": "ui/bold/bell-simple.svg",
+      "variants": {
+        "bold": "ui/bold/bell-simple.svg"
+      },
+      "colorMode": "auto",
+      "description": "Bell Simple",
+      "usedIn": [
+        "src/features/catalog/ArtistView.tsx"
+      ]
+    },
+    "Bluetooth": {
+      "default": "ui/bold/bluetooth.svg",
+      "variants": {
+        "bold": "ui/bold/bluetooth.svg"
+      },
+      "colorMode": "auto",
+      "description": "Bluetooth",
+      "usedIn": [
+        "src/features/player/CarModeOverlay.tsx",
+        "src/features/settings/sections/PlaybackAudioSection.tsx"
+      ]
+    },
+    "BookmarkSimple": {
+      "default": "ui/regular/bookmark-simple.svg",
+      "variants": {
+        "bold": "ui/bold/bookmark-simple.svg",
+        "duotone": "ui/duotone/bookmark-simple.svg",
+        "fill": "ui/fill/bookmark-simple.svg",
+        "regular": "ui/regular/bookmark-simple.svg"
+      },
+      "colorMode": "auto",
+      "description": "Закладка / лайкнутые плейлисты (Bookmark Simple)",
+      "usedIn": [
+        "src/components/GenesisIcons.tsx",
+        "src/features/collection/DesktopCollectionView.tsx",
+        "src/features/collection/MobileCollectionView.tsx"
+      ]
+    },
+    "Broadcast": {
+      "default": "ui/regular/broadcast.svg",
+      "variants": {
+        "bold": "ui/bold/broadcast.svg",
+        "duotone": "ui/duotone/broadcast.svg",
+        "fill": "ui/fill/broadcast.svg",
+        "regular": "ui/regular/broadcast.svg"
+      },
+      "colorMode": "auto",
+      "description": "Broadcast",
+      "usedIn": [
+        "src/addons/icons.tsx",
+        "src/features/jam/JamDrawerContent.tsx"
+      ]
+    },
+    "CalendarBlank": {
+      "default": "ui/bold/calendar-blank.svg",
+      "variants": {
+        "bold": "ui/bold/calendar-blank.svg",
+        "duotone": "ui/duotone/calendar-blank.svg"
+      },
+      "colorMode": "auto",
+      "description": "Calendar Blank",
+      "usedIn": [
+        "src/features/catalog/ArtistView.tsx"
+      ]
+    },
+    "Camera": {
+      "default": "ui/duotone/camera.svg",
+      "variants": {
+        "duotone": "ui/duotone/camera.svg"
+      },
+      "colorMode": "auto",
+      "description": "Camera",
+      "usedIn": [
+        "src/app/DesktopShell.tsx",
+        "src/app/MobileShell.tsx",
+        "src/features/playlists/PlaylistCoverModal.tsx",
+        "src/features/playlists/PlaylistsView.tsx"
+      ]
+    },
+    "Car": {
+      "default": "ui/fill/car.svg",
+      "variants": {
+        "fill": "ui/fill/car.svg"
+      },
+      "colorMode": "auto",
+      "description": "Car",
+      "usedIn": [
+        "src/features/player/CarModeOverlay.tsx",
+        "src/features/settings/sections/PlaybackAudioSection.tsx"
+      ]
+    },
+    "CaretDown": {
+      "default": "ui/bold/caret-down.svg",
+      "variants": {
+        "bold": "ui/bold/caret-down.svg"
+      },
+      "colorMode": "auto",
+      "description": "Caret Down",
+      "usedIn": [
+        "src/features/player/NowPlayingOverlay.tsx",
+        "src/features/stats/StatsRecentSection.tsx",
+        "src/features/stats/StatsTopSection.tsx"
+      ]
+    },
+    "CaretLeft": {
+      "default": "ui/bold/caret-left.svg",
+      "variants": {
+        "bold": "ui/bold/caret-left.svg"
+      },
+      "colorMode": "auto",
+      "description": "Caret Left",
+      "usedIn": [
+        "src/app/TitleBar.tsx",
+        "src/components/HorizontalShelf.tsx",
+        "src/components/ImageLightbox.tsx",
+        "src/features/home/HomeView.tsx",
+        "src/features/stats/StatsView.tsx",
+        "src/features/stats/WrappedModal.tsx"
+      ]
+    },
+    "CaretRight": {
+      "default": "ui/bold/caret-right.svg",
+      "variants": {
+        "bold": "ui/bold/caret-right.svg"
+      },
+      "colorMode": "auto",
+      "description": "Caret Right",
+      "usedIn": [
+        "src/app/TitleBar.tsx",
+        "src/components/HorizontalShelf.tsx",
+        "src/components/ImageLightbox.tsx",
+        "src/features/collection/DesktopCollectionView.tsx",
+        "src/features/collection/MobileCollectionView.tsx",
+        "src/features/common/Section.tsx",
+        "src/features/home/HomeView.tsx",
+        "src/features/settings/SettingsPrimitives.tsx",
+        "src/features/settings/SettingsView.tsx",
+        "src/features/stats/StatsTopSection.tsx",
+        "src/features/stats/StatsView.tsx",
+        "src/features/stats/WrappedModal.tsx",
+        "src/features/tracks/TrackContextMenu.tsx",
+        "src/features/tracks/TrackContextMenuModals.tsx"
+      ]
+    },
+    "CaretUp": {
+      "default": "ui/bold/caret-up.svg",
+      "variants": {
+        "bold": "ui/bold/caret-up.svg"
+      },
+      "colorMode": "auto",
+      "description": "Caret Up",
+      "usedIn": [
+        "src/features/stats/StatsRecentSection.tsx",
+        "src/features/stats/StatsTopSection.tsx"
+      ]
+    },
+    "ChartBar": {
+      "default": "ui/regular/chart-bar.svg",
+      "variants": {
+        "bold": "ui/bold/chart-bar.svg",
+        "duotone": "ui/duotone/chart-bar.svg",
+        "fill": "ui/fill/chart-bar.svg",
+        "regular": "ui/regular/chart-bar.svg"
+      },
+      "colorMode": "auto",
+      "description": "Статистика (Chart Bar)",
+      "usedIn": [
+        "src/addons/icons.tsx",
+        "src/components/GenesisIcons.tsx",
+        "src/features/collection/DesktopCollectionView.tsx",
+        "src/features/collection/MobileCollectionView.tsx",
+        "src/features/stats/StatsView.tsx"
+      ]
+    },
+    "Check": {
+      "default": "ui/regular/check.svg",
+      "variants": {
+        "bold": "ui/bold/check.svg",
+        "duotone": "ui/duotone/check.svg",
+        "fill": "ui/fill/check.svg",
+        "regular": "ui/regular/check.svg"
+      },
+      "colorMode": "auto",
+      "description": "Подтвердить / выбрано (Check)",
+      "usedIn": [
+        "src/addons/components/AddonStorageModal.tsx",
+        "src/addons/icons.tsx",
+        "src/app/DesktopShell.tsx",
+        "src/app/MobileShell.tsx",
+        "src/app/Sidebar.tsx",
+        "src/features/auth/AuthModal.tsx",
+        "src/features/catalog/ArtistView.tsx",
+        "src/features/common/BatchDownloadButton.tsx",
+        "src/features/devices/DevicesDrawer.tsx",
+        "src/features/jam/JamDrawerContent.tsx",
+        "src/features/lyrics/LyricsQuoteModal.tsx",
+        "src/features/player/EqPopoverButton.tsx",
+        "src/features/playlists/PlaylistCoverModal.tsx",
+        "src/features/playlists/PlaylistsView.tsx",
+        "src/features/settings/SettingsPrimitives.tsx",
+        "src/features/settings/sections/AddonsSection.tsx",
+        "src/features/stats/StatsSyncDialog.tsx",
+        "src/features/tracks/TrackContextMenuModals.tsx",
+        "src/features/wave/WaveSettingsModal.tsx"
+      ]
+    },
+    "CheckCircle": {
+      "default": "ui/regular/check-circle.svg",
+      "variants": {
+        "bold": "ui/bold/check-circle.svg",
+        "duotone": "ui/duotone/check-circle.svg",
+        "fill": "ui/fill/check-circle.svg",
+        "regular": "ui/regular/check-circle.svg"
+      },
+      "colorMode": "auto",
+      "description": "Check Circle",
+      "usedIn": [
+        "src/addons/components/AddonCatalogView.tsx",
+        "src/addons/components/AddonToastHost.tsx"
+      ]
+    },
+    "CircleNotch": {
+      "default": "ui/regular/circle-notch.svg",
+      "variants": {
+        "bold": "ui/bold/circle-notch.svg",
+        "regular": "ui/regular/circle-notch.svg"
+      },
+      "colorMode": "auto",
+      "description": "Circle Notch",
+      "usedIn": [
+        "src/app/MobileShell.tsx",
+        "src/features/catalog/ArtistAllViews.tsx",
+        "src/features/common/BatchDownloadButton.tsx",
+        "src/features/jam/JamDrawerContent.tsx",
+        "src/features/lyrics/LyricsView.tsx",
+        "src/features/player/PlayerBar.tsx",
+        "src/features/tracks/FavoriteTracksView.tsx",
+        "src/features/tracks/LikedTracksView.tsx",
+        "src/features/tracks/TrackContextMenu.tsx",
+        "src/features/tracks/TrackList.tsx"
+      ]
+    },
+    "Clock": {
+      "default": "ui/regular/clock.svg",
+      "variants": {
+        "bold": "ui/bold/clock.svg",
+        "duotone": "ui/duotone/clock.svg",
+        "fill": "ui/fill/clock.svg",
+        "regular": "ui/regular/clock.svg"
+      },
+      "colorMode": "auto",
+      "description": "Clock",
+      "usedIn": [
+        "src/addons/icons.tsx",
+        "src/features/stats/StatsView.tsx",
+        "src/features/tracks/TrackList.tsx"
+      ]
+    },
+    "ClockCounterClockwise": {
+      "default": "ui/duotone/clock-counter-clockwise.svg",
+      "variants": {
+        "duotone": "ui/duotone/clock-counter-clockwise.svg"
+      },
+      "colorMode": "auto",
+      "description": "Clock Counter Clockwise",
+      "usedIn": [
+        "src/features/stats/StatsRecentSection.tsx",
+        "src/features/wave/WaveSettingsModal.tsx"
+      ]
+    },
+    "CloudArrowUp": {
+      "default": "ui/regular/cloud-arrow-up.svg",
+      "variants": {
+        "bold": "ui/bold/cloud-arrow-up.svg",
+        "duotone": "ui/duotone/cloud-arrow-up.svg",
+        "fill": "ui/fill/cloud-arrow-up.svg",
+        "regular": "ui/regular/cloud-arrow-up.svg"
+      },
+      "colorMode": "auto",
+      "description": "Cloud Arrow Up",
+      "usedIn": [
+        "src/features/settings/settingsNavigation.ts"
+      ]
+    },
+    "Code": {
+      "default": "ui/regular/code.svg",
+      "variants": {
+        "bold": "ui/bold/code.svg",
+        "duotone": "ui/duotone/code.svg",
+        "fill": "ui/fill/code.svg",
+        "regular": "ui/regular/code.svg"
+      },
+      "colorMode": "auto",
+      "description": "Code",
+      "usedIn": [
+        "src/addons/icons.tsx"
+      ]
+    },
+    "Compass": {
+      "default": "ui/regular/compass.svg",
+      "variants": {
+        "bold": "ui/bold/compass.svg",
+        "duotone": "ui/duotone/compass.svg",
+        "fill": "ui/fill/compass.svg",
+        "regular": "ui/regular/compass.svg"
+      },
+      "colorMode": "auto",
+      "description": "Обзор / Для вас (Compass)",
+      "usedIn": [
+        "src/addons/icons.tsx",
+        "src/app/MobileShell.tsx",
+        "src/components/GenesisIcons.tsx",
+        "src/features/wave/WaveSettingsModal.tsx"
+      ]
+    },
+    "Copy": {
+      "default": "ui/regular/copy.svg",
+      "variants": {
+        "bold": "ui/bold/copy.svg",
+        "duotone": "ui/duotone/copy.svg",
+        "fill": "ui/fill/copy.svg",
+        "regular": "ui/regular/copy.svg"
+      },
+      "colorMode": "auto",
+      "description": "Копировать (Copy)",
+      "usedIn": [
+        "src/addons/components/AddonStorageModal.tsx",
+        "src/addons/icons.tsx",
+        "src/features/auth/AuthModal.tsx",
+        "src/features/jam/JamDrawerContent.tsx",
+        "src/features/lyrics/LyricsQuoteModal.tsx",
+        "src/features/settings/sections/AddonsSection.tsx",
+        "src/features/stats/StatsSyncDialog.tsx",
+        "src/features/stats/WrappedModal.tsx"
+      ]
+    },
+    "CopySimple": {
+      "default": "ui/bold/copy-simple.svg",
+      "variants": {
+        "bold": "ui/bold/copy-simple.svg"
+      },
+      "colorMode": "auto",
+      "description": "Copy Simple",
+      "usedIn": [
+        "src/app/DesktopShell.tsx"
+      ]
+    },
+    "CornersIn": {
+      "default": "ui/regular/corners-in.svg",
+      "variants": {
+        "regular": "ui/regular/corners-in.svg"
+      },
+      "colorMode": "auto",
+      "description": "Corners In",
+      "usedIn": [
+        "src/features/player/NowPlayingOverlay.tsx"
+      ]
+    },
+    "CornersOut": {
+      "default": "ui/regular/corners-out.svg",
+      "variants": {
+        "regular": "ui/regular/corners-out.svg"
+      },
+      "colorMode": "auto",
+      "description": "Corners Out",
+      "usedIn": [
+        "src/features/player/NowPlayingOverlay.tsx"
+      ]
+    },
+    "Crosshair": {
+      "default": "ui/bold/crosshair.svg",
+      "variants": {
+        "bold": "ui/bold/crosshair.svg"
+      },
+      "colorMode": "auto",
+      "description": "Crosshair",
+      "usedIn": [
+        "src/features/lyrics/LyricsView.tsx"
+      ]
+    },
+    "Crown": {
+      "default": "ui/fill/crown.svg",
+      "variants": {
+        "fill": "ui/fill/crown.svg"
+      },
+      "colorMode": "auto",
+      "description": "Crown",
+      "usedIn": [
+        "src/features/collection/DesktopCollectionView.tsx",
+        "src/features/collection/MobileCollectionView.tsx",
+        "src/features/jam/JamDrawerContent.tsx"
+      ]
+    },
+    "Database": {
+      "default": "ui/bold/database.svg",
+      "variants": {
+        "bold": "ui/bold/database.svg",
+        "duotone": "ui/duotone/database.svg"
+      },
+      "colorMode": "auto",
+      "description": "Database",
+      "usedIn": [
+        "src/addons/components/AddonStorageModal.tsx",
+        "src/features/settings/sections/AddonsSection.tsx"
+      ]
+    },
+    "Desktop": {
+      "default": "ui/regular/desktop.svg",
+      "variants": {
+        "bold": "ui/bold/desktop.svg",
+        "duotone": "ui/duotone/desktop.svg",
+        "fill": "ui/fill/desktop.svg",
+        "regular": "ui/regular/desktop.svg"
+      },
+      "colorMode": "auto",
+      "description": "Desktop",
+      "usedIn": [
+        "src/app/MobileShell.tsx",
+        "src/features/devices/DevicesDrawer.tsx",
+        "src/features/devices/DevicesPopoverButton.tsx",
+        "src/features/player/NowPlayingOverlay.tsx",
+        "src/features/player/PlayerBar.tsx",
+        "src/features/settings/settingsNavigation.ts"
+      ]
+    },
+    "DeviceMobile": {
+      "default": "ui/regular/device-mobile.svg",
+      "variants": {
+        "bold": "ui/bold/device-mobile.svg",
+        "duotone": "ui/duotone/device-mobile.svg",
+        "fill": "ui/fill/device-mobile.svg",
+        "regular": "ui/regular/device-mobile.svg"
+      },
+      "colorMode": "auto",
+      "description": "Device Mobile",
+      "usedIn": [
+        "src/app/MobileShell.tsx",
+        "src/features/devices/DevicesDrawer.tsx",
+        "src/features/devices/DevicesPopoverButton.tsx",
+        "src/features/player/NowPlayingOverlay.tsx",
+        "src/features/player/PlayerBar.tsx"
+      ]
+    },
+    "Disc": {
+      "default": "ui/regular/disc.svg",
+      "variants": {
+        "bold": "ui/bold/disc.svg",
+        "duotone": "ui/duotone/disc.svg",
+        "fill": "ui/fill/disc.svg",
+        "regular": "ui/regular/disc.svg"
+      },
+      "colorMode": "auto",
+      "description": "Disc",
+      "usedIn": [
+        "src/app/DesktopShell.tsx",
+        "src/app/MobileShell.tsx",
+        "src/app/Sidebar.tsx",
+        "src/features/catalog/AlbumView.tsx",
+        "src/features/catalog/ArtistView.tsx",
+        "src/features/collection/DesktopCollectionView.tsx",
+        "src/features/collection/MobileCollectionView.tsx",
+        "src/features/common/Cards.tsx",
+        "src/features/foryou/ForYouView.tsx",
+        "src/features/home/HomeView.tsx",
+        "src/features/player/NowPlayingCoverArt.tsx",
+        "src/features/player/NowPlayingOverlay.tsx",
+        "src/features/player/PlayerBar.tsx",
+        "src/features/settings/sections/LyricsSection.tsx",
+        "src/features/stats/StatsRecentSection.tsx",
+        "src/features/stats/StatsTopSection.tsx",
+        "src/features/stats/StatsView.tsx",
+        "src/features/tracks/FavoriteTracksView.tsx",
+        "src/features/tracks/TrackContextMenu.tsx",
+        "src/features/tracks/TrackList.tsx",
+        "src/utils/usePlaybackSourceBadge.ts"
+      ]
+    },
+    "DotsSixVertical": {
+      "default": "ui/bold/dots-six-vertical.svg",
+      "variants": {
+        "bold": "ui/bold/dots-six-vertical.svg"
+      },
+      "colorMode": "auto",
+      "description": "Dots Six Vertical",
+      "usedIn": [
+        "src/app/Sidebar.tsx"
+      ]
+    },
+    "DotsThree": {
+      "default": "ui/bold/dots-three.svg",
+      "variants": {
+        "bold": "ui/bold/dots-three.svg"
+      },
+      "colorMode": "auto",
+      "description": "Dots Three",
+      "usedIn": [
+        "src/features/player/NowPlayingOverlay.tsx",
+        "src/features/player/PlayerBar.tsx",
+        "src/features/stats/StatsTopSection.tsx",
+        "src/features/stats/StatsView.tsx",
+        "src/features/tracks/TrackList.tsx"
+      ]
+    },
+    "DotsThreeVertical": {
+      "default": "ui/bold/dots-three-vertical.svg",
+      "variants": {
+        "bold": "ui/bold/dots-three-vertical.svg"
+      },
+      "colorMode": "auto",
+      "description": "Dots Three Vertical",
+      "usedIn": [
+        "src/features/collection/DesktopCollectionView.tsx",
+        "src/features/collection/MobileCollectionView.tsx",
+        "src/features/foryou/ForYouView.tsx",
+        "src/features/tracks/FavoriteTracksView.tsx"
+      ]
+    },
+    "DownloadSimple": {
+      "default": "ui/regular/download-simple.svg",
+      "variants": {
+        "bold": "ui/bold/download-simple.svg",
+        "duotone": "ui/duotone/download-simple.svg",
+        "fill": "ui/fill/download-simple.svg",
+        "regular": "ui/regular/download-simple.svg"
+      },
+      "colorMode": "auto",
+      "description": "Скачать / офлайн (Download Simple)",
+      "usedIn": [
+        "src/addons/components/AddonCatalogView.tsx",
+        "src/addons/icons.tsx",
+        "src/app/DesktopShell.tsx",
+        "src/app/MobileShell.tsx",
+        "src/components/GenesisIcons.tsx",
+        "src/features/collection/DesktopCollectionView.tsx",
+        "src/features/collection/MobileCollectionView.tsx",
+        "src/features/common/BatchDownloadButton.tsx",
+        "src/features/lyrics/LyricsQuoteModal.tsx",
+        "src/features/settings/sections/DataSyncSection.tsx",
+        "src/features/stats/WrappedModal.tsx",
+        "src/features/tracks/TrackContextMenu.tsx",
+        "src/features/updates/WhatsNewModal.tsx",
+        "src/utils/usePlaybackSourceBadge.ts"
+      ]
+    },
+    "Eye": {
+      "default": "ui/regular/eye.svg",
+      "variants": {
+        "bold": "ui/bold/eye.svg",
+        "duotone": "ui/duotone/eye.svg",
+        "fill": "ui/fill/eye.svg",
+        "regular": "ui/regular/eye.svg"
+      },
+      "colorMode": "auto",
+      "description": "Eye",
+      "usedIn": [
+        "src/addons/icons.tsx",
+        "src/app/Sidebar.tsx",
+        "src/features/devices/DevicesDrawer.tsx"
+      ]
+    },
+    "EyeSlash": {
+      "default": "ui/regular/eye-slash.svg",
+      "variants": {
+        "regular": "ui/regular/eye-slash.svg"
+      },
+      "colorMode": "auto",
+      "description": "Eye Slash",
+      "usedIn": [
+        "src/app/Sidebar.tsx"
+      ]
+    },
+    "Faders": {
+      "default": "ui/regular/faders.svg",
+      "variants": {
+        "regular": "ui/regular/faders.svg"
+      },
+      "colorMode": "auto",
+      "description": "Faders",
+      "usedIn": [
+        "src/features/player/EqPopoverButton.tsx"
+      ]
+    },
+    "Fire": {
+      "default": "ui/fill/fire.svg",
+      "variants": {
+        "duotone": "ui/duotone/fire.svg",
+        "fill": "ui/fill/fire.svg"
+      },
+      "colorMode": "auto",
+      "description": "Fire",
+      "usedIn": [
+        "src/features/stats/StatsView.tsx",
+        "src/features/stats/WrappedModal.tsx"
+      ]
+    },
+    "FloppyDisk": {
+      "default": "ui/bold/floppy-disk.svg",
+      "variants": {
+        "bold": "ui/bold/floppy-disk.svg"
+      },
+      "colorMode": "auto",
+      "description": "Floppy Disk",
+      "usedIn": [
+        "src/features/settings/sections/PlaybackAudioSection.tsx"
+      ]
+    },
+    "Folder": {
+      "default": "ui/regular/folder.svg",
+      "variants": {
+        "bold": "ui/bold/folder.svg",
+        "duotone": "ui/duotone/folder.svg",
+        "fill": "ui/fill/folder.svg",
+        "regular": "ui/regular/folder.svg"
+      },
+      "colorMode": "auto",
+      "description": "Folder",
+      "usedIn": [
+        "src/addons/icons.tsx"
+      ]
+    },
+    "FolderOpen": {
+      "default": "ui/bold/folder-open.svg",
+      "variants": {
+        "bold": "ui/bold/folder-open.svg"
+      },
+      "colorMode": "auto",
+      "description": "Folder Open",
+      "usedIn": [
+        "src/features/settings/sections/AddonsSection.tsx"
+      ]
+    },
+    "FolderPlus": {
+      "default": "ui/regular/folder-plus.svg",
+      "variants": {
+        "regular": "ui/regular/folder-plus.svg"
+      },
+      "colorMode": "auto",
+      "description": "Folder Plus",
+      "usedIn": [
+        "src/features/local/LocalFilesView.tsx"
+      ]
+    },
+    "FolderSimple": {
+      "default": "ui/regular/folder-simple.svg",
+      "variants": {
+        "bold": "ui/bold/folder-simple.svg",
+        "duotone": "ui/duotone/folder-simple.svg",
+        "fill": "ui/fill/folder-simple.svg",
+        "regular": "ui/regular/folder-simple.svg"
+      },
+      "colorMode": "auto",
+      "description": "Локальные файлы / папка (Folder Simple)",
+      "usedIn": [
+        "src/components/GenesisIcons.tsx",
+        "src/features/collection/DesktopCollectionView.tsx",
+        "src/features/collection/MobileCollectionView.tsx",
+        "src/features/local/LocalFilesView.tsx",
+        "src/utils/usePlaybackSourceBadge.ts"
+      ]
+    },
+    "Funnel": {
+      "default": "ui/regular/funnel.svg",
+      "variants": {
+        "bold": "ui/bold/funnel.svg",
+        "duotone": "ui/duotone/funnel.svg",
+        "fill": "ui/fill/funnel.svg",
+        "regular": "ui/regular/funnel.svg"
+      },
+      "colorMode": "auto",
+      "description": "Funnel",
+      "usedIn": [
+        "src/addons/icons.tsx"
+      ]
+    },
+    "GearSix": {
+      "default": "ui/regular/gear-six.svg",
+      "variants": {
+        "bold": "ui/bold/gear-six.svg",
+        "duotone": "ui/duotone/gear-six.svg",
+        "fill": "ui/fill/gear-six.svg",
+        "regular": "ui/regular/gear-six.svg"
+      },
+      "colorMode": "auto",
+      "description": "Настройки (Gear Six)",
+      "usedIn": [
+        "src/addons/icons.tsx",
+        "src/app/MobileShell.tsx",
+        "src/app/Sidebar.tsx",
+        "src/components/GenesisIcons.tsx",
+        "src/features/settings/sections/AddonsSection.tsx",
+        "src/features/settings/settingsNavigation.ts"
+      ]
+    },
+    "Globe": {
+      "default": "ui/regular/globe.svg",
+      "variants": {
+        "bold": "ui/bold/globe.svg",
+        "duotone": "ui/duotone/globe.svg",
+        "fill": "ui/fill/globe.svg",
+        "regular": "ui/regular/globe.svg"
+      },
+      "colorMode": "auto",
+      "description": "Globe",
+      "usedIn": [
+        "src/addons/components/AddonCatalogView.tsx",
+        "src/addons/components/AddonPermissionModal.tsx",
+        "src/addons/icons.tsx",
+        "src/app/MobileShell.tsx",
+        "src/features/devices/DevicesDrawer.tsx",
+        "src/features/devices/DevicesPopoverButton.tsx",
+        "src/features/player/NowPlayingOverlay.tsx",
+        "src/features/player/PlayerBar.tsx",
+        "src/features/playlists/PlaylistsView.tsx",
+        "src/features/settings/sections/AddonsSection.tsx",
+        "src/features/wave/WaveSettingsModal.tsx"
+      ]
+    },
+    "Headphones": {
+      "default": "ui/duotone/headphones.svg",
+      "variants": {
+        "duotone": "ui/duotone/headphones.svg"
+      },
+      "colorMode": "auto",
+      "description": "Headphones",
+      "usedIn": [
+        "src/features/settings/sections/PlaybackAudioSection.tsx"
+      ]
+    },
+    "Heart": {
+      "default": "ui/regular/heart.svg",
+      "variants": {
+        "bold": "ui/bold/heart.svg",
+        "duotone": "ui/duotone/heart.svg",
+        "fill": "ui/fill/heart.svg",
+        "regular": "ui/regular/heart.svg"
+      },
+      "colorMode": "auto",
+      "description": "Лайк / избранный трек (Heart)",
+      "usedIn": [
+        "src/addons/icons.tsx",
+        "src/components/GenesisIcons.tsx",
+        "src/features/catalog/ArtistView.tsx",
+        "src/features/foryou/ForYouView.tsx",
+        "src/features/player/CarModeOverlay.tsx",
+        "src/features/player/HotkeyHudCard.tsx",
+        "src/features/player/NowPlayingOverlay.tsx",
+        "src/features/player/PlayerBar.tsx",
+        "src/features/settings/sections/WidgetsSection.tsx",
+        "src/features/tracks/LikedTracksView.tsx",
+        "src/features/tracks/TrackContextMenu.tsx",
+        "src/features/tracks/TrackList.tsx",
+        "src/utils/usePlaybackSourceBadge.ts"
+      ]
+    },
+    "Heartbeat": {
+      "default": "ui/duotone/heartbeat.svg",
+      "variants": {
+        "duotone": "ui/duotone/heartbeat.svg"
+      },
+      "colorMode": "auto",
+      "description": "Heartbeat",
+      "usedIn": [
+        "src/features/wave/WaveSettingsModal.tsx"
+      ]
+    },
+    "HeartBreak": {
+      "default": "ui/regular/heart-break.svg",
+      "variants": {
+        "bold": "ui/bold/heart-break.svg",
+        "duotone": "ui/duotone/heart-break.svg",
+        "fill": "ui/fill/heart-break.svg",
+        "regular": "ui/regular/heart-break.svg"
+      },
+      "colorMode": "auto",
+      "description": "Дизлайк / не нравится (Heart Break)",
+      "usedIn": [
+        "src/components/GenesisIcons.tsx",
+        "src/features/catalog/ArtistView.tsx",
+        "src/features/collection/DesktopCollectionView.tsx",
+        "src/features/collection/MobileCollectionView.tsx",
+        "src/features/player/HotkeyHudCard.tsx",
+        "src/features/player/NowPlayingOverlay.tsx",
+        "src/features/player/PlayerBar.tsx",
+        "src/features/settings/sections/DataSyncSection.tsx",
+        "src/features/tracks/DislikedTracksView.tsx",
+        "src/features/tracks/TrackContextMenu.tsx",
+        "src/features/tracks/TrackList.tsx"
+      ]
+    },
+    "Image": {
+      "default": "ui/regular/image.svg",
+      "variants": {
+        "bold": "ui/bold/image.svg",
+        "duotone": "ui/duotone/image.svg",
+        "fill": "ui/fill/image.svg",
+        "regular": "ui/regular/image.svg"
+      },
+      "colorMode": "auto",
+      "description": "Image",
+      "usedIn": [
+        "src/addons/icons.tsx",
+        "src/features/playlists/PlaylistCoverModal.tsx"
+      ]
+    },
+    "Images": {
+      "default": "ui/bold/images.svg",
+      "variants": {
+        "bold": "ui/bold/images.svg"
+      },
+      "colorMode": "auto",
+      "description": "Images",
+      "usedIn": [
+        "src/features/catalog/ArtistView.tsx"
+      ]
+    },
+    "Info": {
+      "default": "ui/regular/info.svg",
+      "variants": {
+        "bold": "ui/bold/info.svg",
+        "duotone": "ui/duotone/info.svg",
+        "fill": "ui/fill/info.svg",
+        "regular": "ui/regular/info.svg"
+      },
+      "colorMode": "auto",
+      "description": "Info",
+      "usedIn": [
+        "src/addons/components/AddonToastHost.tsx",
+        "src/addons/icons.tsx",
+        "src/features/settings/sections/AppPerformanceSection.tsx"
+      ]
+    },
+    "Key": {
+      "default": "ui/regular/key.svg",
+      "variants": {
+        "bold": "ui/bold/key.svg",
+        "duotone": "ui/duotone/key.svg",
+        "fill": "ui/fill/key.svg",
+        "regular": "ui/regular/key.svg"
+      },
+      "colorMode": "auto",
+      "description": "Key",
+      "usedIn": [
+        "src/features/auth/AuthModal.tsx",
+        "src/features/jam/JamDrawerContent.tsx"
+      ]
+    },
+    "Keyboard": {
+      "default": "ui/regular/keyboard.svg",
+      "variants": {
+        "bold": "ui/bold/keyboard.svg",
+        "duotone": "ui/duotone/keyboard.svg",
+        "fill": "ui/fill/keyboard.svg",
+        "regular": "ui/regular/keyboard.svg"
+      },
+      "colorMode": "auto",
+      "description": "Keyboard",
+      "usedIn": [
+        "src/features/settings/GlobalHotkeysSection.tsx",
+        "src/features/settings/settingsNavigation.ts"
+      ]
+    },
+    "Lightning": {
+      "default": "ui/regular/lightning.svg",
+      "variants": {
+        "bold": "ui/bold/lightning.svg",
+        "duotone": "ui/duotone/lightning.svg",
+        "fill": "ui/fill/lightning.svg",
+        "regular": "ui/regular/lightning.svg"
+      },
+      "colorMode": "auto",
+      "description": "Lightning",
+      "usedIn": [
+        "src/addons/icons.tsx"
+      ]
+    },
+    "Link": {
+      "default": "ui/regular/link.svg",
+      "variants": {
+        "bold": "ui/bold/link.svg",
+        "duotone": "ui/duotone/link.svg",
+        "fill": "ui/fill/link.svg",
+        "regular": "ui/regular/link.svg"
+      },
+      "colorMode": "auto",
+      "description": "Link",
+      "usedIn": [
+        "src/addons/icons.tsx",
+        "src/features/tracks/TrackContextMenu.tsx"
+      ]
+    },
+    "LinkBreak": {
+      "default": "ui/bold/link-break.svg",
+      "variants": {
+        "bold": "ui/bold/link-break.svg"
+      },
+      "colorMode": "auto",
+      "description": "Link Break",
+      "usedIn": [
+        "src/features/stats/StatsSyncDialog.tsx"
+      ]
+    },
+    "LinkSimple": {
+      "default": "ui/bold/link-simple.svg",
+      "variants": {
+        "bold": "ui/bold/link-simple.svg"
+      },
+      "colorMode": "auto",
+      "description": "Link Simple",
+      "usedIn": [
+        "src/features/jam/JamDrawerContent.tsx",
+        "src/features/settings/sections/AddonsSection.tsx"
+      ]
+    },
+    "ListDashes": {
+      "default": "ui/regular/list-dashes.svg",
+      "variants": {
+        "regular": "ui/regular/list-dashes.svg"
+      },
+      "colorMode": "auto",
+      "description": "List Dashes",
+      "usedIn": [
+        "src/features/tracks/TrackContextMenu.tsx"
+      ]
+    },
+    "ListPlus": {
+      "default": "ui/regular/list-plus.svg",
+      "variants": {
+        "bold": "ui/bold/list-plus.svg",
+        "regular": "ui/regular/list-plus.svg"
+      },
+      "colorMode": "auto",
+      "description": "List Plus",
+      "usedIn": [
+        "src/app/DesktopShell.tsx",
+        "src/app/MobileShell.tsx",
+        "src/features/common/Cards.tsx",
+        "src/features/foryou/ForYouView.tsx",
+        "src/features/playlists/PlaylistsView.tsx",
+        "src/features/tracks/TrackContextMenu.tsx",
+        "src/features/tracks/TrackList.tsx"
+      ]
+    },
+    "Lock": {
+      "default": "ui/regular/lock.svg",
+      "variants": {
+        "regular": "ui/regular/lock.svg"
+      },
+      "colorMode": "auto",
+      "description": "Lock",
+      "usedIn": [
+        "src/features/jam/JamDrawerContent.tsx"
+      ]
+    },
+    "LockSimple": {
+      "default": "ui/bold/lock-simple.svg",
+      "variants": {
+        "bold": "ui/bold/lock-simple.svg"
+      },
+      "colorMode": "auto",
+      "description": "Lock Simple",
+      "usedIn": [
+        "src/features/playlists/PlaylistsView.tsx"
+      ]
+    },
+    "MagnifyingGlass": {
+      "default": "ui/regular/magnifying-glass.svg",
+      "variants": {
+        "bold": "ui/bold/magnifying-glass.svg",
+        "duotone": "ui/duotone/magnifying-glass.svg",
+        "fill": "ui/fill/magnifying-glass.svg",
+        "regular": "ui/regular/magnifying-glass.svg"
+      },
+      "colorMode": "auto",
+      "description": "Поиск (Magnifying Glass)",
+      "usedIn": [
+        "src/addons/components/AddonCatalogView.tsx",
+        "src/addons/icons.tsx",
+        "src/app/DesktopShell.tsx",
+        "src/app/MobileShell.tsx",
+        "src/app/TitleBar.tsx",
+        "src/features/catalog/ArtistAllViews.tsx",
+        "src/features/local/LocalFilesView.tsx",
+        "src/features/playlists/PlaylistsView.tsx",
+        "src/features/settings/SettingsView.tsx",
+        "src/features/settings/sections/LyricsSection.tsx",
+        "src/features/tracks/DislikedTracksView.tsx",
+        "src/features/tracks/FavoriteTracksView.tsx",
+        "src/features/tracks/LikedTracksView.tsx",
+        "src/features/tracks/TrackContextMenuModals.tsx"
+      ]
+    },
+    "MagnifyingGlassMinus": {
+      "default": "ui/bold/magnifying-glass-minus.svg",
+      "variants": {
+        "bold": "ui/bold/magnifying-glass-minus.svg"
+      },
+      "colorMode": "auto",
+      "description": "Magnifying Glass Minus",
+      "usedIn": [
+        "src/features/playlists/PlaylistCoverModal.tsx"
+      ]
+    },
+    "MagnifyingGlassPlus": {
+      "default": "ui/bold/magnifying-glass-plus.svg",
+      "variants": {
+        "bold": "ui/bold/magnifying-glass-plus.svg"
+      },
+      "colorMode": "auto",
+      "description": "Magnifying Glass Plus",
+      "usedIn": [
+        "src/features/playlists/PlaylistCoverModal.tsx"
+      ]
+    },
+    "Minus": {
+      "default": "ui/bold/minus.svg",
+      "variants": {
+        "bold": "ui/bold/minus.svg"
+      },
+      "colorMode": "auto",
+      "description": "Уменьшить / убрать (Minus)",
+      "usedIn": [
+        "src/app/TitleBar.tsx",
+        "src/features/settings/GlobalHotkeysSection.tsx",
+        "src/features/stats/StatsView.tsx"
+      ]
+    },
+    "MoonStars": {
+      "default": "ui/duotone/moon-stars.svg",
+      "variants": {
+        "duotone": "ui/duotone/moon-stars.svg"
+      },
+      "colorMode": "auto",
+      "description": "Moon Stars",
+      "usedIn": [
+        "src/features/player/EqPopoverButton.tsx"
+      ]
+    },
+    "MusicNote": {
+      "default": "ui/regular/music-note.svg",
+      "variants": {
+        "bold": "ui/bold/music-note.svg",
+        "duotone": "ui/duotone/music-note.svg",
+        "fill": "ui/fill/music-note.svg",
+        "regular": "ui/regular/music-note.svg"
+      },
+      "colorMode": "auto",
+      "description": "Трек / нота (Music Note)",
+      "usedIn": [
+        "src/features/player/HotkeyHudCard.tsx",
+        "src/utils/usePlaybackSourceBadge.ts"
+      ]
+    },
+    "MusicNotes": {
+      "default": "ui/regular/music-notes.svg",
+      "variants": {
+        "bold": "ui/bold/music-notes.svg",
+        "duotone": "ui/duotone/music-notes.svg",
+        "fill": "ui/fill/music-notes.svg",
+        "regular": "ui/regular/music-notes.svg"
+      },
+      "colorMode": "auto",
+      "description": "Коллекция / музыка (Music Notes)",
+      "usedIn": [
+        "src/addons/icons.tsx",
+        "src/app/MobileShell.tsx",
+        "src/components/GenesisIcons.tsx",
+        "src/features/jam/JamDrawerContent.tsx",
+        "src/features/player/CarModeOverlay.tsx",
+        "src/features/settings/settingsNavigation.ts",
+        "src/features/stats/StatsView.tsx",
+        "src/features/stats/WrappedModal.tsx"
+      ]
+    },
+    "Package": {
+      "default": "ui/bold/package.svg",
+      "variants": {
+        "bold": "ui/bold/package.svg"
+      },
+      "colorMode": "auto",
+      "description": "Package",
+      "usedIn": [
+        "src/features/settings/sections/AddonsSection.tsx"
+      ]
+    },
+    "Palette": {
+      "default": "ui/regular/palette.svg",
+      "variants": {
+        "bold": "ui/bold/palette.svg",
+        "duotone": "ui/duotone/palette.svg",
+        "fill": "ui/fill/palette.svg",
+        "regular": "ui/regular/palette.svg"
+      },
+      "colorMode": "auto",
+      "description": "Palette",
+      "usedIn": [
+        "src/addons/icons.tsx",
+        "src/features/settings/sections/AppearanceSection.tsx",
+        "src/features/settings/settingsNavigation.ts",
+        "src/features/tracks/TrackContextMenu.tsx"
+      ]
+    },
+    "PaperPlaneRight": {
+      "default": "ui/bold/paper-plane-right.svg",
+      "variants": {
+        "bold": "ui/bold/paper-plane-right.svg"
+      },
+      "colorMode": "auto",
+      "description": "Paper Plane Right",
+      "usedIn": [
+        "src/features/devices/DevicesDrawer.tsx"
+      ]
+    },
+    "Pause": {
+      "default": "ui/regular/pause.svg",
+      "variants": {
+        "bold": "ui/bold/pause.svg",
+        "duotone": "ui/duotone/pause.svg",
+        "fill": "ui/fill/pause.svg",
+        "regular": "ui/regular/pause.svg"
+      },
+      "colorMode": "auto",
+      "description": "Пауза (Pause)",
+      "usedIn": [
+        "src/addons/icons.tsx",
+        "src/app/MobileShell.tsx",
+        "src/features/jam/JamDrawerContent.tsx",
+        "src/features/player/CarModeOverlay.tsx",
+        "src/features/player/HotkeyHudCard.tsx",
+        "src/features/player/NowPlayingOverlay.tsx",
+        "src/features/player/PlayerBar.tsx",
+        "src/features/stats/WrappedModal.tsx"
+      ]
+    },
+    "PencilSimple": {
+      "default": "ui/regular/pencil-simple.svg",
+      "variants": {
+        "bold": "ui/bold/pencil-simple.svg",
+        "duotone": "ui/duotone/pencil-simple.svg",
+        "fill": "ui/fill/pencil-simple.svg",
+        "regular": "ui/regular/pencil-simple.svg"
+      },
+      "colorMode": "auto",
+      "description": "Редактировать (Pencil Simple)",
+      "usedIn": [
+        "src/addons/icons.tsx",
+        "src/app/DesktopShell.tsx",
+        "src/app/MobileShell.tsx",
+        "src/features/playlists/PlaylistsView.tsx"
+      ]
+    },
+    "Play": {
+      "default": "ui/regular/play.svg",
+      "variants": {
+        "bold": "ui/bold/play.svg",
+        "duotone": "ui/duotone/play.svg",
+        "fill": "ui/fill/play.svg",
+        "regular": "ui/regular/play.svg"
+      },
+      "colorMode": "auto",
+      "description": "Воспроизвести (Play)",
+      "usedIn": [
+        "src/addons/icons.tsx",
+        "src/app/DesktopShell.tsx",
+        "src/app/MobileShell.tsx",
+        "src/features/catalog/AlbumView.tsx",
+        "src/features/catalog/ArtistAllViews.tsx",
+        "src/features/catalog/ArtistView.tsx",
+        "src/features/collection/DesktopCollectionView.tsx",
+        "src/features/common/Cards.tsx",
+        "src/features/foryou/ForYouSectionView.tsx",
+        "src/features/foryou/ForYouView.tsx",
+        "src/features/jam/JamDrawerContent.tsx",
+        "src/features/local/LocalFilesView.tsx",
+        "src/features/player/CarModeOverlay.tsx",
+        "src/features/player/HotkeyHudCard.tsx",
+        "src/features/player/NowPlayingOverlay.tsx",
+        "src/features/player/PlayerBar.tsx",
+        "src/features/playlists/PlaylistsView.tsx",
+        "src/features/settings/sections/PlaybackAudioSection.tsx",
+        "src/features/settings/sections/WidgetsSection.tsx",
+        "src/features/stats/StatsRecentSection.tsx",
+        "src/features/stats/StatsTopSection.tsx",
+        "src/features/stats/StatsView.tsx",
+        "src/features/stats/WrappedModal.tsx",
+        "src/features/tracks/FavoriteTracksView.tsx",
+        "src/features/tracks/LikedTracksView.tsx",
+        "src/features/tracks/TrackList.tsx"
+      ]
+    },
+    "PlayCircle": {
+      "default": "ui/regular/play-circle.svg",
+      "variants": {
+        "bold": "ui/bold/play-circle.svg",
+        "duotone": "ui/duotone/play-circle.svg",
+        "fill": "ui/fill/play-circle.svg",
+        "regular": "ui/regular/play-circle.svg"
+      },
+      "colorMode": "auto",
+      "description": "Кнопка воспроизведения в круге (Play Circle)",
+      "usedIn": [
+        "src/features/settings/settingsNavigation.ts"
+      ]
+    },
+    "Playlist": {
+      "default": "ui/regular/playlist.svg",
+      "variants": {
+        "bold": "ui/bold/playlist.svg",
+        "duotone": "ui/duotone/playlist.svg",
+        "fill": "ui/fill/playlist.svg",
+        "regular": "ui/regular/playlist.svg"
+      },
+      "colorMode": "auto",
+      "description": "Плейлист (Playlist)",
+      "usedIn": [
+        "src/addons/icons.tsx",
+        "src/app/DesktopShell.tsx",
+        "src/app/MobileShell.tsx",
+        "src/app/Sidebar.tsx",
+        "src/components/GenesisIcons.tsx",
+        "src/features/collection/DesktopCollectionView.tsx",
+        "src/features/collection/MobileCollectionView.tsx",
+        "src/features/common/Cards.tsx",
+        "src/features/foryou/ForYouView.tsx",
+        "src/features/home/HomeView.tsx",
+        "src/features/playlists/PlaylistsView.tsx",
+        "src/features/tracks/TrackContextMenu.tsx",
+        "src/features/tracks/TrackContextMenuModals.tsx",
+        "src/utils/usePlaybackSourceBadge.ts"
+      ]
+    },
+    "Plugs": {
+      "default": "ui/regular/plugs.svg",
+      "variants": {
+        "regular": "ui/regular/plugs.svg"
+      },
+      "colorMode": "auto",
+      "description": "Plugs",
+      "usedIn": [
+        "src/features/devices/DevicesDrawer.tsx"
+      ]
+    },
+    "PlugsConnected": {
+      "default": "ui/regular/plugs-connected.svg",
+      "variants": {
+        "regular": "ui/regular/plugs-connected.svg"
+      },
+      "colorMode": "auto",
+      "description": "Plugs Connected",
+      "usedIn": [
+        "src/features/devices/DevicesDrawer.tsx"
+      ]
+    },
+    "Plus": {
+      "default": "ui/regular/plus.svg",
+      "variants": {
+        "bold": "ui/bold/plus.svg",
+        "duotone": "ui/duotone/plus.svg",
+        "fill": "ui/fill/plus.svg",
+        "regular": "ui/regular/plus.svg"
+      },
+      "colorMode": "auto",
+      "description": "Добавить (Plus)",
+      "usedIn": [
+        "src/addons/components/AddonCatalogView.tsx",
+        "src/addons/components/AddonCreateModal.tsx",
+        "src/addons/icons.tsx",
+        "src/features/jam/JamDrawerContent.tsx",
+        "src/features/playlists/PlaylistsView.tsx",
+        "src/features/settings/GlobalHotkeysSection.tsx",
+        "src/features/settings/sections/AddonsSection.tsx",
+        "src/features/settings/sections/WidgetsSection.tsx",
+        "src/features/tracks/TrackContextMenuModals.tsx"
+      ]
+    },
+    "Prohibit": {
+      "default": "ui/regular/prohibit.svg",
+      "variants": {
+        "regular": "ui/regular/prohibit.svg"
+      },
+      "colorMode": "auto",
+      "description": "Prohibit",
+      "usedIn": [
+        "src/features/jam/JamDrawerContent.tsx"
+      ]
+    },
+    "PushPin": {
+      "default": "ui/regular/push-pin.svg",
+      "variants": {
+        "bold": "ui/bold/push-pin.svg",
+        "duotone": "ui/duotone/push-pin.svg",
+        "fill": "ui/fill/push-pin.svg",
+        "regular": "ui/regular/push-pin.svg"
+      },
+      "colorMode": "auto",
+      "description": "Push Pin",
+      "usedIn": [
+        "src/app/DesktopShell.tsx",
+        "src/app/Sidebar.tsx",
+        "src/features/catalog/AlbumView.tsx",
+        "src/features/catalog/ArtistView.tsx",
+        "src/features/collection/DesktopCollectionView.tsx",
+        "src/features/collection/MobileCollectionView.tsx",
+        "src/features/common/Cards.tsx",
+        "src/features/home/HomeView.tsx",
+        "src/features/playlists/PlaylistsView.tsx",
+        "src/features/wave/WaveSettingsModal.tsx"
+      ]
+    },
+    "PuzzlePiece": {
+      "default": "ui/regular/puzzle-piece.svg",
+      "variants": {
+        "bold": "ui/bold/puzzle-piece.svg",
+        "duotone": "ui/duotone/puzzle-piece.svg",
+        "fill": "ui/fill/puzzle-piece.svg",
+        "regular": "ui/regular/puzzle-piece.svg"
+      },
+      "colorMode": "auto",
+      "description": "Аддон / расширение (Puzzle Piece)",
+      "usedIn": [
+        "src/addons/components/AddonCatalogView.tsx",
+        "src/addons/components/AddonPageView.tsx",
+        "src/addons/icons.tsx",
+        "src/features/player/NowPlayingOverlay.tsx",
+        "src/features/settings/sections/AddonsSection.tsx",
+        "src/features/settings/settingsNavigation.ts"
+      ]
+    },
+    "QrCode": {
+      "default": "ui/regular/qr-code.svg",
+      "variants": {
+        "bold": "ui/bold/qr-code.svg",
+        "duotone": "ui/duotone/qr-code.svg",
+        "fill": "ui/fill/qr-code.svg",
+        "regular": "ui/regular/qr-code.svg"
+      },
+      "colorMode": "auto",
+      "description": "Qr Code",
+      "usedIn": [
+        "src/features/auth/AuthModal.tsx",
+        "src/features/jam/JamDrawerContent.tsx"
+      ]
+    },
+    "Queue": {
+      "default": "ui/regular/queue.svg",
+      "variants": {
+        "bold": "ui/bold/queue.svg",
+        "duotone": "ui/duotone/queue.svg",
+        "fill": "ui/fill/queue.svg",
+        "regular": "ui/regular/queue.svg"
+      },
+      "colorMode": "auto",
+      "description": "Очередь воспроизведения (Queue)",
+      "usedIn": [
+        "src/addons/icons.tsx",
+        "src/features/player/CarModeOverlay.tsx",
+        "src/features/player/NowPlayingOverlay.tsx",
+        "src/features/player/PlayerBar.tsx",
+        "src/features/tracks/TrackContextMenu.tsx"
+      ]
+    },
+    "Quotes": {
+      "default": "ui/regular/quotes.svg",
+      "variants": {
+        "fill": "ui/fill/quotes.svg",
+        "regular": "ui/regular/quotes.svg"
+      },
+      "colorMode": "auto",
+      "description": "Quotes",
+      "usedIn": [
+        "src/features/lyrics/LyricsQuoteModal.tsx",
+        "src/features/lyrics/LyricsView.tsx",
+        "src/features/player/NowPlayingOverlay.tsx"
+      ]
+    },
+    "Repeat": {
+      "default": "ui/regular/repeat.svg",
+      "variants": {
+        "bold": "ui/bold/repeat.svg",
+        "duotone": "ui/duotone/repeat.svg",
+        "fill": "ui/fill/repeat.svg",
+        "regular": "ui/regular/repeat.svg"
+      },
+      "colorMode": "auto",
+      "description": "Повтор (Repeat)",
+      "usedIn": [
+        "src/features/player/NowPlayingOverlay.tsx",
+        "src/features/player/PlayerBar.tsx"
+      ]
+    },
+    "RepeatOnce": {
+      "default": "ui/bold/repeat-once.svg",
+      "variants": {
+        "bold": "ui/bold/repeat-once.svg"
+      },
+      "colorMode": "auto",
+      "description": "Повтор одного трека (Repeat Once)",
+      "usedIn": [
+        "src/features/player/NowPlayingOverlay.tsx",
+        "src/features/player/PlayerBar.tsx"
+      ]
+    },
+    "Screencast": {
+      "default": "ui/regular/screencast.svg",
+      "variants": {
+        "bold": "ui/bold/screencast.svg",
+        "duotone": "ui/duotone/screencast.svg",
+        "fill": "ui/fill/screencast.svg",
+        "regular": "ui/regular/screencast.svg"
+      },
+      "colorMode": "auto",
+      "description": "Screencast",
+      "usedIn": [
+        "src/app/MobileShell.tsx",
+        "src/features/devices/DevicesDrawer.tsx",
+        "src/features/devices/DevicesPopoverButton.tsx",
+        "src/features/player/NowPlayingOverlay.tsx",
+        "src/features/player/PlayerBar.tsx"
+      ]
+    },
+    "ShareNetwork": {
+      "default": "ui/regular/share-network.svg",
+      "variants": {
+        "bold": "ui/bold/share-network.svg",
+        "duotone": "ui/duotone/share-network.svg",
+        "fill": "ui/fill/share-network.svg",
+        "regular": "ui/regular/share-network.svg"
+      },
+      "colorMode": "auto",
+      "description": "Поделиться (Share Network)",
+      "usedIn": [
+        "src/addons/icons.tsx",
+        "src/features/lyrics/LyricsQuoteModal.tsx",
+        "src/features/stats/WrappedModal.tsx"
+      ]
+    },
+    "ShieldCheck": {
+      "default": "ui/regular/shield-check.svg",
+      "variants": {
+        "bold": "ui/bold/shield-check.svg",
+        "duotone": "ui/duotone/shield-check.svg",
+        "fill": "ui/fill/shield-check.svg",
+        "regular": "ui/regular/shield-check.svg"
+      },
+      "colorMode": "auto",
+      "description": "Shield Check",
+      "usedIn": [
+        "src/addons/components/AddonPermissionModal.tsx"
+      ]
+    },
+    "ShieldWarning": {
+      "default": "ui/regular/shield-warning.svg",
+      "variants": {
+        "bold": "ui/bold/shield-warning.svg",
+        "duotone": "ui/duotone/shield-warning.svg",
+        "fill": "ui/fill/shield-warning.svg",
+        "regular": "ui/regular/shield-warning.svg"
+      },
+      "colorMode": "auto",
+      "description": "Shield Warning",
+      "usedIn": [
+        "src/addons/components/AddonPermissionModal.tsx",
+        "src/features/settings/sections/AddonsSection.tsx"
+      ]
+    },
+    "Shuffle": {
+      "default": "ui/regular/shuffle.svg",
+      "variants": {
+        "bold": "ui/bold/shuffle.svg",
+        "duotone": "ui/duotone/shuffle.svg",
+        "fill": "ui/fill/shuffle.svg",
+        "regular": "ui/regular/shuffle.svg"
+      },
+      "colorMode": "auto",
+      "description": "Перемешивание (Shuffle)",
+      "usedIn": [
+        "src/app/DesktopShell.tsx",
+        "src/features/catalog/AlbumView.tsx",
+        "src/features/catalog/ArtistAllViews.tsx",
+        "src/features/jam/JamDrawerContent.tsx",
+        "src/features/local/LocalFilesView.tsx",
+        "src/features/player/NowPlayingOverlay.tsx",
+        "src/features/player/PlayerBar.tsx",
+        "src/features/tracks/FavoriteTracksView.tsx",
+        "src/features/tracks/LikedTracksView.tsx"
+      ]
+    },
+    "SidebarSimple": {
+      "default": "ui/regular/sidebar-simple.svg",
+      "variants": {
+        "regular": "ui/regular/sidebar-simple.svg"
+      },
+      "colorMode": "auto",
+      "description": "Sidebar Simple",
+      "usedIn": [
+        "src/app/TitleBar.tsx"
+      ]
+    },
+    "SignIn": {
+      "default": "ui/regular/sign-in.svg",
+      "variants": {
+        "bold": "ui/bold/sign-in.svg",
+        "duotone": "ui/duotone/sign-in.svg",
+        "fill": "ui/fill/sign-in.svg",
+        "regular": "ui/regular/sign-in.svg"
+      },
+      "colorMode": "auto",
+      "description": "Войти (Sign In)",
+      "usedIn": [
+        "src/features/auth/AuthModal.tsx",
+        "src/features/settings/sections/AccountCard.tsx"
+      ]
+    },
+    "SignOut": {
+      "default": "ui/bold/sign-out.svg",
+      "variants": {
+        "bold": "ui/bold/sign-out.svg"
+      },
+      "colorMode": "auto",
+      "description": "Выйти (Sign Out)",
+      "usedIn": [
+        "src/features/jam/JamDrawerContent.tsx",
+        "src/features/settings/sections/AccountCard.tsx"
+      ]
+    },
+    "SkipBack": {
+      "default": "ui/fill/skip-back.svg",
+      "variants": {
+        "fill": "ui/fill/skip-back.svg"
+      },
+      "colorMode": "auto",
+      "description": "Предыдущий трек (Skip Back)",
+      "usedIn": [
+        "src/features/player/CarModeOverlay.tsx",
+        "src/features/player/HotkeyHudCard.tsx",
+        "src/features/player/NowPlayingOverlay.tsx",
+        "src/features/player/PlayerBar.tsx",
+        "src/features/settings/sections/WidgetsSection.tsx"
+      ]
+    },
+    "SkipForward": {
+      "default": "ui/fill/skip-forward.svg",
+      "variants": {
+        "fill": "ui/fill/skip-forward.svg"
+      },
+      "colorMode": "auto",
+      "description": "Следующий трек (Skip Forward)",
+      "usedIn": [
+        "src/app/MobileShell.tsx",
+        "src/features/jam/JamDrawerContent.tsx",
+        "src/features/player/CarModeOverlay.tsx",
+        "src/features/player/HotkeyHudCard.tsx",
+        "src/features/player/NowPlayingOverlay.tsx",
+        "src/features/player/PlayerBar.tsx",
+        "src/features/settings/sections/WidgetsSection.tsx"
+      ]
+    },
+    "SlidersHorizontal": {
+      "default": "ui/regular/sliders-horizontal.svg",
+      "variants": {
+        "bold": "ui/bold/sliders-horizontal.svg",
+        "duotone": "ui/duotone/sliders-horizontal.svg",
+        "fill": "ui/fill/sliders-horizontal.svg",
+        "regular": "ui/regular/sliders-horizontal.svg"
+      },
+      "colorMode": "auto",
+      "description": "Sliders Horizontal",
+      "usedIn": [
+        "src/addons/icons.tsx",
+        "src/app/Sidebar.tsx",
+        "src/features/home/HomeView.tsx",
+        "src/features/jam/JamDrawerContent.tsx",
+        "src/features/settings/sections/LyricsSection.tsx"
+      ]
+    },
+    "Sparkle": {
+      "default": "ui/regular/sparkle.svg",
+      "variants": {
+        "bold": "ui/bold/sparkle.svg",
+        "duotone": "ui/duotone/sparkle.svg",
+        "fill": "ui/fill/sparkle.svg",
+        "regular": "ui/regular/sparkle.svg"
+      },
+      "colorMode": "auto",
+      "description": "Sparkle",
+      "usedIn": [
+        "src/addons/icons.tsx",
+        "src/features/catalog/ArtistView.tsx",
+        "src/features/settings/sections/PlayerNowPlayingSection.tsx",
+        "src/features/stats/StatsView.tsx",
+        "src/features/stats/WrappedModal.tsx",
+        "src/features/updates/WhatsNewModal.tsx",
+        "src/features/wave/WaveSettingsModal.tsx"
+      ]
+    },
+    "SpeakerHigh": {
+      "default": "ui/regular/speaker-high.svg",
+      "variants": {
+        "bold": "ui/bold/speaker-high.svg",
+        "duotone": "ui/duotone/speaker-high.svg",
+        "fill": "ui/fill/speaker-high.svg",
+        "regular": "ui/regular/speaker-high.svg"
+      },
+      "colorMode": "auto",
+      "description": "Громкость (включена) (Speaker High)",
+      "usedIn": [
+        "src/app/MobileShell.tsx",
+        "src/features/devices/DevicesDrawer.tsx",
+        "src/features/devices/DevicesPopoverButton.tsx",
+        "src/features/player/EqPopoverButton.tsx",
+        "src/features/player/NowPlayingOverlay.tsx",
+        "src/features/player/PlayerBar.tsx",
+        "src/features/settings/settingsNavigation.ts",
+        "src/features/stats/WrappedModal.tsx"
+      ]
+    },
+    "SpeakerSlash": {
+      "default": "ui/regular/speaker-slash.svg",
+      "variants": {
+        "regular": "ui/regular/speaker-slash.svg"
+      },
+      "colorMode": "auto",
+      "description": "Без звука (Speaker Slash)",
+      "usedIn": [
+        "src/features/stats/WrappedModal.tsx"
+      ]
+    },
+    "SpinnerGap": {
+      "default": "ui/regular/spinner-gap.svg",
+      "variants": {
+        "regular": "ui/regular/spinner-gap.svg"
+      },
+      "colorMode": "auto",
+      "description": "Spinner Gap",
+      "usedIn": [
+        "src/features/playlists/PlaylistCoverModal.tsx"
+      ]
+    },
+    "Square": {
+      "default": "ui/bold/square.svg",
+      "variants": {
+        "bold": "ui/bold/square.svg"
+      },
+      "colorMode": "auto",
+      "description": "Square",
+      "usedIn": [
+        "src/app/TitleBar.tsx"
+      ]
+    },
+    "SquaresFour": {
+      "default": "ui/regular/squares-four.svg",
+      "variants": {
+        "bold": "ui/bold/squares-four.svg",
+        "duotone": "ui/duotone/squares-four.svg",
+        "fill": "ui/fill/squares-four.svg",
+        "regular": "ui/regular/squares-four.svg"
+      },
+      "colorMode": "auto",
+      "description": "Squares Four",
+      "usedIn": [
+        "src/features/catalog/AlbumView.tsx",
+        "src/features/catalog/ArtistView.tsx",
+        "src/features/settings/settingsNavigation.ts",
+        "src/features/tracks/TrackContextMenu.tsx"
+      ]
+    },
+    "Stack": {
+      "default": "ui/duotone/stack.svg",
+      "variants": {
+        "duotone": "ui/duotone/stack.svg"
+      },
+      "colorMode": "auto",
+      "description": "Stack",
+      "usedIn": [
+        "src/features/settings/sections/PlayerNowPlayingSection.tsx"
+      ]
+    },
+    "Star": {
+      "default": "ui/regular/star.svg",
+      "variants": {
+        "bold": "ui/bold/star.svg",
+        "duotone": "ui/duotone/star.svg",
+        "fill": "ui/fill/star.svg",
+        "regular": "ui/regular/star.svg"
+      },
+      "colorMode": "auto",
+      "description": "Избранное (Star)",
+      "usedIn": [
+        "src/addons/icons.tsx",
+        "src/components/GenesisIcons.tsx",
+        "src/features/tracks/FavoriteTracksView.tsx",
+        "src/features/tracks/TrackList.tsx"
+      ]
+    },
+    "Stop": {
+      "default": "ui/fill/stop.svg",
+      "variants": {
+        "fill": "ui/fill/stop.svg"
+      },
+      "colorMode": "auto",
+      "description": "Остановить (Stop)",
+      "usedIn": [
+        "src/features/player/HotkeyHudCard.tsx"
+      ]
+    },
+    "Television": {
+      "default": "ui/regular/television.svg",
+      "variants": {
+        "bold": "ui/bold/television.svg",
+        "duotone": "ui/duotone/television.svg",
+        "fill": "ui/fill/television.svg",
+        "regular": "ui/regular/television.svg"
+      },
+      "colorMode": "auto",
+      "description": "Television",
+      "usedIn": [
+        "src/app/MobileShell.tsx",
+        "src/features/devices/DevicesDrawer.tsx",
+        "src/features/devices/DevicesPopoverButton.tsx",
+        "src/features/player/NowPlayingOverlay.tsx",
+        "src/features/player/PlayerBar.tsx"
+      ]
+    },
+    "Terminal": {
+      "default": "ui/regular/terminal.svg",
+      "variants": {
+        "bold": "ui/bold/terminal.svg",
+        "duotone": "ui/duotone/terminal.svg",
+        "fill": "ui/fill/terminal.svg",
+        "regular": "ui/regular/terminal.svg"
+      },
+      "colorMode": "auto",
+      "description": "Terminal",
+      "usedIn": [
+        "src/addons/icons.tsx"
+      ]
+    },
+    "TerminalWindow": {
+      "default": "ui/bold/terminal-window.svg",
+      "variants": {
+        "bold": "ui/bold/terminal-window.svg"
+      },
+      "colorMode": "auto",
+      "description": "Terminal Window",
+      "usedIn": [
+        "src/features/settings/sections/AddonsSection.tsx"
+      ]
+    },
+    "ThumbsDown": {
+      "default": "ui/regular/thumbs-down.svg",
+      "variants": {
+        "bold": "ui/bold/thumbs-down.svg",
+        "regular": "ui/regular/thumbs-down.svg"
+      },
+      "colorMode": "auto",
+      "description": "Thumbs Down",
+      "usedIn": [
+        "src/features/player/CarModeOverlay.tsx",
+        "src/features/settings/sections/WidgetsSection.tsx"
+      ]
+    },
+    "Translate": {
+      "default": "ui/regular/translate.svg",
+      "variants": {
+        "bold": "ui/bold/translate.svg",
+        "duotone": "ui/duotone/translate.svg",
+        "fill": "ui/fill/translate.svg",
+        "regular": "ui/regular/translate.svg"
+      },
+      "colorMode": "auto",
+      "description": "Translate",
+      "usedIn": [
+        "src/features/lyrics/LyricsView.tsx",
+        "src/features/player/NowPlayingOverlay.tsx"
+      ]
+    },
+    "Trash": {
+      "default": "ui/regular/trash.svg",
+      "variants": {
+        "bold": "ui/bold/trash.svg",
+        "duotone": "ui/duotone/trash.svg",
+        "fill": "ui/fill/trash.svg",
+        "regular": "ui/regular/trash.svg"
+      },
+      "colorMode": "auto",
+      "description": "Удалить (Trash)",
+      "usedIn": [
+        "src/addons/components/AddonCatalogView.tsx",
+        "src/addons/components/AddonStorageModal.tsx",
+        "src/addons/icons.tsx",
+        "src/app/DesktopShell.tsx",
+        "src/features/jam/JamDrawerContent.tsx",
+        "src/features/local/LocalFilesView.tsx",
+        "src/features/playlists/PlaylistsView.tsx",
+        "src/features/settings/GlobalHotkeysSection.tsx",
+        "src/features/settings/sections/AddonsSection.tsx",
+        "src/features/settings/sections/LyricsSection.tsx",
+        "src/features/settings/sections/PlaybackAudioSection.tsx",
+        "src/features/stats/StatsView.tsx",
+        "src/features/tracks/TrackContextMenu.tsx"
+      ]
+    },
+    "TrendDown": {
+      "default": "ui/bold/trend-down.svg",
+      "variants": {
+        "bold": "ui/bold/trend-down.svg"
+      },
+      "colorMode": "auto",
+      "description": "Trend Down",
+      "usedIn": [
+        "src/features/stats/StatsView.tsx"
+      ]
+    },
+    "TrendUp": {
+      "default": "ui/bold/trend-up.svg",
+      "variants": {
+        "bold": "ui/bold/trend-up.svg"
+      },
+      "colorMode": "auto",
+      "description": "Trend Up",
+      "usedIn": [
+        "src/features/stats/StatsView.tsx"
+      ]
+    },
+    "UploadSimple": {
+      "default": "ui/regular/upload-simple.svg",
+      "variants": {
+        "bold": "ui/bold/upload-simple.svg",
+        "duotone": "ui/duotone/upload-simple.svg",
+        "fill": "ui/fill/upload-simple.svg",
+        "regular": "ui/regular/upload-simple.svg"
+      },
+      "colorMode": "auto",
+      "description": "Upload Simple",
+      "usedIn": [
+        "src/addons/icons.tsx",
+        "src/app/DesktopShell.tsx",
+        "src/features/playlists/PlaylistCoverModal.tsx",
+        "src/features/settings/sections/AddonsSection.tsx",
+        "src/features/settings/sections/DataSyncSection.tsx",
+        "src/features/tracks/TrackContextMenu.tsx"
+      ]
+    },
+    "User": {
+      "default": "ui/regular/user.svg",
+      "variants": {
+        "bold": "ui/bold/user.svg",
+        "duotone": "ui/duotone/user.svg",
+        "fill": "ui/fill/user.svg",
+        "regular": "ui/regular/user.svg"
+      },
+      "colorMode": "auto",
+      "description": "Аккаунт / пользователь (User)",
+      "usedIn": [
+        "src/app/DesktopShell.tsx",
+        "src/app/MobileShell.tsx",
+        "src/app/Sidebar.tsx",
+        "src/features/catalog/ArtistView.tsx",
+        "src/features/collection/DesktopCollectionView.tsx",
+        "src/features/collection/MobileCollectionView.tsx",
+        "src/features/common/Cards.tsx",
+        "src/features/foryou/ForYouView.tsx",
+        "src/features/home/HomeView.tsx",
+        "src/features/player/NowPlayingOverlay.tsx",
+        "src/features/settings/sections/AccountCard.tsx",
+        "src/features/stats/StatsTopSection.tsx",
+        "src/features/tracks/TrackContextMenu.tsx",
+        "src/features/tracks/TrackContextMenuModals.tsx",
+        "src/utils/usePlaybackSourceBadge.ts"
+      ]
+    },
+    "UserPlus": {
+      "default": "ui/bold/user-plus.svg",
+      "variants": {
+        "bold": "ui/bold/user-plus.svg"
+      },
+      "colorMode": "auto",
+      "description": "User Plus",
+      "usedIn": [
+        "src/features/jam/JamDrawerContent.tsx"
+      ]
+    },
+    "UsersThree": {
+      "default": "ui/regular/users-three.svg",
+      "variants": {
+        "bold": "ui/bold/users-three.svg",
+        "duotone": "ui/duotone/users-three.svg",
+        "fill": "ui/fill/users-three.svg",
+        "regular": "ui/regular/users-three.svg"
+      },
+      "colorMode": "auto",
+      "description": "Users Three",
+      "usedIn": [
+        "src/app/MobileShell.tsx",
+        "src/features/player/PlayerBar.tsx"
+      ]
+    },
+    "VinylRecord": {
+      "default": "ui/regular/vinyl-record.svg",
+      "variants": {
+        "bold": "ui/bold/vinyl-record.svg",
+        "duotone": "ui/duotone/vinyl-record.svg",
+        "fill": "ui/fill/vinyl-record.svg",
+        "regular": "ui/regular/vinyl-record.svg"
+      },
+      "colorMode": "auto",
+      "description": "Альбом / винил (Vinyl Record)",
+      "usedIn": [
+        "src/components/GenesisIcons.tsx",
+        "src/features/collection/DesktopCollectionView.tsx",
+        "src/features/collection/MobileCollectionView.tsx",
+        "src/features/stats/StatsTopSection.tsx"
+      ]
+    },
+    "Warning": {
+      "default": "ui/regular/warning.svg",
+      "variants": {
+        "bold": "ui/bold/warning.svg",
+        "duotone": "ui/duotone/warning.svg",
+        "fill": "ui/fill/warning.svg",
+        "regular": "ui/regular/warning.svg"
+      },
+      "colorMode": "auto",
+      "description": "Warning",
+      "usedIn": [
+        "src/addons/components/AddonToastHost.tsx"
+      ]
+    },
+    "WarningCircle": {
+      "default": "ui/regular/warning-circle.svg",
+      "variants": {
+        "bold": "ui/bold/warning-circle.svg",
+        "duotone": "ui/duotone/warning-circle.svg",
+        "fill": "ui/fill/warning-circle.svg",
+        "regular": "ui/regular/warning-circle.svg"
+      },
+      "colorMode": "auto",
+      "description": "Warning Circle",
+      "usedIn": [
+        "src/addons/components/AddonCatalogView.tsx",
+        "src/addons/components/AddonToastHost.tsx",
+        "src/features/jam/JamDrawerContent.tsx",
+        "src/features/settings/GlobalHotkeysSection.tsx",
+        "src/features/settings/sections/AddonsSection.tsx"
+      ]
+    },
+    "WarningOctagon": {
+      "default": "ui/regular/warning-octagon.svg",
+      "variants": {
+        "bold": "ui/bold/warning-octagon.svg",
+        "duotone": "ui/duotone/warning-octagon.svg",
+        "fill": "ui/fill/warning-octagon.svg",
+        "regular": "ui/regular/warning-octagon.svg"
+      },
+      "colorMode": "auto",
+      "description": "Warning Octagon",
+      "usedIn": [
+        "src/addons/components/AddonPermissionModal.tsx"
+      ]
+    },
+    "Waveform": {
+      "default": "ui/regular/waveform.svg",
+      "variants": {
+        "bold": "ui/bold/waveform.svg",
+        "duotone": "ui/duotone/waveform.svg",
+        "fill": "ui/fill/waveform.svg",
+        "regular": "ui/regular/waveform.svg"
+      },
+      "colorMode": "auto",
+      "description": "Waveform",
+      "usedIn": [
+        "src/addons/icons.tsx",
+        "src/features/player/EqPopoverButton.tsx",
+        "src/features/settings/sections/WidgetsSection.tsx"
+      ]
+    },
+    "WifiHigh": {
+      "default": "ui/duotone/wifi-high.svg",
+      "variants": {
+        "duotone": "ui/duotone/wifi-high.svg"
+      },
+      "colorMode": "auto",
+      "description": "Wifi High",
+      "usedIn": [
+        "src/features/stats/StatsSyncDialog.tsx",
+        "src/features/stats/StatsView.tsx"
+      ]
+    },
+    "X": {
+      "default": "ui/regular/x.svg",
+      "variants": {
+        "bold": "ui/bold/x.svg",
+        "duotone": "ui/duotone/x.svg",
+        "fill": "ui/fill/x.svg",
+        "regular": "ui/regular/x.svg"
+      },
+      "colorMode": "auto",
+      "description": "Закрыть (X)",
+      "usedIn": [
+        "src/addons/components/AddonCreateModal.tsx",
+        "src/addons/components/AddonModalHost.tsx",
+        "src/addons/components/AddonPermissionModal.tsx",
+        "src/addons/components/AddonSettingsForm.tsx",
+        "src/addons/components/AddonStorageModal.tsx",
+        "src/addons/components/AddonToastHost.tsx",
+        "src/addons/icons.tsx",
+        "src/app/DesktopShell.tsx",
+        "src/app/MobileShell.tsx",
+        "src/app/TitleBar.tsx",
+        "src/components/ImageLightbox.tsx",
+        "src/features/auth/AuthModal.tsx",
+        "src/features/devices/DevicesDrawer.tsx",
+        "src/features/home/HomeView.tsx",
+        "src/features/jam/JamDrawerContent.tsx",
+        "src/features/lyrics/LyricsQuoteModal.tsx",
+        "src/features/player/CarModeOverlay.tsx",
+        "src/features/player/NowPlayingOverlay.tsx",
+        "src/features/playlists/PlaylistCoverModal.tsx",
+        "src/features/playlists/PlaylistsView.tsx",
+        "src/features/settings/SettingsPrimitives.tsx",
+        "src/features/settings/SettingsView.tsx",
+        "src/features/stats/StatsSyncDialog.tsx",
+        "src/features/stats/WrappedModal.tsx",
+        "src/features/tracks/FavoriteTracksView.tsx",
+        "src/features/tracks/LikedTracksView.tsx",
+        "src/features/tracks/TrackContextMenuModals.tsx",
+        "src/features/updates/WhatsNewModal.tsx",
+        "src/features/wave/WaveSettingsModal.tsx"
+      ]
+    }
+  },
+  "custom": {
+    "Wave": {
+      "default": "custom/wave.svg",
+      "colorMode": "auto",
+      "description": "Иконка «Моей волны» (Wave icon)",
+      "usedIn": [
+        "src/components/GenesisIcons.tsx",
+        "src/features/foryou/ForYouView.tsx"
+      ]
+    },
+    "Lyrics": {
+      "default": "custom/lyrics-regular.svg",
+      "variants": {
+        "regular": "custom/lyrics-regular.svg",
+        "bold": "custom/lyrics-bold.svg",
+        "fill": "custom/lyrics-fill.svg"
+      },
+      "colorMode": "auto",
+      "description": "Иконка текста песни (Lyrics icon: Т + 3 строки)",
+      "usedIn": [
+        "src/components/GenesisIcons.tsx",
+        "src/addons/icons.tsx"
+      ]
+    },
+    "SpeakerMute": {
+      "default": "custom/speaker-mute.svg",
+      "colorMode": "auto",
+      "description": "Динамик: звук выключен (0%)",
+      "usedIn": [
+        "src/components/SpeakerIcon.tsx"
+      ]
+    },
+    "SpeakerLow": {
+      "default": "custom/speaker-low.svg",
+      "colorMode": "auto",
+      "description": "Динамик: тихая громкость (1–33%)",
+      "usedIn": [
+        "src/components/SpeakerIcon.tsx"
+      ]
+    },
+    "SpeakerMid": {
+      "default": "custom/speaker-mid.svg",
+      "colorMode": "auto",
+      "description": "Динамик: средняя громкость (34–66%)",
+      "usedIn": [
+        "src/components/SpeakerIcon.tsx"
+      ]
+    },
+    "SpeakerHigh": {
+      "default": "custom/speaker-high.svg",
+      "colorMode": "auto",
+      "description": "Динамик: высокая громкость (67–100%)",
+      "usedIn": [
+        "src/components/SpeakerIcon.tsx"
+      ]
+    }
+  },
+  "stations": {
+    "_comment": "Optional local overrides for Yandex Music Wave station icons keyed by station id, e.g. \"genre:rock\": \"stations/genre-rock.png\". Unlisted stations are cached locally by the Rust backend."
+  }
+}

@@ -7,7 +7,7 @@ import {
   SkipBack,
   SkipForward,
   Stop,
-} from "@phosphor-icons/react";
+} from "../../icons";
 import type { HotkeyHudKind, HotkeyHudPayload } from "../../api/tauriApi";
 import { DynamicSpeakerIcon } from "../../components/SpeakerIcon";
 

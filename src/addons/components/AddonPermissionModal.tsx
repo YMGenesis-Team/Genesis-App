@@ -1,4 +1,4 @@
-import { ShieldCheck, ShieldWarning, WarningOctagon, Globe, X } from "@phosphor-icons/react";
+import { ShieldCheck, ShieldWarning, WarningOctagon, Globe, X } from "../../icons";
 import { useTranslation } from "react-i18next";
 import { getHighestRisk, PERMISSION_META } from "../permissions";
 import type { InstalledAddon, PermissionRisk } from "../types";

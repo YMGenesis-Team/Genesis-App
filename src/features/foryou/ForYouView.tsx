@@ -7,8 +7,9 @@ import {
   ListPlus,
   Play,
   Playlist,
+  StationIcon,
   User,
-} from "@phosphor-icons/react";
+} from "../../icons";
 import { WaveIcon } from "../../components/GenesisIcons";
 import { HorizontalShelf } from "../../components/HorizontalShelf";
 import { MarqueeText } from "../../components/MarqueeText";
@@ -581,10 +582,18 @@ export function ForYouView({ scrollContainerRef: _ }: ForYouViewProps) {
                         {st.name}
                       </span>
                     </div>
-                    <WaveIcon
+                    <StationIcon
+                      stationId={st.id}
+                      fallbackUrl={st.iconUrl}
                       size={44}
-                      weight="duotone"
-                      className="pointer-events-none absolute -bottom-2 -right-2 text-fg/15 transition-transform group-hover:scale-110"
+                      className="pointer-events-none absolute -bottom-2 -right-2 text-fg/25 opacity-80 transition-transform group-hover:scale-110"
+                      fallback={
+                        <WaveIcon
+                          size={44}
+                          weight="duotone"
+                          className="pointer-events-none absolute -bottom-2 -right-2 text-fg/15 transition-transform group-hover:scale-110"
+                        />
+                      }
                     />
                   </button>
                 ))}

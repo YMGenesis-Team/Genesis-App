@@ -26,7 +26,7 @@ import {
   User,
   UsersThree,
   X,
-} from "@phosphor-icons/react";
+} from "../icons";
 import { isTauriRuntime, tauriApi, type TrackItem, type YnisonDevice } from "../api/tauriApi";
 import { resolveDeviceCategory } from "../utils/deviceSync";
 import { ExpandableDescription } from "../components/ExpandableDescription";

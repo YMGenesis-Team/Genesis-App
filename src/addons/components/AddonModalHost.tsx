@@ -1,4 +1,4 @@
-import { X } from "@phosphor-icons/react";
+import { X } from "../../icons";
 import { useTranslation } from "react-i18next";
 import { useAddonStore } from "../addonStore";
 import { AddonIframeView } from "./AddonIframeView";

@@ -27,7 +27,7 @@ import {
   Translate,
   User,
   X,
-} from "@phosphor-icons/react";
+} from "../../icons";
 import { tauriApi, type YnisonDevice } from "../../api/tauriApi";
 import { useAddonStore } from "../../addons/addonStore";
 import { AddonIframeView } from "../../addons/components/AddonIframeView";

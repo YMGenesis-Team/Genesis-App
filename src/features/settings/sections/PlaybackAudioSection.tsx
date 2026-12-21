@@ -9,7 +9,7 @@ import {
   Headphones,
   Play,
   Trash,
-} from "@phosphor-icons/react";
+} from "../../../icons";
 import { isTauriRuntime } from "../../../api/tauriApi";
 import { useAppStore } from "../../../store/appStore";
 import { useIsMobile } from "../../../utils/isMobile";

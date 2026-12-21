@@ -1,6 +1,6 @@
 import { Fragment, useEffect, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { ArrowSquareOut, DownloadSimple, Sparkle, X } from "@phosphor-icons/react";
+import { ArrowSquareOut, DownloadSimple, Sparkle, X } from "../../icons";
 import { useAppStore } from "../../store/appStore";
 import { openYandexMusicUrl } from "../../utils/yandexLinks";
 import { useTranslation } from "react-i18next";

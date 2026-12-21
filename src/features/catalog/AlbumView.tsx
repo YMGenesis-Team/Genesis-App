@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { Disc, Play, PushPin, Shuffle, SquaresFour } from "@phosphor-icons/react";
+import { Disc, Play, PushPin, Shuffle, SquaresFour } from "../../icons";
 import { hasAndroidWidgets, pinEntityToHomeScreen } from "../../utils/androidWidgets";
 import { isTauriRuntime, tauriApi, type AlbumDetails } from "../../api/tauriApi";
 import { ExpandableDescription } from "../../components/ExpandableDescription";

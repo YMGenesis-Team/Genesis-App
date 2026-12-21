@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { useShallow } from "zustand/react/shallow";
-import { ArrowCounterClockwise, Palette } from "@phosphor-icons/react";
+import { ArrowCounterClockwise, Palette } from "../../../icons";
 import { useAppStore } from "../../../store/appStore";
 import { useIsMobile } from "../../../utils/isMobile";
 import {

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
-import { ArrowClockwise, Sparkle, Stack } from "@phosphor-icons/react";
+import { ArrowClockwise, Sparkle, Stack } from "../../../icons";
 import { isTauriRuntime, tauriApi, type MonitorInfo } from "../../../api/tauriApi";
 import { useAppStore } from "../../../store/appStore";
 import { useIsMobile } from "../../../utils/isMobile";

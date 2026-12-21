@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { HeartBreak, MagnifyingGlass } from "@phosphor-icons/react";
+import { HeartBreak, MagnifyingGlass } from "../../icons";
 import { isTauriRuntime, tauriApi, type TrackItem } from "../../api/tauriApi";
 import { useAppStore } from "../../store/appStore";
 import { PageHeader } from "../common/Section";

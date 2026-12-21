@@ -9,7 +9,7 @@ import {
   SpinnerGap,
   UploadSimple,
   X,
-} from "@phosphor-icons/react";
+} from "../../icons";
 import { useTranslation } from "react-i18next";
 import type { PlaylistItem } from "../../api/tauriApi";
 import { useAppStore } from "../../store/appStore";

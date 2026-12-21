@@ -26,7 +26,7 @@ use ym_api::auth::{
 use ym_api::models::{
     AccountStatus, AlbumDetailsDto, AlbumSummaryDto, ArtistProfileDto, ArtistRef,
     ArtistTracksPageDto, ForYouFeedDto, LibraryIdsDto, PlaylistDto, RotorFeedbackPayload,
-    SearchDto, TrackLyricsDto, TrackSummary, WaveBatchDto, WaveSettingsInput,
+    SearchDto, TrackLyricsDto, TrackSummary, WaveBatchDto, WaveSettingsInput, WaveStationDto,
 };
 use ym_api::{ClientIdentity, YmClient};
 use ym_storage::{ListeningStatsDto, StorageDb, StoragePaths, TokenStore};
@@ -1492,16 +1492,180 @@ async fn set_album_presave(
     }
 }
 
+fn sanitize_station_icon_key(station_id: &str) -> String {
+    let mut out = String::with_capacity(station_id.len());
+    for ch in station_id.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' {
+            out.push(ch);
+        } else if ch == ':' {
+            out.push_str("__");
+        } else {
+            out.push('_');
+        }
+    }
+    if out.is_empty() {
+        "station".to_string()
+    } else {
+        out
+    }
+}
+
+fn station_icon_mime_for_ext(ext: &str) -> &'static str {
+    match ext {
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "webp" => "image/webp",
+        "jpg" | "jpeg" => "image/jpeg",
+        _ => "application/octet-stream",
+    }
+}
+
+fn detect_station_icon_ext(content_type: Option<&str>, url: &str, bytes: &[u8]) -> &'static str {
+    if let Some(ct) = content_type {
+        let lower = ct.to_ascii_lowercase();
+        if lower.contains("svg") {
+            return "svg";
+        }
+        if lower.contains("png") {
+            return "png";
+        }
+        if lower.contains("webp") {
+            return "webp";
+        }
+        if lower.contains("jpeg") || lower.contains("jpg") {
+            return "jpg";
+        }
+    }
+    let path_lower = url.split(['?', '#']).next().unwrap_or(url).to_ascii_lowercase();
+    if path_lower.ends_with(".svg") {
+        return "svg";
+    }
+    if path_lower.ends_with(".png") {
+        return "png";
+    }
+    if path_lower.ends_with(".webp") {
+        return "webp";
+    }
+    if path_lower.ends_with(".jpg") || path_lower.ends_with(".jpeg") {
+        return "jpg";
+    }
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return "png";
+    }
+    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        return "webp";
+    }
+    if bytes.starts_with(b"\xff\xd8\xff") {
+        return "jpg";
+    }
+    let prefix = std::str::from_utf8(&bytes[..bytes.len().min(256)]).unwrap_or("");
+    if prefix.trim_start().starts_with("<svg") || prefix.contains("<svg") {
+        return "svg";
+    }
+    "png"
+}
+
+fn encode_station_icon_data_url(ext: &str, bytes: &[u8]) -> String {
+    use base64::Engine as _;
+    let mime = station_icon_mime_for_ext(ext);
+    let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+    format!("data:{mime};base64,{b64}")
+}
+
+fn read_cached_station_icon(cache_dir: &std::path::Path, safe_id: &str) -> Option<String> {
+    for ext in ["svg", "png", "webp", "jpg"] {
+        let path = cache_dir.join(format!("{safe_id}.{ext}"));
+        if let Ok(bytes) = std::fs::read(&path) {
+            if !bytes.is_empty() {
+                return Some(encode_station_icon_data_url(ext, &bytes));
+            }
+        }
+    }
+    None
+}
+
+async fn hydrate_station_icons_locally(
+    stations: &mut [WaveStationDto],
+    app_data_dir: &std::path::Path,
+) {
+    let cache_dir = app_data_dir.join("station-icons");
+    let _ = std::fs::create_dir_all(&cache_dir);
+
+    let mut to_download: Vec<(usize, String, String)> = Vec::new();
+    for (idx, st) in stations.iter_mut().enumerate() {
+        let safe_id = sanitize_station_icon_key(&st.id);
+        if let Some(data_url) = read_cached_station_icon(&cache_dir, &safe_id) {
+            st.icon_url = Some(data_url);
+            continue;
+        }
+        if let Some(remote) = st.icon_url.as_deref() {
+            let trimmed = remote.trim();
+            if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+                to_download.push((idx, safe_id, trimmed.to_string()));
+            }
+        }
+    }
+
+    if to_download.is_empty() {
+        return;
+    }
+
+    let http = match reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(5))
+        .build()
+    {
+        Ok(c) => c,
+        Err(_) => return,
+    };
+
+    let downloads = to_download.into_iter().map(|(idx, safe_id, url)| {
+        let http = http.clone();
+        let cache_dir = cache_dir.clone();
+        async move {
+            let resp = http.get(&url).send().await.ok()?;
+            if !resp.status().is_success() {
+                return None;
+            }
+            let content_type = resp
+                .headers()
+                .get(reqwest::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string);
+            let bytes = resp.bytes().await.ok()?;
+            if bytes.is_empty() {
+                return None;
+            }
+            let ext = detect_station_icon_ext(content_type.as_deref(), &url, &bytes);
+            let final_path = cache_dir.join(format!("{safe_id}.{ext}"));
+            let tmp_path = cache_dir.join(format!("{safe_id}.{ext}.tmp"));
+            if std::fs::write(&tmp_path, &bytes).is_ok() {
+                let _ = std::fs::rename(&tmp_path, &final_path);
+            }
+            Some((idx, encode_station_icon_data_url(ext, &bytes)))
+        }
+    });
+
+    for result in futures_util::future::join_all(downloads).await.into_iter().flatten() {
+        let (idx, data_url) = result;
+        if let Some(st) = stations.get_mut(idx) {
+            st.icon_url = Some(data_url);
+        }
+    }
+}
+
 #[tauri::command]
 async fn get_for_you_feed(state: tauri::State<'_, AppState>) -> Result<ForYouFeedDto, String> {
     let client = state.client.read().await.clone();
     match client.for_you_feed().await {
-        Ok(feed) => {
+        Ok(mut feed) => {
+            hydrate_station_icons_locally(&mut feed.stations, &state.storage.app_data_dir).await;
             let _ = state.db.set_json("for_you_feed", &feed);
             Ok(feed)
         }
         Err(err) => {
-            if let Ok(Some(cached)) = state.db.get_json::<ForYouFeedDto>("for_you_feed") {
+            if let Ok(Some(mut cached)) = state.db.get_json::<ForYouFeedDto>("for_you_feed") {
+                hydrate_station_icons_locally(&mut cached.stations, &state.storage.app_data_dir)
+                    .await;
                 return Ok(cached);
             }
             Err(err.to_string())

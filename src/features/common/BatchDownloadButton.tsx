@@ -1,4 +1,4 @@
-import { Check, CircleNotch, DownloadSimple } from "@phosphor-icons/react";
+import { Check, CircleNotch, DownloadSimple } from "../../icons";
 import { useShallow } from "zustand/react/shallow";
 import type { TrackItem } from "../../api/tauriApi";
 import { useAppStore } from "../../store/appStore";

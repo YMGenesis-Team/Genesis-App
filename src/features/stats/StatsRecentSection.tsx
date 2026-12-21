@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { CaretDown, CaretUp, ClockCounterClockwise, Disc, Play } from "@phosphor-icons/react";
+import { CaretDown, CaretUp, ClockCounterClockwise, Disc, Play } from "../../icons";
 import { useTranslation } from "react-i18next";
 import type { StatRecentPlay, TrackItem } from "../../api/tauriApi";
 import {

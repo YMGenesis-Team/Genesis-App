@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { ArrowLeft, CaretRight } from "@phosphor-icons/react";
+import { ArrowLeft, CaretRight } from "../../icons";
 import { useAppStore } from "../../store/appStore";
 import { formatNumber } from "../../utils/formatLocale";
 import { useTranslation } from "react-i18next";

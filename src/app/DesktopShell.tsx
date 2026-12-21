@@ -18,7 +18,7 @@ import {
   UploadSimple,
   User,
   X,
-} from "@phosphor-icons/react";
+} from "../icons";
 import {
   isTauriRuntime,
   tauriApi,

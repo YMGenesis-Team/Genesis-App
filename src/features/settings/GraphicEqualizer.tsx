@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { ArrowCounterClockwise } from "@phosphor-icons/react";
+import { ArrowCounterClockwise } from "../../icons";
 import { EQ_FREQUENCIES } from "../../audio/audioEngine";
 import { useAppStore } from "../../store/appStore";
 import { SettingsSwitch } from "./SettingsPrimitives";

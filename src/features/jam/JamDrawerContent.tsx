@@ -26,7 +26,7 @@ import {
   UserPlus,
   WarningCircle,
   X,
-} from "@phosphor-icons/react";
+} from "../../icons";
 import { useShallow } from "zustand/react/shallow";
 import { useAppStore } from "../../store/appStore";
 import {

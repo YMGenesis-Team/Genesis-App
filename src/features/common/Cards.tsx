@@ -6,7 +6,7 @@ import {
   Playlist,
   PushPin,
   User,
-} from "@phosphor-icons/react";
+} from "../../icons";
 import {
   tauriApi,
   type AlbumSummary,

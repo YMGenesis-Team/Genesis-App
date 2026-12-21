@@ -10,7 +10,7 @@ import {
   MagnifyingGlass,
   SlidersHorizontal,
   Trash,
-} from "@phosphor-icons/react";
+} from "../../../icons";
 import i18n from "../../../i18n";
 import {
   useAppStore,

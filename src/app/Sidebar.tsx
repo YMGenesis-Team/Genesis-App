@@ -11,7 +11,7 @@ import {
   PushPin,
   SlidersHorizontal,
   User,
-} from "@phosphor-icons/react";
+} from "../icons";
 import {
   SectionIcon,
   WaveIcon,

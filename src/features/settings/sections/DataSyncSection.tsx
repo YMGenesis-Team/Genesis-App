@@ -5,7 +5,7 @@ import {
   DownloadSimple,
   HeartBreak,
   UploadSimple,
-} from "@phosphor-icons/react";
+} from "../../../icons";
 import { useAppStore } from "../../../store/appStore";
 import {
   SettingsGroup,

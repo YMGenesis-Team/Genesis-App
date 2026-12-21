@@ -16,7 +16,7 @@ import {
   PushPin,
   User,
   VinylRecord,
-} from "@phosphor-icons/react";
+} from "../../icons";
 import {
   isTauriRuntime,
   tauriApi,

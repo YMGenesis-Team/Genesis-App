@@ -17,7 +17,7 @@ import {
   Trash,
   UploadSimple,
   User,
-} from "@phosphor-icons/react";
+} from "../../icons";
 import { useTranslation } from "react-i18next";
 import { tauriApi, type TrackItem } from "../../api/tauriApi";
 import { LyricsIcon, WaveIcon } from "../../components/GenesisIcons";

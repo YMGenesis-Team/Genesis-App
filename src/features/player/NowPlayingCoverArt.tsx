@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { Disc } from "@phosphor-icons/react";
+import { Disc } from "../../icons";
 import { useShallow } from "zustand/react/shallow";
 import { audioEngine } from "../../audio/audioEngine";
 import { useAppStore, type NowPlayingCoverEffect } from "../../store/appStore";

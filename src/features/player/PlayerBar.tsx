@@ -21,7 +21,7 @@ import {
   SpeakerHigh,
   Television,
   UsersThree,
-} from "@phosphor-icons/react";
+} from "../../icons";
 import { tauriApi, type YnisonDevice } from "../../api/tauriApi";
 import { LyricsIcon } from "../../components/GenesisIcons";
 import { MarqueeText } from "../../components/MarqueeText";

@@ -11,7 +11,7 @@ import {
   ListPlus,
   Play,
   Star,
-} from "@phosphor-icons/react";
+} from "../../icons";
 import { tauriApi, type TrackItem } from "../../api/tauriApi";
 import { MarqueeText } from "../../components/MarqueeText";
 import { useAppStore, type PlaybackSource } from "../../store/appStore";

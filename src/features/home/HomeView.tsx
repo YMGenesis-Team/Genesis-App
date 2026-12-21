@@ -10,7 +10,7 @@ import {
   SlidersHorizontal,
   User,
   X,
-} from "@phosphor-icons/react";
+} from "../../icons";
 import { SectionIcon, WaveIcon } from "../../components/GenesisIcons";
 import {
   playlistKey,

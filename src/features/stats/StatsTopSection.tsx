@@ -8,7 +8,7 @@ import {
   Play,
   User,
   VinylRecord,
-} from "@phosphor-icons/react";
+} from "../../icons";
 import { useTranslation } from "react-i18next";
 import type {
   ListeningStats,

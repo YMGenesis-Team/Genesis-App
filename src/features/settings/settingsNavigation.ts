@@ -11,7 +11,7 @@ import {
   PuzzlePiece,
   SpeakerHigh,
   SquaresFour,
-} from "@phosphor-icons/react";
+} from "../../icons";
 import type { SettingsTabId } from "../../store/appStore";
 
 export type SettingsSectionId =

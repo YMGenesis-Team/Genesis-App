@@ -1,7 +1,7 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { ArrowLeft, CaretRight, Check, X } from "@phosphor-icons/react";
+import { ArrowLeft, CaretRight, Check, X } from "../../icons";
 import { triggerHaptic } from "../../utils/haptics";
 import { useIsMobile } from "../../utils/isMobile";
 import { BottomSheet } from "../../components/BottomSheet";
