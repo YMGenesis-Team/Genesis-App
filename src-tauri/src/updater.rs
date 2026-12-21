@@ -525,6 +525,48 @@ pub struct UpdateManager {
     pending_install_spawned: AtomicBool,
 }
 
+fn pick_best_release(
+    mut candidates: Vec<GitHubRelease>,
+    current_ver: &str,
+    force: bool,
+) -> Option<GitHubRelease> {
+    candidates.sort_by(|a, b| parse_version_key(&b.tag_name).cmp(&parse_version_key(&a.tag_name)));
+    if candidates.is_empty() {
+        return None;
+    }
+
+    let current_clean = current_ver.trim().trim_start_matches(['v', 'V']);
+    let newest_is_newer = {
+        let newest_ver = candidates[0].tag_name.trim().trim_start_matches(['v', 'V']);
+        is_newer_version(current_ver, newest_ver)
+    };
+
+    if let Some(ready_idx) = candidates
+        .iter()
+        .position(|r| select_platform_asset(&r.assets).is_some())
+    {
+        let ready_ver = candidates[ready_idx]
+            .tag_name
+            .trim()
+            .trim_start_matches(['v', 'V']);
+        let same_exact = current_clean.eq_ignore_ascii_case(ready_ver);
+        let newer = is_newer_version(current_ver, ready_ver);
+
+        if newer || (force && !same_exact) {
+            return Some(candidates.remove(ready_idx));
+        }
+
+        // The newest ready release is already installed (or older): if a newer
+        // release is still building, surface that building release to the user.
+        if newest_is_newer {
+            return candidates.into_iter().next();
+        }
+        return Some(candidates.remove(ready_idx));
+    }
+
+    candidates.into_iter().next()
+}
+
 impl UpdateManager {
     pub fn new(db: Arc<StorageDb>, cache_dir: &Path) -> Arc<Self> {
         let auto_update_enabled = db
@@ -696,7 +738,7 @@ impl UpdateManager {
             }
         };
 
-        let best = releases
+        let candidates: Vec<GitHubRelease> = releases
             .into_iter()
             .filter(|r| {
                 !r.draft
@@ -704,7 +746,9 @@ impl UpdateManager {
                     && (channel == UpdateChannel::Alpha
                         || (!r.prerelease && !is_alpha_version(&r.tag_name)))
             })
-            .max_by_key(|r| parse_version_key(&r.tag_name));
+            .collect();
+
+        let best = pick_best_release(candidates, &current_ver, force);
 
         let Some(release) = best else {
             let mut st = self.state.write().await;
@@ -1563,5 +1607,83 @@ mod tests {
             extract_changelog_range(md, "1.11.0", "1.11.0"),
             extract_changelog_section(md, "1.11.0")
         );
+    }
+
+    fn mock_release(tag: &str, with_assets: bool) -> GitHubRelease {
+        let assets = if with_assets {
+            vec![
+                GitHubAsset {
+                    name: "yandex-music-genesis-setup.exe".to_string(),
+                    browser_download_url: format!("https://example.com/{tag}.exe"),
+                },
+                GitHubAsset {
+                    name: "yandex-music-genesis-signed.apk".to_string(),
+                    browser_download_url: format!("https://example.com/{tag}.apk"),
+                },
+            ]
+        } else {
+            Vec::new()
+        };
+        GitHubRelease {
+            tag_name: tag.to_string(),
+            html_url: format!("https://example.com/releases/{tag}"),
+            body: None,
+            draft: false,
+            prerelease: is_alpha_version(tag),
+            synthetic: false,
+            assets,
+        }
+    }
+
+    #[test]
+    fn pick_best_release_falls_back_to_previous_ready_newer_release() {
+        let candidates = vec![
+            mock_release("v1.19.1-alpha.8", false),
+            mock_release("v1.19.1-alpha.7", true),
+            mock_release("v1.19.1-alpha.6", true),
+        ];
+        let picked = pick_best_release(candidates, "1.19.1-alpha.5", false).unwrap();
+        assert_eq!(picked.tag_name, "v1.19.1-alpha.7");
+    }
+
+    #[test]
+    fn pick_best_release_keeps_building_release_when_previous_is_installed() {
+        let candidates = vec![
+            mock_release("v1.19.1-alpha.8", false),
+            mock_release("v1.19.1-alpha.7", true),
+        ];
+        let picked = pick_best_release(candidates, "1.19.1-alpha.7", false).unwrap();
+        assert_eq!(picked.tag_name, "v1.19.1-alpha.8");
+    }
+
+    #[test]
+    fn pick_best_release_skips_multiple_building_releases() {
+        let candidates = vec![
+            mock_release("v1.19.1-alpha.9", false),
+            mock_release("v1.19.1-alpha.8", false),
+            mock_release("v1.19.1-alpha.7", true),
+        ];
+        let picked = pick_best_release(candidates, "1.19.1-alpha.5", false).unwrap();
+        assert_eq!(picked.tag_name, "v1.19.1-alpha.7");
+    }
+
+    #[test]
+    fn pick_best_release_prefers_latest_when_ready() {
+        let candidates = vec![
+            mock_release("v1.19.1-alpha.8", true),
+            mock_release("v1.19.1-alpha.7", true),
+        ];
+        let picked = pick_best_release(candidates, "1.19.1-alpha.5", false).unwrap();
+        assert_eq!(picked.tag_name, "v1.19.1-alpha.8");
+    }
+
+    #[test]
+    fn pick_best_release_supports_force_channel_downgrade_fallback() {
+        let candidates = vec![
+            mock_release("v1.19.1-alpha.8", false),
+            mock_release("v1.19.1-alpha.7", true),
+        ];
+        let picked = pick_best_release(candidates, "1.20.0", true).unwrap();
+        assert_eq!(picked.tag_name, "v1.19.1-alpha.7");
     }
 }
