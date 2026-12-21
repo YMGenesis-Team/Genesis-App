@@ -202,6 +202,36 @@ export interface TrackContextMenuState {
 }
 
 export type RightDrawerTab = "closed" | "queue" | "lyrics" | "jam";
+export type ResizableDrawerTab = Exclude<RightDrawerTab, "closed">;
+export type DrawerWidths = Record<ResizableDrawerTab, number>;
+export const DEFAULT_DRAWER_WIDTHS: DrawerWidths = {
+  queue: 304,
+  lyrics: 304,
+  jam: 352,
+};
+export const MIN_DRAWER_WIDTHS: DrawerWidths = {
+  queue: 240,
+  lyrics: 240,
+  jam: 280,
+};
+export const MAX_DRAWER_WIDTH = 720;
+
+function normalizeDrawerWidths(raw: unknown): DrawerWidths {
+  const src = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const clampTab = (tab: ResizableDrawerTab): number => {
+    const val = src[tab];
+    if (typeof val !== "number" || !Number.isFinite(val)) {
+      return DEFAULT_DRAWER_WIDTHS[tab];
+    }
+    return Math.min(MAX_DRAWER_WIDTH, Math.max(MIN_DRAWER_WIDTHS[tab], Math.round(val)));
+  };
+  return {
+    queue: clampTab("queue"),
+    lyrics: clampTab("lyrics"),
+    jam: clampTab("jam"),
+  };
+}
+
 export type NowPlayingSideMode = "none" | "queue" | "lyrics";
 export type ForYouSectionId =
   | "personal"
@@ -666,6 +696,7 @@ interface PersistedSettings {
   waveTitleInvertMode: WaveTitleInvertMode;
   waveTitleInvertStrength: number;
   wideLayout: boolean;
+  drawerWidths: DrawerWidths;
   hideTabLabels: boolean;
   endlessStream: boolean;
   skipDislikedTracks: boolean;
@@ -1062,6 +1093,7 @@ function loadSettings(): PersistedSettings {
     waveTitleInvertMode: "difference",
     waveTitleInvertStrength: 1,
     wideLayout: false,
+    drawerWidths: { ...DEFAULT_DRAWER_WIDTHS },
     hideTabLabels: false,
     endlessStream: true,
     skipDislikedTracks: true,
@@ -1141,6 +1173,7 @@ function loadSettings(): PersistedSettings {
           ? Boolean(parsed.timelineAccentColor)
           : defaults.timelineAccentColor,
       playerBarInset: Boolean(parsed.playerBarInset),
+      drawerWidths: normalizeDrawerWidths(parsed.drawerWidths),
       playerFillEdgeEffect: normalizePlayerFillEdgeEffect(
         parsed.playerFillEdgeEffect,
       ),
@@ -1412,6 +1445,7 @@ interface AppStore {
   historyIndex: number;
   sidebarCollapsed: boolean;
   drawer: RightDrawerTab;
+  drawerWidths: DrawerWidths;
   nowPlayingOpen: boolean;
   nowPlayingSideMode: NowPlayingSideMode;
   authModalOpen: boolean;
@@ -1657,6 +1691,8 @@ interface AppStore {
   goForward: () => void;
   toggleSidebar: () => void;
   toggleDrawer: (tab: Exclude<RightDrawerTab, "closed">) => void;
+  setDrawerWidth: (tab: ResizableDrawerTab, width: number, persist?: boolean) => void;
+  resetDrawerWidth: (tab: ResizableDrawerTab) => void;
   setNowPlayingOpen: (open: boolean) => void;
   setNowPlayingSideMode: (mode: NowPlayingSideMode) => void;
   setAuthModalOpen: (open: boolean) => void;
@@ -3667,6 +3703,7 @@ export const useAppStore = create<AppStore>((set, get) => {
       waveTitleInvertMode: s.waveTitleInvertMode,
       waveTitleInvertStrength: s.waveTitleInvertStrength,
       wideLayout: s.wideLayout,
+      drawerWidths: s.drawerWidths,
       hideTabLabels: s.hideTabLabels,
       endlessStream: s.endlessStream,
       skipDislikedTracks: s.skipDislikedTracks,
@@ -4065,6 +4102,10 @@ export const useAppStore = create<AppStore>((set, get) => {
           : cur.waveTitleInvertStrength,
       wideLayout:
         typeof saved.wideLayout === "boolean" ? saved.wideLayout : cur.wideLayout,
+      drawerWidths:
+        saved.drawerWidths !== undefined
+          ? normalizeDrawerWidths(saved.drawerWidths)
+          : cur.drawerWidths,
       hideTabLabels:
         typeof saved.hideTabLabels === "boolean"
           ? saved.hideTabLabels
@@ -5155,6 +5196,7 @@ export const useAppStore = create<AppStore>((set, get) => {
     historyIndex: 0,
     sidebarCollapsed: false,
     drawer: "closed",
+    drawerWidths: initialSettings.drawerWidths,
     nowPlayingOpen: false,
     nowPlayingSideMode: initialSettings.nowPlayingLyricsOpen ? "lyrics" : "none",
     authModalOpen: false,
@@ -5452,6 +5494,30 @@ export const useAppStore = create<AppStore>((set, get) => {
       set((state) => ({
         drawer: state.drawer === tab ? "closed" : tab,
       })),
+
+    setDrawerWidth: (tab, width, persist = true) => {
+      const clamped = Math.min(
+        MAX_DRAWER_WIDTH,
+        Math.max(MIN_DRAWER_WIDTHS[tab], Math.round(width)),
+      );
+      set((state) => ({
+        drawerWidths:
+          state.drawerWidths[tab] === clamped
+            ? state.drawerWidths
+            : { ...state.drawerWidths, [tab]: clamped },
+      }));
+      if (persist) persistCurrentSettings();
+    },
+
+    resetDrawerWidth: (tab) => {
+      set((state) => ({
+        drawerWidths: {
+          ...state.drawerWidths,
+          [tab]: DEFAULT_DRAWER_WIDTHS[tab],
+        },
+      }));
+      persistCurrentSettings();
+    },
 
     setNowPlayingOpen: (nowPlayingOpen) => set({ nowPlayingOpen }),
     setNowPlayingSideMode: (nowPlayingSideMode) => {

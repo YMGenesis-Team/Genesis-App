@@ -62,10 +62,14 @@ import { WhatsNewModal } from "../features/updates/WhatsNewModal";
 import { PlaylistCoverModal } from "../features/playlists/PlaylistCoverModal";
 import { WaveSettingsModal } from "../features/wave/WaveSettingsModal";
 import {
+  DEFAULT_DRAWER_WIDTHS,
+  MAX_DRAWER_WIDTH,
+  MIN_DRAWER_WIDTHS,
   playlistKey,
   resolveEffectiveVisualColors,
   useAppStore,
   type PlaybackSource,
+  type ResizableDrawerTab,
 } from "../store/appStore";
 import { Sidebar } from "./Sidebar";
 import { TitleBar } from "./TitleBar";
@@ -87,6 +91,7 @@ export function DesktopShell() {
   const {
     route,
     drawer,
+    drawerWidths,
     backdropStyle,
     backdropScope,
     wideLayout,
@@ -140,10 +145,14 @@ export function DesktopShell() {
     refreshLikedTracks,
     refreshPlaylists,
     bumpPlaylistVersion,
+    setDrawerWidth,
+    resetDrawerWidth,
+    openTrackMenu,
   } = useAppStore(
     useShallow((s) => ({
       route: s.route,
       drawer: s.drawer,
+      drawerWidths: s.drawerWidths,
       backdropStyle: s.backdropStyle,
       backdropScope: s.backdropScope,
       wideLayout: s.wideLayout,
@@ -197,6 +206,9 @@ export function DesktopShell() {
       refreshLikedTracks: s.refreshLikedTracks,
       refreshPlaylists: s.refreshPlaylists,
       bumpPlaylistVersion: s.bumpPlaylistVersion,
+      setDrawerWidth: s.setDrawerWidth,
+      resetDrawerWidth: s.resetDrawerWidth,
+      openTrackMenu: s.openTrackMenu,
     })),
   );
 
@@ -212,6 +224,101 @@ export function DesktopShell() {
   const [renameValue, setRenameValue] = useState("");
   const [coverModalOpen, setCoverModalOpen] = useState(false);
   const [dedupingPl, setDedupingPl] = useState(false);
+  const [resizingDrawer, setResizingDrawer] = useState(false);
+  const [windowWidth, setWindowWidth] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth : 1280,
+  );
+  const resizeCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    const onResize = () => setWindowWidth(window.innerWidth);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      resizeCleanupRef.current?.();
+      resizeCleanupRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (drawer === "closed") {
+      resizeCleanupRef.current?.();
+      resizeCleanupRef.current = null;
+    }
+  }, [drawer]);
+
+  const activeDrawerTab: ResizableDrawerTab | null =
+    drawer === "closed" ? null : drawer;
+  const activeDrawerMin = activeDrawerTab
+    ? MIN_DRAWER_WIDTHS[activeDrawerTab]
+    : MIN_DRAWER_WIDTHS.queue;
+  const activeDrawerMax = Math.max(
+    activeDrawerMin,
+    Math.min(MAX_DRAWER_WIDTH, Math.floor(windowWidth * 0.5)),
+  );
+  const effectiveDrawerWidth = activeDrawerTab
+    ? Math.min(
+        activeDrawerMax,
+        Math.max(
+          activeDrawerMin,
+          drawerWidths[activeDrawerTab] ?? DEFAULT_DRAWER_WIDTHS[activeDrawerTab],
+        ),
+      )
+    : DEFAULT_DRAWER_WIDTHS.queue;
+
+  function startDrawerResize(e: React.PointerEvent<HTMLDivElement>) {
+    if (!activeDrawerTab || e.button !== 0) return;
+    e.preventDefault();
+    resizeCleanupRef.current?.();
+
+    const tab = activeDrawerTab;
+    const startX = e.clientX;
+    const startWidth = effectiveDrawerWidth;
+    const minW = MIN_DRAWER_WIDTHS[tab];
+    const maxW = Math.max(
+      minW,
+      Math.min(MAX_DRAWER_WIDTH, Math.floor(window.innerWidth * 0.5)),
+    );
+    let lastWidth = startWidth;
+
+    const prevCursor = document.body.style.cursor;
+    const prevUserSelect = document.body.style.userSelect;
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+    setResizingDrawer(true);
+
+    const onMove = (ev: PointerEvent) => {
+      const next = Math.min(
+        maxW,
+        Math.max(minW, Math.round(startWidth + (startX - ev.clientX))),
+      );
+      lastWidth = next;
+      setDrawerWidth(tab, next, false);
+    };
+
+    const cleanup = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      document.body.style.cursor = prevCursor;
+      document.body.style.userSelect = prevUserSelect;
+      setResizingDrawer(false);
+      resizeCleanupRef.current = null;
+    };
+
+    const onUp = () => {
+      cleanup();
+      setDrawerWidth(tab, lastWidth, true);
+    };
+
+    resizeCleanupRef.current = cleanup;
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  }
 
   useEffect(() => {
     setListFilter("");
@@ -1105,10 +1212,28 @@ export function DesktopShell() {
         {/* Right Drawer */}
         {drawer !== "closed" && (
           <aside
-            className={`relative z-20 flex shrink-0 flex-col bg-bg/65 p-4 pb-24 backdrop-blur-md ${
-              drawer === "jam" ? "w-88" : "w-76"
-            }`}
+            style={{ width: effectiveDrawerWidth }}
+            className="relative z-20 flex shrink-0 flex-col bg-bg/65 p-4 pb-24 backdrop-blur-md"
           >
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Изменить ширину панели"
+              title="Изменить ширину панели (двойной клик — сброс)"
+              onPointerDown={startDrawerResize}
+              onDoubleClick={() => {
+                if (activeDrawerTab) resetDrawerWidth(activeDrawerTab);
+              }}
+              className="group/resize absolute inset-y-0 left-0 z-30 flex w-2 cursor-col-resize select-none items-center justify-start touch-none"
+            >
+              <span
+                className={`h-full w-[2px] transition-colors ${
+                  resizingDrawer
+                    ? "bg-accent"
+                    : "bg-transparent group-hover/resize:bg-accent/60"
+                }`}
+              />
+            </div>
             {drawer === "jam" ? (
               <JamDrawerContent onClose={() => useAppStore.getState().toggleDrawer("jam")} />
             ) : (
@@ -1126,11 +1251,26 @@ export function DesktopShell() {
                           onClick={() =>
                             void playTrack(t, queue, { fromWave: waveActive })
                           }
-                          className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs transition-colors hover:bg-hover"
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            openTrackMenu(t, e.clientX, e.clientY, queue);
+                          }}
+                          className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-xs transition-colors hover:bg-hover"
                         >
-                          <span className="w-5 text-right font-mono tabular-nums text-subtle">
-                            {i + 1}
-                          </span>
+                          <div className="h-9 w-9 shrink-0 overflow-hidden rounded-md bg-surface">
+                            {t.coverUrl ? (
+                              <img
+                                src={t.coverUrl}
+                                alt={t.title}
+                                loading="lazy"
+                                className="h-full w-full object-cover"
+                              />
+                            ) : (
+                              <div className="flex h-full w-full items-center justify-center text-subtle">
+                                <Disc size={16} weight="duotone" />
+                              </div>
+                            )}
+                          </div>
                           <div className="min-w-0 flex-1">
                             <div className="truncate font-medium text-fg">
                               {t.title}
