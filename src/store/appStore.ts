@@ -8310,7 +8310,7 @@ export const useAppStore = create<AppStore>((set, get) => {
       const releaseUrl =
         mode === "available" && upd?.releaseUrl
           ? upd.releaseUrl
-          : `https://github.com/ikuza47/Genesis/releases/tag/v${version}`;
+          : `https://github.com/YMGenesis-Team/Genesis-App/releases/tag/v${version}`;
 
       set({
         whatsNewModal: {
@@ -8360,7 +8360,7 @@ export const useAppStore = create<AppStore>((set, get) => {
           version: currentVer,
           fromVersion: prevSeen,
           notes,
-          releaseUrl: `https://github.com/ikuza47/Genesis/releases/tag/v${currentVer}`,
+          releaseUrl: `https://github.com/YMGenesis-Team/Genesis-App/releases/tag/v${currentVer}`,
           mode: "installed",
         },
       });

@@ -1,0 +1,1 @@
+- Обновлены ссылки репозитория на `YMGenesis-Team/Genesis-App` (`updater.rs`, `addons.rs`, `appStore.ts`); сервер Jam-комнат вынесен в отдельный репозиторий `YMGenesis-Team/Genesis-RoomServer`.

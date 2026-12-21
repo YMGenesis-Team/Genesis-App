@@ -1904,7 +1904,7 @@
     "status_connecting": "Подключение...",
     "close": "Закрыть",
     "relay_label": "Адрес Relay-сервера (Cloudflare Workers)",
-    "relay_hint": "Бесплатный шаблон сервера лежит в workers/jam-relay — деплой за 1 команду через wrangler deploy.",
+    "relay_hint": "Бесплатный шаблон сервера вынесен в репозиторий YMGenesis-Team/Genesis-RoomServer — деплой за 1 команду через wrangler deploy.",
     "create_room": "Создать комнату",
     "or": "или",
     "code_placeholder": "КОД КОМНАТЫ",

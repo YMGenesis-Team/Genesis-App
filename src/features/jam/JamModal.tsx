@@ -155,7 +155,7 @@ export function JamModal() {
                 <p className="text-[11px] leading-relaxed text-fg/55">
                   {t("jam.relay_hint", {
                     defaultValue:
-                      "Бесплатный шаблон сервера лежит в workers/jam-relay — деплой за 1 команду через wrangler deploy.",
+                      "Бесплатный шаблон сервера вынесен в репозиторий YMGenesis-Team/Genesis-RoomServer — деплой за 1 команду через wrangler deploy.",
                   })}
                 </p>
               </div>

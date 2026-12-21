@@ -42,7 +42,7 @@ const MAX_NET_RESP_BODY_BYTES: usize = 5 * 1024 * 1024;
 const MAX_WS_PER_ADDON: usize = 3;
 const MAX_WS_MSG_BYTES: usize = 1024 * 1024;
 const DEFAULT_OFFICIAL_REGISTRY_URL: &str =
-    "https://raw.githubusercontent.com/ikuza47/Genesis/main/docs/addons-registry.json";
+    "https://raw.githubusercontent.com/YMGenesis-Team/Genesis-App/main/docs/addons-registry.json";
 const MAX_CUSTOM_REGISTRIES: usize = 10;
 const MAX_CATALOG_BYTES: usize = 2 * 1024 * 1024;
 

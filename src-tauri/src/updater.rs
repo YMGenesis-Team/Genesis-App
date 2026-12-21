@@ -12,13 +12,13 @@ use tokio::sync::RwLock;
 use ym_storage::StorageDb;
 
 const GITHUB_RELEASES_API: &str =
-    "https://api.github.com/repos/ikuza47/Genesis/releases?per_page=20";
+    "https://api.github.com/repos/YMGenesis-Team/Genesis-App/releases?per_page=20";
 const GITHUB_LATEST_WEB_URL: &str =
-    "https://github.com/ikuza47/Genesis/releases/latest";
+    "https://github.com/YMGenesis-Team/Genesis-App/releases/latest";
 const GITHUB_RELEASES_ATOM_URL: &str =
-    "https://github.com/ikuza47/Genesis/releases.atom";
-const GITHUB_REPO_WEB_BASE: &str = "https://github.com/ikuza47/Genesis";
-const GITHUB_RAW_BASE: &str = "https://raw.githubusercontent.com/ikuza47/Genesis";
+    "https://github.com/YMGenesis-Team/Genesis-App/releases.atom";
+const GITHUB_REPO_WEB_BASE: &str = "https://github.com/YMGenesis-Team/Genesis-App";
+const GITHUB_RAW_BASE: &str = "https://raw.githubusercontent.com/YMGenesis-Team/Genesis-App";
 const KV_AUTO_UPDATE: &str = "auto_update_enabled";
 const KV_UPDATE_CHANNEL: &str = "update_channel";
 const LOCAL_CHANGELOG: &str = include_str!("../../CHANGELOG.md");

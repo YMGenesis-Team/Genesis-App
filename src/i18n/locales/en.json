@@ -1902,7 +1902,7 @@
     "status_connecting": "Connecting...",
     "close": "Close",
     "relay_label": "Relay server URL (Cloudflare Workers)",
-    "relay_hint": "Free server template is in workers/jam-relay — deploy in 1 command via wrangler deploy.",
+    "relay_hint": "Free server template lives in YMGenesis-Team/Genesis-RoomServer — deploy in 1 command via wrangler deploy.",
     "create_room": "Create room",
     "or": "or",
     "code_placeholder": "ROOM CODE",
