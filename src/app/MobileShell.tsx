@@ -24,6 +24,7 @@ import {
   SpeakerHigh,
   Television,
   User,
+  UsersThree,
   X,
 } from "@phosphor-icons/react";
 import { isTauriRuntime, tauriApi, type TrackItem, type YnisonDevice } from "../api/tauriApi";
@@ -168,6 +169,8 @@ export function MobileShell() {
     ynisonControlTargetId,
     devicesPopoverOpen,
     setDevicesPopoverOpen,
+    jamStatus,
+    setJamModalOpen,
     account,
     likedAlbums,
     offlineTracks,
@@ -231,6 +234,8 @@ export function MobileShell() {
       ynisonControlTargetId: s.ynisonControlTargetId,
       devicesPopoverOpen: s.devicesPopoverOpen,
       setDevicesPopoverOpen: s.setDevicesPopoverOpen,
+      jamStatus: s.jamStatus,
+      setJamModalOpen: s.setJamModalOpen,
       account: s.account,
       likedAlbums: s.likedAlbums,
       waveNotice: s.waveNotice,
@@ -1708,6 +1713,35 @@ export function MobileShell() {
               )}
             </div>
           </button>
+
+            <button
+              type="button"
+              aria-label="Jam-комнаты"
+              onClick={() => setJamModalOpen(true)}
+              className={`relative z-10 flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors ${
+                jamStatus === "connected" || jamStatus === "reconnecting"
+                  ? "text-accent"
+                  : "text-fg/75"
+              }`}
+            >
+              <UsersThree
+                size={19}
+                weight={
+                  jamStatus === "connected" || jamStatus === "reconnecting"
+                    ? "fill"
+                    : "regular"
+                }
+              />
+              {(jamStatus === "connected" || jamStatus === "reconnecting") && (
+                <span
+                  className={`absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full ${
+                    jamStatus === "connected"
+                      ? "bg-emerald-400"
+                      : "bg-amber-400 animate-pulse"
+                  }`}
+                />
+              )}
+            </button>
 
             <button
               type="button"

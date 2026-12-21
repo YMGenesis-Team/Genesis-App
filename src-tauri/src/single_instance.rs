@@ -35,7 +35,7 @@ mod imp {
             let low = arg.to_ascii_lowercase();
             low.starts_with("ymgenesis://")
                 || low.starts_with("yandexmusic://")
-                || low.contains("genesis-music.vercel.app/jam")
+                || low.contains("genesis.ikuza.space/jam")
         })
     }
 

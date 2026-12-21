@@ -7,13 +7,11 @@ export const DEFAULT_GENESIS_RELAY_URL =
     ? envRelayUrl.trim()
     : "https://genesis-room-server.rozkoc9.workers.dev";
 
-export const DEFAULT_GENESIS_SITE_URL = "https://genesis-music.vercel.app";
+export const DEFAULT_GENESIS_SITE_URL = "https://genesis.ikuza.space";
 
 export type JamRoomMode = "radio" | "party" | "round_robin";
 export type JamRoomVisibility = "public" | "friends" | "private";
 export type JamMemberRole = "host" | "dj" | "guest";
-
-export const JAM_QUICK_REACTIONS = ["🔥", "❤️", "💃", "🎧", "👏", "😂"] as const;
 
 export interface GenesisProUser {
   id: string;
@@ -69,8 +67,6 @@ export interface JamRoomSettings {
   guestCanControl: boolean;
   guestCanAddQueue: boolean;
   allowVoteSkip: boolean;
-  allowChat: boolean;
-  allowReactions: boolean;
 }
 
 export interface JamRoomSettingsInput {
@@ -83,24 +79,6 @@ export interface JamRoomSettingsInput {
   guestCanControl?: boolean;
   guestCanAddQueue?: boolean;
   allowVoteSkip?: boolean;
-  allowChat?: boolean;
-  allowReactions?: boolean;
-}
-
-export interface JamChatMessage {
-  id: string;
-  senderId: string;
-  senderName: string;
-  text: string;
-  createdAtMs: number;
-}
-
-export interface JamReactionEvent {
-  id: string;
-  senderId: string;
-  senderName: string;
-  emoji: string;
-  atMs: number;
 }
 
 export interface JamPublicRoom {
@@ -148,7 +126,6 @@ export interface JamRoomState {
   playback: JamPlaybackState | null;
   queue: Array<JamQueueItem | JamTrack>;
   voteSkipIds?: string[];
-  chat?: JamChatMessage[];
   serverNowMs: number;
 }
 
@@ -544,8 +521,6 @@ export function computeJamTargetPositionSec(
 export interface JamClientCallbacks {
   onStatusChange?: (status: JamConnectionStatus, error?: string | null, errorCode?: string | null) => void;
   onRoomState?: (state: JamRoomState, serverClockOffsetMs: number) => void;
-  onChatMessage?: (message: JamChatMessage) => void;
-  onReaction?: (event: JamReactionEvent) => void;
   onQueueEmptyFallback?: () => void;
 }
 
@@ -666,20 +641,6 @@ export class JamClient {
           this.callbacks.onRoomState?.(state, this.serverClockOffsetMs);
           return;
         }
-        if (msg.type === "chat_message" && msg.message) {
-          this.callbacks.onChatMessage?.(msg.message as JamChatMessage);
-          return;
-        }
-        if (msg.type === "reaction" && typeof msg.emoji === "string") {
-          this.callbacks.onReaction?.({
-            id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-            senderId: String(msg.senderId || ""),
-            senderName: String(msg.senderName || ""),
-            emoji: msg.emoji,
-            atMs: typeof msg.atMs === "number" ? msg.atMs : Date.now(),
-          });
-          return;
-        }
         if (msg.type === "queue_empty_fallback") {
           this.callbacks.onQueueEmptyFallback?.();
         }
@@ -794,14 +755,6 @@ export class JamClient {
 
   sendVoteSkip(): void {
     this.sendRaw({ type: "vote_skip" });
-  }
-
-  sendChatMessage(text: string): void {
-    this.sendRaw({ type: "chat_send", text });
-  }
-
-  sendReaction(emoji: string): void {
-    this.sendRaw({ type: "reaction", emoji });
   }
 
   sendSetPermissions(guestCanControl: boolean): void {

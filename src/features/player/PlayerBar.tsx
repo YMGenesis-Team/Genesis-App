@@ -20,6 +20,7 @@ import {
   SkipForward,
   SpeakerHigh,
   Television,
+  UsersThree,
 } from "@phosphor-icons/react";
 import { tauriApi, type YnisonDevice } from "../../api/tauriApi";
 import { LyricsIcon } from "../../components/GenesisIcons";
@@ -93,6 +94,8 @@ export function PlayerBar() {
     toggleShuffle,
     cycleRepeat,
     toggleDrawer,
+    jamStatus,
+    jamMembers,
     setNowPlayingOpen,
     markTrackLiked,
     dislikeTrack,
@@ -506,6 +509,40 @@ export function PlayerBar() {
           }`}
         >
           <Queue size={18} weight={drawer === "queue" ? "fill" : "regular"} />
+        </button>
+
+        <button
+          aria-label="Jam-комнаты"
+          title="Jam-комнаты"
+          onClick={() => toggleDrawer("jam")}
+          className={`relative flex h-8 items-center justify-center gap-1 rounded-lg px-1.5 transition-colors hover:bg-hover ${
+            drawer === "jam" || jamStatus === "connected" || jamStatus === "reconnecting"
+              ? "text-accent"
+              : "text-fg/75 hover:text-fg"
+          }`}
+        >
+          <UsersThree
+            size={18}
+            weight={
+              drawer === "jam" || jamStatus === "connected" || jamStatus === "reconnecting"
+                ? "fill"
+                : "regular"
+            }
+          />
+          {(jamStatus === "connected" || jamStatus === "reconnecting") && (
+            <>
+              <span className="tabular-nums text-[11px] font-bold">
+                {jamMembers.length}
+              </span>
+              <span
+                className={`absolute right-0.5 top-1 h-1.5 w-1.5 rounded-full ${
+                  jamStatus === "connected"
+                    ? "bg-emerald-400"
+                    : "bg-amber-400 animate-pulse"
+                }`}
+              />
+            </>
+          )}
         </button>
 
         <DevicesPopoverButton />

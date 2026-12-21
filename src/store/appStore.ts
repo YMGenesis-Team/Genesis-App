@@ -21,14 +21,12 @@ import {
   respondFriendRequest,
   sendFriendRequest,
   type GenesisProUser,
-  type JamChatMessage,
   type JamConnectionStatus,
   type JamFriend,
   type JamMember,
   type JamMemberRole,
   type JamPublicRoom,
   type JamQueueItem,
-  type JamReactionEvent,
   type JamRoomSettings,
   type JamRoomSettingsInput,
   type JamRoomState,
@@ -1560,8 +1558,6 @@ interface AppStore {
   jamSettings: JamRoomSettings | null;
   jamQueue: JamQueueItem[];
   jamVoteSkipIds: string[];
-  jamChat: JamChatMessage[];
-  jamReactions: JamReactionEvent[];
   jamPublicRooms: JamPublicRoom[];
   jamPublicRoomsLoading: boolean;
   jamFriendCode: string | null;
@@ -1822,8 +1818,6 @@ interface AppStore {
   reorderJamQueueItem: (uid: string, toIndex: number) => void;
   playJamQueueItemNow: (uid: string) => void;
   voteSkipJamTrack: () => void;
-  sendJamChatMessage: (text: string) => void;
-  sendJamReaction: (emoji: string) => void;
   setJamGuestCanControl: (allowed: boolean) => void;
   updateJamRoomSettings: (settings: JamRoomSettingsInput) => void;
   setJamMemberRole: (targetClientId: string, role: "dj" | "guest") => void;
@@ -2654,8 +2648,6 @@ export const useAppStore = create<AppStore>((set, get) => {
               jamSettings: null,
               jamQueue: [],
               jamVoteSkipIds: [],
-              jamChat: [],
-              jamReactions: [],
               jamPendingPinCode: null,
             }
           : {}),
@@ -2681,7 +2673,6 @@ export const useAppStore = create<AppStore>((set, get) => {
         jamSettings: settings,
         jamQueue: normalizedQueue,
         jamVoteSkipIds: roomState.voteSkipIds ?? [],
-        jamChat: roomState.chat ?? [],
         jamPendingPinCode: null,
         jamError: null,
         jamErrorCode: null,
@@ -2785,21 +2776,6 @@ export const useAppStore = create<AppStore>((set, get) => {
       } catch {
         finishRemoteApply();
       }
-    },
-    onChatMessage: (message: JamChatMessage) => {
-      set((prev) => ({
-        jamChat: [...prev.jamChat, message].slice(-50),
-      }));
-    },
-    onReaction: (event: JamReactionEvent) => {
-      set((prev) => ({
-        jamReactions: [...prev.jamReactions.slice(-14), event],
-      }));
-      window.setTimeout(() => {
-        set((prev) => ({
-          jamReactions: prev.jamReactions.filter((r) => r.id !== event.id),
-        }));
-      }, 2800);
     },
     onQueueEmptyFallback: () => {
       const s = get();
@@ -4569,8 +4545,6 @@ export const useAppStore = create<AppStore>((set, get) => {
     jamSettings: null,
     jamQueue: [],
     jamVoteSkipIds: [],
-    jamChat: [],
-    jamReactions: [],
     jamPublicRooms: [],
     jamPublicRoomsLoading: false,
     jamFriendCode: cachedFriends.friendCode,
@@ -6524,8 +6498,6 @@ export const useAppStore = create<AppStore>((set, get) => {
         jamSettings: null,
         jamQueue: [],
         jamVoteSkipIds: [],
-        jamChat: [],
-        jamReactions: [],
         jamPendingPinCode: null,
       });
     },
@@ -6567,17 +6539,6 @@ export const useAppStore = create<AppStore>((set, get) => {
     voteSkipJamTrack: () => {
       if (get().jamStatus !== "connected") return;
       jamClient.sendVoteSkip();
-    },
-
-    sendJamChatMessage: (text) => {
-      const clean = text.trim();
-      if (!clean || get().jamStatus !== "connected") return;
-      jamClient.sendChatMessage(clean);
-    },
-
-    sendJamReaction: (emoji) => {
-      if (get().jamStatus !== "connected") return;
-      jamClient.sendReaction(emoji);
     },
 
     setJamGuestCanControl: (allowed) => {

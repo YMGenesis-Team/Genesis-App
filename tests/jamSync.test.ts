@@ -32,10 +32,10 @@ describe("jamClient helpers", () => {
       pin: "4321",
     });
     assert.deepEqual(
-      parseJamInviteInput("https://genesis-music.vercel.app/jam?code=AB12CD&pin=99"),
+      parseJamInviteInput("https://genesis.ikuza.space/jam?code=AB12CD&pin=99"),
       { code: "AB12CD", pin: "99" },
     );
-    assert.deepEqual(parseJamInviteInput("https://genesis-music.vercel.app/jam/ZZ99AA"), {
+    assert.deepEqual(parseJamInviteInput("https://genesis.ikuza.space/jam/ZZ99AA"), {
       code: "ZZ99AA",
     });
     assert.equal(parseJamInviteInput("ab"), null);
@@ -45,11 +45,11 @@ describe("jamClient helpers", () => {
   it("builds invite URLs", () => {
     assert.equal(
       buildJamInviteUrl("k7m9xp"),
-      "https://genesis-music.vercel.app/jam?code=K7M9XP",
+      "https://genesis.ikuza.space/jam?code=K7M9XP",
     );
     assert.equal(
       buildJamInviteUrl("k7m9xp", "1234"),
-      "https://genesis-music.vercel.app/jam?code=K7M9XP&pin=1234",
+      "https://genesis.ikuza.space/jam?code=K7M9XP&pin=1234",
     );
   });
 

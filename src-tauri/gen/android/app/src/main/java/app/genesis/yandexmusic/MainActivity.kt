@@ -372,7 +372,7 @@ class MainActivity : TauriActivity() {
         raw.contains("music.yandex.") ||
         raw.startsWith("yandexmusic://") ||
         raw.startsWith("ymgenesis://") ||
-        raw.contains("genesis-music.vercel.app/jam")
+        raw.contains("genesis.ikuza.space/jam")
       )
     ) {
       pendingDeepLinkUrl = raw
