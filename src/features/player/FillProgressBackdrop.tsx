@@ -1,6 +1,10 @@
 import { useEffect, useRef } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { audioEngine } from "../../audio/audioEngine";
+import {
+  getEffectiveAnimationFps,
+  getEffectiveRenderQuality,
+} from "../../utils/powerSaving";
 import { useAppStore } from "../../store/appStore";
 import { computePlaybackPositionSec } from "../../utils/deviceSync";
 import {
@@ -90,9 +94,10 @@ export function FillProgressBackdrop({
     playbackAnchor,
     durationSec,
     timelineAccentColor,
-    playerFillEdgeEffect,
-    animationFps,
-    renderQuality,
+    playerFillEdgeEffect: rawPlayerFillEdgeEffect,
+    animationFps: rawAnimationFps,
+    renderQuality: rawRenderQuality,
+    effectivePowerSaving,
     reducedMotion,
     appInBackground,
     nowPlayingOpen,
@@ -107,11 +112,16 @@ export function FillProgressBackdrop({
       playerFillEdgeEffect: s.playerFillEdgeEffect,
       animationFps: s.animationFps,
       renderQuality: s.renderQuality,
+      effectivePowerSaving: s.effectivePowerSaving,
       reducedMotion: s.reducedMotion,
       appInBackground: s.appInBackground,
       nowPlayingOpen: s.nowPlayingOpen,
     })),
   );
+
+  const playerFillEdgeEffect = effectivePowerSaving ? "off" : rawPlayerFillEdgeEffect;
+  const animationFps = getEffectiveAnimationFps(rawAnimationFps, effectivePowerSaving);
+  const renderQuality = getEffectiveRenderQuality(rawRenderQuality, effectivePowerSaving);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const cloudCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -385,6 +395,7 @@ export function FillProgressBackdrop({
       hasPlayedTrack &&
       !appInBackground &&
       !(compact && nowPlayingOpen) &&
+      !(effectivePowerSaving && overrideRatio === null) &&
       (isPlaying || overrideRatio !== null);
     if (!shouldAnimate) {
       drawRef.current?.(performance.now());
@@ -428,6 +439,7 @@ export function FillProgressBackdrop({
     compact,
     nowPlayingOpen,
     animationFps,
+    effectivePowerSaving,
   ]);
 
   useEffect(() => {

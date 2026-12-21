@@ -26,7 +26,7 @@ export function getScaledDpr(
   const deviceDpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
   switch (quality) {
     case "low":
-      return mobile ? 0.7 : 0.85;
+      return mobile ? 0.5 : 0.85;
     case "medium":
       return Math.min(deviceDpr, mobile ? 1.0 : 1.25);
     case "high":

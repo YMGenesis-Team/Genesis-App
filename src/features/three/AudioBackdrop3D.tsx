@@ -7,6 +7,10 @@ import {
   getTargetFrameIntervalMs,
   isEffectiveReducedMotion,
 } from "../../utils/animationPerf";
+import {
+  getEffectiveAnimationFps,
+  getEffectiveRenderQuality,
+} from "../../utils/powerSaving";
 import { isMobilePlatform } from "../../utils/isMobile";
 
 interface AudioBackdrop3DProps {
@@ -86,8 +90,11 @@ export function AudioBackdrop3D({
   paused = false,
 }: AudioBackdrop3DProps) {
   const appInBackground = useAppStore((s) => s.appInBackground);
-  const animationFps = useAppStore((s) => s.animationFps);
-  const renderQuality = useAppStore((s) => s.renderQuality);
+  const rawAnimationFps = useAppStore((s) => s.animationFps);
+  const rawRenderQuality = useAppStore((s) => s.renderQuality);
+  const effectivePowerSaving = useAppStore((s) => s.effectivePowerSaving);
+  const animationFps = getEffectiveAnimationFps(rawAnimationFps, effectivePowerSaving);
+  const renderQuality = getEffectiveRenderQuality(rawRenderQuality, effectivePowerSaving);
   const reducedMotionSetting = useAppStore((s) => s.reducedMotion);
   const reducedMotion = isEffectiveReducedMotion(reducedMotionSetting);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -137,7 +144,7 @@ export function AudioBackdrop3D({
         canvas,
         antialias: false,
         alpha: true,
-        powerPreference: mobile ? "default" : "high-performance",
+        powerPreference: mobile || effectivePowerSaving ? "low-power" : "high-performance",
       });
     } catch {
       return;

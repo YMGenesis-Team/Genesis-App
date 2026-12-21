@@ -7,6 +7,10 @@ import {
   getTargetFrameIntervalMs,
   isEffectiveReducedMotion,
 } from "../../utils/animationPerf";
+import {
+  getEffectiveAnimationFps,
+  getEffectiveRenderQuality,
+} from "../../utils/powerSaving";
 import { useTranslation } from "react-i18next";
 
 interface WaveTimelineProps {
@@ -27,8 +31,11 @@ export function WaveTimeline({
   const { t } = useTranslation();
   const appInBackground = useAppStore((s) => s.appInBackground);
   const timelineAccentColor = useAppStore((s) => s.timelineAccentColor);
-  const animationFps = useAppStore((s) => s.animationFps);
-  const renderQuality = useAppStore((s) => s.renderQuality);
+  const rawAnimationFps = useAppStore((s) => s.animationFps);
+  const rawRenderQuality = useAppStore((s) => s.renderQuality);
+  const effectivePowerSaving = useAppStore((s) => s.effectivePowerSaving);
+  const animationFps = getEffectiveAnimationFps(rawAnimationFps, effectivePowerSaving);
+  const renderQuality = getEffectiveRenderQuality(rawRenderQuality, effectivePowerSaving);
   const reducedMotionSetting = useAppStore((s) => s.reducedMotion);
   const playbackAnchor = useAppStore((s) => s.playbackAnchor);
   const isRemoteControlling = useAppStore((s) =>

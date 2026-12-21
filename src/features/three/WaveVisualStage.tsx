@@ -7,6 +7,10 @@ import {
   getTargetFrameIntervalMs,
   isEffectiveReducedMotion,
 } from "../../utils/animationPerf";
+import {
+  getEffectiveAnimationFps,
+  getEffectiveRenderQuality,
+} from "../../utils/powerSaving";
 import { isMobilePlatform } from "../../utils/isMobile";
 import { WaveStage3D } from "./WaveStage3D";
 
@@ -117,8 +121,11 @@ function YmOriginalWaveGL({
   const paused = useAppStore(
     (s) => s.appInBackground || s.nowPlayingOpen || s.route.view !== "wave",
   );
-  const animationFps = useAppStore((s) => s.animationFps);
-  const renderQuality = useAppStore((s) => s.renderQuality);
+  const rawAnimationFps = useAppStore((s) => s.animationFps);
+  const rawRenderQuality = useAppStore((s) => s.renderQuality);
+  const effectivePowerSaving = useAppStore((s) => s.effectivePowerSaving);
+  const animationFps = getEffectiveAnimationFps(rawAnimationFps, effectivePowerSaving);
+  const renderQuality = getEffectiveRenderQuality(rawRenderQuality, effectivePowerSaving);
   const reducedMotionSetting = useAppStore((s) => s.reducedMotion);
   const reducedMotion = isEffectiveReducedMotion(reducedMotionSetting);
   const pausedRef = useRef(paused);
@@ -160,7 +167,7 @@ function YmOriginalWaveGL({
         canvas,
         antialias: false,
         alpha: true,
-        powerPreference: mobile ? "default" : "high-performance",
+        powerPreference: mobile || effectivePowerSaving ? "low-power" : "high-performance",
       });
     } catch {
       return;
@@ -277,8 +284,11 @@ export function WaveVisualStage({
   const paused = useAppStore(
     (s) => s.appInBackground || s.nowPlayingOpen || s.route.view !== "wave",
   );
-  const animationFps = useAppStore((s) => s.animationFps);
-  const renderQuality = useAppStore((s) => s.renderQuality);
+  const rawAnimationFps = useAppStore((s) => s.animationFps);
+  const rawRenderQuality = useAppStore((s) => s.renderQuality);
+  const effectivePowerSaving = useAppStore((s) => s.effectivePowerSaving);
+  const animationFps = getEffectiveAnimationFps(rawAnimationFps, effectivePowerSaving);
+  const renderQuality = getEffectiveRenderQuality(rawRenderQuality, effectivePowerSaving);
   const reducedMotionSetting = useAppStore((s) => s.reducedMotion);
   const reducedMotion = isEffectiveReducedMotion(reducedMotionSetting);
   const pausedRef = useRef(paused);

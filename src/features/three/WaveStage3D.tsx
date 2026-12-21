@@ -7,6 +7,10 @@ import {
   getTargetFrameIntervalMs,
   isEffectiveReducedMotion,
 } from "../../utils/animationPerf";
+import {
+  getEffectiveAnimationFps,
+  getEffectiveRenderQuality,
+} from "../../utils/powerSaving";
 import { isMobilePlatform } from "../../utils/isMobile";
 
 interface WaveStage3DProps {
@@ -125,8 +129,11 @@ export function WaveStage3D({ active, coverRgb }: WaveStage3DProps) {
   const paused = useAppStore(
     (s) => s.appInBackground || s.nowPlayingOpen || s.route.view !== "wave",
   );
-  const animationFps = useAppStore((s) => s.animationFps);
-  const renderQuality = useAppStore((s) => s.renderQuality);
+  const rawAnimationFps = useAppStore((s) => s.animationFps);
+  const rawRenderQuality = useAppStore((s) => s.renderQuality);
+  const effectivePowerSaving = useAppStore((s) => s.effectivePowerSaving);
+  const animationFps = getEffectiveAnimationFps(rawAnimationFps, effectivePowerSaving);
+  const renderQuality = getEffectiveRenderQuality(rawRenderQuality, effectivePowerSaving);
   const reducedMotionSetting = useAppStore((s) => s.reducedMotion);
   const reducedMotion = isEffectiveReducedMotion(reducedMotionSetting);
   const pausedRef = useRef(paused);
@@ -163,7 +170,7 @@ export function WaveStage3D({ active, coverRgb }: WaveStage3DProps) {
         antialias: !mobile && renderQuality === "high",
         alpha: true,
         preserveDrawingBuffer: !mobile,
-        powerPreference: mobile ? "default" : "high-performance",
+        powerPreference: mobile || effectivePowerSaving ? "low-power" : "high-performance",
       });
     } catch {
       return;

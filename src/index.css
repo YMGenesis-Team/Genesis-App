@@ -544,3 +544,13 @@ dialog::backdrop {
   background-color: rgba(0, 0, 0, 0.62);
   backdrop-filter: blur(6px);
 }
+
+html[data-power-saving="true"] .backdrop-blur-md,
+html[data-power-saving="true"] .backdrop-blur-lg,
+html[data-power-saving="true"] .backdrop-blur-xl,
+html[data-power-saving="true"] .backdrop-blur-2xl,
+html[data-power-saving="true"] .backdrop-blur-3xl,
+html[data-power-saving="true"] dialog::backdrop {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}

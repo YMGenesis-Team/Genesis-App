@@ -23,6 +23,7 @@ import { useAddonStore } from "./addons/addonStore";
 import { useAppStore } from "./store/appStore";
 import { computePlaybackPositionSec, monotonicNowMs } from "./utils/deviceSync";
 import { openYandexMusicUrl } from "./utils/yandexLinks";
+import { parseAndroidPowerStateJson, readDevicePowerState } from "./utils/powerSaving";
 import {
   consumePendingWidgetCommand,
   handleWidgetCommand,
@@ -46,6 +47,7 @@ declare global {
     __genesisOpenExternalUrl?: (url: string) => void;
     __genesisRemoteVolumeStep?: (delta: number) => void;
     __genesisForegroundReconcile?: () => void;
+    __genesisPowerStateChanged?: (json: string) => void;
   }
 }
 
@@ -72,6 +74,7 @@ export function App() {
     sleepTimerMode,
     sleepTimerEndsAt,
     reducedMotion,
+    effectivePowerSaving,
     appInBackground,
     authModalOpen,
     language,
@@ -108,6 +111,7 @@ export function App() {
       sleepTimerMode: s.sleepTimerMode,
       sleepTimerEndsAt: s.sleepTimerEndsAt,
       reducedMotion: s.reducedMotion,
+      effectivePowerSaving: s.effectivePowerSaving,
       appInBackground: s.appInBackground,
       authModalOpen: s.authModalOpen,
       language: s.language,
@@ -729,7 +733,7 @@ export function App() {
     if (bootstrap?.platform === "android" && !appInBackground) {
       void useAppStore.getState().reconcileYnisonSync();
     }
-    const intervalMs = isAndroidBg ? 45_000 : 5000;
+    const intervalMs = isAndroidBg ? 45_000 : effectivePowerSaving ? 20_000 : 5000;
     const id = window.setInterval(() => {
       void useAppStore.getState().reconcileYnisonSync();
     }, intervalMs);
@@ -741,7 +745,74 @@ export function App() {
     isRemoteControlling,
     bootstrap?.platform,
     appInBackground,
+    effectivePowerSaving,
   ]);
+
+  useEffect(() => {
+    document.documentElement.dataset.powerSaving = effectivePowerSaving ? "true" : "false";
+  }, [effectivePowerSaving]);
+
+  useEffect(() => {
+    const applyInitial = () => {
+      useAppStore.getState().updatePowerDeviceState(readDevicePowerState());
+    };
+    applyInitial();
+
+    window.__genesisPowerStateChanged = (json: string) => {
+      const parsed = parseAndroidPowerStateJson(json);
+      if (parsed) {
+        useAppStore.getState().updatePowerDeviceState(parsed);
+      }
+    };
+
+    const onVis = () => {
+      if (!document.hidden) {
+        applyInitial();
+      }
+    };
+    document.addEventListener("visibilitychange", onVis);
+
+    type BatteryLike = {
+      level: number;
+      charging: boolean;
+      addEventListener?: (type: string, cb: () => void) => void;
+      removeEventListener?: (type: string, cb: () => void) => void;
+    };
+    let batteryRef: BatteryLike | null = null;
+    const onBatteryUpdate = () => {
+      if (!batteryRef) return;
+      useAppStore.getState().updatePowerDeviceState({
+        batteryLevel: Math.round(batteryRef.level * 100),
+        isCharging: Boolean(batteryRef.charging),
+      });
+    };
+    const nav = navigator as Navigator & {
+      getBattery?: () => Promise<BatteryLike>;
+    };
+    const hasAndroidPower = Boolean(
+      (window as Window & { AndroidPower?: { getPowerStateJson?: () => string } }).AndroidPower,
+    );
+    if (!hasAndroidPower && typeof nav.getBattery === "function") {
+      void nav
+        .getBattery()
+        .then((bat) => {
+          batteryRef = bat;
+          onBatteryUpdate();
+          bat.addEventListener?.("levelchange", onBatteryUpdate);
+          bat.addEventListener?.("chargingchange", onBatteryUpdate);
+        })
+        .catch(() => {});
+    }
+
+    return () => {
+      delete window.__genesisPowerStateChanged;
+      document.removeEventListener("visibilitychange", onVis);
+      if (batteryRef) {
+        batteryRef.removeEventListener?.("levelchange", onBatteryUpdate);
+        batteryRef.removeEventListener?.("chargingchange", onBatteryUpdate);
+      }
+    };
+  }, []);
 
   // Keep Android system media notification active & interactive while controlling another device
   useEffect(() => {

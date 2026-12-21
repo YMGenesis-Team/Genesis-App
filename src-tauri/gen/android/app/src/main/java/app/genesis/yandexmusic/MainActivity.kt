@@ -3,20 +3,25 @@ package app.genesis.yandexmusic
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Dialog
+import android.content.BroadcastReceiver
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.media.AudioManager
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.PowerManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -145,6 +150,148 @@ class MainActivity : TauriActivity() {
 
   @Volatile
   private var pendingInstallApkFile: File? = null
+
+  private var lastEmittedPowerStateJson: String? = null
+  private var powerStateReceiverRegistered: Boolean = false
+  private var networkCallbackRegistered: Boolean = false
+
+  private val powerStateReceiver = object : BroadcastReceiver() {
+    override fun onReceive(context: Context?, intent: Intent?) {
+      emitPowerStateIfChanged()
+    }
+  }
+
+  private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+    override fun onAvailable(network: Network) {
+      emitPowerStateIfChanged()
+    }
+
+    override fun onLost(network: Network) {
+      emitPowerStateIfChanged()
+    }
+
+    override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+      emitPowerStateIfChanged()
+    }
+  }
+
+  private fun readPowerStateJson(): String {
+    var batteryLevel = -1
+    var isCharging = false
+    var isWifi = true
+    var isCellular = false
+    var isSystemPowerSave = false
+    try {
+      val batteryIntent = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+      if (batteryIntent != null) {
+        val level = batteryIntent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+        val scale = batteryIntent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+        if (level >= 0 && scale > 0) {
+          batteryLevel = ((level * 100f) / scale).roundToInt().coerceIn(0, 100)
+        }
+        val plugged = batteryIntent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)
+        isCharging = plugged != 0
+      }
+    } catch (_: Exception) {
+      // ignore battery query errors
+    }
+    try {
+      val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+      val net = cm?.activeNetwork
+      val caps = if (net != null) cm.getNetworkCapabilities(net) else null
+      if (caps != null) {
+        isWifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+          caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+        isCellular = caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) && !isWifi
+      } else if (cm != null) {
+        isWifi = false
+        isCellular = false
+      }
+    } catch (_: Exception) {
+      // ignore connectivity query errors
+    }
+    try {
+      val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+      isSystemPowerSave = pm?.isPowerSaveMode == true
+    } catch (_: Exception) {
+      // ignore power manager errors
+    }
+    return org.json.JSONObject()
+      .put("batteryLevel", batteryLevel)
+      .put("isCharging", isCharging)
+      .put("isCellular", isCellular)
+      .put("isWifi", isWifi)
+      .put("isSystemPowerSave", isSystemPowerSave)
+      .toString()
+  }
+
+  private fun emitPowerStateIfChanged() {
+    if (!isWebViewActiveForJs()) return
+    val json = readPowerStateJson()
+    if (json == lastEmittedPowerStateJson) return
+    lastEmittedPowerStateJson = json
+    val quoted = org.json.JSONObject.quote(json)
+    runOnUiThread {
+      if (!isWebViewActiveForJs()) return@runOnUiThread
+      mainWebView?.evaluateJavascript(
+        "window.__genesisPowerStateChanged && window.__genesisPowerStateChanged($quoted)",
+        null
+      )
+    }
+  }
+
+  private fun registerPowerObservers() {
+    if (!powerStateReceiverRegistered) {
+      try {
+        val filter = IntentFilter().apply {
+          addAction(Intent.ACTION_BATTERY_CHANGED)
+          addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+        }
+        ContextCompat.registerReceiver(
+          this,
+          powerStateReceiver,
+          filter,
+          ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        powerStateReceiverRegistered = true
+      } catch (_: Exception) {
+        // ignore
+      }
+    }
+    if (!networkCallbackRegistered) {
+      try {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        if (cm != null) {
+          cm.registerDefaultNetworkCallback(networkCallback)
+          networkCallbackRegistered = true
+        }
+      } catch (_: Exception) {
+        // ignore
+      }
+    }
+  }
+
+  private fun unregisterPowerObservers() {
+    if (powerStateReceiverRegistered) {
+      try {
+        unregisterReceiver(powerStateReceiver)
+      } catch (_: Exception) {
+        // ignore
+      } finally {
+        powerStateReceiverRegistered = false
+      }
+    }
+    if (networkCallbackRegistered) {
+      try {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        cm?.unregisterNetworkCallback(networkCallback)
+      } catch (_: Exception) {
+        // ignore
+      } finally {
+        networkCallbackRegistered = false
+      }
+    }
+  }
 
   private val backgroundRePauseRunnable = Runnable {
     if (!isActivityVisible && !MediaPlaybackService.shouldKeepBackgroundWebViewAlive() && !isDestroyed && !isFinishing) {
@@ -322,6 +469,8 @@ class MainActivity : TauriActivity() {
       null
     )
     MediaPlaybackService.pushPositionSnapshotToJs()
+    registerPowerObservers()
+    emitPowerStateIfChanged()
   }
 
   override fun onResume() {
@@ -350,6 +499,7 @@ class MainActivity : TauriActivity() {
   }
 
   override fun onStop() {
+    unregisterPowerObservers()
     isActivityVisible = false
     MediaPlaybackService.setActivityVisible(false)
     val wv = mainWebView
@@ -380,6 +530,7 @@ class MainActivity : TauriActivity() {
   }
 
   override fun onDestroy() {
+    unregisterPowerObservers()
     cancelBackgroundRePause()
     isActivityVisible = false
     webViewPaused = true
@@ -396,6 +547,7 @@ class MainActivity : TauriActivity() {
     webView.addJavascriptInterface(AndroidMediaBridge(), "AndroidMedia")
     webView.addJavascriptInterface(AndroidHapticsBridge(), "AndroidHaptics")
     webView.addJavascriptInterface(AndroidNetworkBridge(), "AndroidNetwork")
+    webView.addJavascriptInterface(AndroidPowerBridge(), "AndroidPower")
     webView.addJavascriptInterface(AndroidLinksBridge(), "AndroidLinks")
     webView.addJavascriptInterface(AndroidSettingsBackupBridge(), "AndroidSettingsBackup")
     webView.addJavascriptInterface(AndroidUpdaterBridge(), "AndroidUpdater")
@@ -841,6 +993,13 @@ class MainActivity : TauriActivity() {
       } catch (_: Exception) {
         true
       }
+    }
+  }
+
+  inner class AndroidPowerBridge {
+    @JavascriptInterface
+    fun getPowerStateJson(): String {
+      return readPowerStateJson()
     }
   }
 

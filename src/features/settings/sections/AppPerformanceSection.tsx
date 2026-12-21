@@ -94,11 +94,22 @@ export function AppPerformanceSection({
     animationFps,
     renderQuality,
     reducedMotion,
+    powerSavingMode,
+    powerSavingOnCellular,
+    powerSavingBatteryThreshold,
+    powerSavingDisableOnCharge,
+    powerDeviceState,
+    effectivePowerSaving,
+    effectivePowerSavingReason,
     updateState,
     setLanguage,
     setAnimationFps,
     setRenderQuality,
     setReducedMotion,
+    setPowerSavingMode,
+    setPowerSavingOnCellular,
+    setPowerSavingBatteryThreshold,
+    setPowerSavingDisableOnCharge,
     checkForUpdates,
     installDownloadedUpdate,
     setAutoUpdateEnabled,
@@ -110,11 +121,22 @@ export function AppPerformanceSection({
       animationFps: s.animationFps,
       renderQuality: s.renderQuality,
       reducedMotion: s.reducedMotion,
+      powerSavingMode: s.powerSavingMode,
+      powerSavingOnCellular: s.powerSavingOnCellular,
+      powerSavingBatteryThreshold: s.powerSavingBatteryThreshold,
+      powerSavingDisableOnCharge: s.powerSavingDisableOnCharge,
+      powerDeviceState: s.powerDeviceState,
+      effectivePowerSaving: s.effectivePowerSaving,
+      effectivePowerSavingReason: s.effectivePowerSavingReason,
       updateState: s.updateState,
       setLanguage: s.setLanguage,
       setAnimationFps: s.setAnimationFps,
       setRenderQuality: s.setRenderQuality,
       setReducedMotion: s.setReducedMotion,
+      setPowerSavingMode: s.setPowerSavingMode,
+      setPowerSavingOnCellular: s.setPowerSavingOnCellular,
+      setPowerSavingBatteryThreshold: s.setPowerSavingBatteryThreshold,
+      setPowerSavingDisableOnCharge: s.setPowerSavingDisableOnCharge,
       checkForUpdates: s.checkForUpdates,
       installDownloadedUpdate: s.installDownloadedUpdate,
       setAutoUpdateEnabled: s.setAutoUpdateEnabled,
@@ -160,6 +182,116 @@ export function AppPerformanceSection({
           onChange={setLanguage}
           options={languageOptions}
         />
+      </SettingsGroup>
+
+      <SettingsGroup title={t("settings.energosberezhenie")}>
+        <SettingsPickerRow
+          id="setting-power-saving-mode"
+          highlighted={highlightedId === "setting-power-saving-mode"}
+          title={t("settings.rezhim_energosberezheniya")}
+          description={t("settings.rezhim_energosberezheniya_desc")}
+          columns={3}
+          value={powerSavingMode}
+          onChange={setPowerSavingMode}
+          options={[
+            { id: "off", label: t("settings.ps_mode_off") },
+            { id: "auto", label: t("settings.ps_mode_auto") },
+            { id: "on", label: t("settings.ps_mode_on") },
+          ]}
+        />
+
+        <SettingsRow
+          id="setting-power-saving-status"
+          highlighted={false}
+          title={
+            effectivePowerSaving
+              ? t("settings.ps_status_saving")
+              : t("settings.ps_status_performance")
+          }
+          description={(() => {
+            const batteryPart =
+              powerDeviceState.batteryLevel !== null
+                ? `${powerDeviceState.batteryLevel}%${powerDeviceState.isCharging ? " ⚡" : ""}`
+                : null;
+            const reasonKey =
+              effectivePowerSavingReason === "manual_on"
+                ? "settings.ps_reason_manual_on"
+                : effectivePowerSavingReason === "manual_off"
+                  ? "settings.ps_reason_manual_off"
+                  : effectivePowerSavingReason === "charging"
+                    ? "settings.ps_reason_charging"
+                    : effectivePowerSavingReason === "cellular"
+                      ? "settings.ps_reason_cellular"
+                      : effectivePowerSavingReason === "battery"
+                        ? "settings.ps_reason_battery"
+                        : "settings.ps_reason_performance";
+            const reasonText = t(reasonKey, { threshold: powerSavingBatteryThreshold });
+            return batteryPart ? `${reasonText} · ${batteryPart}` : reasonText;
+          })()}
+          control={
+            <span
+              className={`rounded-full px-2.5 py-1 text-[11px] font-medium ${
+                effectivePowerSaving
+                  ? "bg-emerald-500/15 text-emerald-400"
+                  : "bg-accent/15 text-accent"
+              }`}
+            >
+              {effectivePowerSaving
+                ? t("settings.ps_badge_eco")
+                : t("settings.ps_badge_perf")}
+            </span>
+          }
+        />
+
+        {powerSavingMode === "auto" && (
+          <>
+            <SettingsRow
+              id="setting-power-saving-cellular"
+              highlighted={highlightedId === "setting-power-saving-cellular"}
+              title={t("settings.ps_on_cellular")}
+              description={t("settings.ps_on_cellular_desc")}
+              control={
+                <SettingsSwitch
+                  checked={powerSavingOnCellular}
+                  label={t("settings.ps_on_cellular")}
+                  onChange={setPowerSavingOnCellular}
+                />
+              }
+            />
+
+            <SettingsPickerRow
+              id="setting-power-saving-threshold"
+              highlighted={highlightedId === "setting-power-saving-threshold"}
+              title={t("settings.ps_battery_threshold")}
+              description={t("settings.ps_battery_threshold_desc")}
+              columns={3}
+              value={String(powerSavingBatteryThreshold)}
+              onChange={(v) => setPowerSavingBatteryThreshold(Number(v))}
+              options={[
+                { id: "0", label: t("settings.ps_threshold_off") },
+                { id: "15", label: "15%" },
+                { id: "20", label: "20%" },
+                { id: "30", label: "30%" },
+                { id: "50", label: "50%" },
+                { id: "80", label: "80%" },
+              ]}
+            />
+
+            <SettingsRow
+              id="setting-power-saving-charge"
+              highlighted={highlightedId === "setting-power-saving-charge"}
+              title={t("settings.ps_disable_on_charge")}
+              description={t("settings.ps_disable_on_charge_desc")}
+              control={
+                <SettingsSwitch
+                  checked={powerSavingDisableOnCharge}
+                  label={t("settings.ps_disable_on_charge")}
+                  onChange={setPowerSavingDisableOnCharge}
+                />
+              }
+            />
+          </>
+        )}
       </SettingsGroup>
 
       <SettingsGroup title={t("settings.proizvoditelnost_i_animatsii")}>

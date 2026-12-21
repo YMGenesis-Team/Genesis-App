@@ -7,6 +7,15 @@ import {
 import { extractCoverPalette } from "../utils/coverPalette";
 import { isMobilePlatform } from "../utils/isMobile";
 import type { AnimationFpsMode, RenderQuality } from "../utils/animationPerf";
+import {
+  DEFAULT_POWER_DEVICE_STATE,
+  computeEffectivePowerSaving,
+  normalizePowerSavingBatteryThreshold,
+  normalizePowerSavingMode,
+  type PowerDeviceState,
+  type PowerSavingMode,
+  type PowerSavingReason,
+} from "../utils/powerSaving";
 import i18n, { buildSystemLabels, changeAppLanguage } from "../i18n";
 import {
   DEFAULT_WAVE_HISTORY_WINDOW,
@@ -579,6 +588,10 @@ interface PersistedSettings {
   animationFps: AnimationFpsMode;
   renderQuality: RenderQuality;
   reducedMotion: boolean;
+  powerSavingMode: PowerSavingMode;
+  powerSavingOnCellular: boolean;
+  powerSavingBatteryThreshold: number;
+  powerSavingDisableOnCharge: boolean;
   volumeDisplayMode: VolumeDisplayMode;
   volumeCurve: VolumeCurveMode;
   npFocusDelaySec: number;
@@ -954,6 +967,10 @@ function loadSettings(): PersistedSettings {
     animationFps: mobile ? "60" : "max",
     renderQuality: mobile ? "medium" : "high",
     reducedMotion: false,
+    powerSavingMode: "off",
+    powerSavingOnCellular: true,
+    powerSavingBatteryThreshold: 30,
+    powerSavingDisableOnCharge: true,
     volumeDisplayMode: "hover_beside_slider",
     volumeCurve: "logarithmic",
     npFocusDelaySec: 5,
@@ -1069,6 +1086,18 @@ function loadSettings(): PersistedSettings {
       animationFps: normalizeAnimationFps(parsed.animationFps, defaults.animationFps),
       renderQuality: normalizeRenderQuality(parsed.renderQuality, defaults.renderQuality),
       reducedMotion: Boolean(parsed.reducedMotion),
+      powerSavingMode: normalizePowerSavingMode(parsed.powerSavingMode),
+      powerSavingOnCellular:
+        parsed.powerSavingOnCellular !== undefined
+          ? Boolean(parsed.powerSavingOnCellular)
+          : defaults.powerSavingOnCellular,
+      powerSavingBatteryThreshold: normalizePowerSavingBatteryThreshold(
+        parsed.powerSavingBatteryThreshold,
+      ),
+      powerSavingDisableOnCharge:
+        parsed.powerSavingDisableOnCharge !== undefined
+          ? Boolean(parsed.powerSavingDisableOnCharge)
+          : defaults.powerSavingDisableOnCharge,
       skipDislikedTracks:
         parsed.skipDislikedTracks !== undefined
           ? Boolean(parsed.skipDislikedTracks)
@@ -1318,6 +1347,13 @@ interface AppStore {
   animationFps: AnimationFpsMode;
   renderQuality: RenderQuality;
   reducedMotion: boolean;
+  powerSavingMode: PowerSavingMode;
+  powerSavingOnCellular: boolean;
+  powerSavingBatteryThreshold: number;
+  powerSavingDisableOnCharge: boolean;
+  powerDeviceState: PowerDeviceState;
+  effectivePowerSaving: boolean;
+  effectivePowerSavingReason: PowerSavingReason;
   volumeDisplayMode: VolumeDisplayMode;
   volumeCurve: VolumeCurveMode;
   npFocusDelaySec: number;
@@ -1518,6 +1554,11 @@ interface AppStore {
   setAnimationFps: (fps: AnimationFpsMode) => void;
   setRenderQuality: (quality: RenderQuality) => void;
   setReducedMotion: (reduced: boolean) => void;
+  setPowerSavingMode: (mode: PowerSavingMode) => void;
+  setPowerSavingOnCellular: (enabled: boolean) => void;
+  setPowerSavingBatteryThreshold: (threshold: number) => void;
+  setPowerSavingDisableOnCharge: (enabled: boolean) => void;
+  updatePowerDeviceState: (partial: Partial<PowerDeviceState>) => void;
   setVolumeDisplayMode: (mode: VolumeDisplayMode) => void;
   setVolumeCurve: (mode: VolumeCurveMode) => void;
   setNpFocusDelaySec: (sec: number) => void;
@@ -2403,6 +2444,10 @@ export const useAppStore = create<AppStore>((set, get) => {
       animationFps: s.animationFps,
       renderQuality: s.renderQuality,
       reducedMotion: s.reducedMotion,
+      powerSavingMode: s.powerSavingMode,
+      powerSavingOnCellular: s.powerSavingOnCellular,
+      powerSavingBatteryThreshold: s.powerSavingBatteryThreshold,
+      powerSavingDisableOnCharge: s.powerSavingDisableOnCharge,
       volumeDisplayMode: s.volumeDisplayMode,
       volumeCurve: s.volumeCurve,
       npFocusDelaySec: s.npFocusDelaySec,
@@ -2639,6 +2684,53 @@ export const useAppStore = create<AppStore>((set, get) => {
         typeof saved.reducedMotion === "boolean"
           ? saved.reducedMotion
           : cur.reducedMotion,
+      powerSavingMode:
+        saved.powerSavingMode !== undefined
+          ? normalizePowerSavingMode(saved.powerSavingMode)
+          : cur.powerSavingMode,
+      powerSavingOnCellular:
+        typeof saved.powerSavingOnCellular === "boolean"
+          ? saved.powerSavingOnCellular
+          : cur.powerSavingOnCellular,
+      powerSavingBatteryThreshold:
+        saved.powerSavingBatteryThreshold !== undefined
+          ? normalizePowerSavingBatteryThreshold(saved.powerSavingBatteryThreshold)
+          : cur.powerSavingBatteryThreshold,
+      powerSavingDisableOnCharge:
+        typeof saved.powerSavingDisableOnCharge === "boolean"
+          ? saved.powerSavingDisableOnCharge
+          : cur.powerSavingDisableOnCharge,
+      ...(() => {
+        const nextMode =
+          saved.powerSavingMode !== undefined
+            ? normalizePowerSavingMode(saved.powerSavingMode)
+            : cur.powerSavingMode;
+        const nextCellular =
+          typeof saved.powerSavingOnCellular === "boolean"
+            ? saved.powerSavingOnCellular
+            : cur.powerSavingOnCellular;
+        const nextThreshold =
+          saved.powerSavingBatteryThreshold !== undefined
+            ? normalizePowerSavingBatteryThreshold(saved.powerSavingBatteryThreshold)
+            : cur.powerSavingBatteryThreshold;
+        const nextDisableOnCharge =
+          typeof saved.powerSavingDisableOnCharge === "boolean"
+            ? saved.powerSavingDisableOnCharge
+            : cur.powerSavingDisableOnCharge;
+        const eff = computeEffectivePowerSaving(
+          {
+            mode: nextMode,
+            onCellular: nextCellular,
+            batteryThreshold: nextThreshold,
+            disableOnCharge: nextDisableOnCharge,
+          },
+          cur.powerDeviceState,
+        );
+        return {
+          effectivePowerSaving: eff.active,
+          effectivePowerSavingReason: eff.reason,
+        };
+      })(),
       volumeDisplayMode:
         saved.volumeDisplayMode !== undefined
           ? normalizeVolumeDisplayMode(saved.volumeDisplayMode)
@@ -3852,6 +3944,30 @@ export const useAppStore = create<AppStore>((set, get) => {
     animationFps: normalizeAnimationFps(initialSettings.animationFps),
     renderQuality: normalizeRenderQuality(initialSettings.renderQuality),
     reducedMotion: Boolean(initialSettings.reducedMotion),
+    powerSavingMode: normalizePowerSavingMode(initialSettings.powerSavingMode),
+    powerSavingOnCellular: initialSettings.powerSavingOnCellular ?? true,
+    powerSavingBatteryThreshold: normalizePowerSavingBatteryThreshold(
+      initialSettings.powerSavingBatteryThreshold,
+    ),
+    powerSavingDisableOnCharge: initialSettings.powerSavingDisableOnCharge ?? true,
+    powerDeviceState: { ...DEFAULT_POWER_DEVICE_STATE },
+    ...(() => {
+      const eff = computeEffectivePowerSaving(
+        {
+          mode: normalizePowerSavingMode(initialSettings.powerSavingMode),
+          onCellular: initialSettings.powerSavingOnCellular ?? true,
+          batteryThreshold: normalizePowerSavingBatteryThreshold(
+            initialSettings.powerSavingBatteryThreshold,
+          ),
+          disableOnCharge: initialSettings.powerSavingDisableOnCharge ?? true,
+        },
+        DEFAULT_POWER_DEVICE_STATE,
+      );
+      return {
+        effectivePowerSaving: eff.active,
+        effectivePowerSavingReason: eff.reason,
+      };
+    })(),
     volumeDisplayMode: initialSettings.volumeDisplayMode ?? "hover_beside_slider",
     volumeCurve: initialSettings.volumeCurve ?? "logarithmic",
     npFocusDelaySec: initialSettings.npFocusDelaySec ?? 5,
@@ -4211,6 +4327,111 @@ export const useAppStore = create<AppStore>((set, get) => {
     setReducedMotion: (reducedMotion) => {
       set({ reducedMotion });
       persistCurrentSettings();
+    },
+
+    setPowerSavingMode: (mode) => {
+      const powerSavingMode = normalizePowerSavingMode(mode);
+      set((s) => {
+        const eff = computeEffectivePowerSaving(
+          {
+            mode: powerSavingMode,
+            onCellular: s.powerSavingOnCellular,
+            batteryThreshold: s.powerSavingBatteryThreshold,
+            disableOnCharge: s.powerSavingDisableOnCharge,
+          },
+          s.powerDeviceState,
+        );
+        return {
+          powerSavingMode,
+          effectivePowerSaving: eff.active,
+          effectivePowerSavingReason: eff.reason,
+        };
+      });
+      persistCurrentSettings();
+    },
+
+    setPowerSavingOnCellular: (powerSavingOnCellular) => {
+      set((s) => {
+        const eff = computeEffectivePowerSaving(
+          {
+            mode: s.powerSavingMode,
+            onCellular: powerSavingOnCellular,
+            batteryThreshold: s.powerSavingBatteryThreshold,
+            disableOnCharge: s.powerSavingDisableOnCharge,
+          },
+          s.powerDeviceState,
+        );
+        return {
+          powerSavingOnCellular,
+          effectivePowerSaving: eff.active,
+          effectivePowerSavingReason: eff.reason,
+        };
+      });
+      persistCurrentSettings();
+    },
+
+    setPowerSavingBatteryThreshold: (threshold) => {
+      const powerSavingBatteryThreshold = normalizePowerSavingBatteryThreshold(threshold);
+      set((s) => {
+        const eff = computeEffectivePowerSaving(
+          {
+            mode: s.powerSavingMode,
+            onCellular: s.powerSavingOnCellular,
+            batteryThreshold: powerSavingBatteryThreshold,
+            disableOnCharge: s.powerSavingDisableOnCharge,
+          },
+          s.powerDeviceState,
+        );
+        return {
+          powerSavingBatteryThreshold,
+          effectivePowerSaving: eff.active,
+          effectivePowerSavingReason: eff.reason,
+        };
+      });
+      persistCurrentSettings();
+    },
+
+    setPowerSavingDisableOnCharge: (powerSavingDisableOnCharge) => {
+      set((s) => {
+        const eff = computeEffectivePowerSaving(
+          {
+            mode: s.powerSavingMode,
+            onCellular: s.powerSavingOnCellular,
+            batteryThreshold: s.powerSavingBatteryThreshold,
+            disableOnCharge: powerSavingDisableOnCharge,
+          },
+          s.powerDeviceState,
+        );
+        return {
+          powerSavingDisableOnCharge,
+          effectivePowerSaving: eff.active,
+          effectivePowerSavingReason: eff.reason,
+        };
+      });
+      persistCurrentSettings();
+    },
+
+    updatePowerDeviceState: (partial) => {
+      set((s) => {
+        const nextDevice: PowerDeviceState = {
+          ...s.powerDeviceState,
+          ...partial,
+        };
+        const eff = computeEffectivePowerSaving(
+          {
+            mode: s.powerSavingMode,
+            onCellular: s.powerSavingOnCellular,
+            batteryThreshold: s.powerSavingBatteryThreshold,
+            disableOnCharge: s.powerSavingDisableOnCharge,
+          },
+          nextDevice,
+        );
+        return {
+          powerDeviceState: nextDevice,
+          effectivePowerSaving: eff.active,
+          effectivePowerSavingReason: eff.reason,
+        };
+      });
     },
 
     setVolumeDisplayMode: (volumeDisplayMode) => {
