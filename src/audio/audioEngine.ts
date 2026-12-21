@@ -792,13 +792,20 @@ class GenesisAudioEngine {
       return;
     }
     const ms = navigator.mediaSession;
-    ms.setActionHandler("play", () => void this.play());
-    ms.setActionHandler("pause", () => this.pause());
+    ms.setActionHandler("play", () => {
+      if (this.callbacks?.onRemotePlay) this.callbacks.onRemotePlay();
+      else void this.play();
+    });
+    ms.setActionHandler("pause", () => {
+      if (this.callbacks?.onRemotePause) this.callbacks.onRemotePause();
+      else this.pause();
+    });
     ms.setActionHandler("previoustrack", () => this.callbacks?.onPrevTrack());
     ms.setActionHandler("nexttrack", () => this.callbacks?.onNextTrack());
     ms.setActionHandler("seekto", (details) => {
       if (typeof details.seekTime === "number") {
-        this.seek(details.seekTime);
+        if (this.callbacks?.onRemoteSeek) this.callbacks.onRemoteSeek(details.seekTime);
+        else this.seek(details.seekTime);
       }
     });
   }

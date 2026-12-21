@@ -143,6 +143,21 @@ describe("jamSyncEngine (Spotify Jam NTP + drift correction + prefetch)", () => 
     assert.equal(afterSpike.rttMs, 40);
   });
 
+  it("seeds clock offset from room_state.serverNowMs until first pong arrives", () => {
+    const est = new ClockSyncEstimator(8);
+    // Before any pong, seedOffset sets initial offset
+    est.seedOffset(12_500, 10_000);
+    assert.equal(est.getOffsetMs(), 2500);
+
+    // First real pong sample overrides seeded offset
+    est.addSample(20_000, 22_020, 20_040);
+    assert.equal(est.getOffsetMs(), 2000);
+
+    // Subsequent seedOffset calls are ignored once real samples exist
+    est.seedOffset(99_000, 25_000);
+    assert.equal(est.getOffsetMs(), 2000);
+  });
+
   it("applies dead zone, smooth playbackRate, hysteresis, and hard seek with cooldown", () => {
     // Dead zone: 50ms drift -> no action
     const d1 = evaluateDriftCorrection({
@@ -244,7 +259,7 @@ describe("jamSyncEngine (Spotify Jam NTP + drift correction + prefetch)", () => 
     assert.equal(d7.seekToSec, 10.8);
   });
 
-  it("prefetches next track from manual queue first, then context queue, and skips in_person guests", () => {
+  it("prefetches next track from manual queue first, then context queue", () => {
     const manualTrack: JamTrack = {
       id: "m1",
       title: "Manual",
@@ -270,7 +285,6 @@ describe("jamSyncEngine (Spotify Jam NTP + drift correction + prefetch)", () => 
         currentPosSec: 100,
         durationSec: 180,
         isPlaying: true,
-        listeningMode: "remote",
         role: "guest",
         queue: [{ uid: "u1", track: manualTrack, addedById: "g1", addedByName: "G1", addedAtMs: 1 }],
         contextQueue: [contextTrack],
@@ -285,7 +299,6 @@ describe("jamSyncEngine (Spotify Jam NTP + drift correction + prefetch)", () => 
         currentPosSec: 168,
         durationSec: 180,
         isPlaying: true,
-        listeningMode: "remote",
         role: "guest",
         queue: [{ uid: "u1", track: manualTrack, addedById: "g1", addedByName: "G1", addedAtMs: 1 }],
         contextQueue: [contextTrack],
@@ -300,7 +313,6 @@ describe("jamSyncEngine (Spotify Jam NTP + drift correction + prefetch)", () => 
         currentPosSec: 168,
         durationSec: 180,
         isPlaying: true,
-        listeningMode: "remote",
         role: "guest",
         queue: [],
         contextQueue: [contextTrack],
@@ -309,28 +321,12 @@ describe("jamSyncEngine (Spotify Jam NTP + drift correction + prefetch)", () => 
       "c1",
     );
 
-    // In-person guest does NOT prefetch (host plays audio)
-    assert.equal(
-      shouldPrefetchNextJamTrack({
-        currentPosSec: 168,
-        durationSec: 180,
-        isPlaying: true,
-        listeningMode: "in_person",
-        role: "guest",
-        queue: [],
-        contextQueue: [contextTrack],
-        prefetchedTrackId: null,
-      }),
-      null,
-    );
-
     // Repeat-one does NOT prefetch a different track since current track repeats
     assert.equal(
       shouldPrefetchNextJamTrack({
         currentPosSec: 168,
         durationSec: 180,
         isPlaying: true,
-        listeningMode: "remote",
         role: "host",
         queue: [{ uid: "u1", track: manualTrack, addedById: "g1", addedByName: "G1", addedAtMs: 1 }],
         contextQueue: [contextTrack],

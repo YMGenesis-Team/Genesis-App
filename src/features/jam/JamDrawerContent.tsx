@@ -9,11 +9,11 @@ import {
   CircleNotch,
   Copy,
   Crown,
-  Headphones,
   Key,
   LinkSimple,
   Lock,
   MusicNotes,
+  Pause,
   Play,
   Plus,
   Prohibit,
@@ -22,7 +22,6 @@ import {
   SignOut,
   SkipForward,
   SlidersHorizontal,
-  SpeakerHigh,
   Trash,
   UserPlus,
   WarningCircle,
@@ -33,7 +32,6 @@ import { useAppStore } from "../../store/appStore";
 import {
   buildJamInviteUrl,
   jamClient,
-  type JamListeningMode,
   type JamRoomMode,
   type JamRoomVisibility,
 } from "../../utils/jamClient";
@@ -45,18 +43,45 @@ function formatProExpiry(ms: number): string {
   return `${dd}.${mm}.${d.getFullYear()}`;
 }
 
-const LISTENING_MODE_META: Record<JamListeningMode, { label: string; short: string; hint: string }> = {
-  remote: {
-    label: "Синхронно (Remote)",
-    short: "Remote",
-    hint: "Музыка синхронно играет на устройствах всех участников (локальная громкость у каждого своя)",
-  },
-  in_person: {
-    label: "У хоста (In-Person)",
-    short: "У хоста",
-    hint: "Звук только на устройстве хоста — гости добавляют треки и управляют очередью",
-  },
-};
+function UserAvatar({
+  src,
+  name,
+  size = "md",
+}: {
+  src?: string | null;
+  name: string;
+  size?: "xs" | "sm" | "md";
+}) {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
+
+  const sizeClass =
+    size === "xs"
+      ? "h-4 w-4 text-[9px]"
+      : size === "sm"
+        ? "h-7 w-7 text-[11px]"
+        : "h-8 w-8 text-[12px]";
+
+  return (
+    <span
+      className={`inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-surface-2 font-bold text-fg ${sizeClass}`}
+    >
+      {src && !failed ? (
+        <img
+          src={src}
+          alt=""
+          className="h-full w-full object-cover"
+          onError={() => setFailed(true)}
+        />
+      ) : (
+        (name.trim().slice(0, 1) || "?").toUpperCase()
+      )}
+    </span>
+  );
+}
 
 const MODE_META: Record<JamRoomMode, { label: string; hint: string }> = {
   radio: {
@@ -123,7 +148,7 @@ export function JamDrawerContent({ onClose }: { onClose?: () => void }) {
     jamError,
     jamRoomCode,
     jamRole,
-    jamListeningMode,
+    jamLocalPaused,
     jamHostGraceUntilMs,
     jamMembers,
     jamSettings,
@@ -174,13 +199,14 @@ export function JamDrawerContent({ onClose }: { onClose?: () => void }) {
     startGenesisProCheckout,
     redeemGenesisProKey,
     logoutGenesisPro,
+    togglePlay,
   } = useAppStore(
     useShallow((s) => ({
       jamStatus: s.jamStatus,
       jamError: s.jamError,
       jamRoomCode: s.jamRoomCode,
       jamRole: s.jamRole,
-      jamListeningMode: s.jamListeningMode,
+      jamLocalPaused: s.jamLocalPaused,
       jamHostGraceUntilMs: s.jamHostGraceUntilMs,
       jamMembers: s.jamMembers,
       jamSettings: s.jamSettings,
@@ -231,6 +257,7 @@ export function JamDrawerContent({ onClose }: { onClose?: () => void }) {
       startGenesisProCheckout: s.startGenesisProCheckout,
       redeemGenesisProKey: s.redeemGenesisProKey,
       logoutGenesisPro: s.logoutGenesisPro,
+      togglePlay: s.togglePlay,
     })),
   );
 
@@ -240,7 +267,6 @@ export function JamDrawerContent({ onClose }: { onClose?: () => void }) {
   const [pinInput, setPinInput] = useState("");
   const [createExpanded, setCreateExpanded] = useState(false);
   const [newTitle, setNewTitle] = useState("");
-  const [newListeningMode, setNewListeningMode] = useState<JamListeningMode>("remote");
   const [newMode, setNewMode] = useState<JamRoomMode>("party");
   const [newVisibility, setNewVisibility] = useState<JamRoomVisibility>("friends");
   const [newPin, setNewPin] = useState("");
@@ -255,11 +281,16 @@ export function JamDrawerContent({ onClose }: { onClose?: () => void }) {
 
   // Friends UI
   const [friendQuery, setFriendQuery] = useState("");
-  const [friendMsg, setFriendMsg] = useState<string | null>(null);
+  const [friendFeedback, setFriendFeedback] = useState<{
+    kind: "ok" | "error";
+    text: string;
+  } | null>(null);
   const [copiedFriendCode, setCopiedFriendCode] = useState(false);
+  const [memberActionBusyId, setMemberActionBusyId] = useState<string | null>(null);
 
   // Connected UI
   const [activeTab, setActiveTab] = useState<"queue" | "members" | "settings">("queue");
+  const [peopleSubTab, setPeopleSubTab] = useState<"room" | "friends">("room");
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [qrOpen, setQrOpen] = useState(false);
@@ -348,7 +379,14 @@ export function JamDrawerContent({ onClose }: { onClose?: () => void }) {
   const hasVotedSkip = Boolean(myClientId && jamVoteSkipIds.includes(myClientId));
   const skipNeeded = Math.floor(Math.max(1, jamMembers.length) / 2) + 1;
   const friendUserIds = new Set(jamFriends.map((f) => f.userId));
-  const onlineFriendsWithRooms = jamFriends.filter((f) => f.activeRoom);
+  const incomingUserIds = new Set(jamIncomingRequests.map((r) => r.userId));
+  const outgoingUserIds = new Set(jamOutgoingRequests.map((r) => r.userId));
+  const friendsInRooms = jamFriends.filter((f) => Boolean(f.activeRoom));
+  const friendsOffline = jamFriends.filter((f) => !f.activeRoom);
+  const memberAvatarMap = new Map<string, string | null>();
+  for (const m of jamMembers) {
+    memberAvatarMap.set(m.id, m.avatarUrl ?? null);
+  }
 
   useEffect(() => {
     if (!isHost && activeTab === "settings") {
@@ -392,15 +430,289 @@ export function JamDrawerContent({ onClose }: { onClose?: () => void }) {
 
   const handleAddFriend = async (query: string) => {
     if (!query.trim()) return;
-    setFriendMsg(null);
+    setFriendFeedback(null);
     const res = await sendJamFriendRequest({ query: query.trim() });
     if (res.ok) {
       setFriendQuery("");
-      setFriendMsg(res.status === "accepted" ? "Добавлен в друзья" : "Заявка отправлена");
+      setFriendFeedback({
+        kind: "ok",
+        text: res.alreadyFriends
+          ? "Этот пользователь уже у вас в друзьях"
+          : res.status === "accepted"
+            ? "Взаимная заявка принята — теперь вы друзья"
+            : "Заявка в друзья отправлена",
+      });
     } else {
-      setFriendMsg(res.error || "Ошибка");
+      setFriendFeedback({ kind: "error", text: res.error || "Не удалось отправить заявку" });
     }
   };
+
+  const handleMemberFriendRequest = async (userId: string) => {
+    setMemberActionBusyId(userId);
+    setFriendFeedback(null);
+    const res = await sendJamFriendRequest({ targetUserId: userId });
+    setMemberActionBusyId(null);
+    if (res.ok) {
+      setFriendFeedback({
+        kind: "ok",
+        text: res.status === "accepted" ? "Добавлен в друзья" : "Заявка отправлена",
+      });
+    } else {
+      setFriendFeedback({ kind: "error", text: res.error || "Ошибка отправки заявки" });
+    }
+  };
+
+  const renderFriendsPanel = () => (
+    <div className="space-y-4">
+      {jamFriendCode && (
+        <div className="space-y-1.5 rounded-2xl bg-surface px-3.5 py-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="text-[11px] font-medium text-muted">Твой код друга</div>
+              <div className="font-mono text-[13px] font-bold tracking-wider text-fg">
+                {jamFriendCode}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleCopy(jamFriendCode, "friend")}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-surface-2 px-2.5 py-1.5 text-[11px] font-semibold text-fg hover:bg-hover"
+            >
+              {copiedFriendCode ? (
+                <Check size={12} className="text-emerald-400" />
+              ) : (
+                <Copy size={12} />
+              )}
+              <span>{copiedFriendCode ? "Скопировано" : "Копировать"}</span>
+            </button>
+          </div>
+          <p className="text-[11px] leading-snug text-subtle">
+            Передай этот код другу — после добавления вы сможете видеть комнаты друг друга с
+            доступом «Друзья» и быстро входить в них.
+          </p>
+        </div>
+      )}
+
+      <div className="space-y-1.5">
+        <div className="relative flex items-center rounded-xl bg-surface focus-within:ring-2 focus-within:ring-accent/60">
+          <input
+            type="text"
+            value={friendQuery}
+            onChange={(e) => {
+              setFriendQuery(e.target.value);
+              if (friendFeedback) setFriendFeedback(null);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") void handleAddFriend(friendQuery);
+            }}
+            placeholder="Код GEN-XXXXXX или ник"
+            className="min-w-0 flex-1 bg-transparent py-2.5 pl-3.5 pr-2 text-[12px] text-fg placeholder:text-subtle outline-none"
+          />
+          <button
+            type="button"
+            disabled={!friendQuery.trim()}
+            onClick={() => void handleAddFriend(friendQuery)}
+            aria-label="Добавить друга"
+            className="mr-1.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-fg disabled:opacity-35"
+          >
+            <UserPlus size={14} weight="bold" />
+          </button>
+        </div>
+        {friendFeedback && (
+          <div
+            className={`px-1 text-[12px] font-medium ${
+              friendFeedback.kind === "error" ? "text-danger" : "text-emerald-400"
+            }`}
+          >
+            {friendFeedback.text}
+          </div>
+        )}
+      </div>
+
+      {jamIncomingRequests.length > 0 && (
+        <section className="space-y-1.5">
+          <h3 className="px-1 text-[12px] font-semibold text-muted tabular-nums">
+            Входящие заявки ({jamIncomingRequests.length})
+          </h3>
+          {jamIncomingRequests.map((req) => (
+            <div
+              key={req.userId}
+              className="flex items-center gap-2.5 rounded-xl bg-surface px-3 py-2"
+            >
+              <UserAvatar src={req.avatarUrl} name={req.displayName} size="sm" />
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-[13px] font-medium text-fg">{req.displayName}</div>
+                {req.friendCode && (
+                  <div className="truncate font-mono text-[10px] text-subtle">
+                    {req.friendCode}
+                  </div>
+                )}
+              </div>
+              <div className="flex shrink-0 gap-1">
+                <button
+                  type="button"
+                  onClick={() => void respondJamFriendRequest(req.userId, "accept")}
+                  className="rounded-lg bg-accent px-2.5 py-1 text-[11px] font-semibold text-accent-fg"
+                >
+                  Принять
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void respondJamFriendRequest(req.userId, "decline")}
+                  aria-label="Отклонить"
+                  title="Отклонить"
+                  className="rounded-lg bg-surface-2 p-1.5 text-muted hover:text-fg"
+                >
+                  <X size={12} weight="bold" />
+                </button>
+              </div>
+            </div>
+          ))}
+        </section>
+      )}
+
+      <section className="space-y-3">
+        <div className="flex items-center justify-between px-1">
+          <h3 className="text-[12px] font-semibold text-muted tabular-nums">
+            Друзья ({jamFriends.length})
+          </h3>
+          <button
+            type="button"
+            onClick={() => void loadJamFriends()}
+            aria-label="Обновить друзей"
+            className="rounded-lg p-1 text-muted hover:bg-hover hover:text-fg"
+          >
+            <ArrowClockwise size={13} className={jamFriendsLoading ? "animate-spin" : ""} />
+          </button>
+        </div>
+
+        {jamFriends.length === 0 ? (
+          <div className="rounded-xl bg-surface/50 px-3 py-5 text-center text-[12px] text-subtle">
+            Список друзей пока пуст — добавь друга по коду или из списка участников комнаты
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {friendsInRooms.length > 0 && (
+              <div className="space-y-1">
+                <div className="px-1 text-[11px] font-semibold text-emerald-400">
+                  Сейчас в комнате ({friendsInRooms.length})
+                </div>
+                {friendsInRooms.map((f) => {
+                  const r = f.activeRoom!;
+                  const isCurrentRoom = Boolean(isConnected && jamRoomCode === r.roomCode);
+                  return (
+                    <div
+                      key={f.userId}
+                      className="flex items-center justify-between gap-2.5 rounded-xl bg-surface/70 px-2.5 py-2 transition-colors hover:bg-hover"
+                    >
+                      <UserAvatar src={f.avatarUrl} name={f.displayName} size="md" />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-[13px] font-medium text-fg">
+                          {f.displayName}
+                        </div>
+                        <div className="flex items-center gap-1 truncate text-[11px] text-muted">
+                          {r.hasPin && <Lock size={10} className="shrink-0" />}
+                          <span className="truncate">
+                            {r.title} · {MODE_META[r.mode].label} ({r.memberCount}/{r.maxMembers})
+                          </span>
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1">
+                        {isCurrentRoom ? (
+                          <span className="rounded-lg bg-emerald-500/15 px-2 py-1 text-[11px] font-semibold text-emerald-300">
+                            Вы здесь
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => joinJamRoom(r.roomCode)}
+                            className="rounded-lg bg-accent px-2.5 py-1 text-[11px] font-semibold text-accent-fg transition-opacity hover:opacity-90"
+                          >
+                            Войти
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => void removeJamFriend(f.userId)}
+                          title="Удалить из друзей"
+                          className="rounded-lg p-1.5 text-muted hover:text-danger"
+                        >
+                          <Trash size={13} />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {friendsOffline.length > 0 && (
+              <div className="space-y-1">
+                <div className="px-1 text-[11px] font-semibold text-subtle">
+                  Не в комнате ({friendsOffline.length})
+                </div>
+                {friendsOffline.map((f) => (
+                  <div
+                    key={f.userId}
+                    className="flex items-center justify-between gap-2.5 rounded-xl px-2.5 py-2 transition-colors hover:bg-hover"
+                  >
+                    <UserAvatar src={f.avatarUrl} name={f.displayName} size="md" />
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-[13px] font-medium text-fg">
+                        {f.displayName}
+                      </div>
+                      <div className="truncate text-[11px] text-muted">
+                        {f.friendCode || "Не в комнате"}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void removeJamFriend(f.userId)}
+                      title="Удалить из друзей"
+                      className="rounded-lg p-1.5 text-muted hover:text-danger"
+                    >
+                      <Trash size={13} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+
+      {jamOutgoingRequests.length > 0 && (
+        <section className="space-y-1.5">
+          <h3 className="px-1 text-[11px] font-semibold text-subtle tabular-nums">
+            Исходящие заявки ({jamOutgoingRequests.length})
+          </h3>
+          {jamOutgoingRequests.map((req) => (
+            <div
+              key={req.userId}
+              className="flex items-center justify-between gap-2 rounded-xl bg-surface/60 px-2.5 py-2"
+            >
+              <div className="flex min-w-0 items-center gap-2">
+                <UserAvatar src={req.avatarUrl} name={req.displayName} size="sm" />
+                <div className="min-w-0">
+                  <div className="truncate text-[12px] font-medium text-fg">
+                    {req.displayName}
+                  </div>
+                  <div className="text-[10px] text-subtle">Ожидает ответа</div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => void removeJamFriend(req.userId)}
+                className="shrink-0 rounded-lg bg-surface-2 px-2.5 py-1 text-[11px] font-medium text-muted transition-colors hover:bg-hover hover:text-danger"
+              >
+                Отменить
+              </button>
+            </div>
+          ))}
+        </section>
+      )}
+    </div>
+  );
 
   return (
     <div className="flex h-full min-h-0 flex-col text-fg">
@@ -428,7 +740,7 @@ export function JamDrawerContent({ onClose }: { onClose?: () => void }) {
             }
           >
             {isConnected
-              ? `${LISTENING_MODE_META[jamListeningMode].short} · ${MODE_META[mode].label} · ${jamMembers.length}/${jamSettings?.maxMembers ?? 32}`
+              ? `${MODE_META[mode].label} · ${jamMembers.length}/${jamSettings?.maxMembers ?? 32}`
               : jamStatus === "connecting"
                 ? "Подключение к комнате..."
                 : "Совместное прослушивание"}
@@ -629,34 +941,6 @@ export function JamDrawerContent({ onClose }: { onClose?: () => void }) {
                             />
 
                             <div className="space-y-1.5">
-                              <div className="text-[11px] font-medium text-muted">Формат прослушивания</div>
-                              <div className="grid grid-cols-2 gap-1 rounded-xl bg-bg p-1">
-                                {(["remote", "in_person"] as JamListeningMode[]).map((lm) => (
-                                  <button
-                                    key={lm}
-                                    type="button"
-                                    onClick={() => setNewListeningMode(lm)}
-                                    className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-[11px] font-semibold transition-colors ${
-                                      newListeningMode === lm
-                                        ? "bg-surface-2 text-fg"
-                                        : "text-muted hover:text-fg"
-                                    }`}
-                                  >
-                                    {lm === "remote" ? (
-                                      <Headphones size={12} weight="bold" />
-                                    ) : (
-                                      <SpeakerHigh size={12} weight="bold" />
-                                    )}
-                                    <span>{LISTENING_MODE_META[lm].short}</span>
-                                  </button>
-                                ))}
-                              </div>
-                              <p className="text-[11px] text-subtle">
-                                {LISTENING_MODE_META[newListeningMode].hint}
-                              </p>
-                            </div>
-
-                            <div className="space-y-1.5">
                               <div className="text-[11px] font-medium text-muted">Очередь</div>
                               <div className="grid grid-cols-3 gap-1 rounded-xl bg-bg p-1">
                                 {(["radio", "party", "round_robin"] as JamRoomMode[]).map((m) => (
@@ -743,7 +1027,6 @@ export function JamDrawerContent({ onClose }: { onClose?: () => void }) {
                             onClick={() =>
                               void createJamRoom({
                                 title: newTitle.trim() || undefined,
-                                listeningMode: newListeningMode,
                                 mode: newMode,
                                 visibility: newVisibility,
                                 pin: newPin.trim() || null,
@@ -852,13 +1135,13 @@ export function JamDrawerContent({ onClose }: { onClose?: () => void }) {
                   </div>
 
                   {/* Friends' active rooms */}
-                  {onlineFriendsWithRooms.length > 0 && (
+                  {friendsInRooms.length > 0 && (
                     <section className="space-y-2">
                       <h3 className="px-1 text-[12px] font-semibold text-muted">
                         Комнаты друзей
                       </h3>
                       <div className="space-y-1">
-                        {onlineFriendsWithRooms.map((f) => {
+                        {friendsInRooms.map((f) => {
                           const r = f.activeRoom!;
                           return (
                             <button
@@ -965,172 +1248,7 @@ export function JamDrawerContent({ onClose }: { onClose?: () => void }) {
                 </>
               ) : (
                 /* Friends tab */
-                <div className="space-y-4">
-                  {jamFriendCode && (
-                    <div className="flex items-center justify-between gap-2 rounded-2xl bg-surface px-3.5 py-2.5">
-                      <div className="min-w-0">
-                        <div className="text-[11px] font-medium text-muted">Твой код друга</div>
-                        <div className="font-mono text-[13px] font-bold tracking-wider text-fg">
-                          {jamFriendCode}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => void handleCopy(jamFriendCode, "friend")}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-surface-2 px-2.5 py-1.5 text-[11px] font-semibold text-fg hover:bg-hover"
-                      >
-                        {copiedFriendCode ? (
-                          <Check size={12} className="text-emerald-400" />
-                        ) : (
-                          <Copy size={12} />
-                        )}
-                        <span>{copiedFriendCode ? "Скопировано" : "Копировать"}</span>
-                      </button>
-                    </div>
-                  )}
-
-                  <div className="relative flex items-center rounded-xl bg-surface focus-within:ring-2 focus-within:ring-accent/60">
-                    <input
-                      type="text"
-                      value={friendQuery}
-                      onChange={(e) => setFriendQuery(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") void handleAddFriend(friendQuery);
-                      }}
-                      placeholder="Код GEN-XXXXXX или ник"
-                      className="min-w-0 flex-1 bg-transparent py-2.5 pl-3.5 pr-2 text-[12px] text-fg placeholder:text-subtle outline-none"
-                    />
-                    <button
-                      type="button"
-                      disabled={!friendQuery.trim()}
-                      onClick={() => void handleAddFriend(friendQuery)}
-                      aria-label="Добавить друга"
-                      className="mr-1.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-fg disabled:opacity-35"
-                    >
-                      <UserPlus size={14} weight="bold" />
-                    </button>
-                  </div>
-                  {friendMsg && (
-                    <div className="px-1 text-[12px] font-medium text-accent">{friendMsg}</div>
-                  )}
-
-                  {jamIncomingRequests.length > 0 && (
-                    <section className="space-y-1.5">
-                      <h3 className="px-1 text-[12px] font-semibold text-muted">
-                        Входящие заявки
-                      </h3>
-                      {jamIncomingRequests.map((req) => (
-                        <div
-                          key={req.userId}
-                          className="flex items-center justify-between gap-2 rounded-xl bg-surface px-3 py-2"
-                        >
-                          <span className="truncate text-[13px] font-medium text-fg">
-                            {req.displayName}
-                          </span>
-                          <div className="flex shrink-0 gap-1">
-                            <button
-                              type="button"
-                              onClick={() => void respondJamFriendRequest(req.userId, "accept")}
-                              className="rounded-lg bg-accent px-2.5 py-1 text-[11px] font-semibold text-accent-fg"
-                            >
-                              Принять
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void respondJamFriendRequest(req.userId, "decline")}
-                              aria-label="Отклонить"
-                              className="rounded-lg bg-surface-2 p-1.5 text-muted hover:text-fg"
-                            >
-                              <X size={12} weight="bold" />
-                            </button>
-                          </div>
-                        </div>
-                      ))}
-                    </section>
-                  )}
-
-                  <section className="space-y-1.5">
-                    <div className="flex items-center justify-between px-1">
-                      <h3 className="text-[12px] font-semibold text-muted tabular-nums">
-                        Друзья ({jamFriends.length})
-                      </h3>
-                      <button
-                        type="button"
-                        onClick={() => void loadJamFriends()}
-                        aria-label="Обновить друзей"
-                        className="rounded-lg p-1 text-muted hover:bg-hover hover:text-fg"
-                      >
-                        <ArrowClockwise
-                          size={13}
-                          className={jamFriendsLoading ? "animate-spin" : ""}
-                        />
-                      </button>
-                    </div>
-                    {jamFriends.length === 0 ? (
-                      <div className="rounded-xl bg-surface/50 px-3 py-5 text-center text-[12px] text-subtle">
-                        Список друзей пока пуст
-                      </div>
-                    ) : (
-                      <div className="space-y-1">
-                        {jamFriends.map((f) => (
-                          <div
-                            key={f.userId}
-                            className="flex items-center justify-between gap-2.5 rounded-xl px-2.5 py-2 transition-colors hover:bg-hover"
-                          >
-                            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-surface-2 text-[12px] font-bold text-fg">
-                              {f.displayName.slice(0, 1).toUpperCase()}
-                            </div>
-                            <div className="min-w-0 flex-1">
-                              <div className="truncate text-[13px] font-medium text-fg">
-                                {f.displayName}
-                              </div>
-                              <div className="truncate text-[11px] text-muted">
-                                {f.activeRoom
-                                  ? `В комнате · ${f.activeRoom.title}`
-                                  : f.friendCode || "Не в сети"}
-                              </div>
-                            </div>
-                            <div className="flex shrink-0 items-center gap-1">
-                              {f.activeRoom && (
-                                <button
-                                  type="button"
-                                  onClick={() => joinJamRoom(f.activeRoom!.roomCode)}
-                                  className="rounded-lg bg-accent px-2.5 py-1 text-[11px] font-semibold text-accent-fg"
-                                >
-                                  Войти
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => void removeJamFriend(f.userId)}
-                                title="Удалить из друзей"
-                                className="rounded-lg p-1.5 text-muted hover:text-danger"
-                              >
-                                <Trash size={13} />
-                              </button>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </section>
-
-                  {jamOutgoingRequests.length > 0 && (
-                    <section className="space-y-1 px-1">
-                      <h3 className="text-[11px] font-semibold text-subtle">
-                        Исходящие заявки ({jamOutgoingRequests.length})
-                      </h3>
-                      {jamOutgoingRequests.map((req) => (
-                        <div
-                          key={req.userId}
-                          className="truncate text-[12px] text-muted"
-                        >
-                          {req.displayName} · ожидает ответа
-                        </div>
-                      ))}
-                    </section>
-                  )}
-                </div>
+                renderFriendsPanel()
               )}
             </div>
           </>
@@ -1223,14 +1341,22 @@ export function JamDrawerContent({ onClose }: { onClose?: () => void }) {
               </button>
               <button
                 type="button"
-                onClick={() => setActiveTab("members")}
-                className={`rounded-lg py-1.5 text-[12px] font-semibold tabular-nums transition-colors ${
+                onClick={() => {
+                  setActiveTab("members");
+                  void loadJamFriends();
+                }}
+                className={`flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-[12px] font-semibold tabular-nums transition-colors ${
                   activeTab === "members"
                     ? "bg-surface-2 text-fg shadow-sm"
                     : "text-muted hover:text-fg"
                 }`}
               >
-                Люди ({jamMembers.length})
+                <span>Люди ({jamMembers.length})</span>
+                {jamIncomingRequests.length > 0 && (
+                  <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-danger px-1 text-[10px] font-bold text-white tabular-nums">
+                    {jamIncomingRequests.length}
+                  </span>
+                )}
               </button>
               {isHost && (
                 <button
@@ -1251,13 +1377,19 @@ export function JamDrawerContent({ onClose }: { onClose?: () => void }) {
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
               {activeTab === "queue" && (
                 <div className="flex min-h-0 flex-1 flex-col gap-2.5">
-                  {jamListeningMode === "in_person" && !isHost && (
-                    <div className="flex items-center gap-2 rounded-xl bg-accent/12 px-3 py-2 text-[11px] font-medium text-accent">
-                      <SpeakerHigh size={14} weight="fill" className="shrink-0" />
-                      <span>
-                        Звук играет на устройстве хоста ·{" "}
-                        {canControl ? "вы управляете плеером и очередью" : "вы добавляете треки в очередь"}
-                      </span>
+                  {jamLocalPaused && !canControl && (
+                    <div className="flex items-center justify-between gap-2 rounded-xl bg-accent/12 px-3 py-2 text-[11px] font-medium text-accent">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <Pause size={13} weight="fill" className="shrink-0" />
+                        <span className="truncate">Локальная пауза · эфир идёт дальше</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={togglePlay}
+                        className="shrink-0 rounded-lg bg-accent px-2.5 py-1 text-[11px] font-semibold text-accent-fg transition-opacity hover:opacity-90"
+                      >
+                        К эфиру
+                      </button>
                     </div>
                   )}
 
@@ -1365,9 +1497,23 @@ export function JamDrawerContent({ onClose }: { onClose?: () => void }) {
                               <div className="truncate text-[13px] font-medium text-fg">
                                 {item.track.title}
                               </div>
-                              <div className="truncate text-[11px] text-muted">
-                                {item.track.artist}
-                                {item.addedByName ? ` · ${item.addedByName}` : ""}
+                              <div className="flex items-center gap-1 truncate text-[11px] text-muted">
+                                <span className="truncate">{item.track.artist}</span>
+                                {item.addedByName && (
+                                  <>
+                                    <span className="shrink-0">·</span>
+                                    <UserAvatar
+                                      src={
+                                        item.addedByAvatarUrl ??
+                                        memberAvatarMap.get(item.addedById) ??
+                                        null
+                                      }
+                                      name={item.addedByName}
+                                      size="xs"
+                                    />
+                                    <span className="truncate">{item.addedByName}</span>
+                                  </>
+                                )}
                               </div>
                             </div>
                             <div className="flex shrink-0 items-center gap-0.5 opacity-80 transition-opacity group-hover:opacity-100">
@@ -1460,9 +1606,25 @@ export function JamDrawerContent({ onClose }: { onClose?: () => void }) {
                                   <div className="truncate text-[12px] font-medium text-fg">
                                     {tr.title}
                                   </div>
-                                  <div className="truncate text-[11px] text-muted">
-                                    {tr.artist}
-                                    {sourceLabel ? ` · ${sourceLabel}` : ""}
+                                  <div className="flex items-center gap-1 truncate text-[11px] text-muted">
+                                    <span className="truncate">{tr.artist}</span>
+                                    {sourceLabel && (
+                                      <>
+                                        <span className="shrink-0">·</span>
+                                        {tr.sourceName && (
+                                          <UserAvatar
+                                            src={
+                                              tr.sourceClientId
+                                                ? memberAvatarMap.get(tr.sourceClientId) ?? null
+                                                : null
+                                            }
+                                            name={tr.sourceName}
+                                            size="xs"
+                                          />
+                                        )}
+                                        <span className="truncate">{sourceLabel}</span>
+                                      </>
+                                    )}
                                   </div>
                                 </div>
                               </div>
@@ -1476,91 +1638,161 @@ export function JamDrawerContent({ onClose }: { onClose?: () => void }) {
               )}
 
               {activeTab === "members" && (
-                <div className="flex-1 space-y-1 overflow-y-auto pr-0.5 [scrollbar-width:thin]">
-                  {jamMembers.map((m) => {
-                    const isSelf = m.id === myClientId;
-                    const canAddAsFriend =
-                      !isSelf && Boolean(m.userId) && !friendUserIds.has(m.userId!);
-                    return (
-                      <div
-                        key={m.id}
-                        className="space-y-2 rounded-xl px-2.5 py-2.5 transition-colors hover:bg-hover/70"
-                      >
-                        <div className="flex items-center gap-2.5">
-                          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-surface-2 text-[12px] font-bold text-fg">
-                            {m.name.slice(0, 1).toUpperCase()}
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <div className="truncate text-[13px] font-medium text-fg">
-                              {m.name}
-                              {isSelf ? " (вы)" : ""}
-                            </div>
-                          </div>
-                          <div className="flex shrink-0 items-center gap-1.5">
-                            {m.role === "host" && (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-accent/18 px-2 py-0.5 text-[10px] font-bold text-accent">
-                                <Crown size={10} weight="fill" />
-                                Host
-                              </span>
-                            )}
-                            {m.role === "dj" && (
-                              <span className="rounded-full bg-emerald-500/18 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
-                                DJ
-                              </span>
-                            )}
-                            {canAddAsFriend && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  void sendJamFriendRequest({ targetUserId: m.userId! })
-                                }
-                                title="Добавить в друзья"
-                                className="rounded-lg p-1.5 text-muted hover:bg-surface-2 hover:text-accent"
-                              >
-                                <UserPlus size={13} weight="bold" />
-                              </button>
-                            )}
-                          </div>
-                        </div>
+                <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-hidden">
+                  <div className="grid grid-cols-2 gap-1 rounded-xl bg-surface p-1">
+                    <button
+                      type="button"
+                      onClick={() => setPeopleSubTab("room")}
+                      className={`rounded-lg py-1 text-[11px] font-semibold tabular-nums transition-colors ${
+                        peopleSubTab === "room"
+                          ? "bg-surface-2 text-fg shadow-sm"
+                          : "text-muted hover:text-fg"
+                      }`}
+                    >
+                      В комнате ({jamMembers.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPeopleSubTab("friends");
+                        void loadJamFriends();
+                      }}
+                      className={`flex items-center justify-center gap-1.5 rounded-lg py-1 text-[11px] font-semibold tabular-nums transition-colors ${
+                        peopleSubTab === "friends"
+                          ? "bg-surface-2 text-fg shadow-sm"
+                          : "text-muted hover:text-fg"
+                      }`}
+                    >
+                      <span>Друзья ({jamFriends.length})</span>
+                      {jamIncomingRequests.length > 0 && (
+                        <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-danger px-1 text-[10px] font-bold text-white tabular-nums">
+                          {jamIncomingRequests.length}
+                        </span>
+                      )}
+                    </button>
+                  </div>
 
-                        {isHost && !isSelf && (
-                          <div className="flex flex-wrap gap-1.5 pl-10">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setJamMemberRole(m.id, m.role === "dj" ? "guest" : "dj")
-                              }
-                              className="rounded-lg bg-surface px-2.5 py-1 text-[11px] font-medium text-fg hover:bg-surface-2"
-                            >
-                              {m.role === "dj" ? "Снять DJ" : "Сделать DJ"}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => transferJamHost(m.id)}
-                              className="rounded-lg bg-surface px-2.5 py-1 text-[11px] font-medium text-fg hover:bg-surface-2"
-                            >
-                              Передать хоста
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => kickJamMember(m.id)}
-                              className="rounded-lg bg-amber-500/12 px-2.5 py-1 text-[11px] font-medium text-amber-300 hover:bg-amber-500/20"
-                            >
-                              Кик
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => banJamMember(m.id)}
-                              className="inline-flex items-center gap-1 rounded-lg bg-danger/12 px-2.5 py-1 text-[11px] font-medium text-danger hover:bg-danger/20"
-                            >
-                              <Prohibit size={11} />
-                              Бан
-                            </button>
+                  {peopleSubTab === "room" ? (
+                    <div className="flex-1 space-y-1 overflow-y-auto pr-0.5 [scrollbar-width:thin]">
+                      {friendFeedback && (
+                        <div
+                          className={`mb-1 px-2 text-[11px] font-medium ${
+                            friendFeedback.kind === "error" ? "text-danger" : "text-emerald-400"
+                          }`}
+                        >
+                          {friendFeedback.text}
+                        </div>
+                      )}
+                      {jamMembers.map((m) => {
+                        const isSelf = m.id === myClientId;
+                        const uid = m.userId ?? null;
+                        const isFriend = Boolean(uid && friendUserIds.has(uid));
+                        const isIncoming = Boolean(uid && incomingUserIds.has(uid));
+                        const isOutgoing = Boolean(uid && outgoingUserIds.has(uid));
+                        const isBusy = Boolean(uid && memberActionBusyId === uid);
+                        return (
+                          <div
+                            key={m.id}
+                            className="space-y-2 rounded-xl px-2.5 py-2.5 transition-colors hover:bg-hover/70"
+                          >
+                            <div className="flex items-center gap-2.5">
+                              <UserAvatar src={m.avatarUrl} name={m.name} size="md" />
+                              <div className="min-w-0 flex-1">
+                                <div className="truncate text-[13px] font-medium text-fg">
+                                  {m.name}
+                                  {isSelf ? " (вы)" : ""}
+                                </div>
+                              </div>
+                              <div className="flex shrink-0 items-center gap-1.5">
+                                {m.role === "host" && (
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-accent/18 px-2 py-0.5 text-[10px] font-bold text-accent">
+                                    <Crown size={10} weight="fill" />
+                                    Host
+                                  </span>
+                                )}
+                                {m.role === "dj" && (
+                                  <span className="rounded-full bg-emerald-500/18 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+                                    DJ
+                                  </span>
+                                )}
+                                {!isSelf && uid && (
+                                  <>
+                                    {isFriend ? (
+                                      <span className="rounded-lg bg-emerald-500/12 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                                        Друг
+                                      </span>
+                                    ) : isIncoming ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => void respondJamFriendRequest(uid, "accept")}
+                                        className="rounded-lg bg-accent px-2 py-1 text-[10px] font-semibold text-accent-fg transition-opacity hover:opacity-90"
+                                      >
+                                        Принять
+                                      </button>
+                                    ) : isOutgoing ? (
+                                      <span className="rounded-lg bg-surface-2 px-2 py-0.5 text-[10px] font-medium text-muted">
+                                        Заявка отправлена
+                                      </span>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        disabled={isBusy}
+                                        onClick={() => void handleMemberFriendRequest(uid)}
+                                        className="inline-flex items-center gap-1 rounded-lg bg-surface-2 px-2 py-1 text-[10px] font-semibold text-fg transition-colors hover:bg-hover hover:text-accent disabled:opacity-50"
+                                      >
+                                        <UserPlus size={11} weight="bold" />
+                                        <span>В друзья</span>
+                                      </button>
+                                    )}
+                                  </>
+                                )}
+                              </div>
+                            </div>
+
+                            {isHost && !isSelf && (
+                              <div className="flex flex-wrap gap-1.5 pl-10">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setJamMemberRole(m.id, m.role === "dj" ? "guest" : "dj")
+                                  }
+                                  className="rounded-lg bg-surface px-2.5 py-1 text-[11px] font-medium text-fg hover:bg-surface-2"
+                                >
+                                  {m.role === "dj" ? "Снять DJ" : "Сделать DJ"}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => transferJamHost(m.id)}
+                                  className="rounded-lg bg-surface px-2.5 py-1 text-[11px] font-medium text-fg hover:bg-surface-2"
+                                >
+                                  Передать хоста
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => kickJamMember(m.id)}
+                                  className="rounded-lg bg-amber-500/12 px-2.5 py-1 text-[11px] font-medium text-amber-300 hover:bg-amber-500/20"
+                                >
+                                  Кик
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => banJamMember(m.id)}
+                                  className="inline-flex items-center gap-1 rounded-lg bg-danger/12 px-2.5 py-1 text-[11px] font-medium text-danger hover:bg-danger/20"
+                                >
+                                  <Prohibit size={11} />
+                                  Бан
+                                </button>
+                              </div>
+                            )}
                           </div>
-                        )}
-                      </div>
-                    );
-                  })}
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="flex-1 overflow-y-auto pr-0.5 [scrollbar-width:thin]">
+                      {renderFriendsPanel()}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -1585,36 +1817,6 @@ export function JamDrawerContent({ onClose }: { onClose?: () => void }) {
                         Ок
                       </button>
                     </div>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <div className="px-1 text-[11px] font-semibold text-muted">
-                      Формат прослушивания
-                    </div>
-                    <div className="grid grid-cols-2 gap-1 rounded-xl bg-surface p-1">
-                      {(["remote", "in_person"] as JamListeningMode[]).map((lm) => (
-                        <button
-                          key={lm}
-                          type="button"
-                          onClick={() => updateJamRoomSettings({ listeningMode: lm })}
-                          className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-[11px] font-semibold transition-colors ${
-                            jamListeningMode === lm
-                              ? "bg-surface-2 text-fg"
-                              : "text-muted hover:text-fg"
-                          }`}
-                        >
-                          {lm === "remote" ? (
-                            <Headphones size={12} weight="bold" />
-                          ) : (
-                            <SpeakerHigh size={12} weight="bold" />
-                          )}
-                          <span>{LISTENING_MODE_META[lm].short}</span>
-                        </button>
-                      ))}
-                    </div>
-                    <p className="px-1 text-[11px] text-subtle">
-                      {LISTENING_MODE_META[jamListeningMode].hint}
-                    </p>
                   </div>
 
                   <div className="space-y-1.5">

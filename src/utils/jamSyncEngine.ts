@@ -1,5 +1,4 @@
 import type {
-  JamListeningMode,
   JamMemberRole,
   JamPlaybackState,
   JamQueueItem,
@@ -40,6 +39,16 @@ export class ClockSyncEstimator {
     this.samples = [];
     this.offsetMs = 0;
     this.bestRttMs = 0;
+  }
+
+  /**
+   * Seeds an initial clock offset from `room_state.serverNowMs` before the first ping/pong completes
+   * so initial playback position is immediately accurate even on the very first snapshot.
+   */
+  seedOffset(serverNowMs: number, clientRecvMs: number): void {
+    if (this.samples.length > 0) return;
+    if (!Number.isFinite(serverNowMs) || !Number.isFinite(clientRecvMs)) return;
+    this.offsetMs = serverNowMs - clientRecvMs;
   }
 
   addSample(clientSentMs: number, serverNowMs: number, clientRecvMs: number): ClockSyncStats {
@@ -221,7 +230,6 @@ export function shouldPrefetchNextJamTrack(params: {
   currentPosSec: number;
   durationSec: number;
   isPlaying: boolean;
-  listeningMode: JamListeningMode;
   role: JamMemberRole | null;
   queue: JamQueueItem[];
   contextQueue: JamTrack[];
@@ -230,8 +238,6 @@ export function shouldPrefetchNextJamTrack(params: {
 }): JamTrack | null {
   if (!params.isPlaying) return null;
   if (params.repeatMode === "one") return null;
-  // In in_person mode, only the host plays audio locally so guests don't waste bandwidth prefetching
-  if (params.listeningMode === "in_person" && params.role !== "host") return null;
 
   const nextTrack = getNextJamTrack(params.queue, params.contextQueue);
   if (!nextTrack || nextTrack.id === params.prefetchedTrackId) return null;

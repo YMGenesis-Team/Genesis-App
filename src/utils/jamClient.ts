@@ -15,7 +15,6 @@ export const DEFAULT_GENESIS_RELAY_URL =
 
 export const DEFAULT_GENESIS_SITE_URL = "https://genesis.ikuza.space";
 
-export type JamListeningMode = "remote" | "in_person";
 export type JamRoomMode = "radio" | "party" | "round_robin";
 export type JamRoomVisibility = "public" | "friends" | "private";
 export type JamMemberRole = "host" | "dj" | "guest";
@@ -35,6 +34,7 @@ export interface GenesisProUser {
   yandexUid?: string | null;
   email?: string | null;
   displayName: string;
+  avatarUrl?: string | null;
   friendCode?: string | null;
   isPro: boolean;
   proUntilMs: number;
@@ -58,6 +58,7 @@ export interface JamQueueItem {
   track: JamTrack;
   addedById: string;
   addedByName: string;
+  addedByAvatarUrl?: string | null;
   addedAtMs: number;
 }
 
@@ -65,6 +66,7 @@ export interface JamMember {
   id: string;
   userId?: string | null;
   name: string;
+  avatarUrl?: string | null;
   role: JamMemberRole;
 }
 
@@ -81,7 +83,6 @@ export interface JamPlaybackState {
 
 export interface JamRoomSettings {
   title: string;
-  listeningMode?: JamListeningMode;
   mode: JamRoomMode;
   repeatMode?: JamRepeatMode;
   visibility: JamRoomVisibility;
@@ -95,7 +96,6 @@ export interface JamRoomSettings {
 
 export interface JamRoomSettingsInput {
   title?: string;
-  listeningMode?: JamListeningMode;
   mode?: JamRoomMode;
   repeatMode?: JamRepeatMode;
   visibility?: JamRoomVisibility;
@@ -112,7 +112,6 @@ export interface JamPublicRoom {
   title: string;
   hostUserId: string;
   hostName: string;
-  listeningMode?: JamListeningMode;
   mode: JamRoomMode;
   visibility: JamRoomVisibility;
   hasPin: boolean;
@@ -130,6 +129,7 @@ export interface JamPublicRoom {
 export interface JamFriend {
   userId: string;
   displayName: string;
+  avatarUrl?: string | null;
   friendCode: string | null;
   activeRoom: JamPublicRoom | null;
   updatedAtMs: number;
@@ -149,7 +149,6 @@ export interface JamRoomState {
   hostId: string | null;
   hostGraceUntilMs?: number | null;
   guestCanControl: boolean;
-  listeningMode?: JamListeningMode;
   settings?: JamRoomSettings;
   members: JamMember[];
   playback: JamPlaybackState | null;
@@ -573,6 +572,7 @@ export class JamClient {
   private roomCode = "";
   private clientId = "";
   private clientName = "Listener";
+  private clientAvatarUrl: string | null = null;
   private authToken: string | null = null;
   private pin: string | null = null;
   private manualClose = false;
@@ -604,6 +604,7 @@ export class JamClient {
     roomCode: string;
     clientId: string;
     clientName: string;
+    avatarUrl?: string | null;
     token?: string | null;
     pin?: string | null;
   }): boolean {
@@ -618,6 +619,7 @@ export class JamClient {
     this.roomCode = normalizeJamRoomCode(params.roomCode);
     this.clientId = params.clientId;
     this.clientName = params.clientName || "Listener";
+    this.clientAvatarUrl = params.avatarUrl ?? null;
     this.authToken = params.token ?? null;
     this.pin = params.pin ?? null;
     this.manualClose = false;
@@ -651,6 +653,7 @@ export class JamClient {
         type: "join",
         clientId: this.clientId,
         name: this.clientName,
+        ...(this.clientAvatarUrl ? { avatarUrl: this.clientAvatarUrl } : {}),
         pin: this.pin || undefined,
       });
       this.startPing();
@@ -677,6 +680,9 @@ export class JamClient {
         }
         if (msg.type === "room_state") {
           const state = msg as unknown as JamRoomState;
+          if (typeof state.serverNowMs === "number" && Number.isFinite(state.serverNowMs)) {
+            this.clockSync.seedOffset(state.serverNowMs, Date.now());
+          }
           this.callbacks.onRoomState?.(state, this.clockSync.getOffsetMs());
           return;
         }
@@ -938,6 +944,34 @@ export class JamClient {
 
   sendCloseRoom(): void {
     this.sendRaw({ type: "close_room" });
+  }
+
+  /**
+   * Sends `close_room` and immediately detaches locally so the host exits cleanly
+   * without receiving a "Host closed room" error banner.
+   */
+  closeRoomAndDisconnect(): void {
+    this.sendRaw({ type: "close_room" });
+    this.manualClose = true;
+    this.fatalCloseError = null;
+    this.stopPing();
+    if (this.reconnectTimer !== null) {
+      window.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    const sock = this.ws;
+    this.ws = null;
+    if (sock) {
+      window.setTimeout(() => {
+        try {
+          if (sock.readyState === WebSocket.OPEN || sock.readyState === WebSocket.CONNECTING) {
+            sock.close(1000, "close_room");
+          }
+        } catch {
+          // ignore
+        }
+      }, 1500);
+    }
   }
 
   disconnect(notify = true): void {
