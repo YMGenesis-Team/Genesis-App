@@ -3018,13 +3018,35 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("error while building Genesis")
-        .run(|_app_handle, event| {
+        .run(|app_handle, event| {
             #[cfg(target_os = "android")]
-            if let tauri::RunEvent::ExitRequested { api, .. } = event {
-                api.prevent_exit();
+            match event {
+                tauri::RunEvent::ExitRequested { api, .. } => {
+                    api.prevent_exit();
+                }
+                tauri::RunEvent::ActivityRequested { activity_id, .. } => {
+                    let label = if app_handle.get_webview_window("main").is_none() {
+                        "main".to_string()
+                    } else {
+                        format!("main-{activity_id}")
+                    };
+                    if let Err(err) = tauri::WebviewWindowBuilder::new(
+                        app_handle,
+                        label,
+                        tauri::WebviewUrl::default(),
+                    )
+                    .activity_id(activity_id)
+                    .build()
+                    {
+                        tracing::error!(
+                            "failed to attach webview window for recreated android activity {activity_id}: {err}"
+                        );
+                    }
+                }
+                _ => {}
             }
             #[cfg(not(target_os = "android"))]
-            let _ = event;
+            let _ = (app_handle, event);
         });
 }
 
