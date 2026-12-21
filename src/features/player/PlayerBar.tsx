@@ -116,16 +116,21 @@ export function PlayerBar() {
   const isRemoteControlling = Boolean(
     ynisonControlTargetId && ourDeviceId && ynisonControlTargetId !== ourDeviceId,
   );
+  const isJamConnected = jamStatus === "connected";
   const isTargetRadio = isRemoteControlling
     ? ynisonState?.playerState?.entityType === "RADIO"
     : waveActive;
-  const effectiveRepeat = isTargetRadio && repeat === "all" ? "off" : repeat;
+  const effectiveRepeat = isJamConnected
+    ? (jamSettings?.repeatMode ?? repeat)
+    : isTargetRadio && repeat === "all"
+      ? "off"
+      : repeat;
   const repeatTitle =
     effectiveRepeat === "one"
       ? t("player.povtor_tekushchego_treka")
       : effectiveRepeat === "all"
         ? t("player.povtor_spiska")
-        : isTargetRadio
+        : !isJamConnected && isTargetRadio
           ? t("player.povtor_vykl_v_potoke_tolko")
           : t("player.povtor_vykl");
   const waveInBar = timelineWaveMode === "everywhere";

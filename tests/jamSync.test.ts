@@ -323,5 +323,21 @@ describe("jamSyncEngine (Spotify Jam NTP + drift correction + prefetch)", () => 
       }),
       null,
     );
+
+    // Repeat-one does NOT prefetch a different track since current track repeats
+    assert.equal(
+      shouldPrefetchNextJamTrack({
+        currentPosSec: 168,
+        durationSec: 180,
+        isPlaying: true,
+        listeningMode: "remote",
+        role: "host",
+        queue: [{ uid: "u1", track: manualTrack, addedById: "g1", addedByName: "G1", addedAtMs: 1 }],
+        contextQueue: [contextTrack],
+        prefetchedTrackId: null,
+        repeatMode: "one",
+      }),
+      null,
+    );
   });
 });

@@ -19,6 +19,16 @@ export type JamListeningMode = "remote" | "in_person";
 export type JamRoomMode = "radio" | "party" | "round_robin";
 export type JamRoomVisibility = "public" | "friends" | "private";
 export type JamMemberRole = "host" | "dj" | "guest";
+export type JamRepeatMode = "off" | "all" | "one";
+export type JamContextSourceKind = "wave" | "playlist";
+
+export interface JamPartyPoolSummary {
+  clientId: string;
+  name: string;
+  count: number;
+  enabled: boolean;
+  sourceKind: JamContextSourceKind;
+}
 
 export interface GenesisProUser {
   id: string;
@@ -38,6 +48,9 @@ export interface JamTrack {
   albumId: number | null;
   durationSec: number;
   coverUrl: string | null;
+  sourceClientId?: string;
+  sourceName?: string;
+  sourceKind?: JamContextSourceKind;
 }
 
 export interface JamQueueItem {
@@ -70,6 +83,7 @@ export interface JamRoomSettings {
   title: string;
   listeningMode?: JamListeningMode;
   mode: JamRoomMode;
+  repeatMode?: JamRepeatMode;
   visibility: JamRoomVisibility;
   hasPin: boolean;
   maxMembers: number;
@@ -83,6 +97,7 @@ export interface JamRoomSettingsInput {
   title?: string;
   listeningMode?: JamListeningMode;
   mode?: JamRoomMode;
+  repeatMode?: JamRepeatMode;
   visibility?: JamRoomVisibility;
   pin?: string | null;
   maxMembers?: number;
@@ -140,6 +155,8 @@ export interface JamRoomState {
   playback: JamPlaybackState | null;
   queue: Array<JamQueueItem | JamTrack>;
   contextQueue?: JamTrack[];
+  partyPools?: JamPartyPoolSummary[];
+  pausedAtQueueEnd?: boolean;
   historyCount?: number;
   voteSkipIds?: string[];
   serverNowMs: number;
@@ -531,7 +548,12 @@ export interface JamClientCallbacks {
   onStatusChange?: (status: JamConnectionStatus, error?: string | null, errorCode?: string | null) => void;
   onRoomState?: (state: JamRoomState, serverClockOffsetMs: number) => void;
   onClockSync?: (stats: ClockSyncStats) => void;
-  onQueueEmptyFallback?: () => void;
+  onQueueEmptyFallback?: (info?: {
+    mode?: JamRoomMode;
+    repeatMode?: JamRepeatMode;
+    lastTrackId?: string | null;
+  }) => void;
+  onPartyPoolLow?: (remaining: number) => void;
 }
 
 const FATAL_CLOSE_MESSAGES: Record<number, { code: string; message: string }> = {
@@ -659,7 +681,22 @@ export class JamClient {
           return;
         }
         if (msg.type === "queue_empty_fallback") {
-          this.callbacks.onQueueEmptyFallback?.();
+          this.callbacks.onQueueEmptyFallback?.({
+            mode:
+              msg.mode === "radio" || msg.mode === "party" || msg.mode === "round_robin"
+                ? msg.mode
+                : undefined,
+            repeatMode:
+              msg.repeatMode === "off" || msg.repeatMode === "all" || msg.repeatMode === "one"
+                ? msg.repeatMode
+                : undefined,
+            lastTrackId: typeof msg.lastTrackId === "string" ? msg.lastTrackId : null,
+          });
+          return;
+        }
+        if (msg.type === "party_pool_low") {
+          const remaining = typeof msg.remaining === "number" ? msg.remaining : 0;
+          this.callbacks.onPartyPoolLow?.(remaining);
         }
       } catch {
         // ignore malformed packets
@@ -791,6 +828,41 @@ export class JamClient {
 
   sendContextSync(tracks: JamTrack[]): void {
     this.sendRaw({ type: "context_sync", tracks });
+  }
+
+  sendContextAppend(
+    tracks: JamTrack[],
+    opts?: { allowDuplicates?: boolean; autoAdvanceIfPaused?: boolean },
+  ): void {
+    this.sendRaw({
+      type: "context_append",
+      tracks,
+      ...(opts?.allowDuplicates ? { allowDuplicates: true } : {}),
+      ...(opts?.autoAdvanceIfPaused ? { autoAdvanceIfPaused: true } : {}),
+    });
+  }
+
+  sendSetRepeatMode(repeatMode: JamRepeatMode): void {
+    this.sendRaw({ type: "set_repeat_mode", repeatMode });
+  }
+
+  sendPartyPoolSync(params: {
+    tracks?: JamTrack[];
+    sourceKind?: JamContextSourceKind;
+    mode?: "replace" | "append";
+    enabled?: boolean;
+    allowDuplicates?: boolean;
+    autoAdvanceIfPaused?: boolean;
+  }): void {
+    this.sendRaw({
+      type: "party_pool_sync",
+      ...(params.tracks !== undefined ? { tracks: params.tracks } : {}),
+      ...(params.sourceKind !== undefined ? { sourceKind: params.sourceKind } : {}),
+      ...(params.mode !== undefined ? { mode: params.mode } : {}),
+      ...(params.enabled !== undefined ? { enabled: params.enabled } : {}),
+      ...(params.allowDuplicates ? { allowDuplicates: true } : {}),
+      ...(params.autoAdvanceIfPaused ? { autoAdvanceIfPaused: true } : {}),
+    });
   }
 
   sendStateUpdate(state: {

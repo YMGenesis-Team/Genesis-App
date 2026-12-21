@@ -3,6 +3,7 @@ import type {
   JamMemberRole,
   JamPlaybackState,
   JamQueueItem,
+  JamRepeatMode,
   JamTrack,
 } from "./jamClient";
 
@@ -225,8 +226,10 @@ export function shouldPrefetchNextJamTrack(params: {
   queue: JamQueueItem[];
   contextQueue: JamTrack[];
   prefetchedTrackId: string | null;
+  repeatMode?: JamRepeatMode;
 }): JamTrack | null {
   if (!params.isPlaying) return null;
+  if (params.repeatMode === "one") return null;
   // In in_person mode, only the host plays audio locally so guests don't waste bandwidth prefetching
   if (params.listeningMode === "in_person" && params.role !== "host") return null;
 

@@ -22,13 +22,16 @@ import {
   sendFriendRequest,
   type GenesisProUser,
   type JamConnectionStatus,
+  type JamContextSourceKind,
   type JamFriend,
   type JamListeningMode,
   type JamMember,
   type JamMemberRole,
+  type JamPartyPoolSummary,
   type JamPlaybackState,
   type JamPublicRoom,
   type JamQueueItem,
+  type JamRepeatMode,
   type JamRoomSettings,
   type JamRoomSettingsInput,
   type JamRoomState,
@@ -1567,6 +1570,9 @@ interface AppStore {
   jamPlayback: JamPlaybackState | null;
   jamQueue: JamQueueItem[];
   jamContextQueue: JamTrack[];
+  jamPartyPools: JamPartyPoolSummary[];
+  jamPausedAtQueueEnd: boolean;
+  jamPartyContribute: boolean;
   jamHistoryCount: number;
   jamVoteSkipIds: string[];
   jamClockOffsetMs: number;
@@ -1834,6 +1840,7 @@ interface AppStore {
   playJamQueueItemNow: (uid: string) => void;
   voteSkipJamTrack: () => void;
   setJamGuestCanControl: (allowed: boolean) => void;
+  setJamPartyContribute: (enabled: boolean) => void;
   updateJamRoomSettings: (settings: JamRoomSettingsInput) => void;
   setJamMemberRole: (targetClientId: string, role: "dj" | "guest") => void;
   kickJamMember: (targetClientId: string) => void;
@@ -2601,6 +2608,10 @@ export const useAppStore = create<AppStore>((set, get) => {
   };
   const cachedFriends = loadCachedJamFriends();
 
+  type JamContextSource =
+    | { kind: "wave"; stationId: string; sessionId: string | null; lastTrackId: string | null }
+    | { kind: "finite"; tracks: JamTrack[]; cursor: number };
+
   let jamRemoteApplyDepth = 0;
   let lastAppliedRemoteVersion = 0;
   let jamApplyToken = 0;
@@ -2609,6 +2620,19 @@ export const useAppStore = create<AppStore>((set, get) => {
   let lastJamPrefetchedTrackId: string | null = null;
   let wasJamBuffering = false;
   let initialHostStateSentForRoom = "";
+  let savedLocalRepeatBeforeJam: RepeatMode | null = null;
+  let jamHostSource: JamContextSource | null = null;
+  let hostSourceGen = 0;
+  let hostContextRefillInFlight = false;
+  let lastHostRefillAtMs = 0;
+  let jamPartySource: JamContextSource | null = null;
+  let partySourceGen = 0;
+  let partyPoolSyncedForRoomKey = "";
+  let partyPoolSyncInFlight = false;
+  let lastPartyRefillAtMs = 0;
+
+  const isStreamableJamTrack = (tr: { id?: string | null } | null | undefined): boolean =>
+    Boolean(tr?.id && tr.id !== "idle" && !tr.id.startsWith("local:"));
 
   const resetJamSyncWatermarks = () => {
     lastAppliedRemoteVersion = 0;
@@ -2618,6 +2642,15 @@ export const useAppStore = create<AppStore>((set, get) => {
     lastJamPrefetchedTrackId = null;
     wasJamBuffering = false;
     initialHostStateSentForRoom = "";
+    jamHostSource = null;
+    hostSourceGen += 1;
+    hostContextRefillInFlight = false;
+    lastHostRefillAtMs = 0;
+    jamPartySource = null;
+    partySourceGen += 1;
+    partyPoolSyncedForRoomKey = "";
+    partyPoolSyncInFlight = false;
+    lastPartyRefillAtMs = 0;
     audioEngine.setPlaybackRate(1.0);
   };
 
@@ -2648,11 +2681,460 @@ export const useAppStore = create<AppStore>((set, get) => {
     fallbackQueue: TrackItem[],
     currentId: string,
   ): JamTrack[] => {
-    const src = list && list.length > 0 ? list : fallbackQueue;
+    const src = (list && list.length > 0 ? list : fallbackQueue).filter(isStreamableJamTrack);
     if (!src || src.length === 0) return [];
     const idx = src.findIndex((t) => t.id === currentId);
     const upcoming = idx >= 0 ? src.slice(idx + 1, idx + 31) : src.slice(0, 30);
     return upcoming.filter((t) => t.id !== currentId).map(trackItemToJamTrack);
+  };
+
+  const captureHostSourceFromState = (
+    s: AppStore,
+    list: TrackItem[] | undefined,
+    currentId: string,
+    fromWave?: boolean,
+  ): void => {
+    hostSourceGen += 1;
+    const isWave = fromWave !== undefined ? fromWave : s.waveActive;
+    if (isWave) {
+      jamHostSource = {
+        kind: "wave",
+        stationId: s.waveStationId || "user:onyourwave",
+        sessionId: s.waveSessionId ?? null,
+        lastTrackId: currentId || null,
+      };
+      return;
+    }
+    const srcList = (list && list.length > 0 ? list : s.queue)
+      .filter(isStreamableJamTrack)
+      .map(trackItemToJamTrack);
+    if (srcList.length === 0) {
+      jamHostSource = null;
+      return;
+    }
+    const idx = srcList.findIndex((t) => t.id === currentId);
+    const cursor = idx >= 0 ? Math.min(srcList.length, idx + 31) : Math.min(srcList.length, 30);
+    jamHostSource = { kind: "finite", tracks: srcList, cursor };
+  };
+
+  const captureLocalPartySource = (s: AppStore): void => {
+    partySourceGen += 1;
+    const streamable = s.queue.filter(isStreamableJamTrack).map(trackItemToJamTrack);
+    if (s.waveActive) {
+      jamPartySource = {
+        kind: "wave",
+        stationId: s.waveStationId || "user:onyourwave",
+        sessionId: s.waveSessionId ?? null,
+        lastTrackId: streamable[streamable.length - 1]?.id ?? (isStreamableJamTrack(s.currentTrack) ? s.currentTrack.id : null),
+      };
+      return;
+    }
+    if (streamable.length > 0) {
+      jamPartySource = { kind: "finite", tracks: streamable, cursor: 0 };
+      return;
+    }
+    jamPartySource = null;
+  };
+
+  const fetchWaveBatchForJam = async (
+    stationId: string,
+    lastTrackId: string | null,
+    sessionId: string | null,
+  ): Promise<{ tracks: JamTrack[]; sessionId: string | null; stationId: string }> => {
+    if (!isTauriRuntime()) return { tracks: [], sessionId, stationId };
+    const callOnce = async (targetStation: string, targetSession: string | null, createSession: boolean) => {
+      const batch = await tauriApi.getWaveTracks(targetStation, lastTrackId, {
+        sessionId: targetSession,
+        createSession,
+      });
+      const tracks = (batch.tracks || [])
+        .filter(isStreamableJamTrack)
+        .map(trackItemToJamTrack);
+      return {
+        tracks,
+        sessionId: batch.radioSessionId ?? targetSession,
+        stationId: batch.stationId || targetStation,
+      };
+    };
+
+    try {
+      const first = await callOnce(stationId, sessionId, !sessionId);
+      if (first.tracks.length > 0) return first;
+      if (sessionId) {
+        const recreated = await callOnce(stationId, null, true);
+        if (recreated.tracks.length > 0) return recreated;
+      }
+      if (stationId !== "user:onyourwave") {
+        return await callOnce("user:onyourwave", null, true);
+      }
+      return first;
+    } catch {
+      if (stationId !== "user:onyourwave") {
+        try {
+          return await callOnce("user:onyourwave", null, true);
+        } catch {
+          return { tracks: [], sessionId: null, stationId: "user:onyourwave" };
+        }
+      }
+      return { tracks: [], sessionId: null, stationId };
+    }
+  };
+
+  const refillHostContextIfNeeded = async (opts?: {
+    force?: boolean;
+    autoAdvanceIfPaused?: boolean;
+    lastTrackIdHint?: string | null;
+  }): Promise<void> => {
+    const s = get();
+    if (s.jamStatus !== "connected" || s.jamRole !== "host") return;
+    const roomMode = s.jamSettings?.mode ?? "party";
+    if (roomMode === "round_robin") return;
+    if (hostContextRefillInFlight) return;
+    const now = Date.now();
+    if (!opts?.force && now - lastHostRefillAtMs < 3500) return;
+
+    const repeatMode: JamRepeatMode = s.jamSettings?.repeatMode ?? "off";
+    const autoAdvance = Boolean(opts?.autoAdvanceIfPaused);
+
+    if (jamHostSource?.kind === "wave") {
+      if (!opts?.force && s.jamContextQueue.length > 3) return;
+      hostContextRefillInFlight = true;
+      lastHostRefillAtMs = now;
+      const gen = hostSourceGen;
+      try {
+        const seed =
+          s.jamContextQueue[s.jamContextQueue.length - 1]?.id ??
+          jamHostSource.lastTrackId ??
+          s.jamPlayback?.track?.id ??
+          null;
+        const res = await fetchWaveBatchForJam(
+          jamHostSource.stationId,
+          seed,
+          jamHostSource.sessionId,
+        );
+        const latest = get();
+        if (
+          gen !== hostSourceGen ||
+          latest.jamStatus !== "connected" ||
+          latest.jamRole !== "host" ||
+          (latest.jamSettings?.mode ?? "party") === "round_robin"
+        ) {
+          return;
+        }
+        if (res.tracks.length > 0) {
+          jamHostSource = {
+            kind: "wave",
+            stationId: res.stationId,
+            sessionId: res.sessionId,
+            lastTrackId: res.tracks[res.tracks.length - 1].id,
+          };
+          jamClient.sendContextAppend(res.tracks, { autoAdvanceIfPaused: autoAdvance });
+        }
+      } finally {
+        hostContextRefillInFlight = false;
+      }
+      return;
+    }
+
+    if (jamHostSource?.kind === "finite") {
+      // If playlist has more unsent tracks (> 30 tracks), append next slice early
+      if (jamHostSource.cursor < jamHostSource.tracks.length) {
+        if (!opts?.force && s.jamContextQueue.length > 5) return;
+        const slice = jamHostSource.tracks.slice(
+          jamHostSource.cursor,
+          jamHostSource.cursor + 25,
+        );
+        jamHostSource.cursor += slice.length;
+        lastHostRefillAtMs = now;
+        if (slice.length > 0) {
+          jamClient.sendContextAppend(slice, { autoAdvanceIfPaused: autoAdvance });
+        }
+        return;
+      }
+
+      // Finite playlist/album reached the end: wait until contextQueue is empty
+      if (s.jamContextQueue.length > 0) return;
+      if (!opts?.force) {
+        const pb = s.jamPlayback;
+        const dur = pb?.track?.durationSec || s.currentTrack.durationSec || 0;
+        const remaining = dur > 0 ? dur - s.positionSec : 0;
+        if (!pb?.isPlaying || remaining > 20) return;
+      }
+
+      if (repeatMode === "one") return;
+
+      if (repeatMode === "all" && jamHostSource.tracks.length > 0) {
+        const loopSlice = jamHostSource.tracks.slice(0, 30);
+        jamHostSource.cursor = loopSlice.length;
+        lastHostRefillAtMs = now;
+        jamClient.sendContextAppend(loopSlice, {
+          allowDuplicates: true,
+          autoAdvanceIfPaused: autoAdvance,
+        });
+        return;
+      }
+
+      // repeatMode === "off": automatically transition to infinite Wave by last track (`track:<id>`)
+      hostContextRefillInFlight = true;
+      lastHostRefillAtMs = now;
+      const gen = hostSourceGen;
+      try {
+        const seedId =
+          opts?.lastTrackIdHint ||
+          s.jamPlayback?.track?.id ||
+          jamHostSource.tracks[jamHostSource.tracks.length - 1]?.id ||
+          null;
+        const stationId = seedId ? `track:${seedId}` : "user:onyourwave";
+        const res = await fetchWaveBatchForJam(stationId, seedId, null);
+        const latest = get();
+        if (
+          gen !== hostSourceGen ||
+          latest.jamStatus !== "connected" ||
+          latest.jamRole !== "host" ||
+          (latest.jamSettings?.mode ?? "party") === "round_robin"
+        ) {
+          return;
+        }
+        if (res.tracks.length > 0) {
+          jamHostSource = {
+            kind: "wave",
+            stationId: res.stationId,
+            sessionId: res.sessionId,
+            lastTrackId: res.tracks[res.tracks.length - 1].id,
+          };
+          jamClient.sendContextAppend(res.tracks, { autoAdvanceIfPaused: autoAdvance });
+        }
+      } finally {
+        hostContextRefillInFlight = false;
+      }
+      return;
+    }
+
+    // No host source yet, only refill on explicit fallback
+    if (!opts?.force) return;
+    hostContextRefillInFlight = true;
+    lastHostRefillAtMs = now;
+    const gen = hostSourceGen;
+    try {
+      const seedId = opts?.lastTrackIdHint || s.jamPlayback?.track?.id || null;
+      const stationId = seedId ? `track:${seedId}` : "user:onyourwave";
+      const res = await fetchWaveBatchForJam(stationId, seedId, null);
+      const latest = get();
+      if (
+        gen !== hostSourceGen ||
+        latest.jamStatus !== "connected" ||
+        latest.jamRole !== "host" ||
+        (latest.jamSettings?.mode ?? "party") === "round_robin"
+      ) {
+        return;
+      }
+      if (res.tracks.length > 0) {
+        jamHostSource = {
+          kind: "wave",
+          stationId: res.stationId,
+          sessionId: res.sessionId,
+          lastTrackId: res.tracks[res.tracks.length - 1].id,
+        };
+        jamClient.sendContextAppend(res.tracks, { autoAdvanceIfPaused: autoAdvance });
+      }
+    } finally {
+      hostContextRefillInFlight = false;
+    }
+  };
+
+  const syncLocalPartyPool = async (opts: {
+    mode: "replace" | "append";
+    force?: boolean;
+    autoAdvanceIfPaused?: boolean;
+  }): Promise<void> => {
+    const s = get();
+    if (s.jamStatus !== "connected") return;
+    if ((s.jamSettings?.mode ?? "party") !== "party") return;
+    if (!s.jamPartyContribute) return;
+    if (partyPoolSyncInFlight) return;
+    const now = Date.now();
+    if (opts.mode === "append" && !opts.force && now - lastPartyRefillAtMs < 3500) return;
+
+    partyPoolSyncInFlight = true;
+    lastPartyRefillAtMs = now;
+    const playingId = s.jamPlayback?.track?.id ?? "";
+    const autoAdvance = Boolean(opts.autoAdvanceIfPaused);
+    const repeatMode: JamRepeatMode = s.jamSettings?.repeatMode ?? "off";
+
+    try {
+      if (opts.mode === "replace") {
+        if (!jamPartySource) {
+          captureLocalPartySource(s);
+        }
+        if (jamPartySource?.kind === "finite" && jamPartySource.tracks.length > 0) {
+          const slice = jamPartySource.tracks
+            .slice(0, 20)
+            .filter((t) => t.id !== playingId);
+          jamPartySource.cursor = Math.min(jamPartySource.tracks.length, 20);
+          if (slice.length > 0) {
+            jamClient.sendPartyPoolSync({
+              tracks: slice,
+              sourceKind: "playlist",
+              mode: "replace",
+              enabled: true,
+              autoAdvanceIfPaused: autoAdvance,
+            });
+            return;
+          }
+        }
+
+        // Local queue empty (or wave active) -> use local wave queue tracks or fetch My Wave
+        const localWaveQueue = s.waveActive
+          ? s.queue.filter(isStreamableJamTrack).map(trackItemToJamTrack).filter((t) => t.id !== playingId).slice(0, 20)
+          : [];
+        if (localWaveQueue.length > 0) {
+          jamPartySource = {
+            kind: "wave",
+            stationId: s.waveStationId || "user:onyourwave",
+            sessionId: s.waveSessionId ?? null,
+            lastTrackId: localWaveQueue[localWaveQueue.length - 1].id,
+          };
+          jamClient.sendPartyPoolSync({
+            tracks: localWaveQueue,
+            sourceKind: "wave",
+            mode: "replace",
+            enabled: true,
+            autoAdvanceIfPaused: autoAdvance,
+          });
+          return;
+        }
+
+        const stationId =
+          jamPartySource?.kind === "wave" ? jamPartySource.stationId : "user:onyourwave";
+        const sessionId = jamPartySource?.kind === "wave" ? jamPartySource.sessionId : null;
+        const gen = partySourceGen;
+        const res = await fetchWaveBatchForJam(stationId, null, sessionId);
+        const latest = get();
+        if (
+          gen !== partySourceGen ||
+          latest.jamStatus !== "connected" ||
+          (latest.jamSettings?.mode ?? "party") !== "party" ||
+          !latest.jamPartyContribute
+        ) {
+          return;
+        }
+        const filtered = res.tracks.filter((t) => t.id !== playingId);
+        if (filtered.length > 0) {
+          jamPartySource = {
+            kind: "wave",
+            stationId: res.stationId,
+            sessionId: res.sessionId,
+            lastTrackId: filtered[filtered.length - 1].id,
+          };
+          jamClient.sendPartyPoolSync({
+            tracks: filtered,
+            sourceKind: "wave",
+            mode: "replace",
+            enabled: true,
+            autoAdvanceIfPaused: autoAdvance,
+          });
+        }
+        return;
+      }
+
+      // mode === "append" (pool running low)
+      if (jamPartySource?.kind === "finite") {
+        if (jamPartySource.cursor < jamPartySource.tracks.length) {
+          const slice = jamPartySource.tracks.slice(
+            jamPartySource.cursor,
+            jamPartySource.cursor + 20,
+          );
+          jamPartySource.cursor += slice.length;
+          if (slice.length > 0) {
+            jamClient.sendPartyPoolSync({
+              tracks: slice,
+              sourceKind: "playlist",
+              mode: "append",
+              enabled: true,
+              autoAdvanceIfPaused: autoAdvance,
+            });
+            return;
+          }
+        }
+        if (repeatMode === "all" && jamPartySource.tracks.length > 0) {
+          const loopSlice = jamPartySource.tracks.slice(0, 20);
+          jamPartySource.cursor = loopSlice.length;
+          jamClient.sendPartyPoolSync({
+            tracks: loopSlice,
+            sourceKind: "playlist",
+            mode: "append",
+            enabled: true,
+            allowDuplicates: true,
+            autoAdvanceIfPaused: autoAdvance,
+          });
+          return;
+        }
+        // Transition finite participant pool to Wave by their last track
+        const seedId = jamPartySource.tracks[jamPartySource.tracks.length - 1]?.id ?? null;
+        const stationId = seedId ? `track:${seedId}` : "user:onyourwave";
+        const gen = partySourceGen;
+        const res = await fetchWaveBatchForJam(stationId, seedId, null);
+        const latest = get();
+        if (
+          gen !== partySourceGen ||
+          latest.jamStatus !== "connected" ||
+          (latest.jamSettings?.mode ?? "party") !== "party" ||
+          !latest.jamPartyContribute
+        ) {
+          return;
+        }
+        if (res.tracks.length > 0) {
+          jamPartySource = {
+            kind: "wave",
+            stationId: res.stationId,
+            sessionId: res.sessionId,
+            lastTrackId: res.tracks[res.tracks.length - 1].id,
+          };
+          jamClient.sendPartyPoolSync({
+            tracks: res.tracks,
+            sourceKind: "wave",
+            mode: "append",
+            enabled: true,
+            autoAdvanceIfPaused: autoAdvance,
+          });
+        }
+        return;
+      }
+
+      // Wave refill (or no source yet -> user:onyourwave)
+      const stationId =
+        jamPartySource?.kind === "wave" ? jamPartySource.stationId : "user:onyourwave";
+      const sessionId = jamPartySource?.kind === "wave" ? jamPartySource.sessionId : null;
+      const lastId = jamPartySource?.kind === "wave" ? jamPartySource.lastTrackId : null;
+      const gen = partySourceGen;
+      const res = await fetchWaveBatchForJam(stationId, lastId, sessionId);
+      const latest = get();
+      if (
+        gen !== partySourceGen ||
+        latest.jamStatus !== "connected" ||
+        (latest.jamSettings?.mode ?? "party") !== "party" ||
+        !latest.jamPartyContribute
+      ) {
+        return;
+      }
+      if (res.tracks.length > 0) {
+        jamPartySource = {
+          kind: "wave",
+          stationId: res.stationId,
+          sessionId: res.sessionId,
+          lastTrackId: res.tracks[res.tracks.length - 1].id,
+        };
+        jamClient.sendPartyPoolSync({
+          tracks: res.tracks,
+          sourceKind: "wave",
+          mode: "append",
+          enabled: true,
+          autoAdvanceIfPaused: autoAdvance,
+        });
+      }
+    } finally {
+      partyPoolSyncInFlight = false;
+    }
   };
 
   const buildLocalJamTrack = (s: AppStore): JamTrack | null => {
@@ -2673,10 +3155,18 @@ export const useAppStore = create<AppStore>((set, get) => {
       if (status === "disconnected" || status === "error" || status === "reconnecting") {
         resetJamSyncWatermarks();
       }
+      const restoredRepeat =
+        status === "disconnected" && savedLocalRepeatBeforeJam !== null
+          ? savedLocalRepeatBeforeJam
+          : undefined;
+      if (status === "disconnected") {
+        savedLocalRepeatBeforeJam = null;
+      }
       set((prev) => ({
         jamStatus: status,
         jamError: error ?? null,
         jamErrorCode: errorCode ?? null,
+        ...(restoredRepeat !== undefined ? { repeat: restoredRepeat } : {}),
         ...(errorCode === "invalid_pin" && prev.jamRoomCode
           ? { jamPendingPinCode: prev.jamRoomCode }
           : {}),
@@ -2693,6 +3183,8 @@ export const useAppStore = create<AppStore>((set, get) => {
               jamPlayback: null,
               jamQueue: [],
               jamContextQueue: [],
+              jamPartyPools: [],
+              jamPausedAtQueueEnd: false,
               jamHistoryCount: 0,
               jamVoteSkipIds: [],
               jamClockOffsetMs: 0,
@@ -2728,6 +3220,15 @@ export const useAppStore = create<AppStore>((set, get) => {
           : roomState.playback?.version ?? roomState.playback?.seq ?? 0;
       const prevPbTrackId = get().jamPlayback?.track?.id ?? "";
       const nextPbTrackId = roomState.playback?.track?.id ?? "";
+      const roomRepeatMode: RepeatMode | undefined =
+        settings?.repeatMode === "off" ||
+        settings?.repeatMode === "all" ||
+        settings?.repeatMode === "one"
+          ? settings.repeatMode
+          : undefined;
+      if (savedLocalRepeatBeforeJam === null) {
+        savedLocalRepeatBeforeJam = get().repeat;
+      }
 
       set((prev) => ({
         jamRoomCode: roomState.roomCode,
@@ -2741,8 +3242,11 @@ export const useAppStore = create<AppStore>((set, get) => {
         jamPlayback: roomState.playback ?? null,
         jamQueue: normalizedQueue,
         jamContextQueue: Array.isArray(roomState.contextQueue) ? roomState.contextQueue : [],
+        jamPartyPools: Array.isArray(roomState.partyPools) ? roomState.partyPools : [],
+        jamPausedAtQueueEnd: Boolean(roomState.pausedAtQueueEnd),
         jamHistoryCount: typeof roomState.historyCount === "number" ? roomState.historyCount : 0,
         jamVoteSkipIds: roomState.voteSkipIds ?? [],
+        ...(roomRepeatMode !== undefined ? { repeat: roomRepeatMode } : {}),
         jamUnavailableTrackId:
           prevPbTrackId !== nextPbTrackId ? null : prev.jamUnavailableTrackId,
         jamPendingPinCode: null,
@@ -2750,14 +3254,33 @@ export const useAppStore = create<AppStore>((set, get) => {
         jamErrorCode: null,
       }));
 
+      const roomMode = settings?.mode ?? "party";
+      // Auto-contribute local context (or My Wave) when entering Party mode
+      const partySyncKey = `${roomState.roomCode}:${roomMode}`;
+      if (roomMode === "party" && partyPoolSyncedForRoomKey !== partySyncKey) {
+        partyPoolSyncedForRoomKey = partySyncKey;
+        const curState = get();
+        if (curState.jamPartyContribute) {
+          void syncLocalPartyPool({ mode: "replace" });
+        } else {
+          jamClient.sendPartyPoolSync({ enabled: false, tracks: [], mode: "replace" });
+        }
+      } else if (roomMode !== "party" && partyPoolSyncedForRoomKey) {
+        partyPoolSyncedForRoomKey = "";
+      }
+
       const pb = roomState.playback;
       // Host immediately seeds the room with current local track & upcoming context queue
       if (!pb && role === "host" && initialHostStateSentForRoom !== roomState.roomCode) {
         initialHostStateSentForRoom = roomState.roomCode;
         const cur = get();
         const localTrack = buildLocalJamTrack(cur);
-        if (localTrack) {
-          const contextQueue = buildUpcomingContextTracks(undefined, cur.queue, localTrack.id);
+        if (localTrack && isStreamableJamTrack(localTrack)) {
+          captureHostSourceFromState(cur, undefined, localTrack.id, cur.waveActive);
+          const contextQueue =
+            roomMode === "round_robin"
+              ? []
+              : buildUpcomingContextTracks(undefined, cur.queue, localTrack.id);
           jamClient.sendPlayTrack(localTrack, {
             positionSec: Number.isFinite(cur.positionSec) ? cur.positionSec : 0,
             isPlaying: Boolean(cur.isPlaying),
@@ -2867,36 +3390,51 @@ export const useAppStore = create<AppStore>((set, get) => {
           return;
         }
 
+        if (
+          Math.abs((s.positionSec || 0) - targetPos) > 0.5 ||
+          (pb.isPlaying && targetPos < 1.5 && !s.isPlaying)
+        ) {
+          audioEngine.setPlaybackRate(1.0);
+          audioEngine.seek(targetPos);
+          lastJamHardSeekAtMs = Date.now();
+        }
         if (pb.isPlaying && !s.isPlaying) {
           void audioEngine.play().catch(() => {});
         } else if (!pb.isPlaying && s.isPlaying) {
           audioEngine.pause();
-        }
-        if (Math.abs((s.positionSec || 0) - targetPos) > 0.5) {
-          audioEngine.setPlaybackRate(1.0);
-          audioEngine.seek(targetPos);
-          lastJamHardSeekAtMs = Date.now();
         }
         finishRemoteApply();
       } catch {
         finishRemoteApply();
       }
     },
-    onQueueEmptyFallback: () => {
+    onQueueEmptyFallback: (info) => {
       const s = get();
-      if (s.jamRole === "host") {
-        // Host supplies next track from local queue / My Wave when both manual & context queues are empty
-        const curIdx = s.queue.findIndex((t) => t.id === s.currentTrack.id);
-        const fallbackNext =
-          curIdx >= 0 && curIdx + 1 < s.queue.length ? s.queue[curIdx + 1] : null;
-        if (fallbackNext) {
-          const contextQueue = buildUpcomingContextTracks(s.queue, s.queue, fallbackNext.id);
-          jamClient.sendPlayTrack(trackItemToJamTrack(fallbackNext), {
-            positionSec: 0,
-            isPlaying: true,
-            contextQueue,
-          });
+      if (s.jamStatus !== "connected") return;
+      const roomMode = info?.mode ?? s.jamSettings?.mode ?? "party";
+      if (roomMode === "round_robin") return;
+      if (roomMode === "party") {
+        if (s.jamPartyContribute) {
+          void syncLocalPartyPool({ mode: "append", force: true, autoAdvanceIfPaused: true });
         }
+        return;
+      }
+      if (s.jamRole === "host") {
+        void refillHostContextIfNeeded({
+          force: true,
+          autoAdvanceIfPaused: true,
+          lastTrackIdHint: info?.lastTrackId ?? null,
+        });
+      }
+    },
+    onPartyPoolLow: () => {
+      const s = get();
+      if (
+        s.jamStatus === "connected" &&
+        (s.jamSettings?.mode ?? "party") === "party" &&
+        s.jamPartyContribute
+      ) {
+        void syncLocalPartyPool({ mode: "append", force: true });
       }
     },
   });
@@ -2959,6 +3497,18 @@ export const useAppStore = create<AppStore>((set, get) => {
         }
       }
 
+      // Proactive context / party-pool auto-refill before tracks run out
+      const activeMode = s.jamSettings?.mode ?? "party";
+      if (activeMode === "radio" && s.jamRole === "host") {
+        void refillHostContextIfNeeded();
+      } else if (activeMode === "party" && s.jamPartyContribute) {
+        const myId = jamClient.getClientId();
+        const myPool = s.jamPartyPools.find((p) => p.clientId === myId);
+        if (myPool && myPool.enabled && myPool.count <= 3) {
+          void syncLocalPartyPool({ mode: "append" });
+        }
+      }
+
       // Prefetch next track (manual queue priority, then context queue) <= 15s before end
       const nextToPrefetch = shouldPrefetchNextJamTrack({
         currentPosSec: s.positionSec,
@@ -2969,6 +3519,7 @@ export const useAppStore = create<AppStore>((set, get) => {
         queue: s.jamQueue,
         contextQueue: s.jamContextQueue,
         prefetchedTrackId: lastJamPrefetchedTrackId,
+        repeatMode: s.jamSettings?.repeatMode ?? "off",
       });
       if (nextToPrefetch && isTauriRuntime()) {
         lastJamPrefetchedTrackId = nextToPrefetch.id;
@@ -4729,6 +5280,9 @@ export const useAppStore = create<AppStore>((set, get) => {
     jamPlayback: null,
     jamQueue: [],
     jamContextQueue: [],
+    jamPartyPools: [],
+    jamPausedAtQueueEnd: false,
+    jamPartyContribute: true,
     jamHistoryCount: 0,
     jamVoteSkipIds: [],
     jamClockOffsetMs: 0,
@@ -6251,6 +6805,15 @@ export const useAppStore = create<AppStore>((set, get) => {
     },
     setRepeatMode: (mode) => {
       const prev = get();
+      if (prev.jamStatus === "connected") {
+        if (!canControlJamPlayback(prev)) return;
+        set({
+          repeat: mode,
+          jamSettings: prev.jamSettings ? { ...prev.jamSettings, repeatMode: mode } : null,
+        });
+        jamClient.sendSetRepeatMode(mode);
+        return;
+      }
       const isRemote = isRemoteControlActive(prev);
       const isTargetRadio = isRemote
         ? prev.ynisonState?.playerState?.entityType === "RADIO"
@@ -6277,6 +6840,18 @@ export const useAppStore = create<AppStore>((set, get) => {
     },
     cycleRepeat: () => {
       const prev = get();
+      if (prev.jamStatus === "connected") {
+        if (!canControlJamPlayback(prev)) return;
+        const currentJamRepeat: RepeatMode = prev.jamSettings?.repeatMode ?? prev.repeat;
+        const nextJamRepeat: RepeatMode =
+          currentJamRepeat === "off"
+            ? "all"
+            : currentJamRepeat === "all"
+              ? "one"
+              : "off";
+        get().setRepeatMode(nextJamRepeat);
+        return;
+      }
       const isRemote = isRemoteControlActive(prev);
       const isTargetRadio = isRemote
         ? prev.ynisonState?.playerState?.entityType === "RADIO"
@@ -6487,6 +7062,8 @@ export const useAppStore = create<AppStore>((set, get) => {
         return;
       }
       resetJamSyncWatermarks();
+      captureLocalPartySource(s);
+      savedLocalRepeatBeforeJam = s.repeat;
       set({ jamStatus: "connecting", jamError: null, jamErrorCode: null, jamPendingPinCode: null });
       try {
         const { roomCode, settings: createdSettings } = await createProJamRoom(
@@ -6538,6 +7115,8 @@ export const useAppStore = create<AppStore>((set, get) => {
         return;
       }
       resetJamSyncWatermarks();
+      captureLocalPartySource(s);
+      savedLocalRepeatBeforeJam = s.repeat;
       const clientId =
         s.bootstrap?.deviceId || `jam-${Math.random().toString(36).slice(2, 10)}`;
       const clientName =
@@ -6691,14 +7270,18 @@ export const useAppStore = create<AppStore>((set, get) => {
         jamPlayback: null,
         jamQueue: [],
         jamContextQueue: [],
+        jamPartyPools: [],
+        jamPausedAtQueueEnd: false,
         jamHistoryCount: 0,
         jamVoteSkipIds: [],
+        ...(savedLocalRepeatBeforeJam !== null ? { repeat: savedLocalRepeatBeforeJam } : {}),
         jamClockOffsetMs: 0,
         jamClockRttMs: 0,
         jamDriftMs: 0,
         jamUnavailableTrackId: null,
         jamPendingPinCode: null,
       });
+      savedLocalRepeatBeforeJam = null;
     },
 
     closeJamRoom: () => {
@@ -6748,6 +7331,18 @@ export const useAppStore = create<AppStore>((set, get) => {
         jamSettings: s.jamSettings ? { ...s.jamSettings, guestCanControl: allowed } : null,
       });
       jamClient.sendUpdateSettings({ guestCanControl: allowed });
+    },
+
+    setJamPartyContribute: (enabled) => {
+      const s = get();
+      partySourceGen += 1;
+      set({ jamPartyContribute: enabled });
+      if (s.jamStatus !== "connected" || (s.jamSettings?.mode ?? "party") !== "party") return;
+      if (enabled) {
+        void syncLocalPartyPool({ mode: "replace", force: true });
+      } else {
+        jamClient.sendPartyPoolSync({ enabled: false, tracks: [], mode: "replace" });
+      }
     },
 
     updateJamRoomSettings: (settings) => {
@@ -6882,8 +7477,15 @@ export const useAppStore = create<AppStore>((set, get) => {
           return;
         }
         const localTrack = buildLocalJamTrack(state);
-        if (localTrack) {
-          const contextQueue = buildUpcomingContextTracks(undefined, state.queue, localTrack.id);
+        if (localTrack && isStreamableJamTrack(localTrack)) {
+          const roomMode = state.jamSettings?.mode ?? "party";
+          if (state.jamRole === "host") {
+            captureHostSourceFromState(state, undefined, localTrack.id, state.waveActive);
+          }
+          const contextQueue =
+            roomMode === "round_robin"
+              ? []
+              : buildUpcomingContextTracks(undefined, state.queue, localTrack.id);
           jamClient.sendPlayTrack(localTrack, {
             positionSec: Number.isFinite(state.positionSec) ? state.positionSec : 0,
             isPlaying: true,
@@ -6986,18 +7588,55 @@ export const useAppStore = create<AppStore>((set, get) => {
           // Guest without playback control: in Jam rooms, add to collaborative queue if allowed
           if (
             prevState.jamSettings?.mode !== "radio" &&
-            (prevState.jamSettings?.guestCanAddQueue ?? true)
+            (prevState.jamSettings?.guestCanAddQueue ?? true) &&
+            isStreamableJamTrack(track)
           ) {
             jamClient.sendQueueAdd(trackItemToJamTrack(track));
           }
           return;
         }
-        const contextQueue = buildUpcomingContextTracks(list, prevState.queue, track.id);
+        if (!isStreamableJamTrack(track)) return;
+        const roomMode = prevState.jamSettings?.mode ?? "party";
+        if (prevState.jamRole === "host") {
+          captureHostSourceFromState(prevState, list, track.id, fromWave);
+        }
+        const contextQueue =
+          roomMode === "round_robin"
+            ? []
+            : buildUpcomingContextTracks(list, prevState.queue, track.id);
         jamClient.sendPlayTrack(trackItemToJamTrack(track), {
           positionSec: startSec,
           isPlaying: autoplay,
           contextQueue,
         });
+        if (roomMode === "party" && prevState.jamPartyContribute && (list?.length || fromWave)) {
+          const sourceKind: JamContextSourceKind = fromWave ? "wave" : "playlist";
+          partySourceGen += 1;
+          if (fromWave) {
+            jamPartySource = {
+              kind: "wave",
+              stationId: prevState.waveStationId || "user:onyourwave",
+              sessionId: prevState.waveSessionId ?? null,
+              lastTrackId: contextQueue[contextQueue.length - 1]?.id ?? track.id,
+            };
+          } else if (list && list.length > 0) {
+            const full = list.filter(isStreamableJamTrack).map(trackItemToJamTrack);
+            const idx = full.findIndex((t) => t.id === track.id);
+            jamPartySource = {
+              kind: "finite",
+              tracks: full,
+              cursor: idx >= 0 ? Math.min(full.length, idx + 21) : Math.min(full.length, 20),
+            };
+          }
+          if (contextQueue.length > 0) {
+            jamClient.sendPartyPoolSync({
+              tracks: contextQueue.slice(0, 20),
+              sourceKind,
+              mode: "replace",
+              enabled: true,
+            });
+          }
+        }
         return;
       }
       const syncSource: MutationSource = opts?._syncSource ?? "local_user";

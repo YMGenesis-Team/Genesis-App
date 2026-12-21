@@ -326,6 +326,8 @@ export function NowPlayingOverlay() {
     dislikeTrack,
     openTrackMenu,
     navigate,
+    jamStatus,
+    jamSettings,
   } = useAppStore(
     useShallow((s) => ({
       nowPlayingOpen: s.nowPlayingOpen,
@@ -383,6 +385,8 @@ export function NowPlayingOverlay() {
       dislikeTrack: s.dislikeTrack,
       openTrackMenu: s.openTrackMenu,
       navigate: s.navigate,
+      jamStatus: s.jamStatus,
+      jamSettings: s.jamSettings,
     })),
   );
 
@@ -413,10 +417,15 @@ export function NowPlayingOverlay() {
     ? ynisonState?.devices.find((d) => d.deviceId === ynisonControlTargetId) ??
       null
     : null;
+  const isJamConnected = jamStatus === "connected";
   const isTargetRadio = isRemoteControlling
     ? ynisonState?.playerState?.entityType === "RADIO"
     : waveActive;
-  const effectiveRepeat = isTargetRadio && repeat === "all" ? "off" : repeat;
+  const effectiveRepeat = isJamConnected
+    ? (jamSettings?.repeatMode ?? repeat)
+    : isTargetRadio && repeat === "all"
+      ? "off"
+      : repeat;
 
   const sourceBadge = usePlaybackSourceBadge(() => setNowPlayingOpen(false));
   const repeatLabel =
@@ -424,7 +433,7 @@ export function NowPlayingOverlay() {
       ? t("player.povtor_tekushchego_treka")
       : effectiveRepeat === "all"
         ? t("player.povtor_spiska")
-        : isTargetRadio
+        : !isJamConnected && isTargetRadio
           ? t("player.povtor_vykl_v_potoke_tolko")
           : t("player.povtor_vykl");
 

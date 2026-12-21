@@ -59,9 +59,18 @@ const LISTENING_MODE_META: Record<JamListeningMode, { label: string; short: stri
 };
 
 const MODE_META: Record<JamRoomMode, { label: string; hint: string }> = {
-  radio: { label: "Радио", hint: "Играет только музыка хоста и DJ" },
-  party: { label: "Вечеринка", hint: "Общая очередь для всех участников" },
-  round_robin: { label: "По очереди", hint: "Треки чередуются по кругу" },
+  radio: {
+    label: "Радио",
+    hint: "Трансляция музыки хоста (хост и DJ могут добавлять треки в очередь)",
+  },
+  party: {
+    label: "Вечеринка",
+    hint: "Микс плейлистов и волн всех участников + общая очередь",
+  },
+  round_robin: {
+    label: "По очереди",
+    hint: "Только ручная очередь с честным чередованием по участникам",
+  },
 };
 
 const VISIBILITY_META: Record<JamRoomVisibility, { label: string }> = {
@@ -120,6 +129,9 @@ export function JamDrawerContent({ onClose }: { onClose?: () => void }) {
     jamSettings,
     jamQueue,
     jamContextQueue,
+    jamPartyPools,
+    jamPausedAtQueueEnd,
+    jamPartyContribute,
     jamVoteSkipIds,
     jamClockRttMs,
     jamDriftMs,
@@ -146,6 +158,7 @@ export function JamDrawerContent({ onClose }: { onClose?: () => void }) {
     reorderJamQueueItem,
     playJamQueueItemNow,
     voteSkipJamTrack,
+    setJamPartyContribute,
     updateJamRoomSettings,
     setJamMemberRole,
     kickJamMember,
@@ -173,6 +186,9 @@ export function JamDrawerContent({ onClose }: { onClose?: () => void }) {
       jamSettings: s.jamSettings,
       jamQueue: s.jamQueue,
       jamContextQueue: s.jamContextQueue,
+      jamPartyPools: s.jamPartyPools,
+      jamPausedAtQueueEnd: s.jamPausedAtQueueEnd,
+      jamPartyContribute: s.jamPartyContribute,
       jamVoteSkipIds: s.jamVoteSkipIds,
       jamClockRttMs: s.jamClockRttMs,
       jamDriftMs: s.jamDriftMs,
@@ -199,6 +215,7 @@ export function JamDrawerContent({ onClose }: { onClose?: () => void }) {
       reorderJamQueueItem: s.reorderJamQueueItem,
       playJamQueueItemNow: s.playJamQueueItemNow,
       voteSkipJamTrack: s.voteSkipJamTrack,
+      setJamPartyContribute: s.setJamPartyContribute,
       updateJamRoomSettings: s.updateJamRoomSettings,
       setJamMemberRole: s.setJamMemberRole,
       kickJamMember: s.kickJamMember,
@@ -1281,20 +1298,48 @@ export function JamDrawerContent({ onClose }: { onClose?: () => void }) {
                     )}
                   </div>
 
+                  {mode === "party" && (
+                    <div className="rounded-xl bg-surface/80 px-1 py-0.5">
+                      <ToggleSwitch
+                        label="Мой вклад в микс"
+                        description={
+                          jamPartyContribute
+                            ? "Ваша волна или плейлист участвует в общем миксе"
+                            : "Ваши треки отключены от авто-микса"
+                        }
+                        checked={jamPartyContribute}
+                        onChange={setJamPartyContribute}
+                      />
+                    </div>
+                  )}
+
                   {mode === "round_robin" && (
                     <div className="flex items-center gap-1.5 px-1 text-[11px] font-medium text-accent">
                       <Shuffle size={13} weight="bold" />
-                      <span>Треки чередуются по участникам</span>
+                      <span>Только ручная очередь · чередование по участникам</span>
+                    </div>
+                  )}
+
+                  {mode === "round_robin" && jamQueue.length === 0 && jamPausedAtQueueEnd && (
+                    <div className="flex items-center gap-2 rounded-xl bg-accent/12 px-3 py-2 text-[12px] font-medium text-accent">
+                      <MusicNotes size={15} weight="fill" className="shrink-0" />
+                      <span>Очередь закончилась · добавьте треки в очередь</span>
                     </div>
                   )}
 
                   <div className="flex-1 space-y-0.5 overflow-y-auto pr-0.5 [scrollbar-width:thin]">
                     {jamQueue.length === 0 ? (
-                      <div className="flex flex-col items-center justify-center gap-1.5 py-10 text-center">
+                      <div className="flex flex-col items-center justify-center gap-1.5 py-8 text-center">
                         <MusicNotes size={24} weight="duotone" className="text-subtle" />
-                        <p className="text-[12px] text-muted">Очередь пока пуста</p>
-                        <p className="max-w-[24ch] text-[11px] text-subtle">
-                          Добавляй треки через меню «•••» в любом списке
+                        <p className="text-[12px] font-medium text-muted">
+                          {mode === "round_robin"
+                            ? "Добавьте треки в очередь"
+                            : "Ручная очередь пуста"}
+                        </p>
+                        <p className="max-w-[26ch] text-[11px] text-subtle">
+                          {mode === "radio" && !canAddQueue
+                            ? "Сейчас играет трансляция хоста"
+                            : "Добавляй треки через меню «•••» в любом списке"}
                         </p>
                       </div>
                     ) : (
@@ -1374,36 +1419,55 @@ export function JamDrawerContent({ onClose }: { onClose?: () => void }) {
                       })
                     )}
 
-                    {jamContextQueue.length > 0 && (
+                    {mode !== "round_robin" && jamContextQueue.length > 0 && (
                       <div className="mt-3 border-t border-border/35 pt-3">
-                        <div className="mb-1.5 px-2 text-[11px] font-semibold text-muted">
-                          Далее из контекста хоста ({jamContextQueue.length})
+                        <div className="mb-1.5 flex items-center justify-between gap-2 px-2 text-[11px] font-semibold text-muted">
+                          <span>
+                            {mode === "party"
+                              ? `Далее в миксе вечеринки (${jamContextQueue.length})`
+                              : `Далее из контекста хоста (${jamContextQueue.length})`}
+                          </span>
+                          {mode === "party" && jamPartyPools.length > 0 && (
+                            <span className="text-[10px] font-medium text-subtle tabular-nums">
+                              участников: {jamPartyPools.filter((p) => p.enabled && p.count > 0).length}
+                            </span>
+                          )}
                         </div>
-                        <div className="space-y-0.5 opacity-80">
-                          {jamContextQueue.slice(0, 12).map((tr, idx) => (
-                            <div
-                              key={`ctx-${tr.id}-${idx}`}
-                              className="flex items-center gap-2.5 rounded-xl px-2 py-1.5"
-                            >
-                              <div className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-surface-2 text-subtle">
-                                {tr.coverUrl ? (
-                                  <img
-                                    src={tr.coverUrl}
-                                    alt=""
-                                    className="h-full w-full object-cover"
-                                  />
-                                ) : (
-                                  <MusicNotes size={13} weight="duotone" />
-                                )}
-                              </div>
-                              <div className="min-w-0 flex-1">
-                                <div className="truncate text-[12px] font-medium text-fg">
-                                  {tr.title}
+                        <div className="space-y-0.5 opacity-85">
+                          {jamContextQueue.slice(0, 15).map((tr, idx) => {
+                            const sourceLabel = tr.sourceName
+                              ? tr.sourceKind === "wave"
+                                ? `из волны ${tr.sourceName}`
+                                : `из плейлиста ${tr.sourceName}`
+                              : null;
+                            return (
+                              <div
+                                key={`ctx-${tr.id}-${idx}`}
+                                className="flex items-center gap-2.5 rounded-xl px-2 py-1.5"
+                              >
+                                <div className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-surface-2 text-subtle">
+                                  {tr.coverUrl ? (
+                                    <img
+                                      src={tr.coverUrl}
+                                      alt=""
+                                      className="h-full w-full object-cover"
+                                    />
+                                  ) : (
+                                    <MusicNotes size={13} weight="duotone" />
+                                  )}
                                 </div>
-                                <div className="truncate text-[11px] text-muted">{tr.artist}</div>
+                                <div className="min-w-0 flex-1">
+                                  <div className="truncate text-[12px] font-medium text-fg">
+                                    {tr.title}
+                                  </div>
+                                  <div className="truncate text-[11px] text-muted">
+                                    {tr.artist}
+                                    {sourceLabel ? ` · ${sourceLabel}` : ""}
+                                  </div>
+                                </div>
                               </div>
-                            </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       </div>
                     )}
