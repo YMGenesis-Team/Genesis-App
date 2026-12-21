@@ -1278,7 +1278,15 @@
     "device_profiles_active": "Активно",
     "device_profiles_apply": "Применить",
     "device_profiles_delete": "Удалить",
-    "vkl": "Вкл"
+    "vkl": "Вкл",
+    "car_mode_title": "Режим авто и Android Auto",
+    "car_mode_desc": "Крупные кнопки, не гасить экран и быстрый доступ к волне",
+    "car_mode_open": "Открыть",
+    "car_mode_auto": "Автозапуск по Bluetooth авто",
+    "car_mode_auto_desc": "Открывает режим авто при подключении привязанной магнитолы",
+    "car_mode_bind_bt": "Привязать как авто",
+    "car_mode_unbind_bt": "Отвязать",
+    "android_auto_hint": "Android Auto поддерживается через MediaBrowserService. Для APK не из Google Play включи «Неизвестные источники» в настройках разработчика Android Auto."
   },
   "stats": {
     "adres": "Адрес:",
@@ -1872,5 +1880,22 @@
     "status_shared": "Открыто меню отправки",
     "status_failed": "Не удалось экспортировать PNG",
     "watermark": "Genesis"
+  },
+  "carMode": {
+    "title": "Режим авто",
+    "audio_ready": "Готов к дороге",
+    "exit": "Выйти",
+    "nothing_playing": "Ничего не играет",
+    "tap_wave": "Запусти «Мою волну» внизу",
+    "seek": "Перемотка",
+    "prev": "Предыдущий",
+    "pause": "Пауза",
+    "play": "Играть",
+    "next": "Следующий",
+    "dislike": "Не нравится",
+    "like": "Нравится",
+    "wave": "Волна",
+    "liked": "Любимые",
+    "queue": "Плеер"
   }
 }

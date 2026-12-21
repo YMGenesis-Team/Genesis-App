@@ -1276,7 +1276,15 @@
     "device_profiles_active": "Active",
     "device_profiles_apply": "Apply",
     "device_profiles_delete": "Delete",
-    "vkl": "On"
+    "vkl": "On",
+    "car_mode_title": "Car Mode & Android Auto",
+    "car_mode_desc": "Large touch controls, keep screen awake, and quick wave access",
+    "car_mode_open": "Open",
+    "car_mode_auto": "Auto-launch on car Bluetooth",
+    "car_mode_auto_desc": "Opens Car Mode when a bound car head unit connects",
+    "car_mode_bind_bt": "Bind as car",
+    "car_mode_unbind_bt": "Unbind",
+    "android_auto_hint": "Android Auto is supported via MediaBrowserService. For APKs installed outside Google Play, enable \"Unknown sources\" in Android Auto developer settings."
   },
   "stats": {
     "adres": "Address:",
@@ -1870,5 +1878,22 @@
     "status_shared": "Share sheet opened",
     "status_failed": "Failed to export PNG",
     "watermark": "Genesis"
+  },
+  "carMode": {
+    "title": "Car Mode",
+    "audio_ready": "Ready for the road",
+    "exit": "Exit",
+    "nothing_playing": "Nothing playing",
+    "tap_wave": "Tap My Wave below to start",
+    "seek": "Seek",
+    "prev": "Previous",
+    "pause": "Pause",
+    "play": "Play",
+    "next": "Next",
+    "dislike": "Dislike",
+    "like": "Like",
+    "wave": "Wave",
+    "liked": "Liked",
+    "queue": "Player"
   }
 }

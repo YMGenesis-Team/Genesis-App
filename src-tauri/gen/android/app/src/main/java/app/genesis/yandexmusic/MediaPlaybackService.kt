@@ -4,21 +4,23 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
-import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.MediaDescription
 import android.media.MediaMetadata
 import android.media.audiofx.Equalizer
+import android.media.browse.MediaBrowser
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
-import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
+import android.service.media.MediaBrowserService
 import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -40,10 +42,19 @@ import java.util.concurrent.Executors
 import kotlin.math.abs
 import kotlin.math.ln
 
-class MediaPlaybackService : Service() {
+class MediaPlaybackService : MediaBrowserService() {
   companion object {
     const val CHANNEL_ID = "genesis_media_playback"
     const val NOTIF_ID = 1001
+
+    const val AUTO_PREFS = "genesis_auto_catalog"
+    const val KEY_AUTO_CATALOG_JSON = "catalog_json"
+    const val AUTO_ROOT_ID = "genesis_root"
+    const val AUTO_NODE_LIKED = "node:liked"
+    const val AUTO_NODE_PLAYLISTS = "node:playlists"
+    const val AUTO_NODE_QUEUE = "node:queue"
+    const val AUTO_WAVE_ID = "wave:my_wave"
+    const val AUTO_ACTION_PLAY_LIKED = "action:play_liked"
 
     const val ACTION_LOAD = "app.genesis.yandexmusic.ACTION_LOAD"
     const val ACTION_UPDATE = "app.genesis.yandexmusic.ACTION_UPDATE"
@@ -210,6 +221,27 @@ class MediaPlaybackService : Service() {
           svc.karaokeProcessor.enabled = enabled
           svc.karaokeProcessor.strength = clamped
           svc.updateAudioOffloadMode()
+        }
+      }
+    }
+
+    fun saveAutoCatalog(context: Context, json: String) {
+      try {
+        context.getSharedPreferences(AUTO_PREFS, Context.MODE_PRIVATE)
+          .edit()
+          .putString(KEY_AUTO_CATALOG_JSON, json)
+          .apply()
+      } catch (_: Exception) {
+      }
+      val svc = activeRef?.get() ?: return
+      svc.mainHandler.post {
+        if (!svc.isDestroyed) {
+          try {
+            svc.notifyChildrenChanged(AUTO_ROOT_ID)
+            svc.notifyChildrenChanged(AUTO_NODE_LIKED)
+            svc.notifyChildrenChanged(AUTO_NODE_PLAYLISTS)
+          } catch (_: Exception) {
+          }
         }
       }
     }
@@ -571,6 +603,15 @@ class MediaPlaybackService : Service() {
           }
         }
 
+        override fun onPlayFromMediaId(mediaId: String?, extras: Bundle?) {
+          if (mediaId.isNullOrBlank()) return
+          mainHandler.post {
+            if (!isDestroyed) {
+              handleAutoPlayMediaId(mediaId)
+            }
+          }
+        }
+
         override fun onSkipToNext() {
           mainHandler.post {
             if (!isDestroyed) {
@@ -609,6 +650,216 @@ class MediaPlaybackService : Service() {
       })
       isActive = true
     }
+    sessionToken = mediaSession.sessionToken
+  }
+
+  private fun isEnLang(): Boolean {
+    return try {
+      WidgetStore.getLanguage(this).lowercase().startsWith("en")
+    } catch (_: Exception) {
+      false
+    }
+  }
+
+  private fun buildAutoItem(
+    mediaId: String,
+    title: String,
+    subtitle: String = "",
+    browsable: Boolean = false,
+  ): MediaBrowser.MediaItem {
+    val desc = MediaDescription.Builder()
+      .setMediaId(mediaId)
+      .setTitle(title)
+      .setSubtitle(subtitle)
+      .build()
+    val flags = if (browsable) {
+      MediaBrowser.MediaItem.FLAG_BROWSABLE
+    } else {
+      MediaBrowser.MediaItem.FLAG_PLAYABLE
+    }
+    return MediaBrowser.MediaItem(desc, flags)
+  }
+
+  private fun dispatchAutoCommand(json: JSONObject) {
+    val cmd = json.toString()
+    if (!MainActivity.dispatchWidgetCommandIfAlive(cmd)) {
+      WidgetStore.setPendingCommand(this, cmd)
+      try {
+        val launchIntent = Intent(this, MainActivity::class.java).apply {
+          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+          putExtra(MainActivity.EXTRA_WIDGET_COMMAND, cmd)
+        }
+        startActivity(launchIntent)
+      } catch (_: Exception) {
+      }
+    }
+  }
+
+  private fun handleAutoPlayMediaId(mediaId: String) {
+    when {
+      mediaId.startsWith("queue:") -> {
+        val idx = mediaId.removePrefix("queue:").toIntOrNull() ?: return
+        if (!remoteMode && !remoteModeFlag && idx in 0 until exoPlayer.mediaItemCount) {
+          ensureForeground()
+          exoPlayer.seekToDefaultPosition(idx)
+          exoPlayer.play()
+        }
+      }
+      mediaId == AUTO_WAVE_ID -> {
+        dispatchAutoCommand(JSONObject().put("type", "start_wave"))
+      }
+      mediaId == AUTO_ACTION_PLAY_LIKED -> {
+        dispatchAutoCommand(JSONObject().put("type", "play_liked"))
+      }
+      mediaId.startsWith("track:") -> {
+        val id = mediaId.removePrefix("track:")
+        if (id.isNotBlank()) {
+          dispatchAutoCommand(
+            JSONObject()
+              .put("type", "play_entity")
+              .put("entityType", "track")
+              .put("id", id)
+          )
+        }
+      }
+      mediaId.startsWith("playlist:") -> {
+        val parts = mediaId.removePrefix("playlist:").split(":", limit = 2)
+        if (parts.size == 2 && parts[0].isNotBlank() && parts[1].isNotBlank()) {
+          dispatchAutoCommand(
+            JSONObject()
+              .put("type", "play_playlist")
+              .put("ownerUid", parts[0])
+              .put("kind", parts[1])
+          )
+        }
+      }
+    }
+  }
+
+  override fun onGetRoot(
+    clientPackageName: String,
+    clientUid: Int,
+    rootHints: Bundle?,
+  ): BrowserRoot {
+    return BrowserRoot(AUTO_ROOT_ID, null)
+  }
+
+  override fun onLoadChildren(
+    parentId: String,
+    result: Result<MutableList<MediaBrowser.MediaItem>>,
+  ) {
+    val items = mutableListOf<MediaBrowser.MediaItem>()
+    val en = isEnLang()
+    val rawCatalog = try {
+      getSharedPreferences(AUTO_PREFS, Context.MODE_PRIVATE).getString(KEY_AUTO_CATALOG_JSON, null)
+    } catch (_: Exception) {
+      null
+    }
+    val catalog = try {
+      if (!rawCatalog.isNullOrBlank()) JSONObject(rawCatalog) else null
+    } catch (_: Exception) {
+      null
+    }
+
+    when (parentId) {
+      AUTO_ROOT_ID -> {
+        items.add(
+          buildAutoItem(
+            mediaId = AUTO_WAVE_ID,
+            title = if (en) "My Wave" else "Моя волна",
+            subtitle = if (en) "Endless personal stream" else "Бесконечный поток",
+            browsable = false,
+          )
+        )
+        items.add(
+          buildAutoItem(
+            mediaId = AUTO_NODE_LIKED,
+            title = if (en) "Liked" else "Мне нравится",
+            browsable = true,
+          )
+        )
+        items.add(
+          buildAutoItem(
+            mediaId = AUTO_NODE_PLAYLISTS,
+            title = if (en) "Playlists" else "Плейлисты",
+            browsable = true,
+          )
+        )
+        items.add(
+          buildAutoItem(
+            mediaId = AUTO_NODE_QUEUE,
+            title = if (en) "Queue" else "Очередь",
+            browsable = true,
+          )
+        )
+      }
+      AUTO_NODE_LIKED -> {
+        items.add(
+          buildAutoItem(
+            mediaId = AUTO_ACTION_PLAY_LIKED,
+            title = if (en) "Play all" else "Включить всё",
+            browsable = false,
+          )
+        )
+        val likedArr = catalog?.optJSONArray("liked")
+        if (likedArr != null) {
+          val n = minOf(likedArr.length(), 40)
+          for (i in 0 until n) {
+            val obj = likedArr.optJSONObject(i) ?: continue
+            val id = obj.optString("id")
+            if (id.isBlank()) continue
+            items.add(
+              buildAutoItem(
+                mediaId = "track:$id",
+                title = obj.optString("title", id),
+                subtitle = obj.optString("artist", ""),
+                browsable = false,
+              )
+            )
+          }
+        }
+      }
+      AUTO_NODE_PLAYLISTS -> {
+        val plArr = catalog?.optJSONArray("playlists")
+        if (plArr != null) {
+          val n = minOf(plArr.length(), 30)
+          for (i in 0 until n) {
+            val obj = plArr.optJSONObject(i) ?: continue
+            val ownerUid = obj.optString("ownerUid")
+            val kind = obj.optString("kind")
+            if (ownerUid.isBlank() || kind.isBlank()) continue
+            val count = obj.optInt("trackCount", 0)
+            val sub = if (count > 0) {
+              if (en) "$count tracks" else "$count тр."
+            } else ""
+            items.add(
+              buildAutoItem(
+                mediaId = "playlist:$ownerUid:$kind",
+                title = obj.optString("title", kind),
+                subtitle = sub,
+                browsable = false,
+              )
+            )
+          }
+        }
+      }
+      AUTO_NODE_QUEUE -> {
+        val count = minOf(exoPlayer.mediaItemCount, 50)
+        for (i in 0 until count) {
+          val meta = exoPlayer.getMediaItemAt(i).mediaMetadata
+          items.add(
+            buildAutoItem(
+              mediaId = "queue:$i",
+              title = meta.title?.toString().orEmpty().ifBlank { "#${i + 1}" },
+              subtitle = meta.artist?.toString().orEmpty(),
+              browsable = false,
+            )
+          )
+        }
+      }
+    }
+
+    result.sendResult(items)
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -1186,8 +1437,6 @@ class MediaPlaybackService : Service() {
     }
     super.onTaskRemoved(rootIntent)
   }
-
-  override fun onBind(intent: Intent?): IBinder? = null
 
   override fun onDestroy() {
     isDestroyed = true

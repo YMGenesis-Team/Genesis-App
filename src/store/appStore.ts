@@ -679,6 +679,8 @@ interface PersistedSettings {
   eqBands: number[];
   deviceAutoProfilesEnabled: boolean;
   deviceAudioProfiles: Record<string, AudioDeviceProfile>;
+  carModeAutoEnabled: boolean;
+  carModeBluetoothDevices: { id: string; name: string }[];
 }
 
 export interface AudioDeviceProfile {
@@ -1071,6 +1073,8 @@ function loadSettings(): PersistedSettings {
     eqBands: Array(EQ_FREQUENCIES.length).fill(0),
     deviceAutoProfilesEnabled: true,
     deviceAudioProfiles: {},
+    carModeAutoEnabled: false,
+    carModeBluetoothDevices: [],
   };
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
@@ -1282,6 +1286,15 @@ function loadSettings(): PersistedSettings {
         parsed.deviceAudioProfiles && typeof parsed.deviceAudioProfiles === "object"
           ? (parsed.deviceAudioProfiles as Record<string, AudioDeviceProfile>)
           : {},
+      carModeAutoEnabled: Boolean(parsed.carModeAutoEnabled),
+      carModeBluetoothDevices: Array.isArray(parsed.carModeBluetoothDevices)
+        ? parsed.carModeBluetoothDevices
+            .filter(
+              (d): d is { id: string; name: string } =>
+                Boolean(d && typeof d.id === "string" && typeof d.name === "string"),
+            )
+            .slice(0, 20)
+        : [],
     };
   } catch {
     return defaults;
@@ -1494,6 +1507,9 @@ interface AppStore {
   deviceAutoProfilesEnabled: boolean;
   deviceAudioProfiles: Record<string, AudioDeviceProfile>;
   activeAudioOutput: ActiveAudioOutput | null;
+  carModeOpen: boolean;
+  carModeAutoEnabled: boolean;
+  carModeBluetoothDevices: { id: string; name: string }[];
 
   // Current track & queue
   currentTrack: GenesisTrackSummary;
@@ -1729,6 +1745,10 @@ interface AppStore {
   applyDeviceAudioProfile: (deviceId: string) => void;
   deleteDeviceAudioProfile: (deviceId: string) => void;
   handleAudioOutputChanged: (device: ActiveAudioOutput) => void;
+  setCarModeOpen: (open: boolean) => void;
+  setCarModeAutoEnabled: (enabled: boolean) => void;
+  toggleCarModeBluetoothDevice: (device: { id: string; name: string }) => void;
+  removeCarModeBluetoothDevice: (deviceId: string) => void;
 
   togglePlay: () => void;
   playTrack: (
@@ -2454,6 +2474,7 @@ export const useAppStore = create<AppStore>((set, get) => {
     void audioEngine.setOutputDevice(initialSettings.audioOutputId);
   }
   let lastAppliedAudioOutputId: string | null = null;
+  let carModeAutoTriggeredById: string | null = null;
   audioEngine.subscribeAudioOutputChanges((device) => {
     get().handleAudioOutputChanged(device);
   });
@@ -2588,6 +2609,8 @@ export const useAppStore = create<AppStore>((set, get) => {
       eqBands: s.eqBands,
       deviceAutoProfilesEnabled: s.deviceAutoProfilesEnabled,
       deviceAudioProfiles: s.deviceAudioProfiles,
+      carModeAutoEnabled: s.carModeAutoEnabled,
+      carModeBluetoothDevices: s.carModeBluetoothDevices,
     };
   }
 
@@ -4150,6 +4173,9 @@ export const useAppStore = create<AppStore>((set, get) => {
     deviceAutoProfilesEnabled: initialSettings.deviceAutoProfilesEnabled ?? true,
     deviceAudioProfiles: initialSettings.deviceAudioProfiles ?? {},
     activeAudioOutput: null,
+    carModeOpen: false,
+    carModeAutoEnabled: initialSettings.carModeAutoEnabled ?? false,
+    carModeBluetoothDevices: initialSettings.carModeBluetoothDevices ?? [],
 
     currentTrack: IDLE_TRACK,
     currentTrackRaw: null,
@@ -5784,6 +5810,25 @@ export const useAppStore = create<AppStore>((set, get) => {
     handleAudioOutputChanged: (device) => {
       set({ activeAudioOutput: device });
       const s = get();
+
+      // Car Mode auto-launch / auto-close by bound Bluetooth device
+      if (s.carModeAutoEnabled) {
+        const isBoundBt =
+          device.kind === "bluetooth" &&
+          s.carModeBluetoothDevices.some((d) => d.id === device.id);
+        if (isBoundBt) {
+          carModeAutoTriggeredById = device.id;
+          if (!s.carModeOpen) {
+            set({ carModeOpen: true });
+          }
+        } else if (carModeAutoTriggeredById && device.id !== carModeAutoTriggeredById) {
+          carModeAutoTriggeredById = null;
+          if (s.carModeOpen) {
+            set({ carModeOpen: false });
+          }
+        }
+      }
+
       if (!s.deviceAutoProfilesEnabled) return;
       if (lastAppliedAudioOutputId === device.id) return;
       const profile = s.deviceAudioProfiles[device.id];
@@ -5805,6 +5850,38 @@ export const useAppStore = create<AppStore>((set, get) => {
         eqBands: safeBands,
         volume: safeVol,
       });
+    },
+
+    setCarModeOpen: (open) => {
+      if (!open) carModeAutoTriggeredById = null;
+      set({ carModeOpen: open });
+    },
+
+    setCarModeAutoEnabled: (enabled) => {
+      set({ carModeAutoEnabled: enabled });
+      if (!enabled) carModeAutoTriggeredById = null;
+      persistCurrentSettings();
+    },
+
+    toggleCarModeBluetoothDevice: (device) => {
+      set((state) => {
+        const exists = state.carModeBluetoothDevices.some((d) => d.id === device.id);
+        const next = exists
+          ? state.carModeBluetoothDevices.filter((d) => d.id !== device.id)
+          : [...state.carModeBluetoothDevices, { id: device.id, name: device.name }].slice(0, 20);
+        return { carModeBluetoothDevices: next };
+      });
+      persistCurrentSettings();
+    },
+
+    removeCarModeBluetoothDevice: (deviceId) => {
+      set((state) => ({
+        carModeBluetoothDevices: state.carModeBluetoothDevices.filter((d) => d.id !== deviceId),
+      }));
+      if (carModeAutoTriggeredById === deviceId) {
+        carModeAutoTriggeredById = null;
+      }
+      persistCurrentSettings();
     },
 
     togglePlay: () => {

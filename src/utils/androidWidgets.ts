@@ -254,6 +254,32 @@ export function syncWidgetPickerCatalog(): void {
   }
 }
 
+export function syncAndroidAutoCatalog(
+  likedTracks: TrackItem[],
+  playlists: { uid?: number; ownerUid?: number; kind: number; title: string; trackCount?: number }[],
+): void {
+  if (typeof window === "undefined" || !window.AndroidMedia?.syncAutoCatalog) return;
+  try {
+    const payload = {
+      liked: likedTracks.slice(0, 40).map((t) => ({
+        id: String(t.id),
+        title: t.title || "",
+        artist: t.artist || "",
+        coverUrl: t.coverUrl || "",
+      })),
+      playlists: playlists.slice(0, 30).map((p) => ({
+        ownerUid: String(p.ownerUid ?? p.uid ?? ""),
+        kind: String(p.kind),
+        title: p.title || "",
+        trackCount: p.trackCount ?? 0,
+      })),
+    };
+    window.AndroidMedia.syncAutoCatalog(JSON.stringify(payload));
+  } catch {
+    // ignore bridge failure
+  }
+}
+
 export function consumePendingWidgetCommand(): string | null {
   const b = getBridge();
   if (!b?.consumePendingCommand) return null;
@@ -265,10 +291,20 @@ export function consumePendingWidgetCommand(): string | null {
 }
 
 interface WidgetCommandPayload {
-  type: "resume_or_wave" | "start_wave" | "media" | "open_stats" | "open_now_playing" | "play_entity";
+  type:
+    | "resume_or_wave"
+    | "start_wave"
+    | "play_liked"
+    | "play_playlist"
+    | "media"
+    | "open_stats"
+    | "open_now_playing"
+    | "play_entity";
   action?: string;
   entityType?: WidgetEntityType;
   id?: string;
+  ownerUid?: string;
+  kind?: string;
   albumId?: string;
   title?: string;
   subtitle?: string;
@@ -299,6 +335,29 @@ export async function handleWidgetCommand(rawJson: string): Promise<void> {
     }
     case "start_wave": {
       await state.startWave(false, "user:onyourwave", null);
+      break;
+    }
+    case "play_liked": {
+      if (state.likedTracks.length > 0) {
+        await state.playTrack(state.likedTracks[0], state.likedTracks, {
+          autoplay: true,
+        });
+      }
+      break;
+    }
+    case "play_playlist": {
+      const ownerUid = cmd.ownerUid ? Number(cmd.ownerUid) : NaN;
+      const kind = cmd.kind ? Number(cmd.kind) : NaN;
+      if (Number.isFinite(ownerUid) && Number.isFinite(kind) && kind > 0) {
+        try {
+          const tracks = await tauriApi.getPlaylistTracks(kind, ownerUid);
+          if (tracks.length > 0) {
+            await state.playTrack(tracks[0], tracks, { autoplay: true });
+          }
+        } catch {
+          // ignore load failure
+        }
+      }
       break;
     }
     case "media": {

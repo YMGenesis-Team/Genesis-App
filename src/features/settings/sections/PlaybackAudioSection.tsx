@@ -3,6 +3,8 @@ import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
 import {
   ArrowClockwise,
+  Bluetooth,
+  Car,
   FloppyDisk,
   Headphones,
   Play,
@@ -187,6 +189,8 @@ export function PlaybackAudioSection({
     deviceAutoProfilesEnabled,
     deviceAudioProfiles,
     activeAudioOutput,
+    carModeAutoEnabled,
+    carModeBluetoothDevices,
     setQualityMode,
     setStartupMode,
     setEndlessStream,
@@ -200,6 +204,10 @@ export function PlaybackAudioSection({
     saveCurrentDeviceAudioProfile,
     applyDeviceAudioProfile,
     deleteDeviceAudioProfile,
+    setCarModeOpen,
+    setCarModeAutoEnabled,
+    toggleCarModeBluetoothDevice,
+    removeCarModeBluetoothDevice,
   } = useAppStore(
     useShallow((s) => ({
       qualityMode: s.qualityMode,
@@ -219,6 +227,8 @@ export function PlaybackAudioSection({
       deviceAutoProfilesEnabled: s.deviceAutoProfilesEnabled,
       deviceAudioProfiles: s.deviceAudioProfiles,
       activeAudioOutput: s.activeAudioOutput,
+      carModeAutoEnabled: s.carModeAutoEnabled,
+      carModeBluetoothDevices: s.carModeBluetoothDevices,
       setQualityMode: s.setQualityMode,
       setStartupMode: s.setStartupMode,
       setEndlessStream: s.setEndlessStream,
@@ -232,6 +242,10 @@ export function PlaybackAudioSection({
       saveCurrentDeviceAudioProfile: s.saveCurrentDeviceAudioProfile,
       applyDeviceAudioProfile: s.applyDeviceAudioProfile,
       deleteDeviceAudioProfile: s.deleteDeviceAudioProfile,
+      setCarModeOpen: s.setCarModeOpen,
+      setCarModeAutoEnabled: s.setCarModeAutoEnabled,
+      toggleCarModeBluetoothDevice: s.toggleCarModeBluetoothDevice,
+      removeCarModeBluetoothDevice: s.removeCarModeBluetoothDevice,
     })),
   );
 
@@ -614,6 +628,117 @@ export function PlaybackAudioSection({
                   </div>
                 </div>
               );
+            })}
+          </div>
+        )}
+      </SettingsGroup>
+
+      <SettingsGroup
+        title={t("settings.car_mode_title", {
+          defaultValue: "Режим авто и Android Auto",
+        })}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-5 sm:py-3.5">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-accent/15 text-accent">
+              <Car size={16} weight="fill" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-sm font-semibold text-fg">
+                {t("carMode.title", { defaultValue: "Режим авто" })}
+              </div>
+              <div className="text-xs text-fg/65">
+                {t("settings.car_mode_desc", {
+                  defaultValue: "Крупные кнопки, не гасить экран и быстрый доступ к волне",
+                })}
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setCarModeOpen(true)}
+            className="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-full bg-accent px-3.5 py-1 text-xs font-bold text-accent-fg transition-opacity hover:opacity-90"
+          >
+            <Car size={14} weight="fill" />
+            <span>{t("settings.car_mode_open", { defaultValue: "Открыть" })}</span>
+          </button>
+        </div>
+
+        <SettingsRow
+          id="setting-car-mode-auto"
+          highlighted={highlightedId === "setting-car-mode-auto"}
+          title={t("settings.car_mode_auto", {
+            defaultValue: "Автозапуск по Bluetooth авто",
+          })}
+          description={t("settings.car_mode_auto_desc", {
+            defaultValue: "Открывает режим авто при подключении привязанной магнитолы",
+          })}
+          control={
+            <SettingsSwitch
+              checked={carModeAutoEnabled}
+              label={t("settings.car_mode_auto", {
+                defaultValue: "Автозапуск по Bluetooth авто",
+              })}
+              onChange={setCarModeAutoEnabled}
+            />
+          }
+        />
+
+        {activeAudioOutput?.kind === "bluetooth" && (
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-5">
+            <div className="flex min-w-0 items-center gap-2 text-xs text-fg/80">
+              <Bluetooth size={15} weight="bold" className="shrink-0 text-accent" />
+              <span className="truncate font-semibold">{activeAudioOutput.name}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                toggleCarModeBluetoothDevice({
+                  id: activeAudioOutput.id,
+                  name: activeAudioOutput.name,
+                })
+              }
+              className={`rounded-full px-3 py-1 text-xs font-bold transition-colors ${
+                carModeBluetoothDevices.some((d) => d.id === activeAudioOutput.id)
+                  ? "bg-danger/15 text-danger hover:bg-danger/25"
+                  : "bg-bg/70 text-fg ring-1 ring-border/50 hover:bg-hover"
+              }`}
+            >
+              {carModeBluetoothDevices.some((d) => d.id === activeAudioOutput.id)
+                ? t("settings.car_mode_unbind_bt", { defaultValue: "Отвязать" })
+                : t("settings.car_mode_bind_bt", { defaultValue: "Привязать как авто" })}
+            </button>
+          </div>
+        )}
+
+        {carModeBluetoothDevices.length > 0 && (
+          <div className="divide-y divide-border/35 border-t border-border/35">
+            {carModeBluetoothDevices.map((dev) => (
+              <div
+                key={dev.id}
+                className="flex items-center justify-between gap-3 px-4 py-2.5 sm:px-5"
+              >
+                <div className="flex min-w-0 items-center gap-2 text-xs font-semibold text-fg">
+                  <Bluetooth size={14} weight="bold" className="shrink-0 text-accent" />
+                  <span className="truncate">{dev.name}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => removeCarModeBluetoothDevice(dev.id)}
+                  className="flex h-7 w-7 items-center justify-center rounded-full bg-bg/65 text-fg/70 ring-1 ring-border/45 hover:bg-danger/15 hover:text-danger"
+                >
+                  <Trash size={12} weight="bold" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {isMobile && (
+          <div className="border-t border-border/35 px-4 py-3 text-[11px] leading-relaxed text-fg/60 sm:px-5">
+            {t("settings.android_auto_hint", {
+              defaultValue:
+                "Android Auto поддерживается через MediaBrowserService. Для APK не из Google Play включи «Неизвестные источники» в настройках разработчика Android Auto.",
             })}
           </div>
         )}

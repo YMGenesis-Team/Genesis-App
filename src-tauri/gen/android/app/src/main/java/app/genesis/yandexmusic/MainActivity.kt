@@ -1072,6 +1072,11 @@ class MainActivity : TauriActivity() {
     }
 
     @JavascriptInterface
+    fun syncAutoCatalog(json: String) {
+      MediaPlaybackService.saveAutoCatalog(this@MainActivity, json)
+    }
+
+    @JavascriptInterface
     fun syncQueue(queueJson: String, currentIndex: Int, repeatMode: String) {
       MediaPlaybackService.syncQueueDirect(queueJson, currentIndex, repeatMode)
     }

@@ -92,6 +92,7 @@ declare global {
       setKaraoke?: (enabled: boolean, strength: number) => void;
       setEqualizer?: (enabled: boolean, gainsJson: string) => void;
       getActiveAudioOutputJson?: () => string;
+      syncAutoCatalog?: (json: string) => void;
       syncQueue?: (
         queueJson: string,
         currentIndex: number,

@@ -59,6 +59,7 @@ import {
 import { ForYouView } from "../features/foryou/ForYouView";
 import { HomeView } from "../features/home/HomeView";
 import { LocalFilesView } from "../features/local/LocalFilesView";
+import { CarModeOverlay } from "../features/player/CarModeOverlay";
 import { NowPlayingOverlay } from "../features/player/NowPlayingOverlay";
 import { FillProgressBackdrop } from "../features/player/FillProgressBackdrop";
 import { PlaylistsView } from "../features/playlists/PlaylistsView";
@@ -334,6 +335,10 @@ export function MobileShell() {
         return true;
       }
       const s = useAppStore.getState();
+      if (s.carModeOpen) {
+        s.setCarModeOpen(false);
+        return true;
+      }
       if (s.contextMenu) {
         s.closeTrackMenu();
         return true;
@@ -930,6 +935,7 @@ export function MobileShell() {
         )}
       <WaveSettingsModal />
       <WhatsNewModal />
+      <CarModeOverlay />
       <NowPlayingOverlay />
       <TrackContextMenu />
 

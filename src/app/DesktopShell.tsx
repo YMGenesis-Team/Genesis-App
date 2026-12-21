@@ -44,6 +44,7 @@ import { HomeView } from "../features/home/HomeView";
 import { LocalFilesView } from "../features/local/LocalFilesView";
 import { AddonPageView } from "../addons/components/AddonPageView";
 import { LyricsView } from "../features/lyrics/LyricsView";
+import { CarModeOverlay } from "../features/player/CarModeOverlay";
 import { NowPlayingOverlay } from "../features/player/NowPlayingOverlay";
 import { PlayerBar } from "../features/player/PlayerBar";
 import { PlaylistsView } from "../features/playlists/PlaylistsView";
@@ -1166,6 +1167,7 @@ export function DesktopShell() {
         onClose={() => setCoverModalOpen(false)}
       />
       <WhatsNewModal />
+      <CarModeOverlay />
       <NowPlayingOverlay />
       <TrackContextMenu />
 

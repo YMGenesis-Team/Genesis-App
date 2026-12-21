@@ -29,6 +29,7 @@ import {
   handleWidgetCommand,
   hasAndroidWidgets,
   refreshAndroidWidgetStats,
+  syncAndroidAutoCatalog,
   syncWidgetLanguage,
   syncWidgetPickerCatalog,
   syncWidgetWaveState,
@@ -82,6 +83,7 @@ export function App() {
     waveStationLabel,
     likedTracks,
     likedAlbums,
+    playlists,
     queue,
     queueIndex,
     repeat,
@@ -119,6 +121,7 @@ export function App() {
       waveStationLabel: s.waveStationLabel,
       likedTracks: s.likedTracks,
       likedAlbums: s.likedAlbums,
+      playlists: s.playlists,
       queue: s.queue,
       queueIndex: s.queueIndex,
       repeat: s.repeat,
@@ -170,7 +173,8 @@ export function App() {
   useEffect(() => {
     if (!hasAndroidWidgets()) return;
     syncWidgetPickerCatalog();
-  }, [currentTrack?.id, likedTracks.length, likedAlbums.length]);
+    syncAndroidAutoCatalog(likedTracks, playlists);
+  }, [currentTrack?.id, likedTracks.length, likedAlbums.length, playlists.length]);
 
   useEffect(() => {
     if (!hasAndroidWidgets() || !account) return;
