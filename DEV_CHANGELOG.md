@@ -1,3 +1,0 @@
-- Удалён караоке-режим (Web Audio DSP на ПК, `KaraokeAudioProcessor` в ExoPlayer на Android, переключатель и ползунок из настроек и текстов).
-- Кнопки **Перевод** и **Цитата** перенесены в верхний ряд кнопок экрана «Сейчас играет» (ПК и Android); убрана плавающая панель поверх текста.
-- Исправлена ошибка сборки Kotlin на Android (`Unresolved reference 'setPendingCommand'`) в `MediaPlaybackService.kt`: добавлен метод `MainActivity.queuePendingWidgetCommand(...)`.
