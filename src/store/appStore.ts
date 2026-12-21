@@ -8,13 +8,12 @@ import {
 import {
   DEFAULT_GENESIS_RELAY_URL,
   computeJamTargetPositionSec,
+  createLavaProCheckout,
   createProJamRoom,
   fetchProProfile,
   jamClient,
   normalizeJamRoomCode,
-  pollProTelegramLink,
   redeemProKey,
-  startProTelegramLink,
   type GenesisProUser,
   type JamConnectionStatus,
   type JamMember,
@@ -1535,7 +1534,7 @@ interface AppStore {
   jamRelayUrl: string;
   genesisProToken: string | null;
   genesisProUser: GenesisProUser | null;
-  genesisProLinking: boolean;
+  genesisProSyncing: boolean;
   jamStatus: JamConnectionStatus;
   jamError: string | null;
   jamRoomCode: string | null;
@@ -1789,7 +1788,8 @@ interface AppStore {
   addCurrentTrackToJamQueue: () => void;
   setJamGuestCanControl: (allowed: boolean) => void;
   refreshGenesisProStatus: () => Promise<void>;
-  startGenesisProTelegramLink: () => Promise<{ ok: boolean; error?: string }>;
+  syncGenesisProWithYandex: () => Promise<{ ok: boolean; error?: string }>;
+  startGenesisProCheckout: (email: string) => Promise<{ ok: boolean; error?: string }>;
   redeemGenesisProKey: (key: string) => Promise<{ ok: boolean; error?: string }>;
   logoutGenesisPro: () => void;
 
@@ -4350,7 +4350,7 @@ export const useAppStore = create<AppStore>((set, get) => {
     jamRelayUrl: initialSettings.jamRelayUrl ?? "",
     genesisProToken: initialSettings.genesisProToken ?? null,
     genesisProUser: initialSettings.genesisProUser ?? null,
-    genesisProLinking: false,
+    genesisProSyncing: false,
     jamStatus: "disconnected",
     jamError: null,
     jamRoomCode: null,
@@ -6068,7 +6068,11 @@ export const useAppStore = create<AppStore>((set, get) => {
     createJamRoom: async () => {
       const s = get();
       const relayUrl = s.jamRelayUrl.trim() || DEFAULT_GENESIS_RELAY_URL;
-      const token = s.genesisProToken;
+      let token = s.genesisProToken;
+      if (!token) {
+        await get().syncGenesisProWithYandex();
+        token = get().genesisProToken;
+      }
       if (!token) {
         set({
           jamStatus: "error",
@@ -6153,56 +6157,76 @@ export const useAppStore = create<AppStore>((set, get) => {
       }
     },
 
-    startGenesisProTelegramLink: async () => {
+    syncGenesisProWithYandex: async () => {
+      const s = get();
+      if (!isTauriRuntime()) {
+        return { ok: false, error: "Доступно только в приложении" };
+      }
+      const relayUrl = s.jamRelayUrl.trim() || DEFAULT_GENESIS_RELAY_URL;
+      set({ genesisProSyncing: true, jamError: null });
+      try {
+        const res = await tauriApi.genesisProAuthYandex(relayUrl);
+        if (!res?.token || !res?.user) {
+          throw new Error("Сервер не вернул профиль Genesis Pro");
+        }
+        set({
+          genesisProToken: res.token,
+          genesisProUser: res.user,
+          genesisProSyncing: false,
+          jamError: null,
+        });
+        persistCurrentSettings();
+        return { ok: true };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        set({ genesisProSyncing: false });
+        return { ok: false, error: msg };
+      }
+    },
+
+    startGenesisProCheckout: async (email) => {
       const s = get();
       const relayUrl = s.jamRelayUrl.trim() || DEFAULT_GENESIS_RELAY_URL;
-      set({ genesisProLinking: true, jamError: null });
+      let token = s.genesisProToken;
+      set({ genesisProSyncing: true, jamError: null });
       try {
-        const { code, botUrl, expiresAtMs } = await startProTelegramLink(relayUrl);
+        if (!token) {
+          const authRes = await get().syncGenesisProWithYandex();
+          if (!authRes.ok) throw new Error(authRes.error || "Не удалось авторизоваться");
+          token = get().genesisProToken;
+        }
+        if (!token) throw new Error("Не удалось получить токен Genesis Pro");
+        const { paymentUrl } = await createLavaProCheckout(relayUrl, token, email);
         try {
           if (isTauriRuntime()) {
             const { openUrl } = await import("@tauri-apps/plugin-opener");
-            await openUrl(botUrl);
+            await openUrl(paymentUrl);
           } else {
-            window.open(botUrl, "_blank", "noopener,noreferrer");
+            window.open(paymentUrl, "_blank", "noopener,noreferrer");
           }
         } catch {
-          window.open(botUrl, "_blank", "noopener,noreferrer");
+          window.open(paymentUrl, "_blank", "noopener,noreferrer");
         }
-
-        const deadline = Math.min(expiresAtMs, Date.now() + 180_000);
-        while (Date.now() < deadline && get().genesisProLinking) {
-          await new Promise((r) => window.setTimeout(r, 2500));
-          if (!get().genesisProLinking) break;
-          const res = await pollProTelegramLink(relayUrl, code);
-          if (res.status === "completed" && res.token && res.user) {
-            set({
-              genesisProToken: res.token,
-              genesisProUser: res.user,
-              genesisProLinking: false,
-              jamError: null,
-            });
-            persistCurrentSettings();
-            return { ok: true };
-          }
-          if (res.status === "expired") break;
-        }
-        set({ genesisProLinking: false });
-        return { ok: false, error: "Link expired" };
+        set({ genesisProSyncing: false, jamError: null });
+        return { ok: true };
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        set({ genesisProLinking: false, jamError: msg });
+        set({ genesisProSyncing: false, jamError: msg });
         return { ok: false, error: msg };
       }
     },
 
     redeemGenesisProKey: async (key) => {
-      const s = get();
+      let s = get();
       const relayUrl = s.jamRelayUrl.trim() || DEFAULT_GENESIS_RELAY_URL;
       const clientName =
         s.account?.account.displayName || s.account?.account.login || "Genesis Pro";
       set({ jamError: null });
       try {
+        if (!s.genesisProToken && isTauriRuntime()) {
+          await get().syncGenesisProWithYandex();
+          s = get();
+        }
         const { token, user } = await redeemProKey(
           relayUrl,
           key.trim(),
@@ -6223,7 +6247,7 @@ export const useAppStore = create<AppStore>((set, get) => {
       set({
         genesisProToken: null,
         genesisProUser: null,
-        genesisProLinking: false,
+        genesisProSyncing: false,
       });
       persistCurrentSettings();
     },

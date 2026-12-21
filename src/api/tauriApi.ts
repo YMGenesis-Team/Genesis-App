@@ -531,6 +531,18 @@ export const tauriApi = {
     targetLang: string;
     forceRefresh?: boolean;
   }) => invoke<TranslatedLyricsDto>("translate_lyrics", params),
+  genesisProAuthYandex: (relayUrl: string) =>
+    invoke<{
+      token: string;
+      user: {
+        id: string;
+        yandexUid?: string | null;
+        email?: string | null;
+        displayName: string;
+        isPro: boolean;
+        proUntilMs: number;
+      };
+    }>("genesis_pro_auth_yandex", { relayUrl }),
   getOfflineTracks: () => invoke<TrackItem[]>("get_offline_tracks"),
   downloadTrackOffline: (track: TrackItem, preferLossless = true) =>
     invoke<PreparedTrackStream>("download_track_offline", {

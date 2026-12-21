@@ -7,6 +7,8 @@ export const DEFAULT_GENESIS_RELAY_URL =
 
 export interface GenesisProUser {
   id: string;
+  yandexUid?: string | null;
+  email?: string | null;
   displayName: string;
   isPro: boolean;
   proUntilMs: number;
@@ -107,44 +109,32 @@ export function buildJamWsUrl(
   return token && token.trim() ? `${base}?token=${encodeURIComponent(token.trim())}` : base;
 }
 
-export async function startProTelegramLink(
+export async function createLavaProCheckout(
   relayUrl: string,
-): Promise<{ code: string; botUrl: string; expiresAtMs: number }> {
+  token: string,
+  email: string,
+): Promise<{ contractId: string; paymentUrl: string }> {
   const base = buildJamHttpBase(relayUrl);
   if (!base) throw new Error("Invalid server URL");
-  const res = await fetch(`${base}/api/auth/link/start`, { method: "POST" });
+  const res = await fetch(`${base}/api/billing/lava/checkout`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ email: email.trim() }),
+  });
   const data = (await res.json().catch(() => ({}))) as {
-    code?: string;
-    botUrl?: string;
-    expiresAtMs?: number;
+    contractId?: string;
+    paymentUrl?: string;
     error?: string;
   };
-  if (!res.ok || !data.code || !data.botUrl) {
+  if (!res.ok || !data.paymentUrl) {
     throw new Error(data.error || `HTTP ${res.status}`);
   }
   return {
-    code: data.code,
-    botUrl: data.botUrl,
-    expiresAtMs: data.expiresAtMs ?? Date.now() + 600_000,
-  };
-}
-
-export async function pollProTelegramLink(
-  relayUrl: string,
-  code: string,
-): Promise<{
-  status: "pending" | "completed" | "expired";
-  token?: string;
-  user?: GenesisProUser | null;
-}> {
-  const base = buildJamHttpBase(relayUrl);
-  if (!base) throw new Error("Invalid server URL");
-  const res = await fetch(`${base}/api/auth/link/poll/${encodeURIComponent(code)}`);
-  if (!res.ok) return { status: "expired" };
-  return (await res.json()) as {
-    status: "pending" | "completed" | "expired";
-    token?: string;
-    user?: GenesisProUser | null;
+    contractId: data.contractId || "",
+    paymentUrl: data.paymentUrl,
   };
 }
 

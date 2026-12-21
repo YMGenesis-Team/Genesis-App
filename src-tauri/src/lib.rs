@@ -1678,6 +1678,45 @@ async fn fetch_google_translate_chunk(
 }
 
 #[tauri::command]
+async fn genesis_pro_auth_yandex(
+    state: tauri::State<'_, AppState>,
+    relay_url: String,
+) -> Result<serde_json::Value, String> {
+    let token = state
+        .oauth_token()
+        .await
+        .ok_or_else(|| "Сначала войдите в аккаунт Яндекс Музыки".to_string())?;
+    let base = relay_url.trim().trim_end_matches('/');
+    if base.is_empty() {
+        return Err("Invalid server URL".to_string());
+    }
+    let client = reqwest::Client::builder()
+        .user_agent("YandexMusicGenesis/1.0")
+        .build()
+        .map_err(|e| e.to_string())?;
+    let res = client
+        .post(format!("{base}/api/auth/yandex"))
+        .json(&serde_json::json!({ "yandexToken": token }))
+        .send()
+        .await
+        .map_err(|e| format!("Не удалось связаться с сервером Genesis Pro: {e}"))?;
+    let status = res.status();
+    let val = res
+        .json::<serde_json::Value>()
+        .await
+        .unwrap_or_else(|_| serde_json::json!({}));
+    if !status.is_success() {
+        let msg = val
+            .get("error")
+            .and_then(|v| v.as_str())
+            .map(ToString::to_string)
+            .unwrap_or_else(|| format!("HTTP {}", status.as_u16()));
+        return Err(msg);
+    }
+    Ok(val)
+}
+
+#[tauri::command]
 async fn translate_lyrics(
     state: tauri::State<'_, AppState>,
     track_id: String,
@@ -3115,6 +3154,7 @@ pub fn run() {
             get_similar_artists,
             get_track_lyrics,
             translate_lyrics,
+            genesis_pro_auth_yandex,
             get_offline_tracks,
             download_track_offline,
             remove_offline_track,

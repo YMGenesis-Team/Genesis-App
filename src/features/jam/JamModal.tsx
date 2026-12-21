@@ -10,7 +10,6 @@ import {
   MusicNotes,
   Plus,
   SignOut,
-  TelegramLogo,
   UsersThree,
   X,
 } from "@phosphor-icons/react";
@@ -40,7 +39,7 @@ export function JamModal() {
     currentTrackId,
     genesisProToken,
     genesisProUser,
-    genesisProLinking,
+    genesisProSyncing,
     setJamModalOpen,
     createJamRoom,
     joinJamRoom,
@@ -48,7 +47,8 @@ export function JamModal() {
     addCurrentTrackToJamQueue,
     setJamGuestCanControl,
     refreshGenesisProStatus,
-    startGenesisProTelegramLink,
+    syncGenesisProWithYandex,
+    startGenesisProCheckout,
     redeemGenesisProKey,
     logoutGenesisPro,
   } = useAppStore(
@@ -64,7 +64,7 @@ export function JamModal() {
       currentTrackId: s.currentTrack.id,
       genesisProToken: s.genesisProToken,
       genesisProUser: s.genesisProUser,
-      genesisProLinking: s.genesisProLinking,
+      genesisProSyncing: s.genesisProSyncing,
       setJamModalOpen: s.setJamModalOpen,
       createJamRoom: s.createJamRoom,
       joinJamRoom: s.joinJamRoom,
@@ -72,13 +72,17 @@ export function JamModal() {
       addCurrentTrackToJamQueue: s.addCurrentTrackToJamQueue,
       setJamGuestCanControl: s.setJamGuestCanControl,
       refreshGenesisProStatus: s.refreshGenesisProStatus,
-      startGenesisProTelegramLink: s.startGenesisProTelegramLink,
+      syncGenesisProWithYandex: s.syncGenesisProWithYandex,
+      startGenesisProCheckout: s.startGenesisProCheckout,
       redeemGenesisProKey: s.redeemGenesisProKey,
       logoutGenesisPro: s.logoutGenesisPro,
     })),
   );
 
   const [joinCode, setJoinCode] = useState("");
+  const [buyOpen, setBuyOpen] = useState(false);
+  const [buyerEmail, setBuyerEmail] = useState("");
+  const [awaitingPayment, setAwaitingPayment] = useState(false);
   const [promoOpen, setPromoOpen] = useState(false);
   const [promoKey, setPromoKey] = useState("");
   const [promoBusy, setPromoBusy] = useState(false);
@@ -89,13 +93,27 @@ export function JamModal() {
     if (!jamModalOpen) return;
     if (genesisProToken) {
       void refreshGenesisProStatus();
+    } else {
+      void syncGenesisProWithYandex();
     }
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setJamModalOpen(false);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [jamModalOpen, genesisProToken, refreshGenesisProStatus, setJamModalOpen]);
+  }, [
+    jamModalOpen,
+    genesisProToken,
+    refreshGenesisProStatus,
+    syncGenesisProWithYandex,
+    setJamModalOpen,
+  ]);
+
+  useEffect(() => {
+    if (genesisProUser?.email && !buyerEmail) {
+      setBuyerEmail(genesisProUser.email);
+    }
+  }, [genesisProUser?.email, buyerEmail]);
 
   if (!jamModalOpen) return null;
 
@@ -249,28 +267,82 @@ export function JamModal() {
                     <p className="text-xs leading-relaxed text-muted">
                       {t("jam.pro_desc", {
                         defaultValue:
-                          "Подписка нужна только хосту — друзья заходят в твою комнату по коду бесплатно.",
+                          "Подписка привязывается к твоему аккаунту Яндекс Музыки — друзья заходят в комнату по коду бесплатно.",
                       })}
                     </p>
-                    <button
-                      type="button"
-                      disabled={genesisProLinking}
-                      onClick={() => void startGenesisProTelegramLink()}
-                      className="flex w-full items-center justify-center gap-2 rounded-xl bg-accent px-4 py-2.5 text-xs font-bold text-accent-fg transition-opacity hover:opacity-90 disabled:opacity-60"
-                    >
-                      {genesisProLinking ? (
-                        <CircleNotch size={15} weight="bold" className="animate-spin" />
-                      ) : (
-                        <TelegramLogo size={16} weight="fill" />
-                      )}
-                      <span>
-                        {genesisProLinking
-                          ? t("jam.pro_waiting_tg", { defaultValue: "Подтверди вход в Telegram..." })
-                          : t("jam.pro_tg_btn", {
-                              defaultValue: "Войти / Оформить в Telegram",
+
+                    {!buyOpen ? (
+                      <button
+                        type="button"
+                        disabled={genesisProSyncing}
+                        onClick={() => setBuyOpen(true)}
+                        className="flex w-full items-center justify-center gap-2 rounded-xl bg-accent px-4 py-2.5 text-xs font-bold text-accent-fg transition-opacity hover:opacity-90 disabled:opacity-60"
+                      >
+                        {genesisProSyncing ? (
+                          <CircleNotch size={15} weight="bold" className="animate-spin" />
+                        ) : (
+                          <Crown size={15} weight="fill" />
+                        )}
+                        <span>
+                          {genesisProSyncing
+                            ? t("jam.pro_syncing", {
+                                defaultValue: "Синхронизация с аккаунтом Яндекса...",
+                              })
+                            : t("jam.pro_buy_btn", {
+                                defaultValue: "Оформить Genesis Pro (СБП / карта)",
+                              })}
+                        </span>
+                      </button>
+                    ) : (
+                      <div className="space-y-2 rounded-xl bg-bg/50 p-3 ring-1 ring-border/40">
+                        <label className="block text-[11px] font-semibold text-muted">
+                          {t("jam.pro_email_label", {
+                            defaultValue: "Email для чека (Lava.top)",
+                          })}
+                        </label>
+                        <input
+                          type="email"
+                          value={buyerEmail}
+                          onChange={(e) => setBuyerEmail(e.target.value)}
+                          placeholder={t("jam.pro_email_placeholder", {
+                            defaultValue: "you@example.com",
+                          })}
+                          className="w-full rounded-xl bg-bg/80 px-3 py-2 text-xs text-fg ring-1 ring-border/50 outline-none focus:ring-accent"
+                        />
+                        <button
+                          type="button"
+                          disabled={genesisProSyncing || !buyerEmail.includes("@")}
+                          onClick={async () => {
+                            const res = await startGenesisProCheckout(buyerEmail);
+                            if (res.ok) setAwaitingPayment(true);
+                          }}
+                          className="flex w-full items-center justify-center gap-2 rounded-xl bg-accent px-4 py-2 text-xs font-bold text-accent-fg transition-opacity hover:opacity-90 disabled:opacity-50"
+                        >
+                          {genesisProSyncing && (
+                            <CircleNotch size={14} weight="bold" className="animate-spin" />
+                          )}
+                          <span>
+                            {t("jam.pro_pay_continue", {
+                              defaultValue: "Перейти к оплате",
                             })}
-                      </span>
-                    </button>
+                          </span>
+                        </button>
+                        {awaitingPayment && (
+                          <button
+                            type="button"
+                            onClick={() => void refreshGenesisProStatus()}
+                            className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-surface-2 px-3 py-2 text-xs font-semibold text-fg ring-1 ring-border/50 hover:bg-hover"
+                          >
+                            <ArrowClockwise size={13} weight="bold" />
+                            <span>
+                              {t("jam.pro_check_payment", {
+                                defaultValue: "Я оплатил — проверить статус",
+                              })}
+                            </span>
+                          </button>
+                        )}
+                      </div>
+                    )}
 
                     <button
                       type="button"
