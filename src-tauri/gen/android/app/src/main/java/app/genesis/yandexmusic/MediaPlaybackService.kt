@@ -489,7 +489,11 @@ class MediaPlaybackService : Service() {
     }
 
     handleCommandIntent(intent)
-    return START_NOT_STICKY
+    return if (!isDestroyed && (curPlaying || exoPlayer.mediaItemCount > 0 || remoteMode || remoteModeFlag)) {
+      START_STICKY
+    } else {
+      START_NOT_STICKY
+    }
   }
 
   private fun handleCommandIntent(intent: Intent) {
@@ -547,6 +551,9 @@ class MediaPlaybackService : Service() {
           exoPlayer.prepare()
         } else if (startMs > 0L) {
           exoPlayer.seekTo(startMs)
+        }
+        if (autoplay) {
+          ensureForeground()
         }
         exoPlayer.playWhenReady = autoplay
         updateSessionAndNotification()
@@ -1026,6 +1033,7 @@ class MediaPlaybackService : Service() {
     if (curPlaying) {
       // Keep running in foreground when audio is actively playing
       ensureForeground()
+      updateSessionAndNotification()
     } else if (hasMediaContent) {
       // Keep notification visible while paused until user manually dismisses it or resumes playback
       detachForegroundCompat()

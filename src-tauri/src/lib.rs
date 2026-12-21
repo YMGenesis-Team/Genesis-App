@@ -3016,8 +3016,16 @@ pub fn run() {
             addons::addon_hud_relay_to_main,
             addons::addon_hud_send_to_hud,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Genesis");
+        .build(tauri::generate_context!())
+        .expect("error while building Genesis")
+        .run(|_app_handle, event| {
+            #[cfg(target_os = "android")]
+            if let tauri::RunEvent::ExitRequested { api, .. } = event {
+                api.prevent_exit();
+            }
+            #[cfg(not(target_os = "android"))]
+            let _ = event;
+        });
 }
 
 #[cfg(test)]
