@@ -95,6 +95,8 @@ export function PlayerBar() {
     cycleRepeat,
     toggleDrawer,
     jamStatus,
+    jamRoomCode,
+    jamSettings,
     jamMembers,
     setNowPlayingOpen,
     markTrackLiked,
@@ -513,7 +515,17 @@ export function PlayerBar() {
 
         <button
           aria-label="Jam-комнаты"
-          title="Jam-комнаты"
+          title={
+            jamStatus === "connected" || jamStatus === "reconnecting"
+              ? `Jam · ${jamSettings?.title || jamRoomCode || ""} (${
+                  jamSettings?.mode === "radio"
+                    ? "Радио"
+                    : jamSettings?.mode === "round_robin"
+                      ? "По очереди"
+                      : "Вечеринка"
+                } · ${jamMembers.length} уч.)`
+              : "Jam-комнаты"
+          }
           onClick={() => toggleDrawer("jam")}
           className={`relative flex h-8 items-center justify-center gap-1 rounded-lg px-1.5 transition-colors hover:bg-hover ${
             drawer === "jam" || jamStatus === "connected" || jamStatus === "reconnecting"

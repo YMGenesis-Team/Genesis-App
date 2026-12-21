@@ -61,7 +61,6 @@ import { ForYouView } from "../features/foryou/ForYouView";
 import { HomeView } from "../features/home/HomeView";
 import { LocalFilesView } from "../features/local/LocalFilesView";
 import { JamModal } from "../features/jam/JamModal";
-import { JamMiniBar } from "../features/jam/JamMiniBar";
 import { CarModeOverlay } from "../features/player/CarModeOverlay";
 import { NowPlayingOverlay } from "../features/player/NowPlayingOverlay";
 import { FillProgressBackdrop } from "../features/player/FillProgressBackdrop";
@@ -1591,7 +1590,6 @@ export function MobileShell() {
           }}
           className="relative flex items-center gap-3 overflow-hidden rounded-2xl bg-bg/65 shadow-xl ring-1 ring-border/50"
         >
-          <JamMiniBar className="mb-1.5" />
           <MiniPlayerProgressBar isRemoteControlling={isRemoteControlling} />
 
           <button

@@ -46,7 +46,6 @@ import { AddonPageView } from "../addons/components/AddonPageView";
 import { LyricsView } from "../features/lyrics/LyricsView";
 import { JamModal } from "../features/jam/JamModal";
 import { JamDrawerContent } from "../features/jam/JamDrawerContent";
-import { JamMiniBar } from "../features/jam/JamMiniBar";
 import { CarModeOverlay } from "../features/player/CarModeOverlay";
 import { NowPlayingOverlay } from "../features/player/NowPlayingOverlay";
 import { PlayerBar } from "../features/player/PlayerBar";
@@ -1225,7 +1224,6 @@ export function DesktopShell() {
           <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
             {mainAndDrawer}
             <div className="pointer-events-auto absolute inset-x-0 bottom-0 z-30">
-              <JamMiniBar className="mx-3 mb-1.5" />
               <PlayerBar />
             </div>
           </div>
@@ -1236,7 +1234,6 @@ export function DesktopShell() {
 
       {!playerBarInset && (
         <div className="pointer-events-auto absolute inset-x-0 bottom-0 z-30">
-          <JamMiniBar className="mx-4 mb-1.5" />
           <PlayerBar />
         </div>
       )}
