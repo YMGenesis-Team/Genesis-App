@@ -1,3 +1,9 @@
+# v1.20.0-alpha.1
+## 2026-12-21 — Тестовый билд: переезд в YMGenesis-Team/Genesis-App и вынос RoomServer
+
+### Изменено
+- Обновлены ссылки репозитория на `YMGenesis-Team/Genesis-App` (`updater.rs`, `addons.rs`, `appStore.ts`); сервер Jam-комнат вынесен в отдельный репозиторий `YMGenesis-Team/Genesis-RoomServer`.
+
 # v1.19.1-alpha.9
 ## 2026-12-21 — Тестовый билд: перенос кнопок перевода и цитаты, удаление караоке и фикс сборки Android
 
