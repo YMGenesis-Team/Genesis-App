@@ -769,7 +769,7 @@ export class JamClient {
     }
     this.pingTimer = window.setInterval(() => {
       this.sendRaw({ type: "ping", clientNowMs: Date.now() });
-    }, 10_000);
+    }, 25_000);
   }
 
   private stopPing(): void {
