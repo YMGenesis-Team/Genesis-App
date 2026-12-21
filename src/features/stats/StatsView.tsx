@@ -13,6 +13,7 @@ import {
   Minus,
   MusicNotes,
   Play,
+  Sparkle,
   Trash,
   TrendDown,
   TrendUp,
@@ -34,6 +35,7 @@ import { StatsCharts } from "./StatsCharts";
 import { StatsRecentSection } from "./StatsRecentSection";
 import { StatsSyncDialog } from "./StatsSyncDialog";
 import { StatsTopSection } from "./StatsTopSection";
+import { WrappedModal } from "./WrappedModal";
 import {
   STATS_PERIODS,
   dayKeyToLocalStartUnix,
@@ -98,6 +100,7 @@ export function StatsView() {
   const [syncing, setSyncing] = useState(false);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const [syncDialogOpen, setSyncDialogOpen] = useState(false);
+  const [wrappedOpen, setWrappedOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [resetDialogOpen, setResetDialogOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -319,6 +322,16 @@ export function StatsView() {
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
+            {stats && stats.totalPlays > 0 && (
+              <button
+                type="button"
+                onClick={() => setWrappedOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-full bg-accent px-3.5 py-2 text-xs font-bold text-accent-fg shadow-sm transition-opacity hover:opacity-90"
+              >
+                <Sparkle size={15} weight="fill" />
+                <span>{t("stats.itogi", { defaultValue: "Итоги" })}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setSyncDialogOpen(true)}
@@ -770,6 +783,16 @@ export function StatsView() {
           </div>,
           document.body,
         )}
+
+      {stats && (
+        <WrappedModal
+          open={wrappedOpen}
+          onClose={() => setWrappedOpen(false)}
+          stats={stats}
+          periodLabel={activePeriodLabel}
+          topTrackList={topTrackList}
+        />
+      )}
     </div>
   );
 }

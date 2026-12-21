@@ -27,6 +27,7 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.MediaStore
 import android.provider.Settings
+import android.util.Base64
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.ViewGroup
@@ -552,6 +553,7 @@ class MainActivity : TauriActivity() {
     webView.addJavascriptInterface(AndroidSettingsBackupBridge(), "AndroidSettingsBackup")
     webView.addJavascriptInterface(AndroidUpdaterBridge(), "AndroidUpdater")
     webView.addJavascriptInterface(AndroidWidgetsBridge(), "AndroidWidgets")
+    webView.addJavascriptInterface(AndroidShareBridge(), "AndroidShare")
   }
 
   private fun launchApkInstaller(apkFile: File): Boolean {
@@ -615,6 +617,103 @@ class MainActivity : TauriActivity() {
     fun installApk(apkPath: String): Boolean {
       if (apkPath.isBlank()) return false
       return launchApkInstaller(File(apkPath))
+    }
+  }
+
+  inner class AndroidShareBridge {
+    @JavascriptInterface
+    fun isSupported(): Boolean = true
+
+    private fun sanitizeFileName(raw: String): String {
+      val cleaned = raw.replace(Regex("[^a-zA-Z0-9._-]"), "_").trim('_', '.')
+      val base = if (cleaned.isBlank()) "genesis-card.png" else cleaned
+      return if (base.lowercase().endsWith(".png")) base else "$base.png"
+    }
+
+    private fun decodePng(base64Data: String): ByteArray? {
+      if (base64Data.isBlank()) return null
+      val stripped = base64Data.substringAfter("base64,", base64Data)
+      return try {
+        val bytes = Base64.decode(stripped, Base64.DEFAULT)
+        if (bytes.isEmpty()) null else bytes
+      } catch (_: Exception) {
+        null
+      }
+    }
+
+    @JavascriptInterface
+    fun sharePng(base64Data: String, fileName: String, title: String): Boolean {
+      val bytes = decodePng(base64Data) ?: return false
+      val safeName = sanitizeFileName(fileName)
+      return try {
+        val sharesDir = File(cacheDir, "shares").apply { mkdirs() }
+        val outFile = File(sharesDir, safeName)
+        outFile.writeBytes(bytes)
+        val uri = FileProvider.getUriForFile(this@MainActivity, "$packageName.fileprovider", outFile)
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+          type = "image/png"
+          putExtra(Intent.EXTRA_STREAM, uri)
+          addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooser = Intent.createChooser(shareIntent, title.ifBlank { "Share" }).apply {
+          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runOnUiThread {
+          try {
+            startActivity(chooser)
+          } catch (_: Exception) {
+          }
+        }
+        true
+      } catch (_: Exception) {
+        false
+      }
+    }
+
+    @JavascriptInterface
+    fun savePng(base64Data: String, fileName: String): Boolean {
+      val bytes = decodePng(base64Data) ?: return false
+      val safeName = sanitizeFileName(fileName)
+      return try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+          val resolver = contentResolver
+          val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, safeName)
+            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+            put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Genesis")
+            put(MediaStore.Images.Media.IS_PENDING, 1)
+          }
+          val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return false
+          try {
+            resolver.openOutputStream(uri)?.use { stream ->
+              stream.write(bytes)
+              stream.flush()
+            } ?: run {
+              resolver.delete(uri, null, null)
+              return false
+            }
+            val done = ContentValues().apply {
+              put(MediaStore.Images.Media.IS_PENDING, 0)
+            }
+            resolver.update(uri, done, null, null)
+            true
+          } catch (_: Exception) {
+            resolver.delete(uri, null, null)
+            false
+          }
+        } else {
+          @Suppress("DEPRECATION")
+          val picturesDir = File(
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
+            "Genesis"
+          ).apply { mkdirs() }
+          val outFile = File(picturesDir, safeName)
+          outFile.writeBytes(bytes)
+          true
+        }
+      } catch (_: Exception) {
+        false
+      }
     }
   }
 

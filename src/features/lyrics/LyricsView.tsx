@@ -5,6 +5,7 @@ import {
   ArrowCounterClockwise,
   CircleNotch,
   Crosshair,
+  Quotes,
 } from "@phosphor-icons/react";
 import { LyricsIcon } from "../../components/GenesisIcons";
 import {
@@ -24,6 +25,7 @@ import { useTranslation } from "react-i18next";
 import i18n from "../../i18n";
 import { addonRuntime } from "../../addons/addonRuntime";
 import { useAddonStore } from "../../addons/addonStore";
+import { LyricsQuoteModal } from "./LyricsQuoteModal";
 
 export type LyricsAvailability = "loading" | "found" | "empty";
 
@@ -126,6 +128,7 @@ export function LyricsView({
   const [loading, setLoading] = useState(false);
   const [notFound, setNotFound] = useState(false);
   const [refreshTick, setRefreshTick] = useState(0);
+  const [quoteOpen, setQuoteOpen] = useState(false);
   // High-frequency 60fps playback clock for buttery smooth word-by-word karaoke fill
   const [liveSec, setLiveSec] = useState(positionSec);
 
@@ -490,6 +493,29 @@ export function LyricsView({
     return () => window.clearTimeout(timer);
   }, [focused, returnToTimeline, scrollToActiveLine]);
 
+  const quoteSourceLines = useMemo(() => {
+    if (!lyrics) return [] as string[];
+    if (lyrics.hasSync) {
+      return resolvedLines.map((l) => l.text.trim()).filter(Boolean);
+    }
+    if (lyrics.plainText) {
+      return lyrics.plainText
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean);
+    }
+    return [] as string[];
+  }, [lyrics, resolvedLines]);
+
+  const quoteInitialIndex = useMemo(() => {
+    if (!lyrics?.hasSync || activeIdx < 0) return 0;
+    let nonEmptyCount = 0;
+    for (let i = 0; i <= Math.min(activeIdx, resolvedLines.length - 1); i++) {
+      if (resolvedLines[i]?.text.trim()) nonEmptyCount++;
+    }
+    return Math.max(0, nonEmptyCount - 1);
+  }, [lyrics?.hasSync, activeIdx, resolvedLines]);
+
   const providerFooter = (
     <div className="mt-10 space-y-3 border-t border-border/50 pt-4 text-xs text-subtle">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -654,6 +680,16 @@ export function LyricsView({
       </div>
 
       <div className="flex flex-wrap items-center gap-1.5">
+        {!compact && quoteSourceLines.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setQuoteOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-full bg-accent/18 px-3 py-1 text-xs font-semibold text-accent ring-1 ring-accent/35 transition-colors hover:bg-accent/28"
+          >
+            <Quotes size={13} weight="fill" />
+            <span>{t("lyrics.tsitata", { defaultValue: "Цитата" })}</span>
+          </button>
+        )}
         {(
           ["better_lyrics", "lrcmux", "lrclib", "yandex"] as LyricsProviderId[]
         ).map((pid) => {
@@ -756,25 +792,47 @@ export function LyricsView({
 
   if (!lyrics.hasSync) {
     return (
-      <div
-        ref={scrollContainerRef}
-        data-lyrics-scroller="true"
-        lang="ru"
-        className="flex-1 overflow-y-auto overflow-x-hidden px-2 py-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-      >
+      <div className="relative flex min-h-0 flex-1 flex-col">
         <div
-          style={
-            !compact && safeFontScale !== 1
-              ? { fontSize: `${(1.125 * safeFontScale).toFixed(3)}rem` }
-              : undefined
-          }
-          className={`whitespace-pre-line break-words [hyphens:auto] leading-relaxed text-fg/85 transition-[font-size] duration-500 ${alignTextCls} ${
-            compact ? "text-sm" : "text-lg font-medium"
-          }`}
+          ref={scrollContainerRef}
+          data-lyrics-scroller="true"
+          lang="ru"
+          className="flex-1 overflow-y-auto overflow-x-hidden px-2 py-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
-          {insertSoftHyphens(lyrics.plainText)}
+          <div
+            style={
+              !compact && safeFontScale !== 1
+                ? { fontSize: `${(1.125 * safeFontScale).toFixed(3)}rem` }
+                : undefined
+            }
+            className={`whitespace-pre-line break-words [hyphens:auto] leading-relaxed text-fg/85 transition-[font-size] duration-500 ${alignTextCls} ${
+              compact ? "text-sm" : "text-lg font-medium"
+            }`}
+          >
+            {insertSoftHyphens(lyrics.plainText)}
+          </div>
+          {footerNode}
         </div>
-        {footerNode}
+        {!compact && !clean && !focused && quoteSourceLines.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setQuoteOpen(true)}
+            title={t("lyrics.tsitata", { defaultValue: "Цитата" })}
+            className="absolute bottom-4 right-3 z-10 inline-flex items-center gap-1.5 rounded-full bg-surface-2/90 px-3 py-1.5 text-xs font-semibold text-fg shadow-lg ring-1 ring-border/60 backdrop-blur-md transition-colors hover:bg-accent hover:text-accent-fg"
+          >
+            <Quotes size={14} weight="fill" />
+            <span>{t("lyrics.tsitata", { defaultValue: "Цитата" })}</span>
+          </button>
+        )}
+        <LyricsQuoteModal
+          open={quoteOpen}
+          onClose={() => setQuoteOpen(false)}
+          lines={quoteSourceLines}
+          initialActiveIndex={quoteInitialIndex}
+          trackTitle={currentTrack.title}
+          trackArtist={currentTrack.artist}
+          coverUrl={currentCoverUrl}
+        />
       </div>
     );
   }
@@ -884,6 +942,28 @@ export function LyricsView({
           <span>{t("lyrics.k_tekushchey_stroke")}</span>
         </button>
       )}
+
+      {!compact && !clean && !focused && quoteSourceLines.length > 0 && (
+        <button
+          type="button"
+          onClick={() => setQuoteOpen(true)}
+          title={t("lyrics.tsitata", { defaultValue: "Цитата" })}
+          className="absolute bottom-4 right-3 z-10 inline-flex items-center gap-1.5 rounded-full bg-surface-2/90 px-3 py-1.5 text-xs font-semibold text-fg shadow-lg ring-1 ring-border/60 backdrop-blur-md transition-colors hover:bg-accent hover:text-accent-fg"
+        >
+          <Quotes size={14} weight="fill" />
+          <span>{t("lyrics.tsitata", { defaultValue: "Цитата" })}</span>
+        </button>
+      )}
+
+      <LyricsQuoteModal
+        open={quoteOpen}
+        onClose={() => setQuoteOpen(false)}
+        lines={quoteSourceLines}
+        initialActiveIndex={quoteInitialIndex}
+        trackTitle={currentTrack.title}
+        trackArtist={currentTrack.artist}
+        coverUrl={currentCoverUrl}
+      />
     </div>
   );
 }
