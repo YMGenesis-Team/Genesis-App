@@ -746,7 +746,7 @@ export function LyricsView({
       </div>
 
       <div className="flex flex-wrap items-center gap-1.5">
-        {!compact && quoteSourceLines.length > 0 && (
+        {quoteSourceLines.length > 0 && (
           <button
             type="button"
             onClick={() => setQuoteOpen(true)}
@@ -756,7 +756,7 @@ export function LyricsView({
             <span>{t("lyrics.tsitata", { defaultValue: "Цитата" })}</span>
           </button>
         )}
-        {!compact && quoteSourceLines.length > 0 && (
+        {quoteSourceLines.length > 0 && (
           <button
             type="button"
             onClick={() => setLyricsTranslateEnabled(!lyricsTranslateEnabled)}
@@ -774,20 +774,18 @@ export function LyricsView({
             <span>{t("lyrics.perevod", { defaultValue: "Перевод" })}</span>
           </button>
         )}
-        {!compact && (
-          <button
-            type="button"
-            onClick={() => setKaraokeEnabled(!karaokeEnabled)}
-            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
-              karaokeEnabled
-                ? "bg-accent/22 text-accent ring-1 ring-accent/40"
-                : "bg-surface/65 text-muted hover:bg-surface-2 hover:text-fg"
-            }`}
-          >
-            <MicrophoneStage size={13} weight={karaokeEnabled ? "fill" : "bold"} />
-            <span>{t("lyrics.karaoke", { defaultValue: "Караоке" })}</span>
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={() => setKaraokeEnabled(!karaokeEnabled)}
+          className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
+            karaokeEnabled
+              ? "bg-accent/22 text-accent ring-1 ring-accent/40"
+              : "bg-surface/65 text-muted hover:bg-surface-2 hover:text-fg"
+          }`}
+        >
+          <MicrophoneStage size={13} weight={karaokeEnabled ? "fill" : "bold"} />
+          <span>{t("lyrics.karaoke", { defaultValue: "Караоке" })}</span>
+        </button>
         {(
           ["better_lyrics", "lrcmux", "lrclib", "yandex"] as LyricsProviderId[]
         ).map((pid) => {
@@ -821,7 +819,7 @@ export function LyricsView({
         })}
       </div>
 
-      {karaokeEnabled && !compact && (
+      {karaokeEnabled && (
         <div className="flex items-center gap-3 rounded-2xl bg-surface/55 px-3 py-2">
           <span className="shrink-0 text-[11px] font-medium text-muted">
             {t("lyrics.oslablenie_vokala", { defaultValue: "Ослабление вокала" })}
@@ -924,6 +922,84 @@ export function LyricsView({
         ? "origin-right"
         : "origin-left";
 
+  const floatingActionsNode =
+    !compact && !focused && quoteSourceLines.length > 0 ? (
+      <div className="absolute bottom-4 right-3 z-10 flex flex-col items-end gap-2">
+        {lyricsTranslateEnabled && !translating && (translateSameLang || translateError) && (
+          <div
+            className={`rounded-full px-3 py-1 text-[11px] font-semibold shadow-lg ring-1 backdrop-blur-md ${
+              translateError
+                ? "bg-danger/20 text-danger ring-danger/40"
+                : "bg-surface-2/90 text-fg/80 ring-border/60"
+            }`}
+          >
+            {translateError
+              ? t("lyrics.oshibka_perevoda", { defaultValue: "Не удалось перевести текст" })
+              : t("lyrics.tekst_uzhe_na_yazyke", { defaultValue: "Текст уже на языке интерфейса" })}
+          </div>
+        )}
+        {karaokeEnabled && (
+          <div className="flex items-center gap-2.5 rounded-full bg-surface-2/90 px-3.5 py-1.5 shadow-lg ring-1 ring-border/60 backdrop-blur-md">
+            <MicrophoneStage size={13} weight="fill" className="shrink-0 text-accent" />
+            <input
+              type="range"
+              min={20}
+              max={100}
+              step={5}
+              value={Math.round(karaokeStrength * 100)}
+              onChange={(e) => setKaraokeStrength(Number(e.target.value) / 100)}
+              aria-label={t("lyrics.oslablenie_vokala", { defaultValue: "Ослабление вокала" })}
+              className="h-1.5 w-24 cursor-pointer accent-accent"
+            />
+            <span className="w-8 shrink-0 text-right font-mono text-[11px] font-bold tabular-nums text-fg/90">
+              {Math.round(karaokeStrength * 100)}%
+            </span>
+          </div>
+        )}
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setLyricsTranslateEnabled(!lyricsTranslateEnabled)}
+            title={t("lyrics.perevod", { defaultValue: "Перевод" })}
+            aria-label={t("lyrics.perevod", { defaultValue: "Перевод" })}
+            className={`inline-flex h-8 w-8 items-center justify-center rounded-full shadow-lg ring-1 backdrop-blur-md transition-colors ${
+              lyricsTranslateEnabled
+                ? "bg-accent text-accent-fg ring-accent/50"
+                : "bg-surface-2/90 text-fg ring-border/60 hover:bg-hover"
+            }`}
+          >
+            {translating ? (
+              <CircleNotch size={14} weight="bold" className="animate-spin" />
+            ) : (
+              <Translate size={14} weight="bold" />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => setKaraokeEnabled(!karaokeEnabled)}
+            title={t("lyrics.karaoke", { defaultValue: "Караоке" })}
+            aria-label={t("lyrics.karaoke", { defaultValue: "Караоке" })}
+            className={`inline-flex h-8 w-8 items-center justify-center rounded-full shadow-lg ring-1 backdrop-blur-md transition-colors ${
+              karaokeEnabled
+                ? "bg-accent text-accent-fg ring-accent/50"
+                : "bg-surface-2/90 text-fg ring-border/60 hover:bg-hover"
+            }`}
+          >
+            <MicrophoneStage size={14} weight={karaokeEnabled ? "fill" : "bold"} />
+          </button>
+          <button
+            type="button"
+            onClick={() => setQuoteOpen(true)}
+            title={t("lyrics.tsitata", { defaultValue: "Цитата" })}
+            className="inline-flex items-center gap-1.5 rounded-full bg-surface-2/90 px-3 py-1.5 text-xs font-semibold text-fg shadow-lg ring-1 ring-border/60 backdrop-blur-md transition-colors hover:bg-accent hover:text-accent-fg"
+          >
+            <Quotes size={14} weight="fill" />
+            <span>{t("lyrics.tsitata", { defaultValue: "Цитата" })}</span>
+          </button>
+        </div>
+      </div>
+    ) : null;
+
   if (!lyrics.hasSync) {
     return (
       <div className="relative flex min-h-0 flex-1 flex-col">
@@ -966,47 +1042,7 @@ export function LyricsView({
           </div>
           {footerNode}
         </div>
-        {!compact && !clean && !focused && quoteSourceLines.length > 0 && (
-          <div className="absolute bottom-4 right-3 z-10 flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setLyricsTranslateEnabled(!lyricsTranslateEnabled)}
-              title={t("lyrics.perevod", { defaultValue: "Перевод" })}
-              className={`inline-flex h-8 w-8 items-center justify-center rounded-full shadow-lg ring-1 backdrop-blur-md transition-colors ${
-                lyricsTranslateEnabled
-                  ? "bg-accent text-accent-fg ring-accent/50"
-                  : "bg-surface-2/90 text-fg ring-border/60 hover:bg-hover"
-              }`}
-            >
-              {translating ? (
-                <CircleNotch size={14} weight="bold" className="animate-spin" />
-              ) : (
-                <Translate size={14} weight="bold" />
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => setKaraokeEnabled(!karaokeEnabled)}
-              title={t("lyrics.karaoke", { defaultValue: "Караоке" })}
-              className={`inline-flex h-8 w-8 items-center justify-center rounded-full shadow-lg ring-1 backdrop-blur-md transition-colors ${
-                karaokeEnabled
-                  ? "bg-accent text-accent-fg ring-accent/50"
-                  : "bg-surface-2/90 text-fg ring-border/60 hover:bg-hover"
-              }`}
-            >
-              <MicrophoneStage size={14} weight={karaokeEnabled ? "fill" : "bold"} />
-            </button>
-            <button
-              type="button"
-              onClick={() => setQuoteOpen(true)}
-              title={t("lyrics.tsitata", { defaultValue: "Цитата" })}
-              className="inline-flex items-center gap-1.5 rounded-full bg-surface-2/90 px-3 py-1.5 text-xs font-semibold text-fg shadow-lg ring-1 ring-border/60 backdrop-blur-md transition-colors hover:bg-accent hover:text-accent-fg"
-            >
-              <Quotes size={14} weight="fill" />
-              <span>{t("lyrics.tsitata", { defaultValue: "Цитата" })}</span>
-            </button>
-          </div>
-        )}
+        {floatingActionsNode}
         <LyricsQuoteModal
           open={quoteOpen}
           onClose={() => setQuoteOpen(false)}
@@ -1139,47 +1175,7 @@ export function LyricsView({
         </button>
       )}
 
-      {!compact && !clean && !focused && quoteSourceLines.length > 0 && (
-        <div className="absolute bottom-4 right-3 z-10 flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setLyricsTranslateEnabled(!lyricsTranslateEnabled)}
-            title={t("lyrics.perevod", { defaultValue: "Перевод" })}
-            className={`inline-flex h-8 w-8 items-center justify-center rounded-full shadow-lg ring-1 backdrop-blur-md transition-colors ${
-              lyricsTranslateEnabled
-                ? "bg-accent text-accent-fg ring-accent/50"
-                : "bg-surface-2/90 text-fg ring-border/60 hover:bg-hover"
-            }`}
-          >
-            {translating ? (
-              <CircleNotch size={14} weight="bold" className="animate-spin" />
-            ) : (
-              <Translate size={14} weight="bold" />
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => setKaraokeEnabled(!karaokeEnabled)}
-            title={t("lyrics.karaoke", { defaultValue: "Караоке" })}
-            className={`inline-flex h-8 w-8 items-center justify-center rounded-full shadow-lg ring-1 backdrop-blur-md transition-colors ${
-              karaokeEnabled
-                ? "bg-accent text-accent-fg ring-accent/50"
-                : "bg-surface-2/90 text-fg ring-border/60 hover:bg-hover"
-            }`}
-          >
-            <MicrophoneStage size={14} weight={karaokeEnabled ? "fill" : "bold"} />
-          </button>
-          <button
-            type="button"
-            onClick={() => setQuoteOpen(true)}
-            title={t("lyrics.tsitata", { defaultValue: "Цитата" })}
-            className="inline-flex items-center gap-1.5 rounded-full bg-surface-2/90 px-3 py-1.5 text-xs font-semibold text-fg shadow-lg ring-1 ring-border/60 backdrop-blur-md transition-colors hover:bg-accent hover:text-accent-fg"
-          >
-            <Quotes size={14} weight="fill" />
-            <span>{t("lyrics.tsitata", { defaultValue: "Цитата" })}</span>
-          </button>
-        </div>
-      )}
+      {floatingActionsNode}
 
       <LyricsQuoteModal
         open={quoteOpen}
