@@ -85,6 +85,13 @@ class MainActivity : TauriActivity() {
       return true
     }
 
+    fun queuePendingWidgetCommand(commandJson: String) {
+      val act = instanceRef?.get() ?: return
+      if (act.isDestroyed || act.isFinishing) return
+      act.pendingWidgetCommand = commandJson
+      act.flushPendingWidgetCommand()
+    }
+
     fun dispatchMediaAction(action: String, seekSec: Double) {
       val act = instanceRef?.get() ?: return
       if (act.isDestroyed || act.isFinishing) return

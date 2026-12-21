@@ -653,7 +653,7 @@ class MediaPlaybackService : MediaBrowserService() {
   private fun dispatchAutoCommand(json: JSONObject) {
     val cmd = json.toString()
     if (!MainActivity.dispatchWidgetCommandIfAlive(cmd)) {
-      WidgetStore.setPendingCommand(this, cmd)
+      MainActivity.queuePendingWidgetCommand(cmd)
       try {
         val launchIntent = Intent(this, MainActivity::class.java).apply {
           addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
