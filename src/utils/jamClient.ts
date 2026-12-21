@@ -3,7 +3,9 @@ const envRelayUrl = (
 )?.env?.VITE_GENESIS_RELAY_URL;
 
 export const DEFAULT_GENESIS_RELAY_URL =
-  envRelayUrl && envRelayUrl.trim() ? envRelayUrl.trim() : "https://jam.ymgenesis.ru";
+  envRelayUrl && envRelayUrl.trim()
+    ? envRelayUrl.trim()
+    : "https://genesis-room-server.rozkoc9.workers.dev";
 
 export interface GenesisProUser {
   id: string;
