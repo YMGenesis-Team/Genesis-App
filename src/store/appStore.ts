@@ -42,6 +42,14 @@ import {
 } from "../utils/jamSyncEngine";
 import { extractCoverPalette } from "../utils/coverPalette";
 import { isMobilePlatform } from "../utils/isMobile";
+import {
+  cloneLayoutConfig,
+  getDefaultNpCustomLayout,
+  normalizeNpCustomLayout,
+  normalizeNpCustomPresets,
+  type NpCustomLayoutConfig,
+  type NpCustomLayoutPreset,
+} from "../features/player/npCustomLayout";
 import type { AnimationFpsMode, RenderQuality } from "../utils/animationPerf";
 import {
   DEFAULT_POWER_DEVICE_STATE,
@@ -384,7 +392,7 @@ export type RepeatMode = "off" | "all" | "one";
 export type TimelineWaveMode = "everywhere" | "now_playing" | "off";
 export type PlayerBarStyle = "classic" | "fill";
 export type PlayerFillEdgeEffect = "off" | "cloud";
-export type NowPlayingFocusMode = "standard" | "modern";
+export type NowPlayingFocusMode = "standard" | "modern" | "custom";
 export type NowPlayingModernNoLyricsPos = "center" | "bottom_left";
 export type NowPlayingModernProgressPos = "bottom" | "top" | "title_fill";
 export type NowPlayingLyricsAlign = "left" | "center" | "right";
@@ -768,6 +776,9 @@ interface PersistedSettings {
   npStandardCleanLyrics: boolean;
   npStandardControlsOnCover: boolean;
   npButtonLayout: NowPlayingButtonLayout;
+  npCustomLayout: NpCustomLayoutConfig;
+  npCustomPresets: NpCustomLayoutPreset[];
+  npActivePresetId: string | null;
   npFocusCoverScale: number;
   npFocusLyricsScale: number;
   npModernProgressPos: NowPlayingModernProgressPos;
@@ -1010,6 +1021,7 @@ function normalizeNpFocusDelay(val: unknown): number {
 
 function normalizeNpFocusMode(val: unknown): NowPlayingFocusMode {
   if (val === "modern") return "modern";
+  if (val === "custom") return "custom";
   return "standard";
 }
 
@@ -1172,6 +1184,9 @@ function loadSettings(): PersistedSettings {
       capsule: [...DEFAULT_NP_BUTTON_LAYOUT.capsule],
       hidden: [...DEFAULT_NP_BUTTON_LAYOUT.hidden],
     },
+    npCustomLayout: getDefaultNpCustomLayout(),
+    npCustomPresets: [],
+    npActivePresetId: null,
     npFocusCoverScale: 1.15,
     npFocusLyricsScale: 1.25,
     npModernProgressPos: "title_fill",
@@ -1377,6 +1392,12 @@ function loadSettings(): PersistedSettings {
           ? Boolean(parsed.npStandardControlsOnCover)
           : defaults.npStandardControlsOnCover,
       npButtonLayout: normalizeNpButtonLayout(parsed.npButtonLayout),
+      npCustomLayout: normalizeNpCustomLayout(parsed.npCustomLayout),
+      npCustomPresets: normalizeNpCustomPresets(parsed.npCustomPresets),
+      npActivePresetId:
+        typeof parsed.npActivePresetId === "string" && parsed.npActivePresetId.trim()
+          ? parsed.npActivePresetId
+          : null,
       npFocusCoverScale: clampRange(parsed.npFocusCoverScale, 1, 1.35, 1.15),
       npFocusLyricsScale: clampRange(parsed.npFocusLyricsScale, 1, 1.6, 1.25),
       npModernProgressPos: normalizeNpModernProgressPos(parsed.npModernProgressPos),
@@ -1603,6 +1624,10 @@ interface AppStore {
   npStandardCleanLyrics: boolean;
   npStandardControlsOnCover: boolean;
   npButtonLayout: NowPlayingButtonLayout;
+  npCustomLayout: NpCustomLayoutConfig;
+  npCustomPresets: NpCustomLayoutPreset[];
+  npActivePresetId: string | null;
+  npLayoutEditorOpen: boolean;
   npFocusCoverScale: number;
   npFocusLyricsScale: number;
   npModernProgressPos: NowPlayingModernProgressPos;
@@ -1860,6 +1885,16 @@ interface AppStore {
   setNpStandardControlsOnCover: (enabled: boolean) => void;
   setNpButtonLayout: (layout: NowPlayingButtonLayout) => void;
   resetNpButtonLayout: () => void;
+  setNpCustomLayout: (layout: NpCustomLayoutConfig) => void;
+  saveNpCustomPreset: (name: string, layout?: NpCustomLayoutConfig) => NpCustomLayoutPreset;
+  updateNpCustomPreset: (
+    id: string,
+    patch: { name?: string; layout?: NpCustomLayoutConfig },
+  ) => void;
+  deleteNpCustomPreset: (id: string) => void;
+  applyNpCustomPreset: (id: string) => void;
+  openNpLayoutEditor: () => void;
+  closeNpLayoutEditor: () => void;
   setNpFocusCoverScale: (scale: number) => void;
   setNpFocusLyricsScale: (scale: number) => void;
   setNpModernProgressPos: (pos: NowPlayingModernProgressPos) => void;
@@ -3798,6 +3833,9 @@ export const useAppStore = create<AppStore>((set, get) => {
       npStandardCleanLyrics: s.npStandardCleanLyrics,
       npStandardControlsOnCover: s.npStandardControlsOnCover,
       npButtonLayout: s.npButtonLayout,
+      npCustomLayout: s.npCustomLayout,
+      npCustomPresets: s.npCustomPresets,
+      npActivePresetId: s.npActivePresetId,
       npFocusCoverScale: s.npFocusCoverScale,
       npFocusLyricsScale: s.npFocusLyricsScale,
       npModernProgressPos: s.npModernProgressPos,
@@ -4123,6 +4161,20 @@ export const useAppStore = create<AppStore>((set, get) => {
         saved.npButtonLayout !== undefined
           ? normalizeNpButtonLayout(saved.npButtonLayout)
           : cur.npButtonLayout,
+      npCustomLayout:
+        saved.npCustomLayout !== undefined
+          ? normalizeNpCustomLayout(saved.npCustomLayout)
+          : cur.npCustomLayout,
+      npCustomPresets:
+        saved.npCustomPresets !== undefined
+          ? normalizeNpCustomPresets(saved.npCustomPresets)
+          : cur.npCustomPresets,
+      npActivePresetId:
+        saved.npActivePresetId !== undefined
+          ? typeof saved.npActivePresetId === "string"
+            ? saved.npActivePresetId
+            : null
+          : cur.npActivePresetId,
       npFocusCoverScale:
         saved.npFocusCoverScale !== undefined
           ? clampRange(saved.npFocusCoverScale, 1, 1.35, 1.15)
@@ -5393,6 +5445,10 @@ export const useAppStore = create<AppStore>((set, get) => {
     npStandardCleanLyrics: initialSettings.npStandardCleanLyrics ?? false,
     npStandardControlsOnCover: initialSettings.npStandardControlsOnCover ?? false,
     npButtonLayout: normalizeNpButtonLayout(initialSettings.npButtonLayout),
+    npCustomLayout: normalizeNpCustomLayout(initialSettings.npCustomLayout),
+    npCustomPresets: normalizeNpCustomPresets(initialSettings.npCustomPresets),
+    npActivePresetId: initialSettings.npActivePresetId ?? null,
+    npLayoutEditorOpen: false,
     npFocusCoverScale: initialSettings.npFocusCoverScale ?? 1.15,
     npFocusLyricsScale: initialSettings.npFocusLyricsScale ?? 1.25,
     npModernProgressPos: initialSettings.npModernProgressPos ?? "title_fill",
@@ -5985,6 +6041,86 @@ export const useAppStore = create<AppStore>((set, get) => {
         },
       });
       persistCurrentSettings();
+    },
+
+    setNpCustomLayout: (layout) => {
+      set({ npCustomLayout: normalizeNpCustomLayout(layout) });
+      persistCurrentSettings();
+    },
+
+    saveNpCustomPreset: (name, layout) => {
+      const s = get();
+      const trimmed = name.trim().slice(0, 60) || `Пресет ${s.npCustomPresets.length + 1}`;
+      const preset: NpCustomLayoutPreset = {
+        id: `preset_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+        name: trimmed,
+        updatedAt: Date.now(),
+        layout: cloneLayoutConfig(normalizeNpCustomLayout(layout ?? s.npCustomLayout)),
+      };
+      set({
+        npCustomPresets: [preset, ...s.npCustomPresets].slice(0, 24),
+        npActivePresetId: preset.id,
+        npCustomLayout: cloneLayoutConfig(preset.layout),
+      });
+      persistCurrentSettings();
+      return preset;
+    },
+
+    updateNpCustomPreset: (id, patch) => {
+      const s = get();
+      const next = s.npCustomPresets.map((p) => {
+        if (p.id !== id) return p;
+        return {
+          ...p,
+          name:
+            patch.name !== undefined && patch.name.trim()
+              ? patch.name.trim().slice(0, 60)
+              : p.name,
+          layout:
+            patch.layout !== undefined
+              ? cloneLayoutConfig(normalizeNpCustomLayout(patch.layout))
+              : p.layout,
+          updatedAt: Date.now(),
+        };
+      });
+      set({ npCustomPresets: next });
+      persistCurrentSettings();
+    },
+
+    deleteNpCustomPreset: (id) => {
+      const s = get();
+      const next = s.npCustomPresets.filter((p) => p.id !== id);
+      set({
+        npCustomPresets: next,
+        npActivePresetId: s.npActivePresetId === id ? null : s.npActivePresetId,
+      });
+      persistCurrentSettings();
+    },
+
+    applyNpCustomPreset: (id) => {
+      const s = get();
+      const found = s.npCustomPresets.find((p) => p.id === id);
+      if (!found) return;
+      set({
+        npCustomLayout: cloneLayoutConfig(found.layout),
+        npActivePresetId: found.id,
+      });
+      persistCurrentSettings();
+    },
+
+    openNpLayoutEditor: () => {
+      if (isMobilePlatform()) return;
+      set({
+        npFocusMode: "custom",
+        nowPlayingOpen: true,
+        settingsModal: null,
+        npLayoutEditorOpen: true,
+      });
+      persistCurrentSettings();
+    },
+
+    closeNpLayoutEditor: () => {
+      set({ npLayoutEditorOpen: false });
     },
 
     setNpFocusCoverScale: (scale) => {

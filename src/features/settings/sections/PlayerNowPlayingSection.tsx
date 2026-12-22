@@ -144,9 +144,11 @@ export function PlayerNowPlayingSection({
   }, [isMobile]);
 
   const focusModeLabel =
-    npFocusMode === "modern"
-      ? t("settings.modern")
-      : t("settings.standartnyy");
+    !isMobile && npFocusMode === "custom"
+      ? t("settings.svoy_konstruktor", { defaultValue: "Свой (Конструктор)" })
+      : npFocusMode === "modern"
+        ? t("settings.modern")
+        : t("settings.standartnyy");
 
   const focusSummary =
     npFocusDelaySec <= 0

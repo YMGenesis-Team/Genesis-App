@@ -76,6 +76,7 @@ export function TrackContextMenu() {
     navigate,
     setNowPlayingOpen,
     openSettingsModal,
+    openNpLayoutEditor,
     nowPlayingOpen,
     nowPlayingSideMode,
     jamStatus,
@@ -112,6 +113,7 @@ export function TrackContextMenu() {
       navigate: s.navigate,
       setNowPlayingOpen: s.setNowPlayingOpen,
       openSettingsModal: s.openSettingsModal,
+      openNpLayoutEditor: s.openNpLayoutEditor,
       nowPlayingOpen: s.nowPlayingOpen,
       nowPlayingSideMode: s.nowPlayingSideMode,
       jamStatus: s.jamStatus,
@@ -690,6 +692,19 @@ export function TrackContextMenu() {
             onClick={() => {
               closeTrackMenu();
               openSettingsModal("now_playing");
+            }}
+          />
+        )}
+        {!isMobile && (contextMenu?.source === "now_playing" || nowPlayingOpen) && (
+          <MenuButton
+            isMobile={isMobile}
+            icon={<SquaresFour size={iconSize} />}
+            label={t("settings.redaktirovat_maket", {
+              defaultValue: "Редактировать макет",
+            })}
+            onClick={() => {
+              closeTrackMenu();
+              openNpLayoutEditor();
             }}
           />
         )}

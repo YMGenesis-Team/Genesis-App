@@ -5,7 +5,6 @@ import {
   CaretLeft,
   CaretRight,
   Disc,
-  Palette,
   Playlist,
   PushPin,
   SlidersHorizontal,
@@ -56,7 +55,6 @@ export function HomeView() {
     startStationWave,
     reorderPinnedItems,
     setWaveSettingsOpen,
-    openSettingsModal,
     setAuthModalOpen,
     navigate,
   } = useAppStore(
@@ -90,7 +88,6 @@ export function HomeView() {
       startStationWave: s.startStationWave,
       reorderPinnedItems: s.reorderPinnedItems,
       setWaveSettingsOpen: s.setWaveSettingsOpen,
-      openSettingsModal: s.openSettingsModal,
       setAuthModalOpen: s.setAuthModalOpen,
       navigate: s.navigate,
     })),
@@ -370,15 +367,6 @@ export function HomeView() {
                 >
                   <SlidersHorizontal size={15} weight="bold" />
                   {t("home.nastroit")}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => openSettingsModal("wave")}
-                  title={t("settings.oformlenie_volny", { defaultValue: "Оформление Моей волны" })}
-                  aria-label={t("settings.oformlenie_volny", { defaultValue: "Оформление Моей волны" })}
-                  className="flex min-h-[44px] w-11 items-center justify-center rounded-full bg-bg/45 text-fg ring-1 ring-border/50 transition-colors hover:bg-bg/65"
-                >
-                  <Palette size={15} weight="bold" />
                 </button>
                 {!isMobile && (
                   <button

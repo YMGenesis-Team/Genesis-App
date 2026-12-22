@@ -1,7 +1,10 @@
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
+import { SquaresFour } from "../../../icons";
 import { useAppStore } from "../../../store/appStore";
 import { useIsMobile } from "../../../utils/isMobile";
+import { buildBuiltinNpTemplate } from "../../player/npCustomLayout";
+import { BUILTIN_TEMPLATE_META } from "../../player/npCustomLayoutLabels";
 import {
   SettingsGroup,
   SettingsPickerRow,
@@ -36,6 +39,8 @@ export function NowPlayingViewModule({
     npModernLyricsAlign,
     npModernNoLyricsPosition,
     npShowArtistAvatars,
+    npCustomPresets,
+    npActivePresetId,
     setNpFocusDelaySec,
     setNpFocusExitByGesture,
     setNpFocusExitByButtonOnly,
@@ -48,6 +53,9 @@ export function NowPlayingViewModule({
     setNpModernLyricsAlign,
     setNpModernNoLyricsPosition,
     setNpShowArtistAvatars,
+    setNpCustomLayout,
+    applyNpCustomPreset,
+    openNpLayoutEditor,
   } = useAppStore(
     useShallow((s) => ({
       npFocusDelaySec: s.npFocusDelaySec,
@@ -62,6 +70,8 @@ export function NowPlayingViewModule({
       npModernLyricsAlign: s.npModernLyricsAlign,
       npModernNoLyricsPosition: s.npModernNoLyricsPosition,
       npShowArtistAvatars: s.npShowArtistAvatars,
+      npCustomPresets: s.npCustomPresets,
+      npActivePresetId: s.npActivePresetId,
       setNpFocusDelaySec: s.setNpFocusDelaySec,
       setNpFocusExitByGesture: s.setNpFocusExitByGesture,
       setNpFocusExitByButtonOnly: s.setNpFocusExitByButtonOnly,
@@ -74,8 +84,13 @@ export function NowPlayingViewModule({
       setNpModernLyricsAlign: s.setNpModernLyricsAlign,
       setNpModernNoLyricsPosition: s.setNpModernNoLyricsPosition,
       setNpShowArtistAvatars: s.setNpShowArtistAvatars,
+      setNpCustomLayout: s.setNpCustomLayout,
+      applyNpCustomPreset: s.applyNpCustomPreset,
+      openNpLayoutEditor: s.openNpLayoutEditor,
     })),
   );
+
+  const effectiveMode = isMobile && npFocusMode === "custom" ? "standard" : npFocusMode;
 
   return (
     <div className="space-y-6">
@@ -84,16 +99,103 @@ export function NowPlayingViewModule({
           id={domId("setting-np-focus-mode")}
           highlighted={!inModal && highlightedId === "setting-np-focus-mode"}
           title={t("settings.vid_seychas_igraet", { defaultValue: "Вид «Сейчас играет»" })}
-          columns={2}
-          value={npFocusMode}
+          columns={isMobile ? 2 : 3}
+          value={effectiveMode}
           onChange={setNpFocusMode}
-          options={[
-            { id: "standard", label: t("settings.standartnyy") },
-            { id: "modern", label: t("settings.modern") },
-          ]}
+          options={
+            isMobile
+              ? [
+                  { id: "standard", label: t("settings.standartnyy") },
+                  { id: "modern", label: t("settings.modern") },
+                ]
+              : [
+                  { id: "standard", label: t("settings.standartnyy") },
+                  { id: "modern", label: t("settings.modern") },
+                  {
+                    id: "custom",
+                    label: t("settings.svoy_konstruktor", {
+                      defaultValue: "Свой (Конструктор)",
+                    }),
+                  },
+                ]
+          }
         />
 
-        {npFocusMode === "standard" && (
+        {!isMobile && effectiveMode === "custom" && (
+          <div className="space-y-3 border-t border-border/35 px-4 py-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <div className="text-sm font-semibold text-fg">
+                  {t("settings.konstruktor_maketa", {
+                    defaultValue: "Конструктор макета «Сейчас играет»",
+                  })}
+                </div>
+                <div className="mt-0.5 text-xs text-muted">
+                  {t("settings.konstruktor_maketa_desc", {
+                    defaultValue:
+                      "Свободно расставляйте обложку, текст, таймлайн и кнопки с привязками и направляющими",
+                  })}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={openNpLayoutEditor}
+                className="inline-flex shrink-0 items-center gap-2 rounded-full bg-accent px-4 py-2 text-xs font-bold text-accent-fg shadow-sm transition-opacity hover:opacity-90"
+              >
+                <SquaresFour size={15} weight="bold" />
+                <span>
+                  {t("settings.redaktirovat_maket", {
+                    defaultValue: "Редактировать макет",
+                  })}
+                </span>
+              </button>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-semibold text-muted">
+                Быстрые шаблоны
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {BUILTIN_TEMPLATE_META.map((tpl) => (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    onClick={() => setNpCustomLayout(buildBuiltinNpTemplate(tpl.id))}
+                    className="rounded-full bg-surface-2/75 px-3 py-1 text-xs font-medium text-fg/85 ring-1 ring-border/40 transition-colors hover:bg-hover hover:text-fg"
+                  >
+                    {tpl.name}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {npCustomPresets.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-semibold text-muted">
+                  Мои пресеты
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {npCustomPresets.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => applyNpCustomPreset(preset.id)}
+                      className={`rounded-full px-3 py-1 text-xs font-medium ring-1 transition-colors ${
+                        preset.id === npActivePresetId
+                          ? "bg-accent/20 text-accent ring-accent/50"
+                          : "bg-surface-2/75 text-fg/85 ring-border/40 hover:bg-hover hover:text-fg"
+                      }`}
+                    >
+                      {preset.name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {effectiveMode === "standard" && (
           <>
             <SettingsRow
               id={domId("setting-np-controls-on-cover")}
@@ -137,7 +239,7 @@ export function NowPlayingViewModule({
           </>
         )}
 
-        {npFocusMode === "modern" && (
+        {effectiveMode === "modern" && (
           <>
             <SettingsPickerRow
               id={domId("setting-np-modern-no-lyrics-pos")}
