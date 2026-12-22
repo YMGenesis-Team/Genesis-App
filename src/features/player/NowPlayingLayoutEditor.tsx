@@ -40,9 +40,11 @@ import {
   buildBuiltinNpTemplate,
   cloneLayoutConfig,
   computeAnchorOffsetForPosition,
+  computeResizeSnap,
   computeSnap,
   createDefaultLayer,
   exportNpLayoutJson,
+  getDescendantLayerIds,
   getEffectiveLayerSpec,
   getRectAnchorCoords,
   getValidAnchorTargets,
@@ -62,6 +64,7 @@ import {
   type NpLayerBackdrop,
   type NpLayerKind,
   type NpLayoutLayer,
+  type NpResizeHandle,
   type NpVisibilityCondition,
   type ResolvedLayerState,
   type SnapGuide,
@@ -77,7 +80,7 @@ import {
   getLayerDisplayName,
 } from "./npCustomLayoutLabels";
 
-type ResizeHandle = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
+type ResizeHandle = NpResizeHandle;
 
 interface DragState {
   mode: "move" | "resize";
@@ -87,7 +90,17 @@ interface DragState {
   startPointerY: number;
   startRect: LayoutRect;
   startAnchor: LayerAnchor;
+  startScale: number;
   editingFocus: boolean;
+  initialDraft: NpCustomLayoutConfig;
+  snapOtherRects: LayoutRect[];
+  startResolvedMap: Map<string, ResolvedLayerState>;
+}
+
+interface EditorHistoryState {
+  draft: NpCustomLayoutConfig;
+  past: NpCustomLayoutConfig[];
+  future: NpCustomLayoutConfig[];
 }
 
 const MAX_HISTORY = 60;
@@ -167,12 +180,18 @@ export function NowPlayingLayoutEditor({
     })),
   );
 
-  // History state (undo / redo)
-  const [draft, setDraft] = useState<NpCustomLayoutConfig>(() =>
-    cloneLayoutConfig(npCustomLayout),
+  // Atomic history state (undo / redo) — StrictMode safe with zero nested setState
+  const [history, setHistory] = useState<EditorHistoryState>(() => ({
+    draft: cloneLayoutConfig(npCustomLayout),
+    past: [],
+    future: [],
+  }));
+  const { draft, past, future } = history;
+  const [pendingActivePresetId, setPendingActivePresetId] = useState<string | null>(
+    () => npActivePresetId,
   );
-  const [past, setPast] = useState<NpCustomLayoutConfig[]>([]);
-  const [future, setFuture] = useState<NpCustomLayoutConfig[]>([]);
+  const dragHistoryRecordedRef = useRef(false);
+  const sliderHistoryRecordedRef = useRef(false);
 
   const [selectedId, setSelectedId] = useState<string | null>(
     () => npCustomLayout.layers[0]?.id ?? null,
@@ -241,46 +260,66 @@ export function NowPlayingLayoutEditor({
 
   const commitDraft = useCallback(
     (updater: (prev: NpCustomLayoutConfig) => NpCustomLayoutConfig, recordHistory = true) => {
-      setDraft((prev) => {
-        const next = updater(prev);
-        if (next === prev) return prev;
-        if (recordHistory) {
-          setPast((p) => [...p.slice(-(MAX_HISTORY - 1)), cloneLayoutConfig(prev)]);
-          setFuture([]);
+      setHistory((h) => {
+        const next = updater(h.draft);
+        if (next === h.draft) return h;
+        if (!recordHistory) {
+          return { ...h, draft: next };
         }
-        return next;
+        return {
+          draft: next,
+          past: [...h.past.slice(-(MAX_HISTORY - 1)), cloneLayoutConfig(h.draft)],
+          future: [],
+        };
       });
     },
     [],
   );
 
   const pushHistorySnapshot = useCallback((snapshot: NpCustomLayoutConfig) => {
-    setPast((p) => [...p.slice(-(MAX_HISTORY - 1)), cloneLayoutConfig(snapshot)]);
-    setFuture([]);
+    setHistory((h) => ({
+      ...h,
+      past: [...h.past.slice(-(MAX_HISTORY - 1)), cloneLayoutConfig(snapshot)],
+      future: [],
+    }));
   }, []);
 
   const handleUndo = useCallback(() => {
-    setPast((p) => {
-      if (p.length === 0) return p;
-      const previous = p[p.length - 1];
-      setDraft((cur) => {
-        setFuture((f) => [cloneLayoutConfig(cur), ...f.slice(0, MAX_HISTORY - 1)]);
-        return previous;
-      });
-      return p.slice(0, -1);
+    setHistory((h) => {
+      if (h.past.length === 0) return h;
+      const previous = h.past[h.past.length - 1];
+      return {
+        draft: previous,
+        past: h.past.slice(0, -1),
+        future: [cloneLayoutConfig(h.draft), ...h.future.slice(0, MAX_HISTORY - 1)],
+      };
     });
   }, []);
 
   const handleRedo = useCallback(() => {
-    setFuture((f) => {
-      if (f.length === 0) return f;
-      const next = f[0];
-      setDraft((cur) => {
-        setPast((p) => [...p.slice(-(MAX_HISTORY - 1)), cloneLayoutConfig(cur)]);
-        return next;
-      });
-      return f.slice(1);
+    setHistory((h) => {
+      if (h.future.length === 0) return h;
+      const next = h.future[0];
+      return {
+        draft: next,
+        past: [...h.past.slice(-(MAX_HISTORY - 1)), cloneLayoutConfig(h.draft)],
+        future: h.future.slice(1),
+      };
     });
+  }, []);
+
+  const beginSliderHistory = useCallback(() => {
+    if (sliderHistoryRecordedRef.current) return;
+    sliderHistoryRecordedRef.current = true;
+    setHistory((h) => ({
+      ...h,
+      past: [...h.past.slice(-(MAX_HISTORY - 1)), cloneLayoutConfig(h.draft)],
+      future: [],
+    }));
+  }, []);
+
+  const endSliderHistory = useCallback(() => {
+    sliderHistoryRecordedRef.current = false;
   }, []);
 
   const updateLayer = useCallback(
@@ -416,19 +455,22 @@ export function NowPlayingLayoutEditor({
           target.isContentEditable);
 
       const mod = e.ctrlKey || e.metaKey;
-      if (mod && e.key.toLowerCase() === "z" && !e.shiftKey) {
+      const isZ = e.code === "KeyZ" || e.key.toLowerCase() === "z";
+      const isY = e.code === "KeyY" || e.key.toLowerCase() === "y";
+      const isD = e.code === "KeyD" || e.key.toLowerCase() === "d";
+      if (mod && isZ && !e.shiftKey) {
         if (isInput) return;
         e.preventDefault();
         handleUndo();
         return;
       }
-      if (mod && (e.key.toLowerCase() === "y" || (e.key.toLowerCase() === "z" && e.shiftKey))) {
+      if (mod && (isY || (isZ && e.shiftKey))) {
         if (isInput) return;
         e.preventDefault();
         handleRedo();
         return;
       }
-      if (mod && e.key.toLowerCase() === "d" && selectedId && !isInput) {
+      if (mod && isD && selectedId && !isInput) {
         e.preventDefault();
         duplicateLayer(selectedId);
         return;
@@ -468,17 +510,28 @@ export function NowPlayingLayoutEditor({
       else return;
 
       e.preventDefault();
+      if (previewFocus && layer.focusBehavior !== "custom") {
+        // Do not silently mutate normal-mode coordinates while previewing focus
+        return;
+      }
       const editingFocus = previewFocus && layer.focusBehavior === "custom";
       updateLayer(selectedId, (l) => {
-        if (editingFocus && l.focusOverride) {
+        if (editingFocus) {
+          const fo = l.focusOverride ?? {
+            anchor: { ...l.anchor },
+            width: l.width,
+            height: l.height,
+            scale: l.style.scale,
+            opacity: l.style.opacity,
+          };
           return {
             ...l,
             focusOverride: {
-              ...l.focusOverride,
+              ...fo,
               anchor: {
-                ...l.focusOverride.anchor,
-                offsetX: l.focusOverride.anchor.offsetX + dx,
-                offsetY: l.focusOverride.anchor.offsetY + dy,
+                ...fo.anchor,
+                offsetX: fo.anchor.offsetX + dx,
+                offsetY: fo.anchor.offsetY + dy,
               },
             },
           };
@@ -530,10 +583,20 @@ export function NowPlayingLayoutEditor({
       return;
     }
 
-    pushHistorySnapshot(draft);
     const activeAnchor =
       editingFocus && layer.focusOverride ? layer.focusOverride.anchor : layer.anchor;
 
+    // Exclude this layer AND all its transitive anchored descendants from snap targets
+    // so dragging a parent never snaps to its own moving children.
+    const descendants = getDescendantLayerIds(draft.layers, layer.id, editingFocus);
+    const snapOtherRects: LayoutRect[] = [];
+    for (const [id, st] of resolvedMap.entries()) {
+      if (id === layer.id || descendants.has(id)) continue;
+      if (!st.layer.visible || st.hiddenByFocus || st.hiddenByCondition) continue;
+      snapOtherRects.push(st.rect);
+    }
+
+    dragHistoryRecordedRef.current = false;
     setDragging({
       mode,
       handle,
@@ -542,7 +605,11 @@ export function NowPlayingLayoutEditor({
       startPointerY: e.clientY,
       startRect: { ...state.rect },
       startAnchor: { ...activeAnchor },
+      startScale: state.scale || 1,
       editingFocus,
+      initialDraft: cloneLayoutConfig(draft),
+      snapOtherRects,
+      startResolvedMap: new Map(resolvedMap),
     });
   };
 
@@ -552,6 +619,13 @@ export function NowPlayingLayoutEditor({
     const onPointerMove = (e: PointerEvent) => {
       const dx = e.clientX - dragging.startPointerX;
       const dy = e.clientY - dragging.startPointerY;
+      if (dx === 0 && dy === 0) return;
+
+      // Record undo snapshot lazily on first actual movement so simple clicks don't pollute history
+      if (!dragHistoryRecordedRef.current) {
+        dragHistoryRecordedRef.current = true;
+        pushHistorySnapshot(dragging.initialDraft);
+      }
 
       if (dragging.mode === "move") {
         const rawRect: LayoutRect = {
@@ -565,13 +639,7 @@ export function NowPlayingLayoutEditor({
         let finalY = rawRect.y;
 
         if (snapEnabled && !e.altKey) {
-          const otherRects: LayoutRect[] = [];
-          for (const [id, st] of resolvedMap.entries()) {
-            if (id === dragging.layerId) continue;
-            if (!st.layer.visible || st.hiddenByFocus || st.hiddenByCondition) continue;
-            otherRects.push(st.rect);
-          }
-          const snapped = computeSnap(rawRect, canvasSize, otherRects, {
+          const snapped = computeSnap(rawRect, canvasSize, dragging.snapOtherRects, {
             threshold: 7,
             gridSize: 16,
             snapToGrid: showGrid,
@@ -591,11 +659,18 @@ export function NowPlayingLayoutEditor({
         updateLayer(
           dragging.layerId,
           (l) => {
-            if (dragging.editingFocus && l.focusOverride) {
+            if (dragging.editingFocus) {
+              const fo = l.focusOverride ?? {
+                anchor: { ...l.anchor },
+                width: l.width,
+                height: l.height,
+                scale: l.style.scale,
+                opacity: l.style.opacity,
+              };
               return {
                 ...l,
                 focusOverride: {
-                  ...l.focusOverride,
+                  ...fo,
                   anchor: {
                     ...dragging.startAnchor,
                     offsetX: dragging.startAnchor.offsetX + deltaX,
@@ -617,25 +692,36 @@ export function NowPlayingLayoutEditor({
         );
       } else if (dragging.mode === "resize" && dragging.handle) {
         const h = dragging.handle;
+        const invScale = dragging.startScale > 0 ? 1 / dragging.startScale : 1;
+        const sdx = dx * invScale;
+        const sdy = dy * invScale;
+
         let x = dragging.startRect.x;
         let y = dragging.startRect.y;
         let w = dragging.startRect.width;
         let height = dragging.startRect.height;
 
-        if (h.includes("e")) w = Math.max(28, dragging.startRect.width + dx);
-        if (h.includes("s")) height = Math.max(24, dragging.startRect.height + dy);
+        if (h.includes("e")) w = Math.max(28, dragging.startRect.width + sdx);
+        if (h.includes("s")) height = Math.max(24, dragging.startRect.height + sdy);
         if (h.includes("w")) {
-          const nextW = Math.max(28, dragging.startRect.width - dx);
+          const nextW = Math.max(28, dragging.startRect.width - sdx);
           x = dragging.startRect.x + (dragging.startRect.width - nextW);
           w = nextW;
         }
         if (h.includes("n")) {
-          const nextH = Math.max(24, dragging.startRect.height - dy);
+          const nextH = Math.max(24, dragging.startRect.height - sdy);
           y = dragging.startRect.y + (dragging.startRect.height - nextH);
           height = nextH;
         }
 
-        // Aspect lock when Shift is held on corner resize
+        let nextRect: LayoutRect = {
+          x: Math.round(x),
+          y: Math.round(y),
+          width: Math.round(w),
+          height: Math.round(height),
+        };
+
+        // Apply magnetic edge snapping when Shift aspect-lock is not active
         const isCorner = h.length === 2;
         if (e.shiftKey && isCorner && dragging.startRect.height > 0) {
           const aspect = dragging.startRect.width / dragging.startRect.height;
@@ -643,15 +729,32 @@ export function NowPlayingLayoutEditor({
           if (h.includes("n")) {
             y = dragging.startRect.y + (dragging.startRect.height - nextH);
           }
-          height = nextH;
+          nextRect = {
+            x: Math.round(x),
+            y: Math.round(y),
+            width: Math.round(w),
+            height: nextH,
+          };
+          setGuides([]);
+        } else if (snapEnabled && !e.altKey && dragging.startScale === 1) {
+          const snapped = computeResizeSnap(
+            nextRect,
+            h,
+            canvasSize,
+            dragging.snapOtherRects,
+            {
+              threshold: 7,
+              gridSize: 16,
+              snapToGrid: showGrid,
+              snapToEdges: true,
+              snapToElements: true,
+            },
+          );
+          nextRect = snapped.rect;
+          setGuides(snapped.guides);
+        } else {
+          setGuides([]);
         }
-
-        const nextRect: LayoutRect = {
-          x: Math.round(x),
-          y: Math.round(y),
-          width: Math.round(w),
-          height: Math.round(height),
-        };
 
         const anchorBase =
           dragging.startAnchor.type === "element"
@@ -671,7 +774,7 @@ export function NowPlayingLayoutEditor({
           nextRect,
           anchorBase,
           canvasSize,
-          resolvedMap,
+          dragging.startResolvedMap,
         );
 
         updateLayer(
@@ -681,11 +784,18 @@ export function NowPlayingLayoutEditor({
               anchorBase.type === "element"
                 ? { ...anchorBase, ...nextOffsets }
                 : { ...anchorBase, ...nextOffsets };
-            if (dragging.editingFocus && l.focusOverride) {
+            if (dragging.editingFocus) {
+              const fo = l.focusOverride ?? {
+                anchor: { ...l.anchor },
+                width: l.width,
+                height: l.height,
+                scale: l.style.scale,
+                opacity: l.style.opacity,
+              };
               return {
                 ...l,
                 focusOverride: {
-                  ...l.focusOverride,
+                  ...fo,
                   width: nextRect.width,
                   height: nextRect.height,
                   anchor: nextAnchor,
@@ -717,9 +827,12 @@ export function NowPlayingLayoutEditor({
       window.removeEventListener("pointerup", onPointerUp);
       window.removeEventListener("pointercancel", onPointerUp);
     };
-  }, [dragging, snapEnabled, showGrid, resolvedMap, canvasSize, updateLayer]);
+  }, [dragging, snapEnabled, showGrid, canvasSize, updateLayer, pushHistorySnapshot]);
 
   const handleSaveAndClose = () => {
+    if (pendingActivePresetId && pendingActivePresetId !== npActivePresetId) {
+      applyNpCustomPreset(pendingActivePresetId);
+    }
     setNpCustomLayout(draft);
     closeNpLayoutEditor();
   };
@@ -792,6 +905,9 @@ export function NowPlayingLayoutEditor({
   // Active editing spec for inspector
   const inspectorEditingFocus = Boolean(
     selectedLayer && previewFocus && selectedLayer.focusBehavior === "custom",
+  );
+  const inspectorFocusLocked = Boolean(
+    selectedLayer && previewFocus && selectedLayer.focusBehavior !== "custom",
   );
   const inspectorSpec = selectedLayer
     ? getEffectiveLayerSpec(selectedLayer, inspectorEditingFocus)
@@ -947,6 +1063,10 @@ export function NowPlayingLayoutEditor({
           const canMove =
             !layer.locked &&
             (!previewFocus || layer.focusBehavior === "custom");
+          const visualW = state.rect.width * state.scale;
+          const visualH = state.rect.height * state.scale;
+          const visualX = state.rect.x + (state.rect.width - visualW) / 2;
+          const visualY = state.rect.y + (state.rect.height - visualH) / 2;
 
           return (
             <div
@@ -958,10 +1078,10 @@ export function NowPlayingLayoutEditor({
               }
               style={{
                 position: "absolute",
-                left: `${state.rect.x}px`,
-                top: `${state.rect.y}px`,
-                width: `${state.rect.width}px`,
-                height: `${state.rect.height}px`,
+                left: `${visualX}px`,
+                top: `${visualY}px`,
+                width: `${visualW}px`,
+                height: `${visualH}px`,
                 zIndex: isSelected ? 300 : layer.zIndex,
                 cursor: layer.locked
                   ? "not-allowed"
@@ -1111,7 +1231,7 @@ export function NowPlayingLayoutEditor({
                 ) : (
                   <div className="max-h-44 space-y-1 overflow-y-auto pr-0.5">
                     {npCustomPresets.map((p) => {
-                      const isActive = p.id === npActivePresetId;
+                      const isActive = p.id === pendingActivePresetId;
                       const isRenaming = renamingPresetId === p.id;
                       return (
                         <div
@@ -1146,8 +1266,9 @@ export function NowPlayingLayoutEditor({
                             <button
                               type="button"
                               onClick={() => {
-                                applyNpCustomPreset(p.id);
+                                setPendingActivePresetId(p.id);
                                 commitDraft(() => cloneLayoutConfig(p.layout));
+                                setSelectedId(p.layout.layers[0]?.id ?? null);
                                 setPresetsOpen(false);
                               }}
                               className="min-w-0 flex-1 truncate text-left font-medium text-fg"
@@ -1581,7 +1702,7 @@ export function NowPlayingLayoutEditor({
               </div>
 
               {/* Geometry */}
-              <div className="space-y-2">
+              <div className={`space-y-2 ${inspectorFocusLocked ? "pointer-events-none opacity-45" : ""}`}>
                 <div className="text-[10px] font-bold uppercase tracking-wider text-muted">
                   Позиция и размер {inspectorEditingFocus ? "(в фокусе)" : ""}
                 </div>
@@ -1696,7 +1817,7 @@ export function NowPlayingLayoutEditor({
               <div className="h-px bg-border/40" />
 
               {/* Anchor System */}
-              <div className="space-y-2.5">
+              <div className={`space-y-2.5 ${inspectorFocusLocked ? "pointer-events-none opacity-45" : ""}`}>
                 <div className="text-[10px] font-bold uppercase tracking-wider text-muted">
                   Привязка {inspectorEditingFocus ? "(в фокусе)" : ""}
                 </div>
@@ -2002,7 +2123,7 @@ export function NowPlayingLayoutEditor({
                 </div>
 
                 {/* Opacity */}
-                <label className="block space-y-1">
+                <label className={`block space-y-1 ${inspectorFocusLocked ? "pointer-events-none opacity-45" : ""}`}>
                   <div className="flex justify-between text-[11px]">
                     <span className="text-muted">Прозрачность</span>
                     <span className="font-mono text-fg">
@@ -2014,24 +2135,32 @@ export function NowPlayingLayoutEditor({
                     min={0}
                     max={100}
                     value={Math.round(inspectorSpec.opacity * 100)}
+                    onPointerDown={beginSliderHistory}
+                    onPointerUp={endSliderHistory}
+                    onPointerCancel={endSliderHistory}
+                    onBlur={endSliderHistory}
                     onChange={(e) => {
                       const v = Number(e.target.value) / 100;
-                      updateLayer(selectedLayer.id, (l) => {
-                        if (inspectorEditingFocus && l.focusOverride) {
-                          return {
-                            ...l,
-                            focusOverride: { ...l.focusOverride, opacity: v },
-                          };
-                        }
-                        return { ...l, style: { ...l.style, opacity: v } };
-                      });
+                      updateLayer(
+                        selectedLayer.id,
+                        (l) => {
+                          if (inspectorEditingFocus && l.focusOverride) {
+                            return {
+                              ...l,
+                              focusOverride: { ...l.focusOverride, opacity: v },
+                            };
+                          }
+                          return { ...l, style: { ...l.style, opacity: v } };
+                        },
+                        false,
+                      );
                     }}
                     className="w-full accent-accent"
                   />
                 </label>
 
                 {/* Scale */}
-                <label className="block space-y-1">
+                <label className={`block space-y-1 ${inspectorFocusLocked ? "pointer-events-none opacity-45" : ""}`}>
                   <div className="flex justify-between text-[11px]">
                     <span className="text-muted">Масштаб</span>
                     <span className="font-mono text-fg">
@@ -2044,17 +2173,25 @@ export function NowPlayingLayoutEditor({
                     max={220}
                     step={5}
                     value={Math.round(inspectorSpec.scale * 100)}
+                    onPointerDown={beginSliderHistory}
+                    onPointerUp={endSliderHistory}
+                    onPointerCancel={endSliderHistory}
+                    onBlur={endSliderHistory}
                     onChange={(e) => {
                       const v = Number(e.target.value) / 100;
-                      updateLayer(selectedLayer.id, (l) => {
-                        if (inspectorEditingFocus && l.focusOverride) {
-                          return {
-                            ...l,
-                            focusOverride: { ...l.focusOverride, scale: v },
-                          };
-                        }
-                        return { ...l, style: { ...l.style, scale: v } };
-                      });
+                      updateLayer(
+                        selectedLayer.id,
+                        (l) => {
+                          if (inspectorEditingFocus && l.focusOverride) {
+                            return {
+                              ...l,
+                              focusOverride: { ...l.focusOverride, scale: v },
+                            };
+                          }
+                          return { ...l, style: { ...l.style, scale: v } };
+                        },
+                        false,
+                      );
                     }}
                     className="w-full accent-accent"
                   />
@@ -2148,11 +2285,19 @@ export function NowPlayingLayoutEditor({
                     min={0}
                     max={48}
                     value={Math.min(48, selectedLayer.style.borderRadius)}
+                    onPointerDown={beginSliderHistory}
+                    onPointerUp={endSliderHistory}
+                    onPointerCancel={endSliderHistory}
+                    onBlur={endSliderHistory}
                     onChange={(e) =>
-                      updateLayer(selectedLayer.id, (l) => ({
-                        ...l,
-                        style: { ...l.style, borderRadius: Number(e.target.value) },
-                      }))
+                      updateLayer(
+                        selectedLayer.id,
+                        (l) => ({
+                          ...l,
+                          style: { ...l.style, borderRadius: Number(e.target.value) },
+                        }),
+                        false,
+                      )
                     }
                     className="w-full accent-accent"
                   />
@@ -2171,11 +2316,19 @@ export function NowPlayingLayoutEditor({
                     min={0}
                     max={32}
                     value={selectedLayer.style.padding}
+                    onPointerDown={beginSliderHistory}
+                    onPointerUp={endSliderHistory}
+                    onPointerCancel={endSliderHistory}
+                    onBlur={endSliderHistory}
                     onChange={(e) =>
-                      updateLayer(selectedLayer.id, (l) => ({
-                        ...l,
-                        style: { ...l.style, padding: Number(e.target.value) },
-                      }))
+                      updateLayer(
+                        selectedLayer.id,
+                        (l) => ({
+                          ...l,
+                          style: { ...l.style, padding: Number(e.target.value) },
+                        }),
+                        false,
+                      )
                     }
                     className="w-full accent-accent"
                   />

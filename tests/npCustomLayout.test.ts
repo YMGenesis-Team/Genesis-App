@@ -2,9 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   buildBuiltinNpTemplate,
+  computeResizeSnap,
   computeSnap,
   createDefaultLayer,
   exportNpLayoutJson,
+  getDescendantLayerIds,
   getValidAnchorTargets,
   normalizeNpCustomLayout,
   normalizeNpCustomPresets,
@@ -347,4 +349,75 @@ test("exportNpLayoutJson and parseNpLayoutJson roundtrip and reject invalid payl
     { id: "p1", name: "Duplicate", layout: tpl },
   ]);
   assert.equal(presets.length, 1);
+});
+
+test("getDescendantLayerIds returns all transitive children and excludes unrelated layers", () => {
+  const tpl = buildBuiltinNpTemplate("standard");
+  const coverDescendants = getDescendantLayerIds(tpl.layers, "cover", false);
+  assert.equal(coverDescendants.has("cover"), false);
+  assert.equal(coverDescendants.has("title"), true);
+  assert.equal(coverDescendants.has("artist"), true);
+  assert.equal(coverDescendants.has("timeline"), true);
+  assert.equal(coverDescendants.has("collapse_btn"), false);
+});
+
+test("computeResizeSnap snaps resizing edges to center, elements, and grid while respecting min bounds", () => {
+  const canvas = { width: 1000, height: 800 };
+  // East edge near screen center (x=500): rect x=300, width=196 -> right=496 (4px from 500)
+  const snapCenter = computeResizeSnap(
+    { x: 300, y: 100, width: 196, height: 100 },
+    "e",
+    canvas,
+    [],
+    { threshold: 7 },
+  );
+  assert.equal(snapCenter.rect.width, 200);
+  assert.equal(snapCenter.guides.length, 1);
+  assert.equal(snapCenter.guides[0].position, 500);
+
+  // West edge near another element's right edge (x=250): rect x=255, width=100 -> left snaps to 250, width becomes 105
+  const snapElem = computeResizeSnap(
+    { x: 255, y: 100, width: 100, height: 100 },
+    "w",
+    canvas,
+    [{ x: 150, y: 100, width: 100, height: 100 }],
+    { threshold: 7 },
+  );
+  assert.equal(snapElem.rect.x, 250);
+  assert.equal(snapElem.rect.width, 105);
+
+  // Grid snap on south edge
+  const snapGrid = computeResizeSnap(
+    { x: 100, y: 100, width: 100, height: 103 },
+    "s",
+    canvas,
+    [],
+    { snapToEdges: false, snapToElements: false, snapToGrid: true, gridSize: 16 },
+  );
+  assert.equal(snapGrid.rect.y + snapGrid.rect.height, 208);
+});
+
+test("normalizeNpCustomLayout synthesizes focusOverride when focusBehavior is custom without override", () => {
+  const normalized = normalizeNpCustomLayout({
+    version: 1,
+    layers: [
+      {
+        id: "cover",
+        kind: "cover",
+        width: 300,
+        height: 300,
+        focusBehavior: "custom",
+        anchor: { type: "screen", point: "center", selfPoint: "center", offsetX: 10, offsetY: -20 },
+        style: { opacity: 0.9, scale: 1.1, align: "center", backdrop: "none", borderRadius: 20, padding: 0 },
+      },
+    ],
+  });
+  assert.equal(normalized.layers.length, 1);
+  assert.equal(normalized.layers[0].focusBehavior, "custom");
+  assert.ok(normalized.layers[0].focusOverride);
+  assert.equal(normalized.layers[0].focusOverride?.width, 300);
+  assert.equal(normalized.layers[0].focusOverride?.height, 300);
+  assert.equal(normalized.layers[0].focusOverride?.scale, 1.1);
+  assert.equal(normalized.layers[0].focusOverride?.opacity, 0.9);
+  assert.equal(normalized.layers[0].focusOverride?.anchor.offsetX, 10);
 });

@@ -300,6 +300,43 @@ export function getValidAnchorTargets(
   );
 }
 
+/**
+ * Returns the set of all layer IDs whose anchor chain transitively depends on `rootId`.
+ * Used to exclude anchored children/descendants from magnetic snap targets when moving/resizing `rootId`.
+ */
+export function getDescendantLayerIds(
+  layers: ReadonlyArray<Pick<NpLayoutLayer, "id" | "anchor" | "focusBehavior" | "focusOverride">>,
+  rootId: string,
+  useFocusAnchor = false,
+): Set<string> {
+  const childrenByParent = new Map<string, string[]>();
+  for (const l of layers) {
+    const anchor =
+      useFocusAnchor && l.focusBehavior === "custom" && l.focusOverride
+        ? l.focusOverride.anchor
+        : l.anchor;
+    if (anchor.type === "element" && anchor.targetId && anchor.targetId !== l.id) {
+      const list = childrenByParent.get(anchor.targetId);
+      if (list) list.push(l.id);
+      else childrenByParent.set(anchor.targetId, [l.id]);
+    }
+  }
+  const descendants = new Set<string>();
+  const queue: string[] = [rootId];
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    const kids = childrenByParent.get(cur);
+    if (!kids) continue;
+    for (const kid of kids) {
+      if (!descendants.has(kid) && kid !== rootId) {
+        descendants.add(kid);
+        queue.push(kid);
+      }
+    }
+  }
+  return descendants;
+}
+
 export function matchesVisibilityCondition(
   condition: NpVisibilityCondition,
   ctx: Pick<LayoutContextState, "hasLyrics" | "hasQueue">,
@@ -657,6 +694,165 @@ export function computeSnap(
   }
 
   return { x: Math.round(outX), y: Math.round(outY), guides };
+}
+
+export type NpResizeHandle = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
+
+/**
+ * Magnetic snap engine for resizing an element from any of the 8 handles.
+ */
+export function computeResizeSnap(
+  rect: LayoutRect,
+  handle: NpResizeHandle,
+  canvas: CanvasSize,
+  otherRects: ReadonlyArray<LayoutRect>,
+  options: SnapOptions = {},
+): { rect: LayoutRect; guides: SnapGuide[] } {
+  const threshold = options.threshold ?? 7;
+  const gridSize = options.gridSize ?? 8;
+  const snapToGrid = options.snapToGrid ?? false;
+  const snapToEdges = options.snapToEdges ?? true;
+  const snapToElements = options.snapToElements ?? true;
+  const edgeMargin = options.edgeMargin ?? 24;
+
+  const xCandidates: Array<{ pos: number; kind: SnapGuide["kind"]; start: number; end: number }> = [];
+  const yCandidates: Array<{ pos: number; kind: SnapGuide["kind"]; start: number; end: number }> = [];
+
+  if (snapToEdges) {
+    xCandidates.push(
+      { pos: canvas.width / 2, kind: "center", start: 0, end: canvas.height },
+      { pos: edgeMargin, kind: "edge", start: 0, end: canvas.height },
+      { pos: canvas.width - edgeMargin, kind: "edge", start: 0, end: canvas.height },
+      { pos: 0, kind: "edge", start: 0, end: canvas.height },
+      { pos: canvas.width, kind: "edge", start: 0, end: canvas.height },
+    );
+    yCandidates.push(
+      { pos: canvas.height / 2, kind: "center", start: 0, end: canvas.width },
+      { pos: edgeMargin, kind: "edge", start: 0, end: canvas.width },
+      { pos: canvas.height - edgeMargin, kind: "edge", start: 0, end: canvas.width },
+      { pos: 0, kind: "edge", start: 0, end: canvas.width },
+      { pos: canvas.height, kind: "edge", start: 0, end: canvas.width },
+    );
+  }
+
+  if (snapToElements) {
+    for (const r of otherRects) {
+      const minY = Math.min(r.y, rect.y);
+      const maxY = Math.max(r.y + r.height, rect.y + rect.height);
+      const minX = Math.min(r.x, rect.x);
+      const maxX = Math.max(r.x + r.width, rect.x + rect.width);
+      xCandidates.push(
+        { pos: r.x, kind: "element", start: minY, end: maxY },
+        { pos: r.x + r.width / 2, kind: "element", start: minY, end: maxY },
+        { pos: r.x + r.width, kind: "element", start: minY, end: maxY },
+      );
+      yCandidates.push(
+        { pos: r.y, kind: "element", start: minX, end: maxX },
+        { pos: r.y + r.height / 2, kind: "element", start: minX, end: maxX },
+        { pos: r.y + r.height, kind: "element", start: minX, end: maxX },
+      );
+    }
+  }
+
+  let left = rect.x;
+  let right = rect.x + rect.width;
+  let top = rect.y;
+  let bottom = rect.y + rect.height;
+  const guides: SnapGuide[] = [];
+
+  if (handle.includes("w") || handle.includes("e")) {
+    const movingEdge = handle.includes("w") ? left : right;
+    let bestDiff = Number.POSITIVE_INFINITY;
+    let bestGuide: SnapGuide | null = null;
+    for (const cand of xCandidates) {
+      const diff = cand.pos - movingEdge;
+      if (Math.abs(diff) <= threshold && Math.abs(diff) < Math.abs(bestDiff)) {
+        bestDiff = diff;
+        bestGuide = {
+          orientation: "vertical",
+          position: cand.pos,
+          start: cand.start,
+          end: cand.end,
+          kind: cand.kind,
+        };
+      }
+    }
+    if (bestGuide) {
+      if (handle.includes("w")) {
+        const candidateLeft = left + bestDiff;
+        if (right - candidateLeft >= 28) {
+          left = candidateLeft;
+          guides.push(bestGuide);
+        }
+      } else {
+        const candidateRight = right + bestDiff;
+        if (candidateRight - left >= 28) {
+          right = candidateRight;
+          guides.push(bestGuide);
+        }
+      }
+    } else if (snapToGrid && gridSize > 1) {
+      if (handle.includes("w")) {
+        const candidateLeft = Math.round(left / gridSize) * gridSize;
+        if (right - candidateLeft >= 28) left = candidateLeft;
+      } else {
+        const candidateRight = Math.round(right / gridSize) * gridSize;
+        if (candidateRight - left >= 28) right = candidateRight;
+      }
+    }
+  }
+
+  if (handle.includes("n") || handle.includes("s")) {
+    const movingEdge = handle.includes("n") ? top : bottom;
+    let bestDiff = Number.POSITIVE_INFINITY;
+    let bestGuide: SnapGuide | null = null;
+    for (const cand of yCandidates) {
+      const diff = cand.pos - movingEdge;
+      if (Math.abs(diff) <= threshold && Math.abs(diff) < Math.abs(bestDiff)) {
+        bestDiff = diff;
+        bestGuide = {
+          orientation: "horizontal",
+          position: cand.pos,
+          start: cand.start,
+          end: cand.end,
+          kind: cand.kind,
+        };
+      }
+    }
+    if (bestGuide) {
+      if (handle.includes("n")) {
+        const candidateTop = top + bestDiff;
+        if (bottom - candidateTop >= 24) {
+          top = candidateTop;
+          guides.push(bestGuide);
+        }
+      } else {
+        const candidateBottom = bottom + bestDiff;
+        if (candidateBottom - top >= 24) {
+          bottom = candidateBottom;
+          guides.push(bestGuide);
+        }
+      }
+    } else if (snapToGrid && gridSize > 1) {
+      if (handle.includes("n")) {
+        const candidateTop = Math.round(top / gridSize) * gridSize;
+        if (bottom - candidateTop >= 24) top = candidateTop;
+      } else {
+        const candidateBottom = Math.round(bottom / gridSize) * gridSize;
+        if (candidateBottom - top >= 24) bottom = candidateBottom;
+      }
+    }
+  }
+
+  return {
+    rect: {
+      x: Math.round(left),
+      y: Math.round(top),
+      width: Math.max(28, Math.round(right - left)),
+      height: Math.max(24, Math.round(bottom - top)),
+    },
+    guides,
+  };
 }
 
 export function getDefaultLayerSize(kind: NpLayerKind): { width: number; height: number } {
@@ -1973,6 +2169,14 @@ export function normalizeNpCustomLayout(val: unknown): NpCustomLayoutConfig {
         height: Math.round(clampNum(fo.height, 24, 1800, height)),
         scale: clampNum(fo.scale, 0.4, 2.5, style.scale),
         opacity: clampNum(fo.opacity, 0, 1, style.opacity),
+      };
+    } else if (focusBehavior === "custom") {
+      focusOverride = {
+        anchor: { ...anchor },
+        width,
+        height,
+        scale: style.scale,
+        opacity: style.opacity,
       };
     }
 

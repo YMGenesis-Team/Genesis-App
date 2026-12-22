@@ -85,11 +85,18 @@ export function NowPlayingCustomRenderer({
         if (!state) return null;
 
         const isHidden = state.hiddenByFocus || state.hiddenByCondition;
-        if (isHidden && (!editMode || !showGhostedInEdit)) {
+        if (state.hiddenByCondition && (!editMode || !showGhostedInEdit)) {
+          return null;
+        }
+        if (state.hiddenByFocus && editMode && !showGhostedInEdit) {
           return null;
         }
 
-        const effectiveOpacity = isHidden ? 0.18 : state.opacity;
+        const effectiveOpacity = isHidden
+          ? editMode
+            ? 0.18
+            : 0
+          : state.opacity;
         const backdropClass =
           layer.style.backdrop === "glass"
             ? "bg-surface/55 backdrop-blur-md ring-1 ring-border/40"

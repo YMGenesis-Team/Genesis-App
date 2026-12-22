@@ -61,7 +61,7 @@ import { AudioBackdrop3D } from "../three/AudioBackdrop3D";
 import { NowPlayingCoverArt } from "./NowPlayingCoverArt";
 import { NowPlayingCustomRenderer } from "./NowPlayingCustomRenderer";
 import { NowPlayingLayoutEditor } from "./NowPlayingLayoutEditor";
-import type { NpLayoutLayer } from "./npCustomLayout";
+import type { NpLayoutLayer, ResolvedLayerState } from "./npCustomLayout";
 import { NP_BUTTON_LABELS } from "./npCustomLayoutLabels";
 import { VolumeControl } from "./VolumeControl";
 import { WaveTimeline } from "./WaveTimeline";
@@ -1562,7 +1562,7 @@ export function NowPlayingOverlay() {
     );
   };
 
-  const renderCustomSlot = (layer: NpLayoutLayer) => {
+  const renderCustomSlot = (layer: NpLayoutLayer, state: ResolvedLayerState) => {
     const align = layer.style.align;
     const justifyCls =
       align === "left"
@@ -1590,7 +1590,7 @@ export function NowPlayingOverlay() {
               pulseStrength={npCoverPulseStrength}
               isPlaying={isPlaying}
               roundedClassName="rounded-[inherit]"
-              iconSize={Math.max(28, Math.min(96, Math.round(Math.min(layer.width, layer.height) * 0.28)))}
+              iconSize={Math.max(28, Math.min(96, Math.round(Math.min(state.rect.width, state.rect.height) * 0.28)))}
             />
           </div>
         );

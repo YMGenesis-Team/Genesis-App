@@ -5712,7 +5712,12 @@ export const useAppStore = create<AppStore>((set, get) => {
       persistCurrentSettings();
     },
 
-    setNowPlayingOpen: (nowPlayingOpen) => set({ nowPlayingOpen }),
+    setNowPlayingOpen: (nowPlayingOpen) =>
+      set(
+        nowPlayingOpen
+          ? { nowPlayingOpen }
+          : { nowPlayingOpen: false, npLayoutEditorOpen: false },
+      ),
     setNowPlayingSideMode: (nowPlayingSideMode) => {
       set({ nowPlayingSideMode });
       persistCurrentSettings();
@@ -6012,7 +6017,12 @@ export const useAppStore = create<AppStore>((set, get) => {
     },
 
     setNpFocusMode: (mode) => {
-      set({ npFocusMode: normalizeNpFocusMode(mode) });
+      const normalized = normalizeNpFocusMode(mode);
+      set(
+        normalized === "custom"
+          ? { npFocusMode: normalized }
+          : { npFocusMode: normalized, npLayoutEditorOpen: false },
+      );
       persistCurrentSettings();
     },
 
