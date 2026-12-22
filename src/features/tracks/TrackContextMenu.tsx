@@ -5,6 +5,7 @@ import {
   CircleNotch,
   Disc,
   DownloadSimple,
+  GearSix,
   Heart,
   HeartBreak,
   Link,
@@ -74,6 +75,9 @@ export function TrackContextMenu() {
     resetTrackLyricsOverride,
     navigate,
     setNowPlayingOpen,
+    openSettingsModal,
+    nowPlayingOpen,
+    nowPlayingSideMode,
     jamStatus,
     jamRole,
     jamSettings,
@@ -107,6 +111,9 @@ export function TrackContextMenu() {
       resetTrackLyricsOverride: s.resetTrackLyricsOverride,
       navigate: s.navigate,
       setNowPlayingOpen: s.setNowPlayingOpen,
+      openSettingsModal: s.openSettingsModal,
+      nowPlayingOpen: s.nowPlayingOpen,
+      nowPlayingSideMode: s.nowPlayingSideMode,
       jamStatus: s.jamStatus,
       jamRole: s.jamRole,
       jamSettings: s.jamSettings,
@@ -673,6 +680,45 @@ export function TrackContextMenu() {
           trailing={<CaretRight size={14} weight="bold" className="text-subtle" />}
           onClick={() => openModalFromMenu("lyrics")}
         />
+        {(contextMenu?.source === "now_playing" || nowPlayingOpen) && (
+          <MenuButton
+            isMobile={isMobile}
+            icon={<GearSix size={iconSize} />}
+            label={t("settings.nastroit_seychas_igraet", {
+              defaultValue: "Настроить «Сейчас играет»",
+            })}
+            onClick={() => {
+              closeTrackMenu();
+              openSettingsModal("now_playing");
+            }}
+          />
+        )}
+        {contextMenu?.source === "player_bar" && (
+          <MenuButton
+            isMobile={isMobile}
+            icon={<GearSix size={iconSize} />}
+            label={t("settings.nastroit_pleer", {
+              defaultValue: "Настроить плеер",
+            })}
+            onClick={() => {
+              closeTrackMenu();
+              openSettingsModal("player_bar");
+            }}
+          />
+        )}
+        {(contextMenu?.source === "now_playing" || nowPlayingSideMode === "lyrics") && (
+          <MenuButton
+            isMobile={isMobile}
+            icon={<LyricsIcon size={iconSize} />}
+            label={t("settings.nastroit_teksty", {
+              defaultValue: "Настроить тексты",
+            })}
+            onClick={() => {
+              closeTrackMenu();
+              openSettingsModal("lyrics");
+            }}
+          />
+        )}
 
         {addonContextItems.length > 0 && (
           <>

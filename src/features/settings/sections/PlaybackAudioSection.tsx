@@ -184,6 +184,7 @@ export function PlaybackAudioSection({
     smartPauseRestoreVolumeOnPlay,
     smartPauseResumeOnSeek,
     volumeCurve,
+    volumeDisplayMode,
     fckCensorEnabled,
     fckCensorIds,
     deviceAutoProfilesEnabled,
@@ -198,6 +199,7 @@ export function PlaybackAudioSection({
     setOfflineFallbackEnabled,
     setCrossfadeSec,
     setVolumeCurve,
+    setVolumeDisplayMode,
     setFckCensorEnabled,
     refreshFckCensorIds,
     setDeviceAutoProfilesEnabled,
@@ -222,6 +224,7 @@ export function PlaybackAudioSection({
       smartPauseRestoreVolumeOnPlay: s.smartPauseRestoreVolumeOnPlay,
       smartPauseResumeOnSeek: s.smartPauseResumeOnSeek,
       volumeCurve: s.volumeCurve,
+      volumeDisplayMode: s.volumeDisplayMode,
       fckCensorEnabled: s.fckCensorEnabled,
       fckCensorIds: s.fckCensorIds,
       deviceAutoProfilesEnabled: s.deviceAutoProfilesEnabled,
@@ -236,6 +239,7 @@ export function PlaybackAudioSection({
       setOfflineFallbackEnabled: s.setOfflineFallbackEnabled,
       setCrossfadeSec: s.setCrossfadeSec,
       setVolumeCurve: s.setVolumeCurve,
+      setVolumeDisplayMode: s.setVolumeDisplayMode,
       setFckCensorEnabled: s.setFckCensorEnabled,
       refreshFckCensorIds: s.refreshFckCensorIds,
       setDeviceAutoProfilesEnabled: s.setDeviceAutoProfilesEnabled,
@@ -444,6 +448,34 @@ export function PlaybackAudioSection({
             { id: "linear", label: t("settings.lineynaya_staraya") },
           ]}
         />
+
+        {!isMobile && (
+          <SettingsPickerRow
+            title={t("settings.indikator_gromkosti")}
+            desktopMode="select"
+            value={volumeDisplayMode}
+            onChange={setVolumeDisplayMode}
+            options={[
+              {
+                id: "hover_beside_slider",
+                label: t("settings.sprava_ot_poloski_pri_navedenii"),
+              },
+              { id: "icon_only", label: t("settings.tolko_ikonka") },
+              {
+                id: "hover_replace_icon",
+                label: t("settings.vmesto_ikonki_pri_navedenii"),
+              },
+              {
+                id: "always_replace_icon",
+                label: t("settings.vsegda_vmesto_ikonki"),
+              },
+              {
+                id: "always_beside_icon",
+                label: t("settings.vsegda_sprava_ot_ikonki"),
+              },
+            ]}
+          />
+        )}
 
         <div
           id="setting-fckcensor"

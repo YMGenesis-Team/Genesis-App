@@ -42,6 +42,7 @@ import {
   SmartPauseSubpage,
 } from "./sections/PlaybackAudioSection";
 import {
+  NpButtonsSubpage,
   NpCoverSubpage,
   NpFocusSubpage,
   PlayerNowPlayingSection,
@@ -372,6 +373,13 @@ export function SettingsView() {
       return (
         <NpCoverSubpage
           highlightedId={highlightedId}
+          onBack={() => setActiveSubpage(null)}
+        />
+      );
+    }
+    if (activeSubpage === "np-buttons") {
+      return (
+        <NpButtonsSubpage
           onBack={() => setActiveSubpage(null)}
         />
       );

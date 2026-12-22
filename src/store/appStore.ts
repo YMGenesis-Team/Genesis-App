@@ -193,12 +193,113 @@ export interface TrackLyricsOverride {
   updatedAt: number;
 }
 
+export type TrackContextMenuSource = "default" | "now_playing" | "player_bar";
+
+export type SettingsModalContext = "now_playing" | "player_bar" | "wave" | "lyrics";
+
+export type NowPlayingButtonId =
+  | "dislike"
+  | "prev"
+  | "play"
+  | "next"
+  | "like"
+  | "shuffle"
+  | "lyrics"
+  | "queue"
+  | "addons"
+  | "repeat"
+  | "volume"
+  | "devices"
+  | "translate"
+  | "quote"
+  | "focus"
+  | "menu"
+  | "settings";
+
+export type NowPlayingButtonZone = "top" | "primary" | "capsule" | "hidden";
+
+export type NowPlayingButtonLayout = Record<NowPlayingButtonZone, NowPlayingButtonId[]>;
+
+export const ALL_NP_BUTTON_IDS: NowPlayingButtonId[] = [
+  "dislike",
+  "prev",
+  "play",
+  "next",
+  "like",
+  "shuffle",
+  "lyrics",
+  "queue",
+  "addons",
+  "repeat",
+  "volume",
+  "devices",
+  "translate",
+  "quote",
+  "focus",
+  "menu",
+  "settings",
+];
+
+export const DEFAULT_NP_BUTTON_LAYOUT: NowPlayingButtonLayout = {
+  top: ["devices", "translate", "quote", "focus", "menu"],
+  primary: ["dislike", "prev", "play", "next", "like"],
+  capsule: ["shuffle", "lyrics", "queue", "addons", "repeat", "volume"],
+  hidden: ["settings"],
+};
+
+export function normalizeNpButtonLayout(val: unknown): NowPlayingButtonLayout {
+  const validSet = new Set<string>(ALL_NP_BUTTON_IDS);
+  const seen = new Set<NowPlayingButtonId>();
+  const result: NowPlayingButtonLayout = {
+    top: [],
+    primary: [],
+    capsule: [],
+    hidden: [],
+  };
+  const zones: NowPlayingButtonZone[] = ["top", "primary", "capsule", "hidden"];
+
+  if (val && typeof val === "object") {
+    const obj = val as Record<string, unknown>;
+    for (const zone of zones) {
+      const arr = obj[zone];
+      if (!Array.isArray(arr)) continue;
+      for (const item of arr) {
+        if (typeof item !== "string" || !validSet.has(item)) continue;
+        const id = item as NowPlayingButtonId;
+        if (seen.has(id)) continue;
+        seen.add(id);
+        result[zone].push(id);
+      }
+    }
+  }
+
+  for (const zone of zones) {
+    for (const id of DEFAULT_NP_BUTTON_LAYOUT[zone]) {
+      if (!seen.has(id)) {
+        seen.add(id);
+        result[zone].push(id);
+      }
+    }
+  }
+
+  // Guard: Play/Pause cannot be hidden.
+  const hiddenPlayIdx = result.hidden.indexOf("play");
+  if (hiddenPlayIdx !== -1) {
+    result.hidden.splice(hiddenPlayIdx, 1);
+    const insertIdx = Math.min(2, result.primary.length);
+    result.primary.splice(insertIdx, 0, "play");
+  }
+
+  return result;
+}
+
 export interface TrackContextMenuState {
   track: TrackItem;
   x: number;
   y: number;
   contextTracks?: TrackItem[];
   playbackSource?: PlaybackSource;
+  source?: TrackContextMenuSource;
 }
 
 export type RightDrawerTab = "closed" | "queue" | "lyrics" | "jam";
@@ -665,6 +766,8 @@ interface PersistedSettings {
   npFocusExitByButtonOnly: boolean;
   npFocusMode: NowPlayingFocusMode;
   npStandardCleanLyrics: boolean;
+  npStandardControlsOnCover: boolean;
+  npButtonLayout: NowPlayingButtonLayout;
   npFocusCoverScale: number;
   npFocusLyricsScale: number;
   npModernProgressPos: NowPlayingModernProgressPos;
@@ -1062,6 +1165,13 @@ function loadSettings(): PersistedSettings {
     npFocusExitByButtonOnly: false,
     npFocusMode: "standard",
     npStandardCleanLyrics: false,
+    npStandardControlsOnCover: false,
+    npButtonLayout: {
+      top: [...DEFAULT_NP_BUTTON_LAYOUT.top],
+      primary: [...DEFAULT_NP_BUTTON_LAYOUT.primary],
+      capsule: [...DEFAULT_NP_BUTTON_LAYOUT.capsule],
+      hidden: [...DEFAULT_NP_BUTTON_LAYOUT.hidden],
+    },
     npFocusCoverScale: 1.15,
     npFocusLyricsScale: 1.25,
     npModernProgressPos: "title_fill",
@@ -1262,6 +1372,11 @@ function loadSettings(): PersistedSettings {
           : (parsed.npFocusMode as string | undefined) === "clean_lyrics"
             ? true
             : defaults.npStandardCleanLyrics,
+      npStandardControlsOnCover:
+        parsed.npStandardControlsOnCover !== undefined
+          ? Boolean(parsed.npStandardControlsOnCover)
+          : defaults.npStandardControlsOnCover,
+      npButtonLayout: normalizeNpButtonLayout(parsed.npButtonLayout),
       npFocusCoverScale: clampRange(parsed.npFocusCoverScale, 1, 1.35, 1.15),
       npFocusLyricsScale: clampRange(parsed.npFocusLyricsScale, 1, 1.6, 1.25),
       npModernProgressPos: normalizeNpModernProgressPos(parsed.npModernProgressPos),
@@ -1454,6 +1569,7 @@ interface AppStore {
   devicesPopoverOpen: boolean;
   appInBackground: boolean;
   contextMenu: TrackContextMenuState | null;
+  settingsModal: SettingsModalContext | null;
 
   // Appearance & Preferences
   language: string;
@@ -1485,6 +1601,8 @@ interface AppStore {
   npFocusExitByButtonOnly: boolean;
   npFocusMode: NowPlayingFocusMode;
   npStandardCleanLyrics: boolean;
+  npStandardControlsOnCover: boolean;
+  npButtonLayout: NowPlayingButtonLayout;
   npFocusCoverScale: number;
   npFocusLyricsScale: number;
   npModernProgressPos: NowPlayingModernProgressPos;
@@ -1706,8 +1824,11 @@ interface AppStore {
     y: number,
     contextTracks?: TrackItem[],
     playbackSource?: PlaybackSource,
+    source?: TrackContextMenuSource,
   ) => void;
   closeTrackMenu: () => void;
+  openSettingsModal: (ctx: SettingsModalContext) => void;
+  closeSettingsModal: () => void;
 
   // Actions — Appearance & Startup
   setAccentMode: (mode: AccentMode) => void;
@@ -1736,6 +1857,9 @@ interface AppStore {
   setNpFocusExitByButtonOnly: (enabled: boolean) => void;
   setNpFocusMode: (mode: NowPlayingFocusMode) => void;
   setNpStandardCleanLyrics: (enabled: boolean) => void;
+  setNpStandardControlsOnCover: (enabled: boolean) => void;
+  setNpButtonLayout: (layout: NowPlayingButtonLayout) => void;
+  resetNpButtonLayout: () => void;
   setNpFocusCoverScale: (scale: number) => void;
   setNpFocusLyricsScale: (scale: number) => void;
   setNpModernProgressPos: (pos: NowPlayingModernProgressPos) => void;
@@ -3672,6 +3796,8 @@ export const useAppStore = create<AppStore>((set, get) => {
       npFocusExitByButtonOnly: s.npFocusExitByButtonOnly,
       npFocusMode: s.npFocusMode,
       npStandardCleanLyrics: s.npStandardCleanLyrics,
+      npStandardControlsOnCover: s.npStandardControlsOnCover,
+      npButtonLayout: s.npButtonLayout,
       npFocusCoverScale: s.npFocusCoverScale,
       npFocusLyricsScale: s.npFocusLyricsScale,
       npModernProgressPos: s.npModernProgressPos,
@@ -3989,6 +4115,14 @@ export const useAppStore = create<AppStore>((set, get) => {
           : (saved.npFocusMode as string | undefined) === "clean_lyrics"
             ? true
             : cur.npStandardCleanLyrics,
+      npStandardControlsOnCover:
+        typeof saved.npStandardControlsOnCover === "boolean"
+          ? saved.npStandardControlsOnCover
+          : cur.npStandardControlsOnCover,
+      npButtonLayout:
+        saved.npButtonLayout !== undefined
+          ? normalizeNpButtonLayout(saved.npButtonLayout)
+          : cur.npButtonLayout,
       npFocusCoverScale:
         saved.npFocusCoverScale !== undefined
           ? clampRange(saved.npFocusCoverScale, 1, 1.35, 1.15)
@@ -5205,6 +5339,7 @@ export const useAppStore = create<AppStore>((set, get) => {
     devicesPopoverOpen: false,
     appInBackground: false,
     contextMenu: null,
+    settingsModal: null,
 
     language: initialSettings.language ?? "auto",
     accentMode: initialSettings.accentMode,
@@ -5256,6 +5391,8 @@ export const useAppStore = create<AppStore>((set, get) => {
       : (initialSettings.npFocusExitByGesture ?? true),
     npFocusMode: initialSettings.npFocusMode ?? "standard",
     npStandardCleanLyrics: initialSettings.npStandardCleanLyrics ?? false,
+    npStandardControlsOnCover: initialSettings.npStandardControlsOnCover ?? false,
+    npButtonLayout: normalizeNpButtonLayout(initialSettings.npButtonLayout),
     npFocusCoverScale: initialSettings.npFocusCoverScale ?? 1.15,
     npFocusLyricsScale: initialSettings.npFocusLyricsScale ?? 1.25,
     npModernProgressPos: initialSettings.npModernProgressPos ?? "title_fill",
@@ -5529,9 +5666,11 @@ export const useAppStore = create<AppStore>((set, get) => {
     setEqPopoverOpen: (eqPopoverOpen) => set({ eqPopoverOpen }),
     setDevicesPopoverOpen: (devicesPopoverOpen) => set({ devicesPopoverOpen }),
     setAppInBackground: (appInBackground) => set({ appInBackground }),
-    openTrackMenu: (track, x, y, contextTracks, playbackSource) =>
-      set({ contextMenu: { track, x, y, contextTracks, playbackSource } }),
+    openTrackMenu: (track, x, y, contextTracks, playbackSource, source) =>
+      set({ contextMenu: { track, x, y, contextTracks, playbackSource, source } }),
     closeTrackMenu: () => set({ contextMenu: null }),
+    openSettingsModal: (settingsModal) => set({ settingsModal }),
+    closeSettingsModal: () => set({ settingsModal: null }),
 
     setAccentMode: (accentMode) => {
       const s = get();
@@ -5823,6 +5962,28 @@ export const useAppStore = create<AppStore>((set, get) => {
 
     setNpStandardCleanLyrics: (npStandardCleanLyrics) => {
       set({ npStandardCleanLyrics });
+      persistCurrentSettings();
+    },
+
+    setNpStandardControlsOnCover: (npStandardControlsOnCover) => {
+      set({ npStandardControlsOnCover });
+      persistCurrentSettings();
+    },
+
+    setNpButtonLayout: (layout) => {
+      set({ npButtonLayout: normalizeNpButtonLayout(layout) });
+      persistCurrentSettings();
+    },
+
+    resetNpButtonLayout: () => {
+      set({
+        npButtonLayout: {
+          top: [...DEFAULT_NP_BUTTON_LAYOUT.top],
+          primary: [...DEFAULT_NP_BUTTON_LAYOUT.primary],
+          capsule: [...DEFAULT_NP_BUTTON_LAYOUT.capsule],
+          hidden: [...DEFAULT_NP_BUTTON_LAYOUT.hidden],
+        },
+      });
       persistCurrentSettings();
     },
 

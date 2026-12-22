@@ -8,6 +8,7 @@ import {
   DeviceMobile,
   Disc,
   DotsThree,
+  GearSix,
   Globe,
   Heart,
   HeartBreak,
@@ -38,6 +39,7 @@ import { MarqueeText } from "../../components/MarqueeText";
 import {
   resolveEffectiveVisualColors,
   useAppStore,
+  type NowPlayingButtonId,
 } from "../../store/appStore";
 import {
   computePlaybackPositionSec,
@@ -300,6 +302,8 @@ export function NowPlayingOverlay() {
     npFocusExitByButtonOnly,
     npFocusMode,
     npStandardCleanLyrics,
+    npStandardControlsOnCover,
+    npButtonLayout,
     npFocusCoverScale,
     npFocusLyricsScale,
     npModernProgressPos,
@@ -316,6 +320,7 @@ export function NowPlayingOverlay() {
     setNowPlayingSideMode,
     setLyricsTranslateEnabled,
     setLyricsQuoteModalOpen,
+    openSettingsModal,
     togglePlay,
     toggleShuffle,
     cycleRepeat,
@@ -359,6 +364,8 @@ export function NowPlayingOverlay() {
       npFocusExitByButtonOnly: s.npFocusExitByButtonOnly,
       npFocusMode: s.npFocusMode,
       npStandardCleanLyrics: s.npStandardCleanLyrics,
+      npStandardControlsOnCover: s.npStandardControlsOnCover,
+      npButtonLayout: s.npButtonLayout,
       npFocusCoverScale: s.npFocusCoverScale,
       npFocusLyricsScale: s.npFocusLyricsScale,
       npModernProgressPos: s.npModernProgressPos,
@@ -375,6 +382,7 @@ export function NowPlayingOverlay() {
       setNowPlayingSideMode: s.setNowPlayingSideMode,
       setLyricsTranslateEnabled: s.setLyricsTranslateEnabled,
       setLyricsQuoteModalOpen: s.setLyricsQuoteModalOpen,
+      openSettingsModal: s.openSettingsModal,
       togglePlay: s.togglePlay,
       toggleShuffle: s.toggleShuffle,
       cycleRepeat: s.cycleRepeat,
@@ -673,6 +681,8 @@ export function NowPlayingOverlay() {
     !activeAddonWidget;
   const isCleanLyricsFocus =
     cinemaIdle && viewMode === "standard" && npStandardCleanLyrics && hasFoundLyrics;
+  const controlsOnCoverActive =
+    viewMode === "standard" && npStandardControlsOnCover;
   const modernUseBottomLeft =
     viewMode === "modern" &&
     (modernLyricsActive || npModernNoLyricsPosition === "bottom_left") &&
@@ -681,6 +691,397 @@ export function NowPlayingOverlay() {
   const mobileModernBottomCard = isMobile && modernUseBottomLeft;
   const mobileFullscreenLyrics =
     isMobile && cinemaIdle && hasFoundLyrics;
+
+  const renderNpButton = (
+    id: NowPlayingButtonId,
+    zone: "top" | "primary" | "capsule" | "cover",
+  ) => {
+    const isTop = zone === "top";
+    const isPrimary = zone === "primary";
+    const isCover = zone === "cover";
+    const isCapsule = zone === "capsule";
+
+    if (id === "translate" || id === "quote") {
+      if (!(sideMode === "lyrics" && lyricsStatus === "found")) return null;
+    }
+    if (id === "addons" && nowPlayingWidgets.length === 0) return null;
+    if (id === "volume" && isMobile) return null;
+    if (id === "menu" && !currentTrackRaw) return null;
+
+    const btnSizeClass = isTop
+      ? isMobile
+        ? "h-11 w-11"
+        : "h-9 w-9 bg-surface/55 backdrop-blur-md hover:bg-surface-2"
+      : isCover
+        ? isMobile
+          ? "h-10 w-10"
+          : "h-9 w-9"
+        : isPrimary
+          ? isMobile
+            ? "h-12 w-12"
+            : "h-10 w-10"
+          : isMobile
+            ? "h-11 w-11"
+            : "h-9 w-9";
+
+    const playSizeClass = isCover
+      ? isMobile
+        ? "h-12 w-12"
+        : "h-11 w-11"
+      : isPrimary
+        ? isMobile
+          ? "h-16 w-16"
+          : "h-14 w-14"
+        : isTop
+          ? isMobile
+            ? "h-11 w-11"
+            : "h-9 w-9"
+          : isMobile
+            ? "h-11 w-11"
+            : "h-9 w-9";
+
+    const iconSize = isTop
+      ? isMobile
+        ? 21
+        : 17
+      : isCover
+        ? 20
+        : isPrimary
+          ? isMobile
+            ? 24
+            : 20
+          : isMobile
+            ? 20
+            : 18;
+
+    const skipIconSize = isCover
+      ? 21
+      : isPrimary
+        ? isMobile
+          ? 28
+          : 24
+        : iconSize;
+
+    const playIconSize = isCover
+      ? 22
+      : isPrimary
+        ? isMobile
+          ? 30
+          : 26
+        : iconSize;
+
+    const inactiveTextClass = isCover
+      ? "text-fg/90 hover:bg-fg/15"
+      : isTop
+        ? isMobile
+          ? "text-fg/85 active:bg-hover"
+          : "text-muted hover:text-fg"
+        : isCapsule
+          ? "text-muted hover:bg-hover hover:text-fg active:bg-hover"
+          : "text-muted hover:bg-hover hover:text-fg active:bg-hover";
+
+    const activeAccentClass = isCapsule
+      ? "bg-accent/15 text-accent"
+      : isTop && !isMobile
+        ? "bg-accent/25 text-accent hover:bg-accent/35"
+        : "text-accent";
+
+    switch (id) {
+      case "dislike":
+        return (
+          <button
+            key={id}
+            type="button"
+            aria-label={disliked ? t("player.ubrat_dizlayk") : t("player.ne_nravitsya")}
+            title={disliked ? t("player.ubrat_dizlayk") : t("player.ne_nravitsya_propustit")}
+            onClick={() => void dislikeTrack(currentTrack.id)}
+            className={`flex ${btnSizeClass} shrink-0 items-center justify-center rounded-full transition-colors ${
+              disliked ? "text-danger" : `${inactiveTextClass} hover:text-danger`
+            }`}
+          >
+            <HeartBreak size={iconSize} weight={disliked ? "fill" : "regular"} />
+          </button>
+        );
+      case "prev":
+        return (
+          <button
+            key={id}
+            type="button"
+            aria-label={t("player.predydushchiy_trek")}
+            onClick={() => void playPrev()}
+            className={`flex ${btnSizeClass} shrink-0 items-center justify-center rounded-full transition-colors ${
+              isCover ? "text-fg hover:bg-fg/15" : "text-fg/85 hover:bg-hover hover:text-fg active:bg-hover"
+            }`}
+          >
+            <SkipBack size={skipIconSize} weight="fill" />
+          </button>
+        );
+      case "play":
+        return (
+          <button
+            key={id}
+            type="button"
+            aria-label={isPlaying ? t("player.pauza") : t("player.vosproizvesti")}
+            onClick={togglePlay}
+            className={`flex ${playSizeClass} shrink-0 items-center justify-center rounded-full bg-accent text-accent-fg shadow-xl transition-transform hover:scale-105 active:scale-95`}
+          >
+            {isPlaying ? (
+              <Pause size={playIconSize} weight="fill" />
+            ) : (
+              <Play size={playIconSize} weight="fill" className="ml-0.5" />
+            )}
+          </button>
+        );
+      case "next":
+        return (
+          <button
+            key={id}
+            type="button"
+            aria-label={t("player.sleduyushchiy_trek")}
+            onClick={() => void playNext()}
+            className={`flex ${btnSizeClass} shrink-0 items-center justify-center rounded-full transition-colors ${
+              isCover ? "text-fg hover:bg-fg/15" : "text-fg/85 hover:bg-hover hover:text-fg active:bg-hover"
+            }`}
+          >
+            <SkipForward size={skipIconSize} weight="fill" />
+          </button>
+        );
+      case "like":
+        return (
+          <button
+            key={id}
+            type="button"
+            aria-label={liked ? t("player.ubrat_iz_lyubimykh") : t("player.mne_nravitsya")}
+            onClick={() => void handleLike(false)}
+            className={`flex ${btnSizeClass} shrink-0 items-center justify-center rounded-full transition-colors ${
+              liked ? "text-accent" : inactiveTextClass
+            }`}
+          >
+            <Heart size={iconSize} weight={liked ? "fill" : "regular"} />
+          </button>
+        );
+      case "shuffle":
+        return (
+          <button
+            key={id}
+            type="button"
+            aria-label={t("player.peremeshat")}
+            title={
+              isRemoteControlling
+                ? t("player.peremeshivanie_nedostupno_udalenno")
+                : t("player.peremeshat")
+            }
+            disabled={isRemoteControlling}
+            aria-disabled={isRemoteControlling}
+            onClick={toggleShuffle}
+            className={`flex ${btnSizeClass} shrink-0 items-center justify-center rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-35 ${
+              !isRemoteControlling && shuffle ? activeAccentClass : inactiveTextClass
+            }`}
+          >
+            <Shuffle
+              size={iconSize}
+              weight={!isRemoteControlling && shuffle ? "bold" : "regular"}
+            />
+          </button>
+        );
+      case "lyrics":
+        return (
+          <button
+            key={id}
+            type="button"
+            aria-label={t("player.tekst_pesni")}
+            title={t("player.tekst_pesni")}
+            onClick={() => toggleSide("lyrics")}
+            className={`flex ${btnSizeClass} shrink-0 items-center justify-center rounded-full transition-colors ${
+              sideMode === "lyrics" ? activeAccentClass : inactiveTextClass
+            }`}
+          >
+            <LyricsIcon
+              size={iconSize}
+              weight={sideMode === "lyrics" ? "fill" : "regular"}
+            />
+          </button>
+        );
+      case "queue":
+        return (
+          <button
+            key={id}
+            type="button"
+            aria-label={t("player.ochered")}
+            title={t("player.ochered")}
+            onClick={() => toggleSide("queue")}
+            className={`flex ${btnSizeClass} shrink-0 items-center justify-center rounded-full transition-colors ${
+              sideMode === "queue" ? activeAccentClass : inactiveTextClass
+            }`}
+          >
+            <Queue
+              size={iconSize}
+              weight={sideMode === "queue" ? "fill" : "regular"}
+            />
+          </button>
+        );
+      case "addons":
+        return (
+          <button
+            key={id}
+            type="button"
+            aria-label={t("addons.widgets", { defaultValue: "Виджеты аддонов" })}
+            title={t("addons.widgets", { defaultValue: "Виджеты аддонов" })}
+            onClick={toggleAddonWidgets}
+            className={`flex ${btnSizeClass} shrink-0 items-center justify-center rounded-full transition-colors ${
+              activeAddonWidget ? activeAccentClass : inactiveTextClass
+            }`}
+          >
+            <PuzzlePiece
+              size={iconSize}
+              weight={activeAddonWidget ? "fill" : "regular"}
+            />
+          </button>
+        );
+      case "repeat":
+        return (
+          <button
+            key={id}
+            type="button"
+            aria-label={repeatLabel}
+            title={repeatLabel}
+            onClick={cycleRepeat}
+            className={`flex ${btnSizeClass} shrink-0 items-center justify-center rounded-full transition-colors ${
+              effectiveRepeat !== "off" ? activeAccentClass : inactiveTextClass
+            }`}
+          >
+            {effectiveRepeat === "one" ? (
+              <RepeatOnce size={iconSize} weight="bold" />
+            ) : (
+              <Repeat
+                size={iconSize}
+                weight={effectiveRepeat === "all" ? "bold" : "regular"}
+              />
+            )}
+          </button>
+        );
+      case "volume":
+        return <VolumeControl key={id} variant="inline" />;
+      case "devices":
+        return (
+          <button
+            key={id}
+            type="button"
+            aria-label={t("player.ustroystva_ynison")}
+            title={t("player.ustroystva_ynison")}
+            onClick={() => setDevicesPopoverOpen(true)}
+            className={`flex ${btnSizeClass} shrink-0 items-center justify-center rounded-full transition-colors ${
+              isRemoteControlling ? activeAccentClass : inactiveTextClass
+            }`}
+          >
+            {isRemoteControlling ? (
+              renderRemoteDeviceIcon(remoteTargetDevice, iconSize, "fill")
+            ) : (
+              <SpeakerHigh size={iconSize} weight="regular" />
+            )}
+          </button>
+        );
+      case "translate":
+        return (
+          <button
+            key={id}
+            type="button"
+            aria-label={t("lyrics.perevod", { defaultValue: "Перевод" })}
+            title={t("lyrics.perevod", { defaultValue: "Перевод" })}
+            onClick={() => setLyricsTranslateEnabled(!lyricsTranslateEnabled)}
+            className={`flex ${btnSizeClass} shrink-0 items-center justify-center rounded-full transition-colors ${
+              lyricsTranslateEnabled ? activeAccentClass : inactiveTextClass
+            }`}
+          >
+            <Translate
+              size={iconSize}
+              weight={lyricsTranslateEnabled ? "fill" : "regular"}
+            />
+          </button>
+        );
+      case "quote":
+        return (
+          <button
+            key={id}
+            type="button"
+            aria-label={t("lyrics.tsitata", { defaultValue: "Цитата" })}
+            title={t("lyrics.tsitata", { defaultValue: "Цитата" })}
+            onClick={() => setLyricsQuoteModalOpen(true)}
+            className={`flex ${btnSizeClass} shrink-0 items-center justify-center rounded-full transition-colors ${inactiveTextClass}`}
+          >
+            <Quotes size={iconSize} weight="regular" />
+          </button>
+        );
+      case "focus":
+        return (
+          <button
+            key={id}
+            type="button"
+            aria-label={t("player.vkhod_v_fokus", { defaultValue: "Режим фокуса" })}
+            title={t("player.vkhod_v_fokus", { defaultValue: "Режим фокуса" })}
+            onClick={() => setIdle(true)}
+            disabled={sideMode === "queue" || Boolean(activeAddonWidget)}
+            className={`flex ${btnSizeClass} shrink-0 items-center justify-center rounded-full transition-colors disabled:opacity-30 ${inactiveTextClass}`}
+          >
+            <CornersOut size={iconSize} weight="regular" />
+          </button>
+        );
+      case "menu":
+        return (
+          <button
+            key={id}
+            type="button"
+            aria-label={t("player.deystviya_s_trekom")}
+            title={t("player.deystviya_s_trekom")}
+            onClick={(e) =>
+              currentTrackRaw &&
+              openTrackMenu(currentTrackRaw, e.clientX, e.clientY, undefined, undefined, "now_playing")
+            }
+            className={`flex ${btnSizeClass} shrink-0 items-center justify-center rounded-full transition-colors ${inactiveTextClass}`}
+          >
+            <DotsThree size={isMobile ? 24 : 20} weight="bold" />
+          </button>
+        );
+      case "settings":
+        return (
+          <button
+            key={id}
+            type="button"
+            aria-label={t("settings.nastroit_seychas_igraet", {
+              defaultValue: "Настроить «Сейчас играет»",
+            })}
+            title={t("settings.nastroit_seychas_igraet", {
+              defaultValue: "Настроить «Сейчас играет»",
+            })}
+            onClick={() => openSettingsModal("now_playing")}
+            className={`flex ${btnSizeClass} shrink-0 items-center justify-center rounded-full transition-colors ${inactiveTextClass}`}
+          >
+            <GearSix size={iconSize} weight="regular" />
+          </button>
+        );
+      default:
+        return null;
+    }
+  };
+
+  const renderCoverControlsOverlay = () => {
+    if (!controlsOnCoverActive || npButtonLayout.primary.length === 0) return null;
+    return (
+      <div
+        onTouchStart={(e) => e.stopPropagation()}
+        onClick={(e) => e.stopPropagation()}
+        className={`absolute inset-x-0 bottom-0 z-20 flex flex-col justify-end rounded-b-[inherit] bg-gradient-to-t from-bg/80 via-bg/35 to-transparent px-2.5 pb-2.5 pt-10 transition-[opacity,transform] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          cinemaIdle
+            ? "pointer-events-none translate-y-2 opacity-0"
+            : "translate-y-0 opacity-100"
+        }`}
+      >
+        <div className="mx-auto flex w-fit max-w-full items-center justify-center gap-1 rounded-full bg-bg/55 px-2 py-1.5 backdrop-blur-md ring-1 ring-border/40 transition-colors hover:bg-bg/70 sm:gap-2 sm:px-3">
+          {npButtonLayout.primary.map((id) => renderNpButton(id, "cover"))}
+        </div>
+      </div>
+    );
+  };
 
   function toggleSide(target: Exclude<SideMode, "none">) {
     setActiveAddonWidgetKey(null);
@@ -1195,65 +1596,7 @@ export function NowPlayingOverlay() {
               </div>
 
               <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  aria-label={t("player.ustroystva_ynison")}
-                  onClick={() => setDevicesPopoverOpen(true)}
-                  className={`flex h-11 w-11 items-center justify-center rounded-full active:bg-hover ${
-                    isRemoteControlling ? "text-accent" : "text-fg/85"
-                  }`}
-                >
-                  {isRemoteControlling ? (
-                    renderRemoteDeviceIcon(remoteTargetDevice, 21, "fill")
-                  ) : (
-                    <SpeakerHigh size={21} weight="regular" />
-                  )}
-                </button>
-                {sideMode === "lyrics" && lyricsStatus === "found" && (
-                  <>
-                    <button
-                      type="button"
-                      aria-label={t("lyrics.perevod", { defaultValue: "Перевод" })}
-                      title={t("lyrics.perevod", { defaultValue: "Перевод" })}
-                      onClick={() => setLyricsTranslateEnabled(!lyricsTranslateEnabled)}
-                      className={`flex h-11 w-11 items-center justify-center rounded-full active:bg-hover ${
-                        lyricsTranslateEnabled ? "text-accent" : "text-fg/85"
-                      }`}
-                    >
-                      <Translate size={21} weight={lyricsTranslateEnabled ? "fill" : "regular"} />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={t("lyrics.tsitata", { defaultValue: "Цитата" })}
-                      title={t("lyrics.tsitata", { defaultValue: "Цитата" })}
-                      onClick={() => setLyricsQuoteModalOpen(true)}
-                      className="flex h-11 w-11 items-center justify-center rounded-full text-fg/85 active:bg-hover"
-                    >
-                      <Quotes size={21} weight="regular" />
-                    </button>
-                  </>
-                )}
-                <button
-                  type="button"
-                  aria-label={t("player.vkhod_v_fokus", { defaultValue: "Режим фокуса" })}
-                  title={t("player.vkhod_v_fokus", { defaultValue: "Режим фокуса" })}
-                  onClick={() => setIdle(true)}
-                  disabled={sideMode === "queue" || Boolean(activeAddonWidget)}
-                  className="flex h-11 w-11 items-center justify-center rounded-full text-fg/85 active:bg-hover disabled:opacity-30"
-                >
-                  <CornersOut size={21} weight="regular" />
-                </button>
-                {currentTrackRaw && (
-                  <button
-                    aria-label={t("player.deystviya_s_trekom")}
-                    onClick={(e) =>
-                      openTrackMenu(currentTrackRaw, e.clientX, e.clientY)
-                    }
-                    className="flex h-11 w-11 items-center justify-center rounded-full text-fg/85 active:bg-hover"
-                  >
-                    <DotsThree size={24} weight="bold" />
-                  </button>
-                )}
+                {npButtonLayout.top.map((id) => renderNpButton(id, "top"))}
               </div>
             </div>
           </header>
@@ -1298,56 +1641,7 @@ export function NowPlayingOverlay() {
             </div>
 
             <div className="flex items-center gap-2">
-              {sideMode === "lyrics" && lyricsStatus === "found" && (
-                <>
-                  <button
-                    type="button"
-                    aria-label={t("lyrics.perevod", { defaultValue: "Перевод" })}
-                    title={t("lyrics.perevod", { defaultValue: "Перевод" })}
-                    onClick={() => setLyricsTranslateEnabled(!lyricsTranslateEnabled)}
-                    className={`flex h-9 w-9 items-center justify-center rounded-full backdrop-blur-md transition-colors ${
-                      lyricsTranslateEnabled
-                        ? "bg-accent/25 text-accent hover:bg-accent/35"
-                        : "bg-surface/55 text-muted hover:bg-surface-2 hover:text-fg"
-                    }`}
-                  >
-                    <Translate size={17} weight={lyricsTranslateEnabled ? "fill" : "regular"} />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={t("lyrics.tsitata", { defaultValue: "Цитата" })}
-                    title={t("lyrics.tsitata", { defaultValue: "Цитата" })}
-                    onClick={() => setLyricsQuoteModalOpen(true)}
-                    className="flex h-9 w-9 items-center justify-center rounded-full bg-surface/55 text-muted backdrop-blur-md transition-colors hover:bg-surface-2 hover:text-fg"
-                  >
-                    <Quotes size={17} weight="regular" />
-                  </button>
-                </>
-              )}
-              <button
-                type="button"
-                aria-label={t("player.vkhod_v_fokus", { defaultValue: "Режим фокуса" })}
-                title={t("player.vkhod_v_fokus", { defaultValue: "Режим фокуса" })}
-                onClick={() => setIdle(true)}
-                disabled={sideMode === "queue" || Boolean(activeAddonWidget)}
-                className="flex h-9 w-9 items-center justify-center rounded-full bg-surface/55 text-muted backdrop-blur-md transition-colors hover:bg-surface-2 hover:text-fg disabled:opacity-30"
-              >
-                <CornersOut size={18} weight="regular" />
-              </button>
-              {currentTrackRaw ? (
-                <button
-                  aria-label={t("player.deystviya_s_trekom")}
-                  title={t("player.deystviya_s_trekom")}
-                  onClick={(e) =>
-                    openTrackMenu(currentTrackRaw, e.clientX, e.clientY)
-                  }
-                  className="flex h-9 w-9 items-center justify-center rounded-full bg-surface/55 text-muted backdrop-blur-md transition-colors hover:bg-surface-2 hover:text-fg"
-                >
-                  <DotsThree size={20} weight="bold" />
-                </button>
-              ) : (
-                <div className="h-9 w-9" />
-              )}
+              {npButtonLayout.top.map((id) => renderNpButton(id, "top"))}
             </div>
           </header>
         )}
@@ -1595,6 +1889,7 @@ export function NowPlayingOverlay() {
                           />
                         </div>
                       )}
+                      {renderCoverControlsOverlay()}
                     </NowPlayingCoverArt>
                   </div>
                 </div>
@@ -1731,147 +2026,18 @@ export function NowPlayingOverlay() {
                   }`}
                 >
                   <div className="space-y-3 overflow-hidden px-1 py-1.5">
-                <div className="flex items-center justify-between px-1">
-                  <button
-                    aria-label={disliked ? t("player.ubrat_dizlayk") : t("player.ne_nravitsya")}
-                    onClick={() => void dislikeTrack(currentTrack.id)}
-                    className={`flex h-12 w-12 items-center justify-center rounded-full active:bg-hover ${
-                      disliked ? "text-danger" : "text-muted"
-                    }`}
-                  >
-                    <HeartBreak size={23} weight={disliked ? "fill" : "regular"} />
-                  </button>
+                {!controlsOnCoverActive && npButtonLayout.primary.length > 0 && (
+                  <div className="flex items-center justify-between px-1">
+                    {npButtonLayout.primary.map((id) => renderNpButton(id, "primary"))}
+                  </div>
+                )}
 
-                  <button
-                    aria-label={t("player.predydushchiy_trek")}
-                    onClick={() => void playPrev()}
-                    className="flex h-12 w-12 items-center justify-center rounded-full text-fg active:bg-hover"
-                  >
-                    <SkipBack size={28} weight="fill" />
-                  </button>
-
-                  <button
-                    aria-label={isPlaying ? t("player.pauza") : t("player.vosproizvesti")}
-                    onClick={togglePlay}
-                    className="flex h-16 w-16 items-center justify-center rounded-full bg-accent text-accent-fg shadow-xl active:scale-95"
-                  >
-                    {isPlaying ? (
-                      <Pause size={30} weight="fill" />
-                    ) : (
-                      <Play size={30} weight="fill" className="ml-0.5" />
-                    )}
-                  </button>
-
-                  <button
-                    aria-label={t("player.sleduyushchiy_trek")}
-                    onClick={() => void playNext()}
-                    className="flex h-12 w-12 items-center justify-center rounded-full text-fg active:bg-hover"
-                  >
-                    <SkipForward size={28} weight="fill" />
-                  </button>
-
-                  <button
-                    aria-label={liked ? t("player.ubrat_iz_lyubimykh") : t("player.mne_nravitsya")}
-                    onClick={() => void handleLike(false)}
-                    className={`flex h-12 w-12 items-center justify-center rounded-full active:bg-hover ${
-                      liked ? "text-accent" : "text-muted"
-                    }`}
-                  >
-                    <Heart size={23} weight={liked ? "fill" : "regular"} />
-                  </button>
-                </div>
-
-                {/* Bottom Icon Capsule: [Shuffle] [Текст] [Очередь] [Repeat] */}
-                <div className="mx-auto flex w-fit items-center gap-1 rounded-full bg-surface/55 px-2.5 py-1 backdrop-blur-md ring-1 ring-border/40">
-                  <button
-                    aria-label={t("player.peremeshat")}
-                    title={
-                      isRemoteControlling
-                        ? t("player.peremeshivanie_nedostupno_udalenno")
-                        : t("player.peremeshat")
-                    }
-                    disabled={isRemoteControlling}
-                    aria-disabled={isRemoteControlling}
-                    onClick={toggleShuffle}
-                    className={`flex h-11 w-11 items-center justify-center rounded-full transition-colors active:bg-hover disabled:cursor-not-allowed disabled:opacity-35 ${
-                      !isRemoteControlling && shuffle
-                        ? "bg-accent/15 text-accent"
-                        : "text-muted"
-                    }`}
-                  >
-                    <Shuffle
-                      size={20}
-                      weight={!isRemoteControlling && shuffle ? "bold" : "regular"}
-                    />
-                  </button>
-
-                  <button
-                    aria-label={t("player.tekst_pesni")}
-                    onClick={() => toggleSide("lyrics")}
-                    className={`flex h-11 w-11 items-center justify-center rounded-full transition-colors active:bg-hover ${
-                      sideMode === "lyrics"
-                        ? "bg-accent/15 text-accent"
-                        : "text-muted"
-                    }`}
-                  >
-                    <LyricsIcon
-                      size={20}
-                      weight={sideMode === "lyrics" ? "fill" : "regular"}
-                    />
-                  </button>
-
-                  <button
-                    aria-label={t("player.ochered")}
-                    onClick={() => toggleSide("queue")}
-                    className={`flex h-11 w-11 items-center justify-center rounded-full transition-colors active:bg-hover ${
-                      sideMode === "queue"
-                        ? "bg-accent/15 text-accent"
-                        : "text-muted"
-                    }`}
-                  >
-                    <Queue
-                      size={20}
-                      weight={sideMode === "queue" ? "fill" : "regular"}
-                    />
-                  </button>
-
-                  {nowPlayingWidgets.length > 0 && (
-                    <button
-                      aria-label={t("addons.widgets", { defaultValue: "Виджеты аддонов" })}
-                      onClick={toggleAddonWidgets}
-                      className={`flex h-11 w-11 items-center justify-center rounded-full transition-colors active:bg-hover ${
-                        activeAddonWidget
-                          ? "bg-accent/15 text-accent"
-                          : "text-muted"
-                      }`}
-                    >
-                      <PuzzlePiece
-                        size={20}
-                        weight={activeAddonWidget ? "fill" : "regular"}
-                      />
-                    </button>
-                  )}
-
-                  <button
-                    aria-label={repeatLabel}
-                    title={repeatLabel}
-                    onClick={cycleRepeat}
-                    className={`flex h-11 w-11 items-center justify-center rounded-full transition-colors active:bg-hover ${
-                      effectiveRepeat !== "off"
-                        ? "bg-accent/15 text-accent"
-                        : "text-muted"
-                    }`}
-                  >
-                    {effectiveRepeat === "one" ? (
-                      <RepeatOnce size={20} weight="bold" />
-                    ) : (
-                      <Repeat
-                        size={20}
-                        weight={effectiveRepeat === "all" ? "bold" : "regular"}
-                      />
-                    )}
-                  </button>
-                </div>
+                {/* Bottom Icon Capsule */}
+                {npButtonLayout.capsule.length > 0 && (
+                  <div className="mx-auto flex w-fit flex-wrap items-center justify-center gap-1 rounded-full bg-surface/55 px-2.5 py-1 backdrop-blur-md ring-1 ring-border/40">
+                    {npButtonLayout.capsule.map((id) => renderNpButton(id, "capsule"))}
+                  </div>
+                )}
                   </div>
                 </div>
               </div>
@@ -1921,7 +2087,9 @@ export function NowPlayingOverlay() {
                   isPlaying={isPlaying}
                   roundedClassName="rounded-2xl"
                   iconSize={84}
-                />
+                >
+                  {renderCoverControlsOverlay()}
+                </NowPlayingCoverArt>
               </div>
 
               <div className="mt-6 w-full text-center">
@@ -2003,153 +2171,18 @@ export function NowPlayingOverlay() {
               >
                 <div className="flex flex-col items-center overflow-hidden px-3 py-2">
                   {/* Row 1: Primary Transport */}
-                  <div className="flex items-center justify-center gap-5">
-                <button
-                  aria-label={disliked ? t("player.ubrat_dizlayk") : t("player.ne_nravitsya")}
-                  title={disliked ? t("player.ubrat_dizlayk") : t("player.ne_nravitsya_propustit")}
-                  onClick={() => void dislikeTrack(currentTrack.id)}
-                  className={`flex h-10 w-10 items-center justify-center rounded-full transition-colors hover:bg-hover ${
-                    disliked ? "text-danger" : "text-muted hover:text-danger"
-                  }`}
-                >
-                  <HeartBreak size={20} weight={disliked ? "fill" : "regular"} />
-                </button>
-
-                <button
-                  aria-label={t("player.predydushchiy_trek")}
-                  onClick={() => void playPrev()}
-                  className="flex h-10 w-10 items-center justify-center rounded-full text-fg/85 transition-colors hover:bg-hover hover:text-fg"
-                >
-                  <SkipBack size={24} weight="fill" />
-                </button>
-
-                <button
-                  aria-label={isPlaying ? t("player.pauza") : t("player.vosproizvesti")}
-                  onClick={togglePlay}
-                  className="flex h-14 w-14 items-center justify-center rounded-full bg-accent text-accent-fg shadow-xl transition-transform hover:scale-105 active:scale-95"
-                >
-                  {isPlaying ? (
-                    <Pause size={26} weight="fill" />
-                  ) : (
-                    <Play size={26} weight="fill" className="ml-0.5" />
+                  {!controlsOnCoverActive && npButtonLayout.primary.length > 0 && (
+                    <div className="flex items-center justify-center gap-5">
+                      {npButtonLayout.primary.map((id) => renderNpButton(id, "primary"))}
+                    </div>
                   )}
-                </button>
 
-                <button
-                  aria-label={t("player.sleduyushchiy_trek")}
-                  onClick={() => void playNext()}
-                  className="flex h-10 w-10 items-center justify-center rounded-full text-fg/85 transition-colors hover:bg-hover hover:text-fg"
-                >
-                  <SkipForward size={24} weight="fill" />
-                </button>
-
-                <button
-                  aria-label={liked ? t("player.ubrat_iz_lyubimykh") : t("player.mne_nravitsya")}
-                  onClick={() => void handleLike(false)}
-                  className={`flex h-10 w-10 items-center justify-center rounded-full transition-colors hover:bg-hover ${
-                    liked ? "text-accent" : "text-muted hover:text-fg"
-                  }`}
-                >
-                  <Heart size={20} weight={liked ? "fill" : "regular"} />
-                </button>
-              </div>
-
-              {/* Row 2: Secondary Controls Capsule */}
-              <div className="mt-3 flex items-center justify-center gap-1 rounded-full bg-surface/55 px-2.5 py-1 backdrop-blur-md ring-1 ring-border/40">
-                <button
-                  aria-label={t("player.peremeshat")}
-                  title={
-                    isRemoteControlling
-                      ? t("player.peremeshivanie_nedostupno_udalenno")
-                      : t("player.peremeshat")
-                  }
-                  disabled={isRemoteControlling}
-                  aria-disabled={isRemoteControlling}
-                  onClick={toggleShuffle}
-                  className={`flex h-9 w-9 items-center justify-center rounded-full transition-colors hover:bg-hover disabled:cursor-not-allowed disabled:opacity-35 ${
-                    !isRemoteControlling && shuffle
-                      ? "bg-accent/15 text-accent"
-                      : "text-muted hover:text-fg"
-                  }`}
-                >
-                  <Shuffle
-                    size={18}
-                    weight={!isRemoteControlling && shuffle ? "bold" : "regular"}
-                  />
-                </button>
-
-                <button
-                  aria-label={t("player.tekst_pesni")}
-                  title={t("player.tekst_pesni")}
-                  onClick={() => toggleSide("lyrics")}
-                  className={`flex h-9 w-9 items-center justify-center rounded-full transition-colors hover:bg-hover ${
-                    sideMode === "lyrics"
-                      ? "bg-accent/15 text-accent"
-                      : "text-muted hover:text-fg"
-                  }`}
-                >
-                  <LyricsIcon
-                    size={18}
-                    weight={sideMode === "lyrics" ? "fill" : "regular"}
-                  />
-                </button>
-
-                <button
-                  aria-label={t("player.ochered")}
-                  title={t("player.ochered")}
-                  onClick={() => toggleSide("queue")}
-                  className={`flex h-9 w-9 items-center justify-center rounded-full transition-colors hover:bg-hover ${
-                    sideMode === "queue"
-                      ? "bg-accent/15 text-accent"
-                      : "text-muted hover:text-fg"
-                  }`}
-                >
-                  <Queue
-                    size={18}
-                    weight={sideMode === "queue" ? "fill" : "regular"}
-                  />
-                </button>
-
-                {nowPlayingWidgets.length > 0 && (
-                  <button
-                    aria-label={t("addons.widgets", { defaultValue: "Виджеты аддонов" })}
-                    title={t("addons.widgets", { defaultValue: "Виджеты аддонов" })}
-                    onClick={toggleAddonWidgets}
-                    className={`flex h-9 w-9 items-center justify-center rounded-full transition-colors hover:bg-hover ${
-                      activeAddonWidget
-                        ? "bg-accent/15 text-accent"
-                        : "text-muted hover:text-fg"
-                    }`}
-                  >
-                    <PuzzlePiece
-                      size={18}
-                      weight={activeAddonWidget ? "fill" : "regular"}
-                    />
-                  </button>
-                )}
-
-                <button
-                  aria-label={repeatLabel}
-                  title={repeatLabel}
-                  onClick={cycleRepeat}
-                  className={`flex h-9 w-9 items-center justify-center rounded-full transition-colors hover:bg-hover ${
-                    effectiveRepeat !== "off"
-                      ? "bg-accent/15 text-accent"
-                      : "text-muted hover:text-fg"
-                  }`}
-                >
-                  {effectiveRepeat === "one" ? (
-                    <RepeatOnce size={18} weight="bold" />
-                  ) : (
-                    <Repeat
-                      size={18}
-                      weight={effectiveRepeat === "all" ? "bold" : "regular"}
-                    />
+                  {/* Row 2: Secondary Controls Capsule */}
+                  {npButtonLayout.capsule.length > 0 && (
+                    <div className={`${!controlsOnCoverActive && npButtonLayout.primary.length > 0 ? "mt-3" : "mt-1"} flex flex-wrap items-center justify-center gap-1 rounded-full bg-surface/55 px-2.5 py-1 backdrop-blur-md ring-1 ring-border/40`}>
+                      {npButtonLayout.capsule.map((id) => renderNpButton(id, "capsule"))}
+                    </div>
                   )}
-                </button>
-
-                <VolumeControl variant="inline" />
-              </div>
                 </div>
               </div>
             </div>
@@ -2288,7 +2321,7 @@ export function NowPlayingOverlay() {
                       ? "mx-auto flex h-[84vh] min-h-0 w-full max-w-4xl flex-col px-6 transition-all duration-700"
                       : viewMode === "modern" && modernUseBottomLeft
                         ? `flex h-[82vh] min-h-0 w-full max-w-4xl flex-col px-4 transition-all duration-700 ${
-                            cinemaIdle ? "pb-24" : "pb-32"
+                            cinemaIdle ? "pb-24" : "pb-44"
                           } ${
                             npModernLyricsAlign === "left"
                               ? "mr-auto"
@@ -2322,240 +2355,134 @@ export function NowPlayingOverlay() {
 
         {!isMobile && (
           <>
+            {/* Modern Bottom Dock: full-width timeline on top + 3-col row (left meta, centered 2-row controls, right spacer) */}
             <div
-              className={`fixed bottom-8 left-8 z-20 flex items-center gap-4 text-left transition-[opacity,transform,width] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                cinemaIdle
-                  ? "w-[min(47.5rem,calc(100vw-4rem))]"
-                  : "w-[min(28rem,calc(50vw-3rem))]"
-              } ${
+              className={`fixed inset-x-0 bottom-0 z-20 px-8 pb-7 pt-3 transition-[opacity,transform] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                 modernUseBottomLeft
                   ? "translate-y-0 opacity-100"
                   : "pointer-events-none translate-y-4 opacity-0"
               }`}
             >
+              {/* Full-width timeline (collapses smoothly in focus mode) */}
               <div
-                className={`h-20 w-20 shrink-0 ${
-                  isLyricsLoading ? "animate-cover-lyrics-loading rounded-xl" : ""
+                className={`grid w-full transition-[grid-template-rows,opacity,margin] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                  cinemaIdle
+                    ? "pointer-events-none mb-0 grid-rows-[0fr] opacity-0"
+                    : "mb-4 grid-rows-[1fr] opacity-100"
                 }`}
               >
-                <NowPlayingCoverArt
-                  coverUrl={currentCoverUrl}
-                  title={currentTrack.title}
-                  effect={npCoverEffect}
-                  dissolveStrength={npCoverDissolveStrength}
-                  dissolveSpeed={npCoverDissolveSpeed}
-                  dissolveAudioReactive={npCoverDissolveAudioReactive}
-                  pulseStrength={npCoverPulseStrength}
-                  isPlaying={isPlaying}
-                  roundedClassName="rounded-xl"
-                  iconSize={32}
-                />
+                <div className="overflow-hidden py-0.5">
+                  <NowPlayingTimeline />
+                </div>
               </div>
-              <div className="min-w-0 flex-1">
-                {currentAlbumId ? (
-                  <button
-                    onClick={openAlbum}
-                    className="font-display block w-full text-left text-lg font-bold tracking-tight text-fg transition-colors hover:text-accent hover:underline"
+
+              <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-6">
+                {/* Left: Cover + Track Meta */}
+                <div
+                  className={`flex min-w-0 items-center gap-4 text-left transition-[width,max-width] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                    cinemaIdle
+                      ? "w-[min(47.5rem,calc(100vw-4rem))]"
+                      : "w-full max-w-[26rem]"
+                  }`}
+                >
+                  <div
+                    className={`h-20 w-20 shrink-0 ${
+                      isLyricsLoading ? "animate-cover-lyrics-loading rounded-xl" : ""
+                    }`}
                   >
-                    <MarqueeText>
-                      {cinemaIdle && npModernProgressPos === "title_fill" ? (
-                        <ModernTitleFill title={currentTrack.title} />
-                      ) : (
-                        currentTrack.title
-                      )}
-                    </MarqueeText>
-                  </button>
-                ) : (
-                  <h1 className="font-display text-lg font-bold tracking-tight text-fg">
-                    <MarqueeText>
-                      {cinemaIdle && npModernProgressPos === "title_fill" ? (
-                        <ModernTitleFill title={currentTrack.title} />
-                      ) : (
-                        currentTrack.title
-                      )}
-                    </MarqueeText>
-                  </h1>
-                )}
-                <MarqueeText className="mt-1 text-sm text-muted">
-                  {(currentTrackRaw?.artists ?? []).length > 0 ? (
-                    (currentTrackRaw?.artists ?? []).map((art, i, arr) => (
-                      <span key={art.id} className="inline-flex shrink-0 items-center align-middle">
-                        <button
-                          onClick={() => openArtist(art.id)}
-                          className="inline-flex items-center gap-1.5 transition-colors hover:text-fg hover:underline"
-                        >
-                          {npShowArtistAvatars && (
-                            art.coverUrl ? (
-                              <img
-                                src={art.coverUrl}
-                                alt=""
-                                className="h-4 w-4 shrink-0 rounded-full object-cover"
-                              />
-                            ) : (
-                              <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-fg/12 text-subtle">
-                                <User size={10} weight="bold" />
-                              </span>
-                            )
+                    <NowPlayingCoverArt
+                      coverUrl={currentCoverUrl}
+                      title={currentTrack.title}
+                      effect={npCoverEffect}
+                      dissolveStrength={npCoverDissolveStrength}
+                      dissolveSpeed={npCoverDissolveSpeed}
+                      dissolveAudioReactive={npCoverDissolveAudioReactive}
+                      pulseStrength={npCoverPulseStrength}
+                      isPlaying={isPlaying}
+                      roundedClassName="rounded-xl"
+                      iconSize={32}
+                    />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    {currentAlbumId ? (
+                      <button
+                        onClick={openAlbum}
+                        className="font-display block w-full text-left text-lg font-bold tracking-tight text-fg transition-colors hover:text-accent hover:underline"
+                      >
+                        <MarqueeText>
+                          {cinemaIdle && npModernProgressPos === "title_fill" ? (
+                            <ModernTitleFill title={currentTrack.title} />
+                          ) : (
+                            currentTrack.title
                           )}
-                          <span>{art.name}</span>
-                        </button>
-                        {i < arr.length - 1 ? <span className="mr-1">,</span> : null}
-                      </span>
-                    ))
-                  ) : (
-                    <span>{currentTrack.artist}</span>
-                  )}
-                </MarqueeText>
-              </div>
-            </div>
-
-            {/* Compact Modern Controls (bottom-right when not focused) */}
-            <div
-              className={`fixed bottom-8 right-8 z-20 flex w-[min(24rem,calc(50vw-3rem))] flex-col items-end gap-2.5 transition-[opacity,transform] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                modernUseBottomLeft && !cinemaIdle
-                  ? "translate-y-0 opacity-100"
-                  : "pointer-events-none translate-y-4 opacity-0"
-              }`}
-            >
-              <NowPlayingTimeline />
-              <div className="flex w-full items-center justify-between gap-2">
-                <div className="flex items-center gap-1">
-                  <button
-                    aria-label={disliked ? t("player.ubrat_dizlayk") : t("player.ne_nravitsya")}
-                    title={disliked ? t("player.ubrat_dizlayk") : t("player.ne_nravitsya_propustit")}
-                    onClick={() => void dislikeTrack(currentTrack.id)}
-                    className={`flex h-9 w-9 items-center justify-center rounded-full transition-colors hover:bg-hover ${
-                      disliked ? "text-danger" : "text-muted hover:text-danger"
-                    }`}
-                  >
-                    <HeartBreak size={18} weight={disliked ? "fill" : "regular"} />
-                  </button>
-                  <button
-                    aria-label={t("player.predydushchiy_trek")}
-                    onClick={() => void playPrev()}
-                    className="flex h-9 w-9 items-center justify-center rounded-full text-fg/85 transition-colors hover:bg-hover hover:text-fg"
-                  >
-                    <SkipBack size={20} weight="fill" />
-                  </button>
-                  <button
-                    aria-label={isPlaying ? t("player.pauza") : t("player.vosproizvesti")}
-                    onClick={togglePlay}
-                    className="flex h-11 w-11 items-center justify-center rounded-full bg-accent text-accent-fg shadow-xl transition-transform hover:scale-105 active:scale-95"
-                  >
-                    {isPlaying ? (
-                      <Pause size={20} weight="fill" />
+                        </MarqueeText>
+                      </button>
                     ) : (
-                      <Play size={20} weight="fill" className="ml-0.5" />
+                      <h1 className="font-display text-lg font-bold tracking-tight text-fg">
+                        <MarqueeText>
+                          {cinemaIdle && npModernProgressPos === "title_fill" ? (
+                            <ModernTitleFill title={currentTrack.title} />
+                          ) : (
+                            currentTrack.title
+                          )}
+                        </MarqueeText>
+                      </h1>
                     )}
-                  </button>
-                  <button
-                    aria-label={t("player.sleduyushchiy_trek")}
-                    onClick={() => void playNext()}
-                    className="flex h-9 w-9 items-center justify-center rounded-full text-fg/85 transition-colors hover:bg-hover hover:text-fg"
-                  >
-                    <SkipForward size={20} weight="fill" />
-                  </button>
-                  <button
-                    aria-label={liked ? t("player.ubrat_iz_lyubimykh") : t("player.mne_nravitsya")}
-                    onClick={() => void handleLike(false)}
-                    className={`flex h-9 w-9 items-center justify-center rounded-full transition-colors hover:bg-hover ${
-                      liked ? "text-accent" : "text-muted hover:text-fg"
-                    }`}
-                  >
-                    <Heart size={18} weight={liked ? "fill" : "regular"} />
-                  </button>
+                    <MarqueeText className="mt-1 text-sm text-muted">
+                      {(currentTrackRaw?.artists ?? []).length > 0 ? (
+                        (currentTrackRaw?.artists ?? []).map((art, i, arr) => (
+                          <span key={art.id} className="inline-flex shrink-0 items-center align-middle">
+                            <button
+                              onClick={() => openArtist(art.id)}
+                              className="inline-flex items-center gap-1.5 transition-colors hover:text-fg hover:underline"
+                            >
+                              {npShowArtistAvatars && (
+                                art.coverUrl ? (
+                                  <img
+                                    src={art.coverUrl}
+                                    alt=""
+                                    className="h-4 w-4 shrink-0 rounded-full object-cover"
+                                  />
+                                ) : (
+                                  <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-fg/12 text-subtle">
+                                    <User size={10} weight="bold" />
+                                  </span>
+                                )
+                              )}
+                              <span>{art.name}</span>
+                            </button>
+                            {i < arr.length - 1 ? <span className="mr-1">,</span> : null}
+                          </span>
+                        ))
+                      ) : (
+                        <span>{currentTrack.artist}</span>
+                      )}
+                    </MarqueeText>
+                  </div>
                 </div>
 
-                <div className="flex items-center gap-0.5 rounded-full bg-surface/55 px-1.5 py-1 backdrop-blur-md ring-1 ring-border/40">
-                  <button
-                    aria-label={t("player.peremeshat")}
-                    title={
-                      isRemoteControlling
-                        ? t("player.peremeshivanie_nedostupno_udalenno")
-                        : t("player.peremeshat")
-                    }
-                    disabled={isRemoteControlling}
-                    aria-disabled={isRemoteControlling}
-                    onClick={toggleShuffle}
-                    className={`flex h-8 w-8 items-center justify-center rounded-full transition-colors hover:bg-hover disabled:cursor-not-allowed disabled:opacity-35 ${
-                      !isRemoteControlling && shuffle
-                        ? "bg-accent/15 text-accent"
-                        : "text-muted hover:text-fg"
-                    }`}
-                  >
-                    <Shuffle
-                      size={15}
-                      weight={!isRemoteControlling && shuffle ? "bold" : "regular"}
-                    />
-                  </button>
-                  <button
-                    aria-label={t("player.tekst_pesni")}
-                    title={t("player.tekst_pesni")}
-                    onClick={() => toggleSide("lyrics")}
-                    className={`flex h-8 w-8 items-center justify-center rounded-full transition-colors hover:bg-hover ${
-                      sideMode === "lyrics"
-                        ? "bg-accent/15 text-accent"
-                        : "text-muted hover:text-fg"
-                    }`}
-                  >
-                    <LyricsIcon
-                      size={15}
-                      weight={sideMode === "lyrics" ? "fill" : "regular"}
-                    />
-                  </button>
-                  <button
-                    aria-label={t("player.ochered")}
-                    title={t("player.ochered")}
-                    onClick={() => toggleSide("queue")}
-                    className={`flex h-8 w-8 items-center justify-center rounded-full transition-colors hover:bg-hover ${
-                      sideMode === "queue"
-                        ? "bg-accent/15 text-accent"
-                        : "text-muted hover:text-fg"
-                    }`}
-                  >
-                    <Queue
-                      size={15}
-                      weight={sideMode === "queue" ? "fill" : "regular"}
-                    />
-                  </button>
-                  {nowPlayingWidgets.length > 0 && (
-                    <button
-                      aria-label={t("addons.widgets", { defaultValue: "Виджеты аддонов" })}
-                      title={t("addons.widgets", { defaultValue: "Виджеты аддонов" })}
-                      onClick={toggleAddonWidgets}
-                      className={`flex h-8 w-8 items-center justify-center rounded-full transition-colors hover:bg-hover ${
-                        activeAddonWidget
-                          ? "bg-accent/15 text-accent"
-                          : "text-muted hover:text-fg"
-                      }`}
-                    >
-                      <PuzzlePiece
-                        size={15}
-                        weight={activeAddonWidget ? "fill" : "regular"}
-                      />
-                    </button>
+                {/* Center: 2-row controls (collapses smoothly in focus mode) */}
+                <div
+                  className={`flex flex-col items-center justify-center transition-[opacity,transform] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                    cinemaIdle
+                      ? "pointer-events-none translate-y-4 opacity-0"
+                      : "translate-y-0 opacity-100"
+                  }`}
+                >
+                  {npButtonLayout.primary.length > 0 && (
+                    <div className="flex items-center justify-center gap-4">
+                      {npButtonLayout.primary.map((id) => renderNpButton(id, "primary"))}
+                    </div>
                   )}
-                  <button
-                    aria-label={repeatLabel}
-                    title={repeatLabel}
-                    onClick={cycleRepeat}
-                    className={`flex h-8 w-8 items-center justify-center rounded-full transition-colors hover:bg-hover ${
-                      effectiveRepeat !== "off"
-                        ? "bg-accent/15 text-accent"
-                        : "text-muted hover:text-fg"
-                    }`}
-                  >
-                    {effectiveRepeat === "one" ? (
-                      <RepeatOnce size={15} weight="bold" />
-                    ) : (
-                      <Repeat
-                        size={15}
-                        weight={effectiveRepeat === "all" ? "bold" : "regular"}
-                      />
-                    )}
-                  </button>
-                  <VolumeControl variant="inline" />
+                  {npButtonLayout.capsule.length > 0 && (
+                    <div className={`${npButtonLayout.primary.length > 0 ? "mt-2" : ""} flex items-center justify-center gap-1 rounded-full bg-surface/55 px-2.5 py-1 backdrop-blur-md ring-1 ring-border/40`}>
+                      {npButtonLayout.capsule.map((id) => renderNpButton(id, "capsule"))}
+                    </div>
+                  )}
                 </div>
+
+                {/* Right: Balancing empty spacer */}
+                <div aria-hidden="true" />
               </div>
             </div>
           </>

@@ -30,6 +30,7 @@ export type SettingsSubpageId =
   | "smart-pause"
   | "np-focus"
   | "np-cover"
+  | "np-buttons"
   | "lyrics-overrides"
   | "diagnostics";
 
@@ -454,6 +455,28 @@ export function getSettingsSearchIndex(t: TFunction): SettingsSearchEntry[] {
         defaultValue: "Стандартный или Модерн, чистый текст в фокусе",
       }),
       keywords: t("settings.seychas_igraet_fokus_standartnyy_chistyy"),
+    },
+    {
+      id: "setting-np-controls-on-cover",
+      section: "player",
+      subpage: "np-focus",
+      sectionLabel: secPlayer,
+      title: t("settings.knopki_na_oblozhke", { defaultValue: "Кнопки управления на обложке" }),
+      description: t("settings.knopki_na_oblozhke_desc", {
+        defaultValue: "Переносить основной ряд (дизлайк / пред / пауза / след / лайк) на нижнюю часть обложки",
+      }),
+      keywords: "кнопки обложка управление стандартный controls cover",
+    },
+    {
+      id: "setting-np-button-layout",
+      section: "player",
+      subpage: "np-buttons",
+      sectionLabel: secPlayer,
+      title: t("settings.raspolozhenie_knopok_np", { defaultValue: "Расположение кнопок" }),
+      description: t("settings.raspolozhenie_knopok_np_desc", {
+        defaultValue: "Конструктор кнопок «Сейчас играет»: верхняя панель, основной ряд, капсула и скрытые",
+      }),
+      keywords: "кнопки конструктор расположение порядок скрыть buttons layout",
     },
     {
       id: "setting-np-cover-effect",

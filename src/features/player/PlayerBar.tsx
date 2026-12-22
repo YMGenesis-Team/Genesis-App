@@ -103,6 +103,7 @@ export function PlayerBar() {
     dislikeTrack,
     navigate,
     openTrackMenu,
+    openSettingsModal,
   } = useAppStore();
 
   const isLiked = hasPlayedTrack && likedIds.has(currentTrack.id);
@@ -173,6 +174,14 @@ export function PlayerBar() {
   return (
     <div className="relative z-20 flex shrink-0 flex-col">
       <footer
+        onContextMenu={(e) => {
+          const target = e.target as HTMLElement | null;
+          if (target?.closest("button, a, input, select, textarea, [role='slider']")) {
+            return;
+          }
+          e.preventDefault();
+          openSettingsModal("player_bar");
+        }}
         className={`relative z-20 flex h-20 shrink-0 items-center justify-between backdrop-blur-xl transition-colors duration-500 ${
           isFillBar ? "bg-bg/25 pt-3" : "bg-bg/35"
         } ${
@@ -580,7 +589,7 @@ export function PlayerBar() {
             aria-label={t("player.deystviya_s_trekom")}
             title={t("player.prochee")}
             onClick={(e) =>
-              openTrackMenu(currentTrackRaw, e.clientX - 200, e.clientY - 260)
+              openTrackMenu(currentTrackRaw, e.clientX - 200, e.clientY - 260, undefined, undefined, "player_bar")
             }
             className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-fg/75 transition-colors hover:bg-hover hover:text-fg"
           >

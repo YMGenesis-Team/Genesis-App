@@ -1,49 +1,19 @@
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import type { TFunction } from "i18next";
 import { useShallow } from "zustand/react/shallow";
-import { ArrowCounterClockwise, Palette } from "../../../icons";
+import { ArrowCounterClockwise } from "../../../icons";
 import { useAppStore } from "../../../store/appStore";
 import { useIsMobile } from "../../../utils/isMobile";
 import {
   SettingsGroup,
-  SettingsPickerRow,
   SettingsRow,
   SettingsSectionHeader,
   SettingsSliderRow,
   SettingsSwitch,
 } from "../SettingsPrimitives";
-
-function getAccentPresets(t: TFunction) {
-  return [
-    { label: t("settings.fioletovyy"), rgb: "124, 92, 255" },
-    { label: t("settings.malinovyy"), rgb: "244, 63, 94" },
-    { label: t("settings.yantarnyy"), rgb: "245, 158, 11" },
-    { label: t("settings.izumrudnyy"), rgb: "16, 185, 129" },
-    { label: t("settings.nebesnyy"), rgb: "56, 189, 248" },
-    { label: t("settings.korallovyy"), rgb: "251, 113, 133" },
-    { label: t("settings.laym"), rgb: "163, 230, 53" },
-    { label: t("settings.indigo"), rgb: "99, 102, 241" },
-  ] as const;
-}
-
-function rgbStringToHex(rgb: string): string {
-  const parts = rgb
-    .split(",")
-    .map((n) => Math.max(0, Math.min(255, Number(n.trim()) || 0)));
-  const safe = parts.length === 3 ? parts : [124, 92, 255];
-  return `#${safe.map((v) => Math.round(v).toString(16).padStart(2, "0")).join("")}`;
-}
-
-function hexToRgbString(hex: string): string {
-  const clean = hex.replace("#", "").trim();
-  if (clean.length !== 6) return "124, 92, 255";
-  const r = parseInt(clean.slice(0, 2), 16);
-  const g = parseInt(clean.slice(2, 4), 16);
-  const b = parseInt(clean.slice(4, 6), 16);
-  if ([r, g, b].some(Number.isNaN)) return "124, 92, 255";
-  return `${r}, ${g}, ${b}`;
-}
+import { AccentAndBackdropModule } from "../modules/AccentAndBackdropModule";
+import { TimelineModule } from "../modules/PlayerBarModule";
+import { WaveVisualModule } from "../modules/WaveVisualModule";
 
 export function AppearanceSection({
   highlightedId,
@@ -52,36 +22,13 @@ export function AppearanceSection({
 }) {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
-  const ACCENT_PRESETS = useMemo(() => getAccentPresets(t), [t]);
 
   const {
-    accentMode,
-    accentColorSource,
-    customAccentRgb,
-    customAccentSourceLabel,
-    hasPlayedTrack,
-    currentTrackRaw,
-    backdropStyle,
-    backdropScope,
-    waveVisualStyle,
-    waveTitleInvert,
-    waveTitleInvertMode,
-    waveTitleInvertStrength,
     wideLayout,
     hideTabLabels,
     showQuickAccessDock,
     highlightNewReleases,
     uiScale,
-    setAccentMode,
-    setAccentColorSource,
-    setCustomAccentColor,
-    setAccentFromTrack,
-    setBackdropStyle,
-    setBackdropScope,
-    setWaveVisualStyle,
-    setWaveTitleInvert,
-    setWaveTitleInvertMode,
-    setWaveTitleInvertStrength,
     setWideLayout,
     setHideTabLabels,
     setShowQuickAccessDock,
@@ -90,33 +37,11 @@ export function AppearanceSection({
     resetUiScale,
   } = useAppStore(
     useShallow((s) => ({
-      accentMode: s.accentMode,
-      accentColorSource: s.accentColorSource,
-      customAccentRgb: s.customAccentRgb,
-      customAccentSourceLabel: s.customAccentSourceLabel,
-      hasPlayedTrack: s.hasPlayedTrack,
-      currentTrackRaw: s.currentTrackRaw,
-      backdropStyle: s.backdropStyle,
-      backdropScope: s.backdropScope,
-      waveVisualStyle: s.waveVisualStyle,
-      waveTitleInvert: s.waveTitleInvert,
-      waveTitleInvertMode: s.waveTitleInvertMode,
-      waveTitleInvertStrength: s.waveTitleInvertStrength,
       wideLayout: s.wideLayout,
       hideTabLabels: s.hideTabLabels,
       showQuickAccessDock: s.showQuickAccessDock,
       highlightNewReleases: s.highlightNewReleases,
       uiScale: s.uiScale,
-      setAccentMode: s.setAccentMode,
-      setAccentColorSource: s.setAccentColorSource,
-      setCustomAccentColor: s.setCustomAccentColor,
-      setAccentFromTrack: s.setAccentFromTrack,
-      setBackdropStyle: s.setBackdropStyle,
-      setBackdropScope: s.setBackdropScope,
-      setWaveVisualStyle: s.setWaveVisualStyle,
-      setWaveTitleInvert: s.setWaveTitleInvert,
-      setWaveTitleInvertMode: s.setWaveTitleInvertMode,
-      setWaveTitleInvertStrength: s.setWaveTitleInvertStrength,
       setWideLayout: s.setWideLayout,
       setHideTabLabels: s.setHideTabLabels,
       setShowQuickAccessDock: s.setShowQuickAccessDock,
@@ -126,195 +51,29 @@ export function AppearanceSection({
     })),
   );
 
+  const scaleItems = useMemo(
+    () =>
+      [
+        { key: "text", label: t("settings.tekst_i_zagolovki") },
+        { key: "cards", label: t("settings.kartochki_i_oblozhki") },
+        { key: "tracks", label: t("settings.spiski_trekov") },
+        { key: "chrome", label: t("settings.pleer_i_navigatsiya") },
+      ] as const,
+    [t],
+  );
+
   return (
     <div className="space-y-6">
       <SettingsSectionHeader
         title={t("settings.nav_appearance", { defaultValue: "Оформление" })}
       />
 
-      <SettingsGroup title={t("settings.tsveta_i_aktsenty", { defaultValue: "Цвета и акценты" })}>
-        <SettingsPickerRow
-          id="setting-accent"
-          highlighted={highlightedId === "setting-accent"}
-          title={t("settings.tsvet_aktsentov")}
-          columns={3}
-          value={accentMode}
-          onChange={setAccentMode}
-          options={[
-            { id: "dynamic", label: t("settings.pod_tsvet_oblozhki") },
-            { id: "tidal", label: t("settings.strogiy_belyy") },
-            { id: "custom", label: t("settings.svoy_tsvet") },
-          ]}
-        />
+      <AccentAndBackdropModule highlightedId={highlightedId} />
 
-        {accentMode === "custom" && (
-          <div className="space-y-3 px-4 py-3.5 sm:px-5">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <label className="flex min-h-[38px] cursor-pointer items-center gap-2.5 rounded-full bg-surface-2 px-3.5 py-1.5 text-xs font-semibold text-fg ring-1 ring-border/45 transition-colors hover:bg-hover">
-                <input
-                  type="color"
-                  aria-label={t("settings.vybrat_svoy_aktsentnyy_tsvet")}
-                  value={rgbStringToHex(customAccentRgb)}
-                  onChange={(e) =>
-                    setCustomAccentColor(hexToRgbString(e.target.value), null)
-                  }
-                  className="h-5 w-5 cursor-pointer rounded-full border-0 bg-transparent p-0"
-                />
-                <span>
-                  {t("settings.palitra")}
-                  {rgbStringToHex(customAccentRgb).toUpperCase()})
-                </span>
-              </label>
+      <WaveVisualModule highlightedId={highlightedId} />
 
-              {hasPlayedTrack && currentTrackRaw && (
-                <button
-                  type="button"
-                  onClick={() => void setAccentFromTrack(currentTrackRaw)}
-                  className="flex min-h-[38px] items-center gap-1.5 rounded-full bg-accent/15 px-3.5 py-1.5 text-xs font-semibold text-accent transition-colors hover:bg-accent/25 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-                >
-                  <Palette size={14} weight="duotone" />
-                  {t("settings.vzyat_s_tekushchego_treka")}
-                </button>
-              )}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2.5">
-              {ACCENT_PRESETS.map((preset) => {
-                const selected = customAccentRgb === preset.rgb;
-                return (
-                  <button
-                    key={preset.rgb}
-                    type="button"
-                    title={preset.label}
-                    aria-label={preset.label}
-                    aria-pressed={selected}
-                    onClick={() => setCustomAccentColor(preset.rgb, null)}
-                    style={{ backgroundColor: `rgb(${preset.rgb})` }}
-                    className={`h-8 w-8 rounded-full transition-transform hover:scale-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
-                      selected
-                        ? "ring-2 ring-fg ring-offset-2 ring-offset-bg"
-                        : ""
-                    }`}
-                  />
-                );
-              })}
-            </div>
-
-            {customAccentSourceLabel && (
-              <div className="text-xs text-fg/65">
-                {t("settings.istochnik_tsveta")}{" "}
-                <span className="font-semibold text-fg">
-                  {customAccentSourceLabel}
-                </span>
-              </div>
-            )}
-          </div>
-        )}
-
-        {accentMode === "dynamic" && (
-          <SettingsPickerRow
-            id="setting-accent-source"
-            highlighted={highlightedId === "setting-accent-source"}
-            title={t("settings.metod_vybora_aktsenta")}
-            columns={2}
-            value={accentColorSource}
-            onChange={setAccentColorSource}
-            options={[
-              { id: "cover", label: t("settings.analiz_oblozhki") },
-              { id: "yandex", label: t("settings.yandeks_muzyka") },
-            ]}
-          />
-        )}
-      </SettingsGroup>
-
-      <SettingsGroup title={t("settings.zhivoy_fon")}>
-        <SettingsPickerRow
-          id="setting-backdrop"
-          highlighted={highlightedId === "setting-backdrop"}
-          title={t("settings.zhivoy_fon")}
-          desktopMode="select"
-          value={backdropStyle}
-          onChange={setBackdropStyle}
-          options={[
-            { id: "gradient", label: t("settings.lyogkiy_gradient") },
-            { id: "shader", label: t("settings.sheyder_pod_oblozhku") },
-            { id: "cover_float", label: t("settings.plavayushchaya_oblozhka") },
-            { id: "cover_static", label: t("settings.statichnaya_oblozhka") },
-            { id: "off", label: t("settings.vyklyuchen") },
-          ]}
-        />
-
-        {backdropStyle !== "off" && (
-          <SettingsPickerRow
-            id="setting-backdrop-scope"
-            highlighted={highlightedId === "setting-backdrop-scope"}
-            title={t("settings.gde_pokazyvat_zhivoy_fon")}
-            columns={3}
-            value={backdropScope}
-            onChange={setBackdropScope}
-            options={[
-              { id: "everywhere", label: t("settings.vezde") },
-              { id: "wave_and_np", label: t("settings.volna_i_seychas_igraet") },
-              { id: "np_only", label: t("settings.tolko_seychas_igraet") },
-            ]}
-          />
-        )}
-      </SettingsGroup>
-
-      <SettingsGroup title={t("settings.moya_volna_vizual", { defaultValue: "Моя волна" })}>
-        <SettingsPickerRow
-          id="setting-wave-style"
-          highlighted={highlightedId === "setting-wave-style"}
-          title={t("settings.stil_moey_volny")}
-          desktopMode="select"
-          value={waveVisualStyle}
-          onChange={setWaveVisualStyle}
-          options={[
-            { id: "orb", label: t("settings.3d_sfera") },
-            { id: "original", label: t("settings.volny") },
-            { id: "rings", label: t("settings.audio_koltsa") },
-            { id: "none", label: t("settings.bez_vizualizatsii") },
-          ]}
-        />
-
-        <SettingsRow
-          id="setting-wave-title-invert"
-          highlighted={highlightedId === "setting-wave-title-invert"}
-          title={t("settings.inversiya_nadpisi_moya_volna")}
-          control={
-            <SettingsSwitch
-              checked={waveTitleInvert}
-              label={t("settings.inversiya_nadpisi_moya_volna")}
-              onChange={setWaveTitleInvert}
-            />
-          }
-        />
-
-        {waveTitleInvert && (
-          <>
-            <SettingsPickerRow
-              title={t("settings.rezhim_inversii")}
-              columns={2}
-              value={waveTitleInvertMode}
-              onChange={setWaveTitleInvertMode}
-              options={[
-                { id: "difference", label: t("settings.kontrastnaya") },
-                { id: "exclusion", label: t("settings.myagkaya") },
-              ]}
-            />
-
-            <SettingsSliderRow
-              title={t("settings.sila_inversii")}
-              min={50}
-              max={100}
-              step={5}
-              value={Math.round(waveTitleInvertStrength * 100)}
-              valueLabel={`${Math.round(waveTitleInvertStrength * 100)}%`}
-              onChange={(v) => setWaveTitleInvertStrength(v / 100)}
-            />
-          </>
-        )}
-      </SettingsGroup>
+      {/* Duplicated from Player section for easier discovery */}
+      <TimelineModule skipIds />
 
       <SettingsGroup title={t("settings.komponovka_interfeysa", { defaultValue: "Компоновка интерфейса" })}>
         {!isMobile && (
@@ -405,14 +164,7 @@ export function AppearanceSection({
         />
 
         <div className="grid grid-cols-1 gap-4 px-4 py-4 sm:grid-cols-2 sm:px-5">
-          {(
-            [
-              { key: "text", label: t("settings.tekst_i_zagolovki") },
-              { key: "cards", label: t("settings.kartochki_i_oblozhki") },
-              { key: "tracks", label: t("settings.spiski_trekov") },
-              { key: "chrome", label: t("settings.pleer_i_navigatsiya") },
-            ] as const
-          ).map(({ key, label }) => {
+          {scaleItems.map(({ key, label }) => {
             const customVal = uiScale[key];
             const effectivePct = Math.round(
               (customVal ?? uiScale.global) * 100,
