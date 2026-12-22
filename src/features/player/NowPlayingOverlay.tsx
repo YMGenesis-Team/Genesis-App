@@ -1850,45 +1850,69 @@ export function NowPlayingOverlay() {
         } fixed inset-0 z-50 isolate flex flex-col overflow-hidden bg-bg text-fg shadow-2xl`}
       >
         {/* Live audio-reactive backdrop or lightweight gradient */}
-        <AudioBackdrop3D
-          isPlaying={isPlaying}
-          coverRgb={effectiveCoverRgb}
-          secondaryRgb={effectiveSecondaryRgb}
-          coverUrl={currentCoverUrl}
-          style={backdropStyle}
-          intensity={0.55}
-          paused={!isMobile && !nowPlayingOpen}
-        />
+        {!(isCustomDesktopMode && npLayoutEditorOpen) && (
+          <AudioBackdrop3D
+            isPlaying={isPlaying}
+            coverRgb={effectiveCoverRgb}
+            secondaryRgb={effectiveSecondaryRgb}
+            coverUrl={currentCoverUrl}
+            style={backdropStyle}
+            intensity={0.55}
+            paused={!isMobile && !nowPlayingOpen}
+          />
+        )}
 
         {/* CUSTOM DESKTOP MODE / LIVE LAYOUT EDITOR */}
         {isCustomDesktopMode ? (
           <div className="relative z-10 min-h-0 flex-1">
             {npLayoutEditorOpen ? (
-              <NowPlayingLayoutEditor renderSlot={renderCustomSlot} />
+              <NowPlayingLayoutEditor
+                renderSlot={renderCustomSlot}
+                backdropNode={
+                  <AudioBackdrop3D
+                    isPlaying={isPlaying}
+                    coverRgb={effectiveCoverRgb}
+                    secondaryRgb={effectiveSecondaryRgb}
+                    coverUrl={currentCoverUrl}
+                    style={backdropStyle}
+                    intensity={0.55}
+                    paused={!nowPlayingOpen}
+                  />
+                }
+              />
             ) : (
               <>
-                <NowPlayingCustomRenderer
-                  layout={npCustomLayout}
-                  ctx={{
-                    hasLyrics: hasFoundLyrics,
-                    hasQueue: sideMode === "queue",
-                    inFocus: cinemaIdle,
-                  }}
-                  renderSlot={renderCustomSlot}
-                />
+                {(() => {
+                  const customHasVisibleLyricsLayer = npCustomLayout.layers.some(
+                    (l) => l.kind === "lyrics_panel" && l.visible,
+                  );
+                  return (
+                    <>
+                      <NowPlayingCustomRenderer
+                        layout={npCustomLayout}
+                        ctx={{
+                          hasLyrics: sideMode === "lyrics" && lyricsStatus !== "empty",
+                          hasQueue: sideMode === "queue",
+                          inFocus: cinemaIdle,
+                        }}
+                        renderSlot={renderCustomSlot}
+                      />
 
-                {/* Hidden lyrics probe so availability still resolves when lyrics_panel is conditional */}
-                {sideMode === "lyrics" && !hasFoundLyrics && (
-                  <div className="hidden" aria-hidden="true">
-                    <LyricsView
-                      clean
-                      focused={false}
-                      fontScale={1}
-                      align="left"
-                      onAvailabilityChange={setLyricsStatus}
-                    />
-                  </div>
-                )}
+                      {/* Hidden lyrics probe only when lyrics_panel layer is hidden/removed */}
+                      {sideMode === "lyrics" && !customHasVisibleLyricsLayer && (
+                        <div className="hidden" aria-hidden="true">
+                          <LyricsView
+                            clean
+                            focused={false}
+                            fontScale={1}
+                            align="left"
+                            onAvailabilityChange={setLyricsStatus}
+                          />
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
 
                 {activeAddonWidget && (
                   <div className="fixed bottom-6 right-6 top-20 z-30 flex w-[420px] max-w-[90vw] flex-col rounded-2xl bg-surface/85 p-4 shadow-2xl backdrop-blur-xl ring-1 ring-border/50">

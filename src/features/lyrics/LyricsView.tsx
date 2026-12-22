@@ -136,8 +136,11 @@ export function LyricsView({
   );
 
   const [lyrics, setLyrics] = useState<TrackLyrics | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(() =>
+    Boolean(hasPlayedTrack && currentTrack.id !== "idle" && isTauriRuntime()),
+  );
   const [notFound, setNotFound] = useState(false);
+  const [settledTrackId, setSettledTrackId] = useState<string | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
   const [translatedLines, setTranslatedLines] = useState<string[] | null>(null);
   const [translating, setTranslating] = useState(false);
@@ -224,6 +227,8 @@ export function LyricsView({
     if (!hasPlayedTrack || currentTrack.id === "idle" || !isTauriRuntime()) {
       setLyrics(null);
       setNotFound(false);
+      setLoading(false);
+      setSettledTrackId(currentTrack.id);
       return;
     }
     let cancelled = false;
@@ -332,7 +337,10 @@ export function LyricsView({
         }
       })
       .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) {
+          setLoading(false);
+          setSettledTrackId(currentTrack.id);
+        }
       });
 
     return () => {
@@ -355,11 +363,18 @@ export function LyricsView({
   const effectiveTime =
     (hasSyncedLyrics ? liveSec : positionSec) + totalOffsetSec;
 
+  const isPendingFetch = Boolean(
+    hasPlayedTrack &&
+      currentTrack.id !== "idle" &&
+      isTauriRuntime() &&
+      (loading || settledTrackId !== currentTrack.id),
+  );
+
   useEffect(() => {
     if (!onAvailabilityChange) return;
     if (!hasPlayedTrack || currentTrack.id === "idle") {
       onAvailabilityChange("empty");
-    } else if (loading) {
+    } else if (isPendingFetch) {
       onAvailabilityChange("loading");
     } else if (notFound || !lyrics || (!lyrics.hasSync && !lyrics.plainText)) {
       onAvailabilityChange("empty");
@@ -370,7 +385,7 @@ export function LyricsView({
     onAvailabilityChange,
     hasPlayedTrack,
     currentTrack.id,
-    loading,
+    isPendingFetch,
     notFound,
     lyrics,
   ]);
@@ -843,7 +858,7 @@ export function LyricsView({
     );
   }
 
-  if (loading) {
+  if (isPendingFetch) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-xs text-muted">
         <CircleNotch size={22} weight="bold" className="animate-spin text-accent" />

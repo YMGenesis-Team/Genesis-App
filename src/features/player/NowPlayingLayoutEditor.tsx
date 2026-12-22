@@ -153,8 +153,10 @@ function AnchorPointGrid({
 
 export function NowPlayingLayoutEditor({
   renderSlot,
+  backdropNode,
 }: {
   renderSlot: (layer: NpLayoutLayer, state: ResolvedLayerState) => ReactNode;
+  backdropNode?: ReactNode;
 }) {
   const {
     npCustomLayout,
@@ -201,8 +203,12 @@ export function NowPlayingLayoutEditor({
   const [previewContext, setPreviewContext] = useState<"base" | "lyrics" | "queue">("base");
   const [snapEnabled, setSnapEnabled] = useState(true);
   const [showGrid, setShowGrid] = useState(false);
+  const [showGhosted, setShowGhosted] = useState(true);
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(true);
+  const [inspectorTab, setInspectorTab] = useState<"position" | "style" | "behavior">("position");
+  const [advancedAnchorsOpen, setAdvancedAnchorsOpen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [addPanelOpen, setAddPanelOpen] = useState(false);
   const [addTab, setAddTab] = useState<"blocks" | "buttons">("blocks");
   const [presetsOpen, setPresetsOpen] = useState(false);
@@ -216,26 +222,53 @@ export function NowPlayingLayoutEditor({
   const [guides, setGuides] = useState<SnapGuide[]>([]);
   const [dragging, setDragging] = useState<DragState | null>(null);
 
-  const canvasRef = useRef<HTMLDivElement>(null);
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const [viewportSize, setViewportSize] = useState<CanvasSize>(() => ({
+    width: typeof window !== "undefined" ? Math.max(320, window.innerWidth - 576) : 960,
+    height: typeof window !== "undefined" ? Math.max(240, window.innerHeight - 96) : 640,
+  }));
   const [canvasSize, setCanvasSize] = useState<CanvasSize>(() => ({
     width: typeof window !== "undefined" ? window.innerWidth : 1280,
     height: typeof window !== "undefined" ? window.innerHeight : 720,
   }));
 
   useEffect(() => {
-    const el = canvasRef.current;
+    const onResize = () => {
+      setCanvasSize({
+        width: window.innerWidth,
+        height: window.innerHeight,
+      });
+    };
+    onResize();
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  useEffect(() => {
+    const el = viewportRef.current;
     if (!el) return;
     const update = () => {
       const rect = el.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0) {
-        setCanvasSize({ width: rect.width, height: rect.height });
+        setViewportSize({ width: rect.width, height: rect.height });
       }
     };
     update();
     const ro = new ResizeObserver(update);
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+  }, [leftOpen, rightOpen]);
+
+  const stageScale = useMemo(() => {
+    const padX = 28;
+    const padY = 28;
+    const sx = (viewportSize.width - padX) / Math.max(1, canvasSize.width);
+    const sy = (viewportSize.height - padY) / Math.max(1, canvasSize.height);
+    return Math.min(1, Math.max(0.22, Math.min(sx, sy)));
+  }, [viewportSize, canvasSize]);
+
+  const stageScaleRef = useRef(stageScale);
+  stageScaleRef.current = stageScale;
 
   const layoutCtx = useMemo<LayoutContextState>(
     () => ({
@@ -617,8 +650,9 @@ export function NowPlayingLayoutEditor({
     if (!dragging) return;
 
     const onPointerMove = (e: PointerEvent) => {
-      const dx = e.clientX - dragging.startPointerX;
-      const dy = e.clientY - dragging.startPointerY;
+      const scale = Math.max(0.2, stageScaleRef.current);
+      const dx = (e.clientX - dragging.startPointerX) / scale;
+      const dy = (e.clientY - dragging.startPointerY) / scale;
       if (dx === 0 && dy === 0) return;
 
       // Record undo snapshot lazily on first actual movement so simple clicks don't pollute history
@@ -960,207 +994,78 @@ export function NowPlayingLayoutEditor({
     });
   };
 
+  const alignSelectedToScreen = (
+    axis: "left" | "center-x" | "right" | "top" | "center-y" | "bottom",
+  ) => {
+    if (!selectedLayer || !selectedResolved || inspectorFocusLocked) return;
+    const w = selectedResolved.rect.width;
+    const h = selectedResolved.rect.height;
+    const pad = 28;
+    let targetX = selectedResolved.rect.x;
+    let targetY = selectedResolved.rect.y;
+    if (axis === "left") targetX = pad;
+    if (axis === "center-x") targetX = (canvasSize.width - w) / 2;
+    if (axis === "right") targetX = canvasSize.width - w - pad;
+    if (axis === "top") targetY = pad;
+    if (axis === "center-y") targetY = (canvasSize.height - h) / 2;
+    if (axis === "bottom") targetY = canvasSize.height - h - pad;
+
+    const anchor = inspectorSpec?.anchor;
+    if (!anchor) return;
+    const parentRect: LayoutRect =
+      anchor.type === "element"
+        ? resolvedMap.get(anchor.targetId)?.rect ?? {
+            x: 0,
+            y: 0,
+            width: canvasSize.width,
+            height: canvasSize.height,
+          }
+        : { x: 0, y: 0, width: canvasSize.width, height: canvasSize.height };
+    const parentPt = anchor.type === "element" ? anchor.targetPoint : anchor.point;
+    const pCoords = getRectAnchorCoords(parentRect, parentPt);
+    const selfLocal = getRectAnchorCoords({ x: 0, y: 0, width: w, height: h }, anchor.selfPoint);
+    const nextOffsetX = Math.round(targetX + selfLocal.x - pCoords.x);
+    const nextOffsetY = Math.round(targetY + selfLocal.y - pCoords.y);
+
+    updateLayer(selectedLayer.id, (l) => {
+      if (inspectorEditingFocus && l.focusOverride) {
+        return {
+          ...l,
+          focusOverride: {
+            ...l.focusOverride,
+            anchor: { ...l.focusOverride.anchor, offsetX: nextOffsetX, offsetY: nextOffsetY },
+          },
+        };
+      }
+      return {
+        ...l,
+        anchor: { ...l.anchor, offsetX: nextOffsetX, offsetY: nextOffsetY },
+      };
+    });
+  };
+
   return (
     <div
-      ref={canvasRef}
-      onPointerDown={() => setSelectedId(null)}
-      className="fixed inset-0 z-40 select-none overflow-hidden"
+      className="fixed inset-0 z-40 flex select-none flex-col overflow-hidden bg-bg/95 backdrop-blur-md"
+      onPointerDown={() => {
+        setPresetsOpen(false);
+        setMoreMenuOpen(false);
+      }}
     >
-      {/* Live 1:1 Now Playing Renderer */}
-      <NowPlayingCustomRenderer
-        layout={draft}
-        ctx={layoutCtx}
-        renderSlot={renderSlot}
-        canvasSize={canvasSize}
-        disableTransitions={Boolean(dragging)}
-        editMode
-        showGhostedInEdit
-      />
-
-      {/* Optional 16px Grid Overlay */}
-      {showGrid && (
-        <div
-          aria-hidden="true"
-          style={{
-            backgroundImage:
-              "radial-gradient(rgba(255,255,255,0.16) 1px, transparent 1px)",
-            backgroundSize: "16px 16px",
-          }}
-          className="pointer-events-none absolute inset-0 z-[205]"
-        />
-      )}
-
-      {/* Anchor Connector & Snap Guides SVG Overlay */}
-      <svg
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 z-[215] h-full w-full"
-      >
-        {anchorVisual && (
-          <g>
-            <line
-              x1={anchorVisual.from.x}
-              y1={anchorVisual.from.y}
-              x2={anchorVisual.to.x}
-              y2={anchorVisual.to.y}
-              stroke={anchorVisual.isElement ? "rgb(var(--accent-rgb))" : "rgba(255,255,255,0.5)"}
-              strokeWidth={1.5}
-              strokeDasharray="4 4"
-            />
-            <circle
-              cx={anchorVisual.from.x}
-              cy={anchorVisual.from.y}
-              r={4}
-              fill={anchorVisual.isElement ? "rgb(var(--accent-rgb))" : "rgba(255,255,255,0.8)"}
-            />
-            <circle
-              cx={anchorVisual.to.x}
-              cy={anchorVisual.to.y}
-              r={3.5}
-              fill="none"
-              stroke="rgb(var(--accent-rgb))"
-              strokeWidth={2}
-            />
-          </g>
-        )}
-
-        {guides.map((g, idx) =>
-          g.orientation === "vertical" ? (
-            <line
-              key={`v-${idx}`}
-              x1={g.position}
-              y1={g.start}
-              x2={g.position}
-              y2={g.end}
-              stroke={g.kind === "center" ? "#f43f5e" : "rgb(var(--accent-rgb))"}
-              strokeWidth={1.25}
-              strokeDasharray={g.kind === "center" ? undefined : "4 3"}
-            />
-          ) : (
-            <line
-              key={`h-${idx}`}
-              x1={g.start}
-              y1={g.position}
-              x2={g.end}
-              y2={g.position}
-              stroke={g.kind === "center" ? "#f43f5e" : "rgb(var(--accent-rgb))"}
-              strokeWidth={1.25}
-              strokeDasharray={g.kind === "center" ? undefined : "4 3"}
-            />
-          ),
-        )}
-      </svg>
-
-      {/* Interactive Layer Hitboxes & Selection Handles */}
-      <div className="pointer-events-none absolute inset-0 z-[210]">
-        {draft.layers.map((layer) => {
-          if (!layer.visible) return null;
-          const state = resolvedMap.get(layer.id);
-          if (!state) return null;
-
-          const isSelected = layer.id === selectedId;
-          const isHovered = layer.id === hoveredId;
-          const isGhosted = state.hiddenByFocus || state.hiddenByCondition;
-          const canMove =
-            !layer.locked &&
-            (!previewFocus || layer.focusBehavior === "custom");
-          const visualW = state.rect.width * state.scale;
-          const visualH = state.rect.height * state.scale;
-          const visualX = state.rect.x + (state.rect.width - visualW) / 2;
-          const visualY = state.rect.y + (state.rect.height - visualH) / 2;
-
-          return (
-            <div
-              key={`hit-${layer.id}`}
-              onPointerDown={(e) => startDrag(e, layer, "move")}
-              onPointerEnter={() => setHoveredId(layer.id)}
-              onPointerLeave={() =>
-                setHoveredId((cur) => (cur === layer.id ? null : cur))
-              }
-              style={{
-                position: "absolute",
-                left: `${visualX}px`,
-                top: `${visualY}px`,
-                width: `${visualW}px`,
-                height: `${visualH}px`,
-                zIndex: isSelected ? 300 : layer.zIndex,
-                cursor: layer.locked
-                  ? "not-allowed"
-                  : canMove
-                    ? "move"
-                    : "pointer",
-              }}
-              className={`pointer-events-auto rounded-md transition-shadow ${
-                isSelected
-                  ? "ring-2 ring-accent shadow-[0_0_0_1px_rgba(0,0,0,0.5)]"
-                  : isHovered
-                    ? "ring-1 ring-fg/60 ring-dashed"
-                    : isGhosted
-                      ? "ring-1 ring-fg/15"
-                      : "ring-1 ring-transparent hover:ring-fg/40"
-              }`}
-            >
-              {(isSelected || isHovered) && (
-                <div className="pointer-events-none absolute -top-6 left-0 flex items-center gap-1 whitespace-nowrap rounded bg-bg/90 px-1.5 py-0.5 text-[10px] font-semibold text-fg shadow ring-1 ring-border/60">
-                  <span>{getLayerDisplayName(layer)}</span>
-                  {layer.locked && <Lock size={10} weight="bold" className="text-muted" />}
-                  {state.hiddenByFocus && (
-                    <span className="text-muted">· скрыт в фокусе</span>
-                  )}
-                  {state.hiddenByCondition && (
-                    <span className="text-muted">· условие</span>
-                  )}
-                </div>
-              )}
-
-              {isSelected && (
-                <div className="pointer-events-none absolute -bottom-6 left-1/2 -translate-x-1/2 whitespace-nowrap rounded bg-accent px-1.5 py-0.5 font-mono text-[10px] font-bold text-accent-fg shadow">
-                  {Math.round(state.rect.width)} × {Math.round(state.rect.height)}
-                </div>
-              )}
-
-              {/* 8 Resize Handles */}
-              {isSelected && canMove && (
-                <>
-                  {(
-                    [
-                      { id: "nw", cls: "-left-1.5 -top-1.5" },
-                      { id: "n", cls: "left-1/2 -top-1.5 -translate-x-1/2" },
-                      { id: "ne", cls: "-right-1.5 -top-1.5" },
-                      { id: "e", cls: "-right-1.5 top-1/2 -translate-y-1/2" },
-                      { id: "se", cls: "-bottom-1.5 -right-1.5" },
-                      { id: "s", cls: "-bottom-1.5 left-1/2 -translate-x-1/2" },
-                      { id: "sw", cls: "-bottom-1.5 -left-1.5" },
-                      { id: "w", cls: "-left-1.5 top-1/2 -translate-y-1/2" },
-                    ] as Array<{ id: ResizeHandle; cls: string }>
-                  ).map((h) => (
-                    <div
-                      key={h.id}
-                      onPointerDown={(e) => startDrag(e, layer, "resize", h.id)}
-                      style={{ cursor: HANDLE_CURSORS[h.id] }}
-                      className={`absolute ${h.cls} h-3 w-3 rounded-sm border border-accent bg-bg shadow-sm transition-transform hover:scale-125`}
-                    />
-                  ))}
-                </>
-              )}
-            </div>
-          );
-        })}
-      </div>
-
-      {/* TOP FLOATING TOOLBAR */}
-      <div
+      {/* STUDIO TOP TOOLBAR */}
+      <header
         onPointerDown={(e) => e.stopPropagation()}
-        className="pointer-events-auto absolute inset-x-4 top-3 z-[350] mx-auto flex max-w-[1380px] flex-wrap items-center justify-between gap-2 rounded-2xl bg-bg/82 px-3 py-2 shadow-2xl backdrop-blur-xl ring-1 ring-border/60"
+        className="z-[350] flex h-13 shrink-0 items-center justify-between gap-2 border-b border-border/50 bg-bg/92 px-3"
       >
-        {/* Left: Title + Presets dropdown */}
+        {/* Left: Layers toggle + Templates/Presets */}
         <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={() => setLeftOpen((v) => !v)}
-            title="Панель слоёв"
+            title="Показать / скрыть панель слоёв"
             className={`flex h-8 items-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold transition-colors ${
               leftOpen
-                ? "bg-accent/20 text-accent"
+                ? "bg-accent/20 text-accent ring-1 ring-accent/35"
                 : "text-muted hover:bg-hover hover:text-fg"
             }`}
           >
@@ -1171,11 +1076,14 @@ export function NowPlayingLayoutEditor({
           <div className="relative">
             <button
               type="button"
-              onClick={() => setPresetsOpen((v) => !v)}
+              onClick={() => {
+                setMoreMenuOpen(false);
+                setPresetsOpen((v) => !v);
+              }}
               className="flex h-8 items-center gap-1.5 rounded-xl bg-surface/80 px-3 text-xs font-semibold text-fg ring-1 ring-border/50 transition-colors hover:bg-surface-2"
             >
               <FloppyDisk size={14} weight="duotone" className="text-accent" />
-              <span>Шаблоны и пресеты</span>
+              <span>Шаблоны</span>
             </button>
 
             {presetsOpen && (
@@ -1358,37 +1266,9 @@ export function NowPlayingLayoutEditor({
               </button>
             ))}
           </div>
-
-          <button
-            type="button"
-            onClick={() => setSnapEnabled((v) => !v)}
-            title="Магнитное прилипание (удерживайте Alt чтобы временно отключить)"
-            className={`flex h-8 items-center gap-1 rounded-xl px-2.5 text-xs font-semibold transition-colors ${
-              snapEnabled
-                ? "bg-accent/20 text-accent"
-                : "text-muted hover:bg-hover hover:text-fg"
-            }`}
-          >
-            <Crosshair size={14} weight="bold" />
-            <span>Магнит</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setShowGrid((v) => !v)}
-            title="Сетка 16px"
-            className={`flex h-8 items-center gap-1 rounded-xl px-2.5 text-xs font-semibold transition-colors ${
-              showGrid
-                ? "bg-accent/20 text-accent"
-                : "text-muted hover:bg-hover hover:text-fg"
-            }`}
-          >
-            <SquaresFour size={14} weight="bold" />
-            <span>Сетка</span>
-          </button>
         </div>
 
-        {/* Right: Undo/Redo, JSON, Inspector toggle, Cancel/Done */}
+        {/* Right: Undo/Redo, More menu, Inspector toggle, Cancel/Done */}
         <div className="flex items-center gap-1.5">
           <button
             type="button"
@@ -1409,27 +1289,91 @@ export function NowPlayingLayoutEditor({
             <ArrowClockwise size={15} weight="bold" />
           </button>
 
-          <button
-            type="button"
-            onClick={openJsonModal}
-            title="Экспорт / Импорт JSON"
-            className="flex h-8 items-center gap-1 rounded-xl px-2.5 text-xs font-semibold text-muted transition-colors hover:bg-hover hover:text-fg"
-          >
-            <Code size={14} weight="bold" />
-            <span>JSON</span>
-          </button>
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => {
+                setPresetsOpen(false);
+                setMoreMenuOpen((v) => !v);
+              }}
+              title="Дополнительные инструменты"
+              className={`flex h-8 items-center gap-1 rounded-xl px-2.5 text-xs font-semibold transition-colors ${
+                moreMenuOpen
+                  ? "bg-active text-fg"
+                  : "text-muted hover:bg-hover hover:text-fg"
+              }`}
+            >
+              <span>Ещё</span>
+            </button>
+            {moreMenuOpen && (
+              <div className="absolute right-0 top-10 z-[360] w-60 rounded-2xl bg-bg/95 p-2 shadow-2xl backdrop-blur-xl ring-1 ring-border/60">
+                <button
+                  type="button"
+                  onClick={() => setSnapEnabled((v) => !v)}
+                  className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-xs font-medium text-fg hover:bg-hover"
+                >
+                  <span className="flex items-center gap-2">
+                    <Crosshair size={14} className={snapEnabled ? "text-accent" : "text-muted"} />
+                    Магнитное прилипание
+                  </span>
+                  <span className={`text-[11px] font-bold ${snapEnabled ? "text-accent" : "text-muted"}`}>
+                    {snapEnabled ? "Вкл" : "Выкл"}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowGrid((v) => !v)}
+                  className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-xs font-medium text-fg hover:bg-hover"
+                >
+                  <span className="flex items-center gap-2">
+                    <SquaresFour size={14} className={showGrid ? "text-accent" : "text-muted"} />
+                    Сетка 16px
+                  </span>
+                  <span className={`text-[11px] font-bold ${showGrid ? "text-accent" : "text-muted"}`}>
+                    {showGrid ? "Вкл" : "Выкл"}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowGhosted((v) => !v)}
+                  className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-xs font-medium text-fg hover:bg-hover"
+                >
+                  <span className="flex items-center gap-2">
+                    {showGhosted ? <Eye size={14} className="text-accent" /> : <EyeSlash size={14} className="text-muted" />}
+                    Скрытые слои (призраки)
+                  </span>
+                  <span className={`text-[11px] font-bold ${showGhosted ? "text-accent" : "text-muted"}`}>
+                    {showGhosted ? "Вкл" : "Выкл"}
+                  </span>
+                </button>
+                <div className="my-1.5 h-px bg-border/40" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    openJsonModal();
+                  }}
+                  className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-xs font-medium text-fg hover:bg-hover"
+                >
+                  <Code size={14} className="text-muted" />
+                  <span>Экспорт / Импорт JSON</span>
+                </button>
+              </div>
+            )}
+          </div>
 
           <button
             type="button"
             onClick={() => setRightOpen((v) => !v)}
-            title="Инспектор свойств"
-            className={`flex h-8 items-center gap-1 rounded-xl px-2.5 text-xs font-semibold transition-colors ${
+            title="Показать / скрыть инспектор свойств"
+            className={`flex h-8 items-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold transition-colors ${
               rightOpen
-                ? "bg-accent/20 text-accent"
+                ? "bg-accent/20 text-accent ring-1 ring-accent/35"
                 : "text-muted hover:bg-hover hover:text-fg"
             }`}
           >
             <SlidersHorizontal size={14} weight="bold" />
+            <span>Инспектор</span>
           </button>
 
           <div className="mx-0.5 h-5 w-px bg-border/50" />
@@ -1450,13 +1394,15 @@ export function NowPlayingLayoutEditor({
             <span>Готово</span>
           </button>
         </div>
-      </div>
+      </header>
 
+      {/* STUDIO WORKSPACE: Left Layers | Scaled Stage Viewport | Right Inspector */}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
       {/* LEFT PANEL: LAYERS & ADD ELEMENT */}
       {leftOpen && (
         <aside
           onPointerDown={(e) => e.stopPropagation()}
-          className="pointer-events-auto absolute bottom-4 left-4 top-[4.5rem] z-[340] flex w-64 flex-col overflow-hidden rounded-2xl bg-bg/82 shadow-2xl backdrop-blur-xl ring-1 ring-border/60"
+          className="z-[340] flex w-64 shrink-0 flex-col overflow-hidden border-r border-border/50 bg-bg/88"
         >
           <div className="flex items-center justify-between border-b border-border/40 px-3 py-2.5">
             <div className="flex items-center gap-1.5 text-xs font-bold text-fg">
@@ -1620,16 +1566,324 @@ export function NowPlayingLayoutEditor({
           </div>
 
           <div className="border-t border-border/40 px-3 py-2 text-[10px] text-muted">
-            Стрелки: сдвиг 1px (Shift: 10px) · Alt: без магнита · Ctrl+Z/Y: история
+            Стрелки: сдвиг 1px (Shift: 10px) · Alt: без магнита
           </div>
         </aside>
       )}
 
-      {/* RIGHT PANEL: INSPECTOR */}
+      {/* CENTER: SCALED STAGE VIEWPORT (automatically shrinks & shifts when panels open) */}
+      <div
+        ref={viewportRef}
+        onPointerDown={() => {
+          setSelectedId(null);
+          setPresetsOpen(false);
+          setMoreMenuOpen(false);
+        }}
+        className="relative flex min-w-0 flex-1 items-center justify-center overflow-hidden bg-bg/60 p-4"
+      >
+        <div
+          style={{
+            width: `${Math.round(canvasSize.width * stageScale)}px`,
+            height: `${Math.round(canvasSize.height * stageScale)}px`,
+          }}
+          className={`relative shrink-0 overflow-hidden rounded-2xl bg-bg shadow-[0_24px_80px_rgba(0,0,0,0.65)] ring-1 ring-border-strong/70 ${
+            dragging ? "" : "transition-[width,height] duration-200 ease-out"
+          }`}
+        >
+          <div
+            style={{
+              width: `${canvasSize.width}px`,
+              height: `${canvasSize.height}px`,
+              transform: `scale(${stageScale})`,
+              transformOrigin: "top left",
+            }}
+            className="relative overflow-hidden"
+          >
+            {/* Live backdrop scaled together with the preview frame */}
+            {backdropNode && (
+              <div className="pointer-events-none absolute inset-0 z-0 overflow-hidden">
+                {backdropNode}
+              </div>
+            )}
+
+            {/* Live Now Playing Renderer */}
+            <NowPlayingCustomRenderer
+              layout={draft}
+              ctx={layoutCtx}
+              renderSlot={renderSlot}
+              canvasSize={canvasSize}
+              disableTransitions={Boolean(dragging)}
+              editMode
+              showGhostedInEdit={showGhosted}
+              className="z-10"
+            />
+
+            {/* Optional 16px Grid Overlay */}
+            {showGrid && (
+              <div
+                aria-hidden="true"
+                style={{
+                  backgroundImage:
+                    "radial-gradient(rgba(255,255,255,0.18) 1px, transparent 1px)",
+                  backgroundSize: "16px 16px",
+                }}
+                className="pointer-events-none absolute inset-0 z-[205]"
+              />
+            )}
+
+            {/* Anchor Connector & Snap Guides SVG Overlay */}
+            <svg
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 z-[215] h-full w-full"
+            >
+              {anchorVisual && (
+                <g>
+                  <line
+                    x1={anchorVisual.from.x}
+                    y1={anchorVisual.from.y}
+                    x2={anchorVisual.to.x}
+                    y2={anchorVisual.to.y}
+                    stroke={anchorVisual.isElement ? "rgb(var(--accent-rgb))" : "rgba(255,255,255,0.5)"}
+                    strokeWidth={1.5 / Math.max(0.35, stageScale)}
+                    strokeDasharray="5 4"
+                  />
+                  <circle
+                    cx={anchorVisual.from.x}
+                    cy={anchorVisual.from.y}
+                    r={4.5 / Math.max(0.45, stageScale)}
+                    fill={anchorVisual.isElement ? "rgb(var(--accent-rgb))" : "rgba(255,255,255,0.8)"}
+                  />
+                  <circle
+                    cx={anchorVisual.to.x}
+                    cy={anchorVisual.to.y}
+                    r={4 / Math.max(0.45, stageScale)}
+                    fill="none"
+                    stroke="rgb(var(--accent-rgb))"
+                    strokeWidth={2 / Math.max(0.45, stageScale)}
+                  />
+                </g>
+              )}
+
+              {guides.map((g, idx) =>
+                g.orientation === "vertical" ? (
+                  <line
+                    key={`v-${idx}`}
+                    x1={g.position}
+                    y1={g.start}
+                    x2={g.position}
+                    y2={g.end}
+                    stroke={g.kind === "center" ? "#f43f5e" : "rgb(var(--accent-rgb))"}
+                    strokeWidth={1.5 / Math.max(0.4, stageScale)}
+                    strokeDasharray={g.kind === "center" ? undefined : "5 4"}
+                  />
+                ) : (
+                  <line
+                    key={`h-${idx}`}
+                    x1={g.start}
+                    y1={g.position}
+                    x2={g.end}
+                    y2={g.position}
+                    stroke={g.kind === "center" ? "#f43f5e" : "rgb(var(--accent-rgb))"}
+                    strokeWidth={1.5 / Math.max(0.4, stageScale)}
+                    strokeDasharray={g.kind === "center" ? undefined : "5 4"}
+                  />
+                ),
+              )}
+            </svg>
+
+            {/* Interactive Layer Hitboxes, Hover Label, Selection Quick-Bar & Resize Handles */}
+            <div className="pointer-events-none absolute inset-0 z-[210]">
+              {draft.layers.map((layer) => {
+                if (!layer.visible) return null;
+                const state = resolvedMap.get(layer.id);
+                if (!state) return null;
+
+                const isSelected = layer.id === selectedId;
+                const isHovered = layer.id === hoveredId;
+                const isGhosted = state.hiddenByFocus || state.hiddenByCondition;
+                if (isGhosted && !showGhosted && !isSelected) return null;
+
+                const canMove =
+                  !layer.locked &&
+                  (!previewFocus || layer.focusBehavior === "custom");
+                const visualW = state.rect.width * state.scale;
+                const visualH = state.rect.height * state.scale;
+                const visualX = state.rect.x + (state.rect.width - visualW) / 2;
+                const visualY = state.rect.y + (state.rect.height - visualH) / 2;
+                const invScale = 1 / Math.max(0.35, stageScale);
+                const placeBarBelow = visualY < 56;
+
+                return (
+                  <div
+                    key={`hit-${layer.id}`}
+                    onPointerDown={(e) => startDrag(e, layer, "move")}
+                    onPointerEnter={() => setHoveredId(layer.id)}
+                    onPointerLeave={() =>
+                      setHoveredId((cur) => (cur === layer.id ? null : cur))
+                    }
+                    style={{
+                      position: "absolute",
+                      left: `${visualX}px`,
+                      top: `${visualY}px`,
+                      width: `${visualW}px`,
+                      height: `${visualH}px`,
+                      zIndex: isSelected ? 300 : layer.zIndex,
+                      cursor: layer.locked
+                        ? "not-allowed"
+                        : canMove
+                          ? "move"
+                          : "pointer",
+                    }}
+                    className={`pointer-events-auto rounded-md transition-shadow ${
+                      isSelected
+                        ? "ring-2 ring-accent shadow-[0_0_0_1px_rgba(0,0,0,0.45)]"
+                        : isHovered
+                          ? "border border-dashed border-accent/70 bg-accent/[0.04]"
+                          : isGhosted
+                            ? "ring-1 ring-fg/15"
+                            : "ring-1 ring-transparent"
+                    }`}
+                  >
+                    {/* Hover / Selected Badge */}
+                    {(isHovered && !isSelected) && (
+                      <div
+                        style={{
+                          transform: `scale(${invScale})`,
+                          transformOrigin: "bottom left",
+                        }}
+                        className="pointer-events-none absolute -top-7 left-0 flex items-center gap-1 whitespace-nowrap rounded-md bg-bg/92 px-2 py-0.5 text-[10px] font-semibold text-fg shadow-lg ring-1 ring-border/60"
+                      >
+                        <span>{getLayerDisplayName(layer)}</span>
+                        {layer.locked && <Lock size={10} weight="bold" className="text-muted" />}
+                      </div>
+                    )}
+
+                    {/* Floating Quick Action Bar on Selected Element */}
+                    {isSelected && (
+                      <div
+                        onPointerDown={(e) => e.stopPropagation()}
+                        style={{
+                          transform: `translateX(-50%) scale(${invScale})`,
+                          transformOrigin: placeBarBelow ? "top center" : "bottom center",
+                        }}
+                        className={`pointer-events-auto absolute left-1/2 z-[320] flex items-center gap-0.5 whitespace-nowrap rounded-xl bg-bg/94 px-1.5 py-1 text-[10px] font-semibold text-fg shadow-2xl ring-1 ring-border-strong/70 backdrop-blur-md ${
+                          placeBarBelow ? "top-[calc(100%+10px)]" : "bottom-[calc(100%+10px)]"
+                        }`}
+                      >
+                        <span className="max-w-[130px] truncate px-1.5 text-accent">
+                          {getLayerDisplayName(layer)}
+                        </span>
+                        <span className="h-3.5 w-px bg-border/60" />
+                        <button
+                          type="button"
+                          title="Дублировать (Ctrl+D)"
+                          onClick={() => duplicateLayer(layer.id)}
+                          className="flex h-6 w-6 items-center justify-center rounded-lg text-fg/80 hover:bg-hover hover:text-fg"
+                        >
+                          <Copy size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          title="Слой выше"
+                          onClick={() =>
+                            updateLayer(layer.id, (l) => ({
+                              ...l,
+                              zIndex: Math.min(200, l.zIndex + 1),
+                            }))
+                          }
+                          className="flex h-6 w-6 items-center justify-center rounded-lg text-fg/80 hover:bg-hover hover:text-fg"
+                        >
+                          <ArrowUp size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          title="Слой ниже"
+                          onClick={() =>
+                            updateLayer(layer.id, (l) => ({
+                              ...l,
+                              zIndex: Math.max(0, l.zIndex - 1),
+                            }))
+                          }
+                          className="flex h-6 w-6 items-center justify-center rounded-lg text-fg/80 hover:bg-hover hover:text-fg"
+                        >
+                          <ArrowDown size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          title="Скрыть слой"
+                          onClick={() =>
+                            updateLayer(layer.id, (l) => ({ ...l, visible: false }))
+                          }
+                          className="flex h-6 w-6 items-center justify-center rounded-lg text-fg/80 hover:bg-hover hover:text-fg"
+                        >
+                          <EyeSlash size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          title="Удалить слой"
+                          onClick={() => deleteLayer(layer.id)}
+                          className="flex h-6 w-6 items-center justify-center rounded-lg text-fg/80 hover:bg-hover hover:text-danger"
+                        >
+                          <Trash size={12} />
+                        </button>
+                      </div>
+                    )}
+
+                    {/* Size pill */}
+                    {isSelected && !placeBarBelow && (
+                      <div
+                        style={{
+                          transform: `translateX(-50%) scale(${invScale})`,
+                          transformOrigin: "top center",
+                        }}
+                        className="pointer-events-none absolute -bottom-7 left-1/2 whitespace-nowrap rounded bg-accent px-1.5 py-0.5 font-mono text-[10px] font-bold text-accent-fg shadow"
+                      >
+                        {Math.round(state.rect.width)} × {Math.round(state.rect.height)}
+                      </div>
+                    )}
+
+                    {/* 8 Resize Handles */}
+                    {isSelected && canMove && (
+                      <>
+                        {(
+                          [
+                            { id: "nw", cls: "-left-2 -top-2" },
+                            { id: "n", cls: "left-1/2 -top-2 -translate-x-1/2" },
+                            { id: "ne", cls: "-right-2 -top-2" },
+                            { id: "e", cls: "-right-2 top-1/2 -translate-y-1/2" },
+                            { id: "se", cls: "-bottom-2 -right-2" },
+                            { id: "s", cls: "-bottom-2 left-1/2 -translate-x-1/2" },
+                            { id: "sw", cls: "-bottom-2 -left-2" },
+                            { id: "w", cls: "-left-2 top-1/2 -translate-y-1/2" },
+                          ] as Array<{ id: ResizeHandle; cls: string }>
+                        ).map((h) => (
+                          <div
+                            key={h.id}
+                            onPointerDown={(e) => startDrag(e, layer, "resize", h.id)}
+                            style={{ cursor: HANDLE_CURSORS[h.id] }}
+                            className={`absolute ${h.cls} h-3.5 w-3.5 rounded-sm border-2 border-accent bg-bg shadow-md transition-transform hover:scale-125`}
+                          />
+                        ))}
+                      </>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* Viewport scale indicator */}
+        <div className="pointer-events-none absolute bottom-3 right-3 rounded-full bg-bg/80 px-2.5 py-1 font-mono text-[10px] font-semibold text-muted ring-1 ring-border/50 backdrop-blur-md">
+          {Math.round(stageScale * 100)}% · {Math.round(canvasSize.width)}×{Math.round(canvasSize.height)}
+        </div>
+      </div>
+
+      {/* RIGHT PANEL: INSPECTOR (3 clean tabs: Position / Style / Behavior) */}
       {rightOpen && (
         <aside
           onPointerDown={(e) => e.stopPropagation()}
-          className="pointer-events-auto absolute bottom-4 right-4 top-[4.5rem] z-[340] flex w-72 flex-col overflow-hidden rounded-2xl bg-bg/82 shadow-2xl backdrop-blur-xl ring-1 ring-border/60"
+          className="z-[340] flex w-80 shrink-0 flex-col overflow-hidden border-l border-border/50 bg-bg/88"
         >
           <div className="flex items-center justify-between border-b border-border/40 px-3 py-2.5">
             <div className="flex items-center gap-1.5 text-xs font-bold text-fg">
@@ -1699,14 +1953,69 @@ export function NowPlayingLayoutEditor({
                     </button>
                   </div>
                 )}
+
+                {/* 3 Clean Inspector Tabs */}
+                <div className="flex rounded-xl bg-surface/75 p-0.5 ring-1 ring-border/45">
+                  {(
+                    [
+                      { id: "position", label: "Позиция" },
+                      { id: "style", label: "Стиль" },
+                      { id: "behavior", label: "Поведение" },
+                    ] as const
+                  ).map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setInspectorTab(tab.id)}
+                      className={`flex-1 rounded-lg py-1.5 text-[11px] font-semibold transition-colors ${
+                        inspectorTab === tab.id
+                          ? "bg-accent text-accent-fg shadow-sm"
+                          : "text-muted hover:text-fg"
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
               </div>
 
-              {/* Geometry */}
-              <div className={`space-y-2 ${inspectorFocusLocked ? "pointer-events-none opacity-45" : ""}`}>
-                <div className="text-[10px] font-bold uppercase tracking-wider text-muted">
-                  Позиция и размер {inspectorEditingFocus ? "(в фокусе)" : ""}
-                </div>
-                <div className="grid grid-cols-2 gap-2">
+              {/* TAB: POSITION */}
+              {inspectorTab === "position" && (
+                <div className={`space-y-4 ${inspectorFocusLocked ? "pointer-events-none opacity-45" : ""}`}>
+                  {/* Quick screen align buttons */}
+                  <div className="space-y-1.5">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-muted">
+                      Быстрое выравнивание
+                    </div>
+                    <div className="grid grid-cols-3 gap-1">
+                      {(
+                        [
+                          { id: "left", label: "Слева" },
+                          { id: "center-x", label: "Центр гор." },
+                          { id: "right", label: "Справа" },
+                          { id: "top", label: "Сверху" },
+                          { id: "center-y", label: "Центр верт." },
+                          { id: "bottom", label: "Снизу" },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => alignSelectedToScreen(opt.id)}
+                          className="rounded-lg bg-surface/75 px-1.5 py-1.5 text-[10px] font-semibold text-fg/85 ring-1 ring-border/40 transition-colors hover:bg-surface-2 hover:text-fg"
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Geometry */}
+                  <div className="space-y-2">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-muted">
+                      Координаты и размер {inspectorEditingFocus ? "(в фокусе)" : ""}
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
                   <label className="space-y-1">
                     <span className="text-[10px] text-muted">Смещение X (px)</span>
                     <input
@@ -1871,38 +2180,63 @@ export function NowPlayingLayoutEditor({
                 </div>
 
                 {inspectorSpec.anchor.type === "screen" ? (
-                  <div className="flex items-start justify-between gap-2">
+                  <div className="space-y-2">
                     <AnchorPointGrid
-                      label="Точка экрана"
+                      label={`Точка экрана: ${ANCHOR_POINT_LABELS[inspectorSpec.anchor.point]}`}
                       value={inspectorSpec.anchor.point}
                       onChange={(pt) =>
                         applyReanchor(
                           {
                             type: "screen",
                             point: pt,
-                            selfPoint: inspectorSpec.anchor.selfPoint,
-                          },
-                          true,
-                        )
-                      }
-                    />
-                    <AnchorPointGrid
-                      label="Точка элемента"
-                      value={inspectorSpec.anchor.selfPoint}
-                      onChange={(pt) =>
-                        applyReanchor(
-                          {
-                            type: "screen",
-                            point:
-                              inspectorSpec.anchor.type === "screen"
-                                ? inspectorSpec.anchor.point
-                                : "center",
                             selfPoint: pt,
                           },
                           true,
                         )
                       }
                     />
+                    <button
+                      type="button"
+                      onClick={() => setAdvancedAnchorsOpen((v) => !v)}
+                      className="w-full rounded-lg bg-surface/60 px-2.5 py-1.5 text-left text-[10px] font-semibold text-muted ring-1 ring-border/35 hover:text-fg"
+                    >
+                      {advancedAnchorsOpen ? "▾ " : "▸ "}Расширенные точки привязки
+                    </button>
+                    {advancedAnchorsOpen && (
+                      <div className="flex items-start justify-between gap-2 pt-1">
+                        <AnchorPointGrid
+                          label="Точка экрана"
+                          value={inspectorSpec.anchor.point}
+                          onChange={(pt) =>
+                            applyReanchor(
+                              {
+                                type: "screen",
+                                point: pt,
+                                selfPoint: inspectorSpec.anchor.selfPoint,
+                              },
+                              true,
+                            )
+                          }
+                        />
+                        <AnchorPointGrid
+                          label="Точка элемента"
+                          value={inspectorSpec.anchor.selfPoint}
+                          onChange={(pt) =>
+                            applyReanchor(
+                              {
+                                type: "screen",
+                                point:
+                                  inspectorSpec.anchor.type === "screen"
+                                    ? inspectorSpec.anchor.point
+                                    : "center",
+                                selfPoint: pt,
+                              },
+                              true,
+                            )
+                          }
+                        />
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <div className="space-y-2">
@@ -2045,11 +2379,12 @@ export function NowPlayingLayoutEditor({
                   </div>
                 )}
               </div>
+              </div>
+              )}
 
-              <div className="h-px bg-border/40" />
-
-              {/* Visibility & Focus Behavior */}
-              <div className="space-y-2.5">
+              {/* TAB: BEHAVIOR */}
+              {inspectorTab === "behavior" && (
+              <div className="space-y-3">
                 <label className="block space-y-1">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-muted">
                     Условие видимости
@@ -2112,12 +2447,64 @@ export function NowPlayingLayoutEditor({
                     Перейти к настройке фокус-позиции →
                   </button>
                 )}
+
+                <div className="space-y-1.5 pt-2">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-muted">
+                    Порядок слоёв
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const maxZ = draft.layers.reduce((m, l) => Math.max(m, l.zIndex), 0);
+                        updateLayer(selectedLayer.id, (l) => ({ ...l, zIndex: Math.min(200, maxZ + 1) }));
+                      }}
+                      className="rounded-lg bg-surface/75 px-2 py-1.5 text-[11px] font-semibold text-fg/85 ring-1 ring-border/40 hover:bg-surface-2"
+                    >
+                      На передний план
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateLayer(selectedLayer.id, (l) => ({
+                          ...l,
+                          zIndex: Math.min(200, l.zIndex + 1),
+                        }))
+                      }
+                      className="rounded-lg bg-surface/75 px-2 py-1.5 text-[11px] font-semibold text-fg/85 ring-1 ring-border/40 hover:bg-surface-2"
+                    >
+                      Выше (+1)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateLayer(selectedLayer.id, (l) => ({
+                          ...l,
+                          zIndex: Math.max(0, l.zIndex - 1),
+                        }))
+                      }
+                      className="rounded-lg bg-surface/75 px-2 py-1.5 text-[11px] font-semibold text-fg/85 ring-1 ring-border/40 hover:bg-surface-2"
+                    >
+                      Ниже (-1)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const minZ = draft.layers.reduce((m, l) => Math.min(m, l.zIndex), 200);
+                        updateLayer(selectedLayer.id, (l) => ({ ...l, zIndex: Math.max(0, minZ - 1) }));
+                      }}
+                      className="rounded-lg bg-surface/75 px-2 py-1.5 text-[11px] font-semibold text-fg/85 ring-1 ring-border/40 hover:bg-surface-2"
+                    >
+                      На задний план
+                    </button>
+                  </div>
+                </div>
               </div>
+              )}
 
-              <div className="h-px bg-border/40" />
-
-              {/* Style */}
-              <div className="space-y-2.5">
+              {/* TAB: STYLE */}
+              {inspectorTab === "style" && (
+              <div className="space-y-3">
                 <div className="text-[10px] font-bold uppercase tracking-wider text-muted">
                   Стиль
                 </div>
@@ -2334,10 +2721,12 @@ export function NowPlayingLayoutEditor({
                   />
                 </label>
               </div>
+              )}
             </div>
           )}
         </aside>
       )}
+      </div>
 
       {/* JSON EXPORT / IMPORT MODAL */}
       {jsonModalOpen && (
