@@ -805,6 +805,7 @@ interface PersistedSettings {
   backdropEnabled: boolean;
   backdropStyle: BackdropStyle;
   backdropScope: BackdropScope;
+  backdropDimOnPause: boolean;
   waveVisualStyle: WaveVisualStyle;
   waveTitleInvert: boolean;
   waveTitleInvertMode: WaveTitleInvertMode;
@@ -1213,6 +1214,7 @@ function loadSettings(): PersistedSettings {
     backdropEnabled: true,
     backdropStyle: mobile ? "gradient" : "shader",
     backdropScope: mobile ? "np_only" : "everywhere",
+    backdropDimOnPause: true,
     waveVisualStyle: mobile ? "rings" : "orb",
     waveTitleInvert: true,
     waveTitleInvertMode: "difference",
@@ -1654,6 +1656,7 @@ interface AppStore {
   backdropEnabled: boolean;
   backdropStyle: BackdropStyle;
   backdropScope: BackdropScope;
+  backdropDimOnPause: boolean;
   waveVisualStyle: WaveVisualStyle;
   waveTitleInvert: boolean;
   waveTitleInvertMode: WaveTitleInvertMode;
@@ -1919,6 +1922,7 @@ interface AppStore {
   setBackdropEnabled: (enabled: boolean) => void;
   setBackdropStyle: (style: BackdropStyle) => void;
   setBackdropScope: (scope: BackdropScope) => void;
+  setBackdropDimOnPause: (enabled: boolean) => void;
   setWaveVisualStyle: (style: WaveVisualStyle) => void;
   setWaveTitleInvert: (enabled: boolean) => void;
   setWaveTitleInvertMode: (mode: WaveTitleInvertMode) => void;
@@ -3862,6 +3866,7 @@ export const useAppStore = create<AppStore>((set, get) => {
       backdropEnabled: s.backdropEnabled,
       backdropStyle: s.backdropStyle,
       backdropScope: s.backdropScope,
+      backdropDimOnPause: s.backdropDimOnPause,
       waveVisualStyle: s.waveVisualStyle,
       waveTitleInvert: s.waveTitleInvert,
       waveTitleInvertMode: s.waveTitleInvertMode,
@@ -4273,6 +4278,10 @@ export const useAppStore = create<AppStore>((set, get) => {
           : cur.backdropEnabled,
       backdropStyle: saved.backdropStyle ?? cur.backdropStyle,
       backdropScope: saved.backdropScope ?? cur.backdropScope,
+      backdropDimOnPause:
+        typeof saved.backdropDimOnPause === "boolean"
+          ? saved.backdropDimOnPause
+          : cur.backdropDimOnPause,
       waveVisualStyle: saved.waveVisualStyle ?? cur.waveVisualStyle,
       waveTitleInvert:
         typeof saved.waveTitleInvert === "boolean"
@@ -5475,6 +5484,7 @@ export const useAppStore = create<AppStore>((set, get) => {
     backdropEnabled: initialSettings.backdropEnabled,
     backdropStyle: initialSettings.backdropStyle,
     backdropScope: initialSettings.backdropScope,
+    backdropDimOnPause: initialSettings.backdropDimOnPause ?? true,
     waveVisualStyle: initialSettings.waveVisualStyle,
     waveTitleInvert: initialSettings.waveTitleInvert ?? true,
     waveTitleInvertMode: initialSettings.waveTitleInvertMode ?? "difference",
@@ -6253,6 +6263,11 @@ export const useAppStore = create<AppStore>((set, get) => {
 
     setBackdropScope: (backdropScope) => {
       set({ backdropScope });
+      persistCurrentSettings();
+    },
+
+    setBackdropDimOnPause: (backdropDimOnPause) => {
+      set({ backdropDimOnPause });
       persistCurrentSettings();
     },
 

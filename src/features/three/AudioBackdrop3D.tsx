@@ -96,10 +96,12 @@ export function AudioBackdrop3D({
   const animationFps = getEffectiveAnimationFps(rawAnimationFps, effectivePowerSaving);
   const renderQuality = getEffectiveRenderQuality(rawRenderQuality, effectivePowerSaving);
   const reducedMotionSetting = useAppStore((s) => s.reducedMotion);
+  const backdropDimOnPause = useAppStore((s) => s.backdropDimOnPause);
   const reducedMotion = isEffectiveReducedMotion(reducedMotionSetting);
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const playingRef = useRef(isPlaying);
+  const dimOnPauseRef = useRef(backdropDimOnPause);
   const pausedRef = useRef(paused || appInBackground);
   const fpsRef = useRef(animationFps);
   const targetColorARef = useRef(parseColor(coverRgb, 0.7));
@@ -115,20 +117,28 @@ export function AudioBackdrop3D({
   }, [isPlaying]);
 
   useEffect(() => {
+    dimOnPauseRef.current = backdropDimOnPause;
+    syncLoopRef.current?.();
+  }, [backdropDimOnPause]);
+
+  useEffect(() => {
     pausedRef.current = paused || appInBackground;
     syncLoopRef.current?.();
   }, [paused, appInBackground]);
 
   useEffect(() => {
     targetColorARef.current = parseColor(coverRgb, 0.7);
+    syncLoopRef.current?.();
   }, [coverRgb]);
 
   useEffect(() => {
     targetColorBRef.current = parseColor(secondaryRgb ?? coverRgb, 0.82);
+    syncLoopRef.current?.();
   }, [secondaryRgb, coverRgb]);
 
   useEffect(() => {
     intensityRef.current = intensity;
+    syncLoopRef.current?.();
   }, [intensity]);
 
   useEffect(() => {
@@ -178,6 +188,9 @@ export function AudioBackdrop3D({
       const w = Math.max(1, container.clientWidth);
       const h = Math.max(1, container.clientHeight);
       renderer.setSize(w, h, false);
+      if (!playingRef.current && !dimOnPauseRef.current) {
+        renderer.render(scene, camera);
+      }
     };
     updateSize();
 
@@ -187,6 +200,25 @@ export function AudioBackdrop3D({
     const clock = new THREE.Clock();
     let lastDrawMs = 0;
     let loopRunning = false;
+
+    const getColorDelta = () =>
+      Math.abs(uniforms.uColorA.value.r - targetColorARef.current.r) +
+      Math.abs(uniforms.uColorA.value.g - targetColorARef.current.g) +
+      Math.abs(uniforms.uColorA.value.b - targetColorARef.current.b) +
+      Math.abs(uniforms.uColorB.value.r - targetColorBRef.current.r) +
+      Math.abs(uniforms.uColorB.value.g - targetColorBRef.current.g) +
+      Math.abs(uniforms.uColorB.value.b - targetColorBRef.current.b);
+
+    const needsStaticSettle = () => {
+      if (dimOnPauseRef.current) return false;
+      const targetOp = intensityRef.current;
+      return (
+        Math.abs(uniforms.uOpacity.value - targetOp) >= 0.002 ||
+        uniforms.uEnergy.value >= 0.005 ||
+        uniforms.uBass.value >= 0.005 ||
+        getColorDelta() >= 0.002
+      );
+    };
 
     const tick = () => {
       if (document.hidden || pausedRef.current) {
@@ -200,22 +232,40 @@ export function AudioBackdrop3D({
       }
       lastDrawMs = now;
       const dt = Math.min(clock.getDelta(), 0.05);
-      const energy = audioEngine.getAudioEnergy();
-      const targetOp = playingRef.current ? intensityRef.current : 0.0;
+      const isActivelyPlaying = playingRef.current;
+      const energy = isActivelyPlaying
+        ? audioEngine.getAudioEnergy()
+        : { level: 0, bass: 0 };
+      const targetOp =
+        isActivelyPlaying || !dimOnPauseRef.current ? intensityRef.current : 0.0;
 
       uniforms.uOpacity.value += (targetOp - uniforms.uOpacity.value) * 0.04;
-      if (uniforms.uOpacity.value < 0.002 && !playingRef.current) {
-        renderer.clear();
-        syncLoop();
-        return;
-      }
-
-      uniforms.uTime.value += dt * (1.0 + energy.bass * 1.4);
       uniforms.uEnergy.value += (energy.level - uniforms.uEnergy.value) * 0.1;
       uniforms.uBass.value += (energy.bass - uniforms.uBass.value) * 0.1;
 
       uniforms.uColorA.value.lerp(targetColorARef.current, 0.04);
       uniforms.uColorB.value.lerp(targetColorBRef.current, 0.04);
+
+      if (isActivelyPlaying) {
+        uniforms.uTime.value += dt * (1.0 + energy.bass * 1.4);
+      } else if (dimOnPauseRef.current) {
+        if (uniforms.uOpacity.value < 0.002) {
+          uniforms.uOpacity.value = 0;
+          renderer.clear();
+          syncLoop();
+          return;
+        }
+      } else if (!needsStaticSettle()) {
+        uniforms.uOpacity.value = targetOp;
+        uniforms.uEnergy.value = 0;
+        uniforms.uBass.value = 0;
+        uniforms.uColorA.value.copy(targetColorARef.current);
+        uniforms.uColorB.value.copy(targetColorBRef.current);
+        renderer.render(scene, camera);
+        loopRunning = false;
+        renderer.setAnimationLoop(null);
+        return;
+      }
 
       renderer.render(scene, camera);
     };
@@ -224,7 +274,9 @@ export function AudioBackdrop3D({
       const shouldRun =
         !document.hidden &&
         !pausedRef.current &&
-        (playingRef.current || uniforms.uOpacity.value >= 0.002);
+        (playingRef.current ||
+          (dimOnPauseRef.current && uniforms.uOpacity.value >= 0.002) ||
+          needsStaticSettle());
       if (shouldRun && !loopRunning) {
         loopRunning = true;
         clock.getDelta();
@@ -255,11 +307,13 @@ export function AudioBackdrop3D({
 
   if (style === "off") return null;
 
+  const bright = isPlaying || !backdropDimOnPause;
+
   if (style === "gradient" || (style === "shader" && reducedMotion)) {
     const rgbA = coverRgb || "112, 134, 214";
     const rgbB = secondaryRgb || rgbA;
-    const alphaA = isPlaying ? Math.min(0.42, intensity * 0.95) : 0.14;
-    const alphaB = isPlaying ? Math.min(0.28, intensity * 0.65) : 0.08;
+    const alphaA = bright ? Math.min(0.42, intensity * 0.95) : 0.14;
+    const alphaB = bright ? Math.min(0.28, intensity * 0.65) : 0.08;
     return (
       <div
         aria-hidden="true"
@@ -282,7 +336,7 @@ export function AudioBackdrop3D({
         <img
           src={coverUrl}
           alt=""
-          style={{ opacity: isPlaying ? opacity : opacity * 0.45 }}
+          style={{ opacity: bright ? opacity : opacity * 0.45 }}
           className={`h-full w-full object-cover blur-3xl saturate-150 transition-opacity duration-700 ${
             style === "cover_float" && isPlaying && !reducedMotion
               ? "animate-cover-float"
