@@ -21,6 +21,8 @@ export function getScaledDpr(
   quality: RenderQuality,
   maxDesktop = 2,
   maxMobile = 1.0,
+  mediumDesktop = 1.25,
+  mediumMobile = 1.0,
 ): number {
   const mobile = isMobilePlatform();
   const deviceDpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
@@ -28,7 +30,7 @@ export function getScaledDpr(
     case "low":
       return mobile ? 0.5 : 0.85;
     case "medium":
-      return Math.min(deviceDpr, mobile ? 1.0 : 1.25);
+      return Math.min(deviceDpr, mobile ? mediumMobile : mediumDesktop);
     case "high":
     default:
       return Math.min(deviceDpr, mobile ? maxMobile : maxDesktop);

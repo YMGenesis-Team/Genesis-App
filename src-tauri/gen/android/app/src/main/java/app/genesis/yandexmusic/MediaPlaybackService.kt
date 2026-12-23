@@ -35,8 +35,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.lang.ref.WeakReference
 import java.net.URL
+import java.net.URLDecoder
+import java.util.Calendar
+import java.util.Locale
 import java.util.concurrent.Executors
-import kotlin.math.abs
 import kotlin.math.ln
 
 class MediaPlaybackService : MediaBrowserService() {
@@ -114,38 +116,44 @@ class MediaPlaybackService : MediaBrowserService() {
       if (svc == null || svc.isDestroyed) {
         return JSONObject().put("hasMedia", false).toString()
       }
-      val hasMedia = svc.curPlaying || svc.exoPlayer.mediaItemCount > 0 || svc.nativeTrackId.isNotEmpty()
-      val posMs = try {
-        if (!svc.remoteMode && svc.exoPlayer.mediaItemCount > 0) {
-          svc.exoPlayer.currentPosition.coerceAtLeast(0L)
-        } else {
-          svc.curPositionMs
+      val playing = svc.curPlaying
+      val mediaCount = svc.curMediaItemCount
+      val trackId = svc.nativeTrackId
+      val queueIdx = svc.nativeQueueIndex
+      val durMs = svc.curDurationMs
+      val basePosMs = svc.curPositionMs
+      val stampElapsed = svc.curPositionStampElapsedMs
+      val posMs = if (!svc.remoteMode && playing && stampElapsed > 0L) {
+        val extrapolated = basePosMs + (SystemClock.elapsedRealtime() - stampElapsed).coerceAtLeast(0L)
+        if (durMs > 0L) extrapolated.coerceAtMost(durMs) else extrapolated
+      } else {
+        basePosMs.coerceAtLeast(0L)
+      }
+      val hasMedia = playing || mediaCount > 0 || trackId.isNotEmpty()
+      val changed: Boolean
+      val completedArr = JSONArray()
+      synchronized(svc.pendingPlaysLock) {
+        changed = svc.nativeChangedWhileHeadless
+        if (consumeChanged) {
+          svc.nativeChangedWhileHeadless = false
+          for (entry in svc.pendingCompletedPlays) {
+            completedArr.put(entry)
+          }
+          svc.pendingCompletedPlays.clear()
         }
-      } catch (_: Exception) {
-        svc.curPositionMs
       }
-      val durMs = try {
-        if (!svc.remoteMode && svc.exoPlayer.mediaItemCount > 0 && svc.exoPlayer.duration > 0) {
-          svc.exoPlayer.duration
-        } else {
-          svc.curDurationMs
-        }
-      } catch (_: Exception) {
-        svc.curDurationMs
-      }
-      val changed = svc.nativeChangedWhileHeadless
-      if (consumeChanged) {
-        svc.nativeChangedWhileHeadless = false
-      }
-      return JSONObject()
+      val obj = JSONObject()
         .put("hasMedia", hasMedia)
-        .put("trackId", svc.nativeTrackId)
-        .put("queueIndex", svc.nativeQueueIndex)
+        .put("trackId", trackId)
+        .put("queueIndex", queueIdx)
         .put("positionMs", posMs)
         .put("durationMs", durMs)
-        .put("isPlaying", svc.curPlaying)
+        .put("isPlaying", playing)
         .put("changedWhileHeadless", changed)
-        .toString()
+      if (consumeChanged && completedArr.length() > 0) {
+        obj.put("completedPlays", completedArr)
+      }
+      return obj.toString()
     }
 
     fun startOrDispatch(context: Context, intent: Intent) {
@@ -183,6 +191,8 @@ class MediaPlaybackService : MediaBrowserService() {
       val svc = activeRef?.get() ?: return
       svc.mainHandler.post {
         if (!svc.isDestroyed && !svc.remoteMode && !remoteModeFlag) {
+          svc.isTransitioningTrack = false
+          svc.mainHandler.removeCallbacks(svc.bgErrorRetryRunnable)
           svc.exoPlayer.pause()
         }
       }
@@ -195,6 +205,7 @@ class MediaPlaybackService : MediaBrowserService() {
           val clamped = positionMs.coerceAtLeast(0L)
           svc.exoPlayer.seekTo(clamped)
           svc.curPositionMs = clamped
+          svc.curPositionStampElapsedMs = SystemClock.elapsedRealtime()
           svc.updateSessionAndNotification()
           svc.dispatchTimeUpdateToJs()
         }
@@ -322,14 +333,8 @@ class MediaPlaybackService : MediaBrowserService() {
 
   private fun updateAudioOffloadMode() {
     if (!::exoPlayer.isInitialized || isDestroyed) return
-    val needsSoftware = eqEnabled && eqBands10.any { abs(it) > 0.05f }
-    val offloadMode = if (needsSoftware) {
-      TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED
-    } else {
-      TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED
-    }
     val offloadPrefs = TrackSelectionParameters.AudioOffloadPreferences.Builder()
-      .setAudioOffloadMode(offloadMode)
+      .setAudioOffloadMode(TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED)
       .setIsGaplessSupportRequired(false)
       .setIsSpeedChangeSupportRequired(false)
       .build()
@@ -427,6 +432,17 @@ class MediaPlaybackService : MediaBrowserService() {
   private var nativeTrackId: String = ""
   @Volatile
   private var nativeChangedWhileHeadless: Boolean = false
+  @Volatile
+  private var isTransitioningTrack: Boolean = false
+  private var consecutiveBgErrors: Int = 0
+  private var consecutiveIdleRecoveries: Int = 0
+  private val maxConsecutiveBgErrors: Int = 3
+  private val maxConsecutiveIdleRecoveries: Int = 2
+  private val pendingPlaysLock = Any()
+  private val pendingCompletedPlays = mutableListOf<JSONObject>()
+  private var nativeTrackElapsedMs: Long = 0L
+  private var nativeTrackPlayingSinceElapsedMs: Long = 0L
+  private var nativeElapsedTrackId: String = ""
   private var lastWidgetSignature: String = ""
 
   private var curTitle: String = "Genesis"
@@ -436,16 +452,117 @@ class MediaPlaybackService : MediaBrowserService() {
   private var curBitmap: Bitmap? = null
   @Volatile
   private var curPlaying: Boolean = false
+  @Volatile
+  private var curMediaItemCount: Int = 0
+  @Volatile
   private var curPositionMs: Long = 0L
+  @Volatile
+  private var curPositionStampElapsedMs: Long = 0L
+  @Volatile
   private var curDurationMs: Long = 0L
   private var curPlaybackSpeed: Float = 1.0f
   private var curLiked: Boolean = false
   private var curDisliked: Boolean = false
   private var currentMediaUrl: String = ""
 
+  private val bgErrorRetryRunnable = Runnable {
+    if (isDestroyed || remoteMode || remoteModeFlag) return@Runnable
+    if (exoPlayer.mediaItemCount > 0) {
+      ensureForeground()
+      isTransitioningTrack = true
+      exoPlayer.prepare()
+      exoPlayer.playWhenReady = true
+    }
+  }
+
+  private fun syncCachedPlayerPosition() {
+    if (!::exoPlayer.isInitialized || isDestroyed) return
+    try {
+      curMediaItemCount = exoPlayer.mediaItemCount
+      if (!remoteMode && curMediaItemCount > 0) {
+        curPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+        if (exoPlayer.duration > 0) {
+          curDurationMs = exoPlayer.duration
+        }
+      }
+      curPositionStampElapsedMs = SystemClock.elapsedRealtime()
+    } catch (_: Exception) {
+    }
+  }
+
+  private fun updateNativeElapsedPlaying(isPlaying: Boolean) {
+    val now = SystemClock.elapsedRealtime()
+    if (isPlaying) {
+      if (nativeTrackPlayingSinceElapsedMs == 0L) {
+        nativeTrackPlayingSinceElapsedMs = now
+      }
+    } else if (nativeTrackPlayingSinceElapsedMs > 0L) {
+      nativeTrackElapsedMs += (now - nativeTrackPlayingSinceElapsedMs).coerceAtLeast(0L)
+      nativeTrackPlayingSinceElapsedMs = 0L
+    }
+  }
+
+  private fun resetNativeElapsed(trackId: String, isPlaying: Boolean) {
+    nativeElapsedTrackId = trackId
+    nativeTrackElapsedMs = 0L
+    nativeTrackPlayingSinceElapsedMs = if (isPlaying) SystemClock.elapsedRealtime() else 0L
+  }
+
+  private fun consumeAndQueueNativeCompletedPlay() {
+    updateNativeElapsedPlaying(false)
+    val trackId = nativeElapsedTrackId.ifEmpty { nativeTrackId }
+    val rawElapsedSec = nativeTrackElapsedMs / 1000.0
+    val maxSec = if (curDurationMs > 0L) curDurationMs / 1000.0 else 3600.0
+    val playedSec = rawElapsedSec.coerceAtMost(maxSec).toLong()
+    nativeTrackElapsedMs = 0L
+    if (trackId.isEmpty() || trackId == "idle" || playedSec < 5L) return
+    val cal = Calendar.getInstance()
+    val dayKey = String.format(
+      Locale.US,
+      "%04d-%02d-%02d",
+      cal.get(Calendar.YEAR),
+      cal.get(Calendar.MONTH) + 1,
+      cal.get(Calendar.DAY_OF_MONTH),
+    )
+    val hour = cal.get(Calendar.HOUR_OF_DAY)
+    val entry = JSONObject()
+      .put("trackId", trackId)
+      .put("title", curTitle)
+      .put("artist", curArtist)
+      .put("album", curAlbum)
+      .put("coverUrl", curCoverUrl)
+      .put("playedSec", playedSec)
+      .put("dayKey", dayKey)
+      .put("hour", hour)
+    synchronized(pendingPlaysLock) {
+      pendingCompletedPlays.add(entry)
+    }
+  }
+
+  private fun extractTrackIdFromUrl(url: String): String {
+    val matched = nativeQueue.firstOrNull { it.streamUrl == url }?.trackId
+    if (!matched.isNullOrEmpty()) return matched
+    return try {
+      val path = URL(url).path
+      val idx = when {
+        path.startsWith("/stream/") -> "/stream/".length
+        path.startsWith("/local/") -> "/local/".length
+        else -> -1
+      }
+      if (idx >= 0) {
+        URLDecoder.decode(path.substring(idx), "UTF-8")
+      } else {
+        ""
+      }
+    } catch (_: Exception) {
+      ""
+    }
+  }
+
   private val progressTicker = object : Runnable {
     override fun run() {
       if (isDestroyed || remoteMode || remoteModeFlag || !exoPlayer.isPlaying || !MainActivity.isActivityVisible) return
+      syncCachedPlayerPosition()
       dispatchTimeUpdateToJs()
       mainHandler.postDelayed(this, 500L)
     }
@@ -466,11 +583,11 @@ class MediaPlaybackService : MediaBrowserService() {
     exoPlayer = ExoPlayer.Builder(this)
       .setAudioAttributes(audioAttrs, /* handleAudioFocus = */ true)
       .setHandleAudioBecomingNoisy(true)
-      .setWakeMode(C.WAKE_MODE_LOCAL)
+      .setWakeMode(C.WAKE_MODE_NETWORK)
       .build()
 
     val offloadPrefs = TrackSelectionParameters.AudioOffloadPreferences.Builder()
-      .setAudioOffloadMode(TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED)
+      .setAudioOffloadMode(TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED)
       .setIsGaplessSupportRequired(false)
       .setIsSpeedChangeSupportRequired(false)
       .build()
@@ -490,13 +607,17 @@ class MediaPlaybackService : MediaBrowserService() {
       override fun onIsPlayingChanged(isPlaying: Boolean) {
         if (isDestroyed || remoteMode || remoteModeFlag) return
         curPlaying = isPlaying
-        curPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
-        if (exoPlayer.duration > 0) {
-          curDurationMs = exoPlayer.duration
-        }
+        syncCachedPlayerPosition()
+        updateNativeElapsedPlaying(isPlaying)
         if (isPlaying) {
           ensureForeground()
-        } else if (!MainActivity.isActivityVisible) {
+        } else if (
+          !MainActivity.isActivityVisible &&
+          !isTransitioningTrack &&
+          !exoPlayer.playWhenReady &&
+          exoPlayer.playbackState != Player.STATE_BUFFERING &&
+          exoPlayer.playbackState != Player.STATE_ENDED
+        ) {
           detachForegroundCompat()
         }
         updateSessionAndNotification()
@@ -508,7 +629,7 @@ class MediaPlaybackService : MediaBrowserService() {
         mainHandler.removeCallbacks(progressTicker)
         if (isPlaying && MainActivity.isActivityVisible) {
           mainHandler.postDelayed(progressTicker, 500L)
-        } else if (!isPlaying && !MainActivity.isActivityVisible) {
+        } else if (!isPlaying && !isTransitioningTrack && !MainActivity.isActivityVisible) {
           MainActivity.pauseWebViewIfBackground()
         }
       }
@@ -516,29 +637,69 @@ class MediaPlaybackService : MediaBrowserService() {
       override fun onPlaybackStateChanged(playbackState: Int) {
         if (isDestroyed || remoteMode || remoteModeFlag) return
         if (playbackState == Player.STATE_READY) {
-          if (exoPlayer.duration > 0) {
-            curDurationMs = exoPlayer.duration
-          }
-          curPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+          isTransitioningTrack = false
+          consecutiveBgErrors = 0
+          consecutiveIdleRecoveries = 0
+          syncCachedPlayerPosition()
           updateSessionAndNotification()
           dispatchTimeUpdateToJs()
         } else if (playbackState == Player.STATE_ENDED) {
           curPlaying = false
+          syncCachedPlayerPosition()
+          updateNativeElapsedPlaying(false)
           mainHandler.removeCallbacks(progressTicker)
           if (MainActivity.isWebViewActiveForJs()) {
+            isTransitioningTrack = false
             updateSessionAndNotification()
             MainActivity.dispatchNativeAudioEvent("ended", "{}")
           } else if (!advanceNativeQueue(forward = true, fromEnded = true)) {
+            consumeAndQueueNativeCompletedPlay()
+            resetNativeElapsed("", false)
+            isTransitioningTrack = false
             updateSessionAndNotification()
             MainActivity.dispatchNativeAudioEventWakeIfAlive("ended", "{}")
           }
+        } else if (
+          playbackState == Player.STATE_IDLE &&
+          !MainActivity.isWebViewActiveForJs() &&
+          exoPlayer.playWhenReady &&
+          exoPlayer.mediaItemCount > 0 &&
+          currentMediaUrl.isNotEmpty() &&
+          exoPlayer.playerError == null &&
+          consecutiveIdleRecoveries < maxConsecutiveIdleRecoveries
+        ) {
+          consecutiveIdleRecoveries += 1
+          ensureForeground()
+          isTransitioningTrack = true
+          exoPlayer.prepare()
         }
       }
 
       override fun onPlayerError(error: PlaybackException) {
         if (isDestroyed || remoteMode || remoteModeFlag) return
         curPlaying = false
+        syncCachedPlayerPosition()
+        updateNativeElapsedPlaying(false)
         mainHandler.removeCallbacks(progressTicker)
+        mainHandler.removeCallbacks(bgErrorRetryRunnable)
+
+        if (!MainActivity.isWebViewActiveForJs()) {
+          consecutiveBgErrors += 1
+          if (consecutiveBgErrors == 1 && exoPlayer.mediaItemCount > 0) {
+            isTransitioningTrack = true
+            ensureForeground()
+            updateSessionAndNotification()
+            mainHandler.postDelayed(bgErrorRetryRunnable, 1200L)
+            return
+          }
+          if (consecutiveBgErrors <= maxConsecutiveBgErrors) {
+            if (advanceNativeQueue(forward = true, fromEnded = false, isErrorFallback = true)) {
+              return
+            }
+          }
+        }
+
+        isTransitioningTrack = false
         updateSessionAndNotification()
         val msg = error.message ?: "Ошибка воспроизведения (${error.errorCodeName})"
         val payload = JSONObject().put("message", msg).toString()
@@ -565,6 +726,8 @@ class MediaPlaybackService : MediaBrowserService() {
           mainHandler.post {
             if (!isDestroyed) {
               if (!remoteMode && !remoteModeFlag && exoPlayer.mediaItemCount > 0) {
+                isTransitioningTrack = false
+                mainHandler.removeCallbacks(bgErrorRetryRunnable)
                 exoPlayer.pause()
               } else {
                 MainActivity.dispatchMediaAction("pause", 0.0)
@@ -871,6 +1034,8 @@ class MediaPlaybackService : MediaBrowserService() {
       }
       ACTION_PAUSE -> {
         if (!remoteMode && !remoteModeFlag && exoPlayer.mediaItemCount > 0) {
+          isTransitioningTrack = false
+          mainHandler.removeCallbacks(bgErrorRetryRunnable)
           exoPlayer.pause()
         } else {
           MainActivity.dispatchMediaAction("pause", 0.0)
@@ -881,6 +1046,8 @@ class MediaPlaybackService : MediaBrowserService() {
       ACTION_LIKE -> MainActivity.dispatchMediaAction("like", 0.0)
       ACTION_DISLIKE -> MainActivity.dispatchMediaAction("dislike", 0.0)
       ACTION_DISMISS -> {
+        isTransitioningTrack = false
+        mainHandler.removeCallbacks(bgErrorRetryRunnable)
         curPlaying = false
         try {
           if (exoPlayer.isPlaying || exoPlayer.playWhenReady) {
@@ -902,16 +1069,31 @@ class MediaPlaybackService : MediaBrowserService() {
         val url = intent.getStringExtra(EXTRA_URL) ?: return
         val startMs = intent.getLongExtra(EXTRA_START_MS, 0L).coerceAtLeast(0L)
         val autoplay = intent.getBooleanExtra(EXTRA_AUTOPLAY, true)
+        mainHandler.removeCallbacks(bgErrorRetryRunnable)
+        consecutiveBgErrors = 0
+        consecutiveIdleRecoveries = 0
         applyMetadataFromIntent(intent)
-        nativeChangedWhileHeadless = false
+        val resolvedTrackId = extractTrackIdFromUrl(url)
+        if (resolvedTrackId.isNotEmpty()) {
+          if (resolvedTrackId != nativeElapsedTrackId) {
+            resetNativeElapsed(resolvedTrackId, false)
+          }
+          nativeTrackId = resolvedTrackId
+        }
+        synchronized(pendingPlaysLock) {
+          nativeChangedWhileHeadless = false
+        }
         curPlaying = autoplay
         curPositionMs = startMs
+        curPositionStampElapsedMs = SystemClock.elapsedRealtime()
         curPlaybackSpeed = 1.0f
+        isTransitioningTrack = autoplay
 
         if (url != currentMediaUrl || exoPlayer.mediaItemCount == 0) {
           currentMediaUrl = url
           exoPlayer.setMediaItem(MediaItem.fromUri(url), startMs)
           exoPlayer.prepare()
+          curMediaItemCount = exoPlayer.mediaItemCount
         } else if (startMs > 0L) {
           exoPlayer.seekTo(startMs)
         }
@@ -975,9 +1157,15 @@ class MediaPlaybackService : MediaBrowserService() {
         else -> "off"
       }
       if (nativeQueueIndex in list.indices) {
-        nativeTrackId = list[nativeQueueIndex].trackId
+        val id = list[nativeQueueIndex].trackId
+        nativeTrackId = id
+        if (nativeElapsedTrackId.isEmpty() && id.isNotEmpty()) {
+          nativeElapsedTrackId = id
+        }
       }
-      nativeChangedWhileHeadless = false
+      synchronized(pendingPlaysLock) {
+        nativeChangedWhileHeadless = false
+      }
     } catch (_: Exception) {
     }
   }
@@ -992,12 +1180,25 @@ class MediaPlaybackService : MediaBrowserService() {
     }
   }
 
-  private fun advanceNativeQueue(forward: Boolean, fromEnded: Boolean): Boolean {
+  private fun advanceNativeQueue(
+    forward: Boolean,
+    fromEnded: Boolean,
+    isErrorFallback: Boolean = false,
+  ): Boolean {
     if (remoteMode || remoteModeFlag || nativeQueue.isEmpty()) return false
+    if (!isErrorFallback) {
+      consecutiveBgErrors = 0
+    }
     if (fromEnded && nativeRepeatMode == "one") {
+      if (!MainActivity.isWebViewActiveForJs()) {
+        consumeAndQueueNativeCompletedPlay()
+      }
+      resetNativeElapsed(nativeTrackId, false)
+      isTransitioningTrack = true
       ensureForeground()
       exoPlayer.seekTo(0L)
       curPositionMs = 0L
+      curPositionStampElapsedMs = SystemClock.elapsedRealtime()
       curPlaying = true
       exoPlayer.playWhenReady = true
       exoPlayer.play()
@@ -1029,10 +1230,14 @@ class MediaPlaybackService : MediaBrowserService() {
       }
     }
 
+    consumeAndQueueNativeCompletedPlay()
+
     val item = nativeQueue[nextIdx]
     nativeQueueIndex = nextIdx
     nativeTrackId = item.trackId
-    nativeChangedWhileHeadless = true
+    synchronized(pendingPlaysLock) {
+      nativeChangedWhileHeadless = true
+    }
 
     curTitle = item.title.ifEmpty { curTitle }
     curArtist = item.artist
@@ -1041,16 +1246,23 @@ class MediaPlaybackService : MediaBrowserService() {
     curLiked = item.isLiked
     curDisliked = item.isDisliked
     curPositionMs = 0L
+    curPositionStampElapsedMs = SystemClock.elapsedRealtime()
     curPlaybackSpeed = 1.0f
     curPlaying = true
+    isTransitioningTrack = true
+    resetNativeElapsed(item.trackId, false)
     updateCoverAsync(item.coverUrl)
 
     ensureForeground()
     currentMediaUrl = item.streamUrl
     exoPlayer.setMediaItem(MediaItem.fromUri(item.streamUrl), 0L)
     exoPlayer.prepare()
+    curMediaItemCount = exoPlayer.mediaItemCount
     exoPlayer.playWhenReady = true
     updateSessionAndNotification()
+    if (MainActivity.isWebViewActiveForJs()) {
+      MainActivity.dispatchNativeAudioEvent("reconcile", "{}")
+    }
     return true
   }
 

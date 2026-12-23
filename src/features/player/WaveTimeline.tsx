@@ -198,7 +198,8 @@ export function WaveTimeline({
           ctx.lineTo(splitX, cy);
         } else {
           const playedLen = splitX - padX;
-          const step = 2;
+          const q = stateRef.current.renderQuality;
+          const step = q === "high" ? 1 : q === "medium" ? 1.5 : 2;
           const freq = 0.14;
           for (let dx = 0; dx <= playedLen; dx += step) {
             const x = padX + dx;
@@ -217,7 +218,7 @@ export function WaveTimeline({
     drawFrameRef.current = draw;
 
     const resize = () => {
-      const dpr = getScaledDpr(stateRef.current.renderQuality, 2, 1.5);
+      const dpr = getScaledDpr(stateRef.current.renderQuality, 3, 3, 2, 2);
       width = Math.max(1, wrap.clientWidth);
       height = Math.max(1, wrap.clientHeight);
       canvas.width = Math.round(width * dpr);
