@@ -296,6 +296,19 @@ export function getSettingsSearchIndex(t: TFunction): SettingsSearchEntry[] {
       keywords: t("settings.fon_oblast_volna_seychas_igraet"),
     },
     {
+      id: "setting-backdrop-dim-on-pause",
+      section: "appearance",
+      sectionLabel: secAppearance,
+      title: t("settings.zatemnyat_fon_pri_pauze", {
+        defaultValue: "Затемнять фон при паузе",
+      }),
+      description: t("settings.zatemnyat_fon_pri_pauze_desc", {
+        defaultValue:
+          "Приглушать живой фон, когда музыка на паузе (отключите, чтобы фон всегда оставался ярким)",
+      }),
+      keywords: "фон затемнение пауза яркость dim pause backdrop",
+    },
+    {
       id: "setting-wave-style",
       section: "appearance",
       sectionLabel: secAppearance,

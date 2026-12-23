@@ -857,6 +857,10 @@ class GenesisAudioEngine {
         this.nativePlaying = false;
         this.nativePositionStampMs = this.nowMs();
         this.callbacks?.onEnded();
+      } else if (eventType === "reconcile") {
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("genesis:foreground-reconcile"));
+        }
       } else if (eventType === "error") {
         this.nativePlaying = false;
         this.nativePositionStampMs = this.nowMs();
@@ -958,6 +962,16 @@ class GenesisAudioEngine {
     durationMs?: number;
     isPlaying?: boolean;
     changedWhileHeadless?: boolean;
+    completedPlays?: Array<{
+      trackId: string;
+      title: string;
+      artist: string;
+      album: string;
+      coverUrl: string;
+      playedSec: number;
+      dayKey: string;
+      hour: number;
+    }>;
   } | null {
     if (!this.useNativeAndroid() || typeof window.AndroidMedia?.getPlaybackSnapshot !== "function") {
       return null;

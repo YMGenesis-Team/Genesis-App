@@ -58,6 +58,7 @@ import { FavoriteTracksView } from "../features/tracks/FavoriteTracksView";
 import { LikedTracksView } from "../features/tracks/LikedTracksView";
 import { TrackContextMenu } from "../features/tracks/TrackContextMenu";
 import { TrackList } from "../features/tracks/TrackList";
+import { VirtualizedQueueList } from "../features/tracks/VirtualizedQueueList";
 import { WhatsNewModal } from "../features/updates/WhatsNewModal";
 import { PlaylistCoverModal } from "../features/playlists/PlaylistCoverModal";
 import { WaveSettingsModal } from "../features/wave/WaveSettingsModal";
@@ -107,6 +108,8 @@ export function DesktopShell() {
     offlineFallbackActive,
     dismissWaveNotice,
     waveActive,
+    nowPlayingOpen,
+    carModeOpen,
     queue,
     queueIndex,
     playHistory,
@@ -168,6 +171,8 @@ export function DesktopShell() {
       offlineFallbackActive: s.offlineFallbackActive,
       dismissWaveNotice: s.dismissWaveNotice,
       waveActive: s.waveActive,
+      nowPlayingOpen: s.nowPlayingOpen,
+      carModeOpen: s.carModeOpen,
       queue: s.queue,
       queueIndex: s.queueIndex,
       playHistory: s.playHistory,
@@ -1244,51 +1249,23 @@ export function DesktopShell() {
 
                 {drawer === "queue" ? (
                   queue.length > 0 || playHistory.length > 0 ? (
-                    <div className="flex-1 space-y-0.5 overflow-y-auto">
-                      {queue.slice(Math.max(0, queueIndex + 1)).map((t, i) => (
-                        <button
-                          key={`q-${t.id}-${i}`}
-                          onClick={() =>
-                            void playTrack(t, queue, { fromWave: waveActive })
-                          }
-                          onContextMenu={(e) => {
-                            e.preventDefault();
-                            openTrackMenu(t, e.clientX, e.clientY, queue);
-                          }}
-                          className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-xs transition-colors hover:bg-hover"
-                        >
-                          <div className="h-9 w-9 shrink-0 overflow-hidden rounded-md bg-surface">
-                            {t.coverUrl ? (
-                              <img
-                                src={t.coverUrl}
-                                alt={t.title}
-                                loading="lazy"
-                                className="h-full w-full object-cover"
-                              />
-                            ) : (
-                              <div className="flex h-full w-full items-center justify-center text-subtle">
-                                <Disc size={16} weight="duotone" />
-                              </div>
-                            )}
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <div className="truncate font-medium text-fg">
-                              {t.title}
-                            </div>
-                            <div className="truncate text-xs text-muted">
-                              {t.artist}
-                            </div>
-                          </div>
-                        </button>
-                      ))}
-                    </div>
+                    <VirtualizedQueueList
+                      tracks={queue.slice(Math.max(0, queueIndex + 1))}
+                      keyPrefix="q"
+                      onTrackClick={(t) =>
+                        void playTrack(t, queue, { fromWave: waveActive })
+                      }
+                      onTrackContextMenu={(t, x, y) =>
+                        openTrackMenu(t, x, y, queue)
+                      }
+                    />
                   ) : (
                     <div className="flex flex-1 items-center justify-center p-6 text-center text-xs text-muted">
                       {t("app.ochered_pusta")}
                     </div>
                   )
                 ) : (
-                  <LyricsView compact />
+                  <LyricsView compact paused={nowPlayingOpen || carModeOpen} />
                 )}
               </>
             )}
@@ -1307,6 +1284,7 @@ export function DesktopShell() {
         coverUrl={currentCoverUrl}
         style={showMainBackdrop ? backdropStyle : "off"}
         intensity={route.view === "wave" ? 0.52 : 0.32}
+        paused={nowPlayingOpen || carModeOpen}
       />
 
       <TitleBar />

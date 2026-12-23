@@ -4,7 +4,12 @@ import type { TFunction } from "i18next";
 import { useShallow } from "zustand/react/shallow";
 import { Palette } from "../../../icons";
 import { useAppStore } from "../../../store/appStore";
-import { SettingsGroup, SettingsPickerRow } from "../SettingsPrimitives";
+import {
+  SettingsGroup,
+  SettingsPickerRow,
+  SettingsRow,
+  SettingsSwitch,
+} from "../SettingsPrimitives";
 
 function getAccentPresets(t: TFunction) {
   return [
@@ -57,12 +62,14 @@ export function AccentAndBackdropModule({
     currentTrackRaw,
     backdropStyle,
     backdropScope,
+    backdropDimOnPause,
     setAccentMode,
     setAccentColorSource,
     setCustomAccentColor,
     setAccentFromTrack,
     setBackdropStyle,
     setBackdropScope,
+    setBackdropDimOnPause,
   } = useAppStore(
     useShallow((s) => ({
       accentMode: s.accentMode,
@@ -73,12 +80,14 @@ export function AccentAndBackdropModule({
       currentTrackRaw: s.currentTrackRaw,
       backdropStyle: s.backdropStyle,
       backdropScope: s.backdropScope,
+      backdropDimOnPause: s.backdropDimOnPause,
       setAccentMode: s.setAccentMode,
       setAccentColorSource: s.setAccentColorSource,
       setCustomAccentColor: s.setCustomAccentColor,
       setAccentFromTrack: s.setAccentFromTrack,
       setBackdropStyle: s.setBackdropStyle,
       setBackdropScope: s.setBackdropScope,
+      setBackdropDimOnPause: s.setBackdropDimOnPause,
     })),
   );
 
@@ -197,19 +206,41 @@ export function AccentAndBackdropModule({
         />
 
         {backdropStyle !== "off" && (
-          <SettingsPickerRow
-            id={domId("setting-backdrop-scope")}
-            highlighted={!inModal && highlightedId === "setting-backdrop-scope"}
-            title={t("settings.gde_pokazyvat_zhivoy_fon")}
-            columns={3}
-            value={backdropScope}
-            onChange={setBackdropScope}
-            options={[
-              { id: "everywhere", label: t("settings.vezde") },
-              { id: "wave_and_np", label: t("settings.volna_i_seychas_igraet") },
-              { id: "np_only", label: t("settings.tolko_seychas_igraet") },
-            ]}
-          />
+          <>
+            <SettingsPickerRow
+              id={domId("setting-backdrop-scope")}
+              highlighted={!inModal && highlightedId === "setting-backdrop-scope"}
+              title={t("settings.gde_pokazyvat_zhivoy_fon")}
+              columns={3}
+              value={backdropScope}
+              onChange={setBackdropScope}
+              options={[
+                { id: "everywhere", label: t("settings.vezde") },
+                { id: "wave_and_np", label: t("settings.volna_i_seychas_igraet") },
+                { id: "np_only", label: t("settings.tolko_seychas_igraet") },
+              ]}
+            />
+            <SettingsRow
+              id={domId("setting-backdrop-dim-on-pause")}
+              highlighted={!inModal && highlightedId === "setting-backdrop-dim-on-pause"}
+              title={t("settings.zatemnyat_fon_pri_pauze", {
+                defaultValue: "Затемнять фон при паузе",
+              })}
+              description={t("settings.zatemnyat_fon_pri_pauze_desc", {
+                defaultValue:
+                  "Приглушать живой фон, когда музыка на паузе (отключите, чтобы фон всегда оставался ярким)",
+              })}
+              control={
+                <SettingsSwitch
+                  checked={backdropDimOnPause}
+                  label={t("settings.zatemnyat_fon_pri_pauze", {
+                    defaultValue: "Затемнять фон при паузе",
+                  })}
+                  onChange={setBackdropDimOnPause}
+                />
+              }
+            />
+          </>
         )}
       </SettingsGroup>
     </div>

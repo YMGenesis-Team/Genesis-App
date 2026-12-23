@@ -98,6 +98,8 @@ export function PlayerBar() {
     jamRoomCode,
     jamSettings,
     jamMembers,
+    nowPlayingOpen,
+    carModeOpen,
     setNowPlayingOpen,
     markTrackLiked,
     dislikeTrack,
@@ -452,6 +454,7 @@ export function PlayerBar() {
               durationSec={currentTrack.durationSec}
               isPlaying={isPlaying}
               waveEnabled={waveInBar}
+              paused={nowPlayingOpen || carModeOpen}
               onSeek={(sec) => seekTo(sec, { userInitiated: true })}
             />
             <span className="w-9">{formatTime(currentTrack.durationSec)}</span>

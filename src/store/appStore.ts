@@ -42,6 +42,7 @@ import {
 } from "../utils/jamSyncEngine";
 import { extractCoverPalette } from "../utils/coverPalette";
 import { isMobilePlatform } from "../utils/isMobile";
+import { PlaySessionTracker } from "../utils/playSessionTracker";
 import {
   cloneLayoutConfig,
   getDefaultNpCustomLayout,
@@ -805,6 +806,7 @@ interface PersistedSettings {
   backdropEnabled: boolean;
   backdropStyle: BackdropStyle;
   backdropScope: BackdropScope;
+  backdropDimOnPause: boolean;
   waveVisualStyle: WaveVisualStyle;
   waveTitleInvert: boolean;
   waveTitleInvertMode: WaveTitleInvertMode;
@@ -1213,6 +1215,7 @@ function loadSettings(): PersistedSettings {
     backdropEnabled: true,
     backdropStyle: mobile ? "gradient" : "shader",
     backdropScope: mobile ? "np_only" : "everywhere",
+    backdropDimOnPause: true,
     waveVisualStyle: mobile ? "rings" : "orb",
     waveTitleInvert: true,
     waveTitleInvertMode: "difference",
@@ -1654,6 +1657,7 @@ interface AppStore {
   backdropEnabled: boolean;
   backdropStyle: BackdropStyle;
   backdropScope: BackdropScope;
+  backdropDimOnPause: boolean;
   waveVisualStyle: WaveVisualStyle;
   waveTitleInvert: boolean;
   waveTitleInvertMode: WaveTitleInvertMode;
@@ -1843,6 +1847,7 @@ interface AppStore {
   setEqPopoverOpen: (open: boolean) => void;
   setDevicesPopoverOpen: (open: boolean) => void;
   setAppInBackground: (bg: boolean) => void;
+  setDesktopWindowHidden: (hidden: boolean) => void;
   openTrackMenu: (
     track: TrackItem,
     x: number,
@@ -1919,6 +1924,7 @@ interface AppStore {
   setBackdropEnabled: (enabled: boolean) => void;
   setBackdropStyle: (style: BackdropStyle) => void;
   setBackdropScope: (scope: BackdropScope) => void;
+  setBackdropDimOnPause: (enabled: boolean) => void;
   setWaveVisualStyle: (style: WaveVisualStyle) => void;
   setWaveTitleInvert: (enabled: boolean) => void;
   setWaveTitleInvertMode: (mode: WaveTitleInvertMode) => void;
@@ -2756,6 +2762,8 @@ function applyAccentCss(
     );
   }
 }
+
+let desktopWindowHidden = false;
 
 export const useAppStore = create<AppStore>((set, get) => {
   const initialSettings = loadSettings();
@@ -3780,16 +3788,24 @@ export const useAppStore = create<AppStore>((set, get) => {
     }, 500);
   }
 
+  const playSessionTracker = new PlaySessionTracker();
+
   function recordLocalPlayStat(
     track: GenesisTrackSummary,
     coverUrl: string | null,
     playedSec: number,
+    overrideTime?: { dayKey: string; hour: number },
   ) {
     if (!isTauriRuntime() || track.id === "idle" || playedSec < 5) return;
     const now = new Date();
     const y = now.getFullYear();
     const m = String(now.getMonth() + 1).padStart(2, "0");
     const d = String(now.getDate()).padStart(2, "0");
+    const dayKey = overrideTime?.dayKey || `${y}-${m}-${d}`;
+    const hour =
+      overrideTime && Number.isFinite(overrideTime.hour)
+        ? overrideTime.hour
+        : now.getHours();
     void tauriApi
       .recordPlayStat({
         trackId: track.id,
@@ -3798,8 +3814,8 @@ export const useAppStore = create<AppStore>((set, get) => {
         album: track.album,
         coverUrl,
         playedSec: Math.round(playedSec),
-        dayKey: `${y}-${m}-${d}`,
-        hour: now.getHours(),
+        dayKey,
+        hour,
       })
       .catch(() => {});
   }
@@ -3862,6 +3878,7 @@ export const useAppStore = create<AppStore>((set, get) => {
       backdropEnabled: s.backdropEnabled,
       backdropStyle: s.backdropStyle,
       backdropScope: s.backdropScope,
+      backdropDimOnPause: s.backdropDimOnPause,
       waveVisualStyle: s.waveVisualStyle,
       waveTitleInvert: s.waveTitleInvert,
       waveTitleInvertMode: s.waveTitleInvertMode,
@@ -4273,6 +4290,10 @@ export const useAppStore = create<AppStore>((set, get) => {
           : cur.backdropEnabled,
       backdropStyle: saved.backdropStyle ?? cur.backdropStyle,
       backdropScope: saved.backdropScope ?? cur.backdropScope,
+      backdropDimOnPause:
+        typeof saved.backdropDimOnPause === "boolean"
+          ? saved.backdropDimOnPause
+          : cur.backdropDimOnPause,
       waveVisualStyle: saved.waveVisualStyle ?? cur.waveVisualStyle,
       waveTitleInvert:
         typeof saved.waveTitleInvert === "boolean"
@@ -5161,6 +5182,19 @@ export const useAppStore = create<AppStore>((set, get) => {
       }
 
       const curSec = audioEngine.currentTime();
+      if (state.currentTrack.id !== "idle") {
+        if (playing && playSessionTracker.getCurrentTrackId() !== state.currentTrack.id) {
+          playSessionTracker.startSession(
+            state.currentTrack.id,
+            state.currentTrack.durationSec,
+            true,
+            Date.now(),
+          );
+        } else {
+          playSessionTracker.updateDuration(state.currentTrack.durationSec);
+          playSessionTracker.setPlaying(playing, Date.now());
+        }
+      }
       set({
         isPlaying: playing,
         positionSec: curSec,
@@ -5203,11 +5237,14 @@ export const useAppStore = create<AppStore>((set, get) => {
           totalSeconds: state.currentTrack.durationSec,
           endPositionSeconds: state.currentTrack.durationSec,
         });
-        recordLocalPlayStat(
-          state.currentTrack,
-          state.currentCoverUrl,
-          state.currentTrack.durationSec,
-        );
+        const consumedPlay = playSessionTracker.consume(Date.now());
+        if (consumedPlay && consumedPlay.elapsedSec >= 5) {
+          recordLocalPlayStat(
+            state.currentTrack,
+            state.currentCoverUrl,
+            consumedPlay.elapsedSec,
+          );
+        }
         if (state.waveActive && offlineFallbackState.phase !== "playing_offline") {
           const trackBatchId =
             waveTrackBatchIds.get(state.currentTrack.id) ?? state.waveBatchId;
@@ -5236,6 +5273,12 @@ export const useAppStore = create<AppStore>((set, get) => {
       }
 
       if (state.repeat === "one") {
+        playSessionTracker.startSession(
+          state.currentTrack.id,
+          state.currentTrack.durationSec,
+          true,
+          Date.now(),
+        );
         audioEngine.seek(0);
         void audioEngine.play();
         return;
@@ -5359,7 +5402,11 @@ export const useAppStore = create<AppStore>((set, get) => {
       ) {
         return;
       }
-      set({ appInBackground: hidden });
+      const nextBg =
+        isTauriRuntime() && !isMobilePlatform()
+          ? desktopWindowHidden || hidden
+          : hidden;
+      set({ appInBackground: nextBg });
       if (hidden) persistSnapshot();
     });
     (
@@ -5475,6 +5522,7 @@ export const useAppStore = create<AppStore>((set, get) => {
     backdropEnabled: initialSettings.backdropEnabled,
     backdropStyle: initialSettings.backdropStyle,
     backdropScope: initialSettings.backdropScope,
+    backdropDimOnPause: initialSettings.backdropDimOnPause ?? true,
     waveVisualStyle: initialSettings.waveVisualStyle,
     waveTitleInvert: initialSettings.waveTitleInvert ?? true,
     waveTitleInvertMode: initialSettings.waveTitleInvertMode ?? "difference",
@@ -5727,6 +5775,14 @@ export const useAppStore = create<AppStore>((set, get) => {
     setEqPopoverOpen: (eqPopoverOpen) => set({ eqPopoverOpen }),
     setDevicesPopoverOpen: (devicesPopoverOpen) => set({ devicesPopoverOpen }),
     setAppInBackground: (appInBackground) => set({ appInBackground }),
+    setDesktopWindowHidden: (hidden) => {
+      desktopWindowHidden = hidden;
+      const cur = get();
+      const nextBg = cur.highPriorityBackground
+        ? hidden
+        : hidden || (typeof document !== "undefined" && document.hidden);
+      set({ appInBackground: nextBg });
+    },
     openTrackMenu: (track, x, y, contextTracks, playbackSource, source) =>
       set({ contextMenu: { track, x, y, contextTracks, playbackSource, source } }),
     closeTrackMenu: () => set({ contextMenu: null }),
@@ -6253,6 +6309,11 @@ export const useAppStore = create<AppStore>((set, get) => {
 
     setBackdropScope: (backdropScope) => {
       set({ backdropScope });
+      persistCurrentSettings();
+    },
+
+    setBackdropDimOnPause: (backdropDimOnPause) => {
+      set({ backdropDimOnPause });
       persistCurrentSettings();
     },
 
@@ -8202,6 +8263,27 @@ export const useAppStore = create<AppStore>((set, get) => {
         }
       }
 
+      const isSameTrackReload =
+        isOfflineFallbackTrack && prevState.currentTrack.id === track.id;
+
+      if (
+        autoplay &&
+        syncSource !== "remote_sync" &&
+        isTauriRuntime() &&
+        prevState.account &&
+        prevState.currentTrack.id !== "idle" &&
+        !isSameTrackReload
+      ) {
+        const prevConsumed = playSessionTracker.consume(Date.now());
+        if (prevConsumed && prevConsumed.elapsedSec >= 5) {
+          recordLocalPlayStat(
+            prevState.currentTrack,
+            prevState.currentCoverUrl,
+            prevConsumed.elapsedSec,
+          );
+        }
+      }
+
       if (
         autoplay &&
         syncSource !== "remote_sync" &&
@@ -8217,11 +8299,6 @@ export const useAppStore = create<AppStore>((set, get) => {
           totalSeconds: prevState.currentTrack.durationSec,
           endPositionSeconds: prevState.positionSec,
         });
-        recordLocalPlayStat(
-          prevState.currentTrack,
-          prevState.currentCoverUrl,
-          prevState.positionSec,
-        );
         if (
           prevState.waveActive &&
           prevState.positionSec < prevState.currentTrack.durationSec * 0.85
@@ -8256,6 +8333,15 @@ export const useAppStore = create<AppStore>((set, get) => {
         durationSec: Math.max(1, Math.round(track.durationMs / 1000)),
         qualityLabel: effectiveLossless ? "FLAC" : "MP3",
       };
+
+      if (!isSameTrackReload) {
+        playSessionTracker.startSession(
+          track.id,
+          summary.durationSec,
+          false,
+          Date.now(),
+        );
+      }
 
       // Resting accent stays neutral on startup if restored on pause!
       const { primaryRgb: coverRgb, secondaryRgb } = applyTrackAccent(
@@ -11595,7 +11681,28 @@ export const useAppStore = create<AppStore>((set, get) => {
         return;
       }
       const snap = audioEngine.getNativePlaybackSnapshot(true);
-      if (!snap || !snap.hasMedia) return;
+      if (!snap) return;
+
+      if (Array.isArray(snap.completedPlays) && snap.completedPlays.length > 0 && s.account) {
+        for (const entry of snap.completedPlays) {
+          if (!entry || !entry.trackId || entry.playedSec < 5) continue;
+          recordLocalPlayStat(
+            {
+              id: entry.trackId,
+              title: entry.title || "",
+              artist: entry.artist || "",
+              album: entry.album || "",
+              durationSec: entry.playedSec,
+              qualityLabel: s.currentTrack.qualityLabel,
+            },
+            entry.coverUrl || null,
+            entry.playedSec,
+            { dayKey: entry.dayKey, hour: entry.hour },
+          );
+        }
+      }
+
+      if (!snap.hasMedia) return;
 
       const posSec = Math.max(0, (snap.positionMs ?? 0) / 1000);
       const isPlaying = Boolean(snap.isPlaying);
@@ -11609,6 +11716,7 @@ export const useAppStore = create<AppStore>((set, get) => {
             snap.durationMs && snap.durationMs > 0
               ? snap.durationMs / 1000
               : Math.max(0, (tr.durationMs || 0) / 1000);
+          playSessionTracker.syncTrack(tr.id, durSec, isPlaying, Date.now());
           set({
             queueIndex: idx,
             currentTrack: {
@@ -11648,6 +11756,15 @@ export const useAppStore = create<AppStore>((set, get) => {
           }
           return;
         }
+      }
+
+      if (trackId && trackId === s.currentTrack.id) {
+        playSessionTracker.syncTrack(
+          trackId,
+          s.currentTrack.durationSec,
+          isPlaying,
+          Date.now(),
+        );
       }
 
       if (

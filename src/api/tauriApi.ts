@@ -27,6 +27,7 @@ export interface BootstrapInfo {
   themesDir: string;
   streamProxyPort: number;
   authenticated: boolean;
+  windowHidden?: boolean;
 }
 
 export interface PreparedTrackStream {

@@ -329,6 +329,9 @@ export function App() {
       .getBootstrapInfo()
       .then(async (info) => {
         setBootstrap(info);
+        if (info.platform !== "android" && info.windowHidden) {
+          useAppStore.getState().setDesktopWindowHidden(true);
+        }
         await hydrateSettingsFromDb();
         if (info.platform === "android") {
           useAppStore.getState().reconcileAndroidNativePlayback();
@@ -520,8 +523,8 @@ export function App() {
       "window:visibility",
       (event) => {
         const s = useAppStore.getState();
-        if (s.highPriorityBackground && s.bootstrap?.platform !== "android") {
-          s.setAppInBackground(Boolean(event.payload));
+        if (s.bootstrap?.platform !== "android") {
+          s.setDesktopWindowHidden(Boolean(event.payload));
         }
       },
     );
