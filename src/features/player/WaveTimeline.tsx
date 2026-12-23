@@ -18,6 +18,7 @@ interface WaveTimelineProps {
   durationSec: number;
   isPlaying: boolean;
   waveEnabled: boolean;
+  paused?: boolean;
   onSeek: (sec: number) => void;
 }
 
@@ -26,6 +27,7 @@ export function WaveTimeline({
   durationSec,
   isPlaying,
   waveEnabled,
+  paused = false,
   onSeek,
 }: WaveTimelineProps) {
   const { t } = useTranslation();
@@ -56,6 +58,7 @@ export function WaveTimeline({
   const liveRatio = Math.max(0, Math.min(1, currentSec / safeDur));
   const ratio = dragRatio !== null ? dragRatio : liveRatio;
 
+  const effectivePaused = paused || appInBackground;
   const stateRef = useRef({
     ratio,
     dragRatio,
@@ -64,7 +67,7 @@ export function WaveTimeline({
     isRemoteControlling,
     playbackAnchor,
     waveEnabled: effectiveWaveEnabled,
-    appInBackground,
+    appInBackground: effectivePaused,
     timelineAccentColor,
     animationFps,
     renderQuality,
@@ -77,7 +80,7 @@ export function WaveTimeline({
     isRemoteControlling,
     playbackAnchor,
     waveEnabled: effectiveWaveEnabled,
-    appInBackground,
+    appInBackground: effectivePaused,
     timelineAccentColor,
     animationFps,
     renderQuality,
@@ -235,7 +238,7 @@ export function WaveTimeline({
 
   // Only run rAF loop when wave animation or smooth remote playback is active and visible; otherwise draw static updates
   useEffect(() => {
-    if (!isPlaying || (!effectiveWaveEnabled && !isRemoteControlling) || appInBackground) {
+    if (!isPlaying || (!effectiveWaveEnabled && !isRemoteControlling) || effectivePaused) {
       drawFrameRef.current?.(performance.now());
       return;
     }
@@ -243,8 +246,11 @@ export function WaveTimeline({
     let rafId = 0;
     let lastDrawMs = 0;
     const loop = (now: number) => {
+      if (document.hidden || stateRef.current.appInBackground) {
+        rafId = 0;
+        return;
+      }
       rafId = window.requestAnimationFrame(loop);
-      if (document.hidden || stateRef.current.appInBackground) return;
       const minInterval = getTargetFrameIntervalMs(stateRef.current.animationFps);
       if (minInterval > 0 && lastDrawMs > 0 && now - lastDrawMs < minInterval * 0.9) {
         return;
@@ -252,9 +258,25 @@ export function WaveTimeline({
       lastDrawMs = now;
       drawFrameRef.current?.(now);
     };
-    rafId = window.requestAnimationFrame(loop);
-    return () => window.cancelAnimationFrame(rafId);
-  }, [isPlaying, effectiveWaveEnabled, isRemoteControlling, appInBackground, animationFps]);
+    const syncLoop = () => {
+      if (document.hidden || stateRef.current.appInBackground) {
+        if (rafId !== 0) {
+          window.cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+        return;
+      }
+      if (rafId === 0) {
+        rafId = window.requestAnimationFrame(loop);
+      }
+    };
+    document.addEventListener("visibilitychange", syncLoop);
+    syncLoop();
+    return () => {
+      document.removeEventListener("visibilitychange", syncLoop);
+      if (rafId !== 0) window.cancelAnimationFrame(rafId);
+    };
+  }, [isPlaying, effectiveWaveEnabled, isRemoteControlling, effectivePaused, animationFps]);
 
   // Redraw static progress bar when ratio changes while paused/wave off
   useEffect(() => {

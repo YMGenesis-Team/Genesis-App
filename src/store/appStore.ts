@@ -1846,6 +1846,7 @@ interface AppStore {
   setEqPopoverOpen: (open: boolean) => void;
   setDevicesPopoverOpen: (open: boolean) => void;
   setAppInBackground: (bg: boolean) => void;
+  setDesktopWindowHidden: (hidden: boolean) => void;
   openTrackMenu: (
     track: TrackItem,
     x: number,
@@ -2760,6 +2761,8 @@ function applyAccentCss(
     );
   }
 }
+
+let desktopWindowHidden = false;
 
 export const useAppStore = create<AppStore>((set, get) => {
   const initialSettings = loadSettings();
@@ -5368,7 +5371,11 @@ export const useAppStore = create<AppStore>((set, get) => {
       ) {
         return;
       }
-      set({ appInBackground: hidden });
+      const nextBg =
+        isTauriRuntime() && !isMobilePlatform()
+          ? desktopWindowHidden || hidden
+          : hidden;
+      set({ appInBackground: nextBg });
       if (hidden) persistSnapshot();
     });
     (
@@ -5737,6 +5744,14 @@ export const useAppStore = create<AppStore>((set, get) => {
     setEqPopoverOpen: (eqPopoverOpen) => set({ eqPopoverOpen }),
     setDevicesPopoverOpen: (devicesPopoverOpen) => set({ devicesPopoverOpen }),
     setAppInBackground: (appInBackground) => set({ appInBackground }),
+    setDesktopWindowHidden: (hidden) => {
+      desktopWindowHidden = hidden;
+      const cur = get();
+      const nextBg = cur.highPriorityBackground
+        ? hidden
+        : hidden || (typeof document !== "undefined" && document.hidden);
+      set({ appInBackground: nextBg });
+    },
     openTrackMenu: (track, x, y, contextTracks, playbackSource, source) =>
       set({ contextMenu: { track, x, y, contextTracks, playbackSource, source } }),
     closeTrackMenu: () => set({ contextMenu: null }),

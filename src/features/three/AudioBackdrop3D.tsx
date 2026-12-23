@@ -302,6 +302,11 @@ export function AudioBackdrop3D({
       geo.dispose();
       mat.dispose();
       renderer.dispose();
+      try {
+        renderer.forceContextLoss();
+      } catch {
+        // ignore if context already lost
+      }
     };
   }, [style, renderQuality, reducedMotion]);
 

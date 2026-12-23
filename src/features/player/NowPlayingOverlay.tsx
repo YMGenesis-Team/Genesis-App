@@ -58,6 +58,7 @@ import { createThresholdHaptic, triggerHaptic } from "../../utils/haptics";
 import { useIsMobile } from "../../utils/isMobile";
 import { LyricsView, type LyricsAvailability } from "../lyrics/LyricsView";
 import { AudioBackdrop3D } from "../three/AudioBackdrop3D";
+import { VirtualizedQueueList } from "../tracks/VirtualizedQueueList";
 import { NowPlayingCoverArt } from "./NowPlayingCoverArt";
 import { NowPlayingCustomRenderer } from "./NowPlayingCustomRenderer";
 import { NowPlayingLayoutEditor } from "./NowPlayingLayoutEditor";
@@ -113,6 +114,8 @@ function useLiveProgressRatio(active: boolean): number {
     bootstrap,
     ynisonControlTargetId,
     appInBackground,
+    nowPlayingOpen,
+    carModeOpen,
     animationFps,
   } = useAppStore(
     useShallow((s) => ({
@@ -123,9 +126,12 @@ function useLiveProgressRatio(active: boolean): number {
       bootstrap: s.bootstrap,
       ynisonControlTargetId: s.ynisonControlTargetId,
       appInBackground: s.appInBackground,
+      nowPlayingOpen: s.nowPlayingOpen,
+      carModeOpen: s.carModeOpen,
       animationFps: s.animationFps,
     })),
   );
+  const effectivePaused = appInBackground || !nowPlayingOpen || carModeOpen;
 
   const isRemote = Boolean(
     ynisonControlTargetId &&
@@ -143,7 +149,7 @@ function useLiveProgressRatio(active: boolean): number {
   const lastRatioRef = useRef(ratio);
 
   useEffect(() => {
-    if (!active || !isPlaying || appInBackground || durationSec <= 0) {
+    if (!active || !isPlaying || effectivePaused || durationSec <= 0) {
       const sec =
         isRemote && playbackAnchor
           ? computePlaybackPositionSec(playbackAnchor, monotonicNowMs())
@@ -153,10 +159,10 @@ function useLiveProgressRatio(active: boolean): number {
       lastRatioRef.current = next;
       setRatio(next);
     }
-  }, [active, isPlaying, isRemote, appInBackground, positionSec, playbackAnchor, durationSec]);
+  }, [active, isPlaying, isRemote, effectivePaused, positionSec, playbackAnchor, durationSec]);
 
   useEffect(() => {
-    if (!active || !isPlaying || appInBackground || durationSec <= 0) {
+    if (!active || !isPlaying || effectivePaused || durationSec <= 0) {
       return;
     }
     let rafId = 0;
@@ -197,7 +203,7 @@ function useLiveProgressRatio(active: boolean): number {
       document.removeEventListener("visibilitychange", syncLoop);
       if (rafId !== 0) window.cancelAnimationFrame(rafId);
     };
-  }, [active, isPlaying, isRemote, appInBackground, durationSec, animationFps]);
+  }, [active, isPlaying, isRemote, effectivePaused, durationSec, animationFps]);
 
   return ratio;
 }
@@ -245,13 +251,15 @@ function ModernTitleFill({
 }
 
 function NowPlayingTimeline() {
-  const { positionSec, durationSec, isPlaying, timelineWaveMode, seekTo } =
+  const { positionSec, durationSec, isPlaying, timelineWaveMode, nowPlayingOpen, carModeOpen, seekTo } =
     useAppStore(
       useShallow((s) => ({
         positionSec: s.positionSec,
         durationSec: s.currentTrack.durationSec,
         isPlaying: s.isPlaying,
         timelineWaveMode: s.timelineWaveMode,
+        nowPlayingOpen: s.nowPlayingOpen,
+        carModeOpen: s.carModeOpen,
         seekTo: s.seekTo,
       })),
     );
@@ -264,6 +272,7 @@ function NowPlayingTimeline() {
         durationSec={durationSec}
         isPlaying={isPlaying}
         waveEnabled={waveEnabled}
+        paused={!nowPlayingOpen || carModeOpen}
         onSeek={(sec) => seekTo(sec, { userInitiated: true })}
       />
       <div className="flex justify-between px-1 font-mono text-xs tabular-nums text-muted">
@@ -278,6 +287,7 @@ export function NowPlayingOverlay() {
   const { t } = useTranslation();
   const {
     nowPlayingOpen,
+    carModeOpen,
     nowPlayingSideMode,
     lyricsTranslateEnabled,
     currentTrack,
@@ -342,6 +352,7 @@ export function NowPlayingOverlay() {
   } = useAppStore(
     useShallow((s) => ({
       nowPlayingOpen: s.nowPlayingOpen,
+      carModeOpen: s.carModeOpen,
       nowPlayingSideMode: s.nowPlayingSideMode,
       lyricsTranslateEnabled: s.lyricsTranslateEnabled,
       currentTrack: s.currentTrack,
@@ -1695,6 +1706,7 @@ export function NowPlayingOverlay() {
                 focused={cinemaIdle}
                 fontScale={cinemaIdle ? npFocusLyricsScale : 1}
                 align={align}
+                paused={!nowPlayingOpen || carModeOpen}
                 onAvailabilityChange={setLyricsStatus}
               />
             )}
@@ -1726,49 +1738,27 @@ export function NowPlayingOverlay() {
                 {t("player.istoriya")}{playHistory.length})
               </button>
             </div>
-            <div className="flex-1 space-y-0.5 overflow-y-auto pr-1">
-              {(queueTab === "next" ? upcomingTracks : playHistory).map((tr, i) => (
-                <button
-                  key={`cq-${tr.id}-${i}`}
-                  onClick={() =>
-                    void playTrack(
-                      tr,
-                      queueTab === "next" ? queue : [tr, ...queue],
-                      { fromWave: waveActive },
-                    )
-                  }
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    openTrackMenu(
-                      tr,
-                      e.clientX,
-                      e.clientY,
-                      queueTab === "next" ? queue : playHistory,
-                    );
-                  }}
-                  className="flex w-full items-center gap-3 rounded-xl px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-hover"
-                >
-                  <div className="h-9 w-9 shrink-0 overflow-hidden rounded-md bg-surface">
-                    {tr.coverUrl ? (
-                      <img
-                        src={tr.coverUrl}
-                        alt={tr.title}
-                        loading="lazy"
-                        className="h-full w-full object-cover"
-                      />
-                    ) : (
-                      <div className="flex h-full w-full items-center justify-center text-subtle">
-                        <Disc size={16} weight="duotone" />
-                      </div>
-                    )}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate font-medium text-fg">{tr.title}</div>
-                    <div className="truncate text-xs text-muted">{tr.artist}</div>
-                  </div>
-                </button>
-              ))}
-            </div>
+            <VirtualizedQueueList
+              key={`cq-${queueTab}`}
+              tracks={queueTab === "next" ? upcomingTracks : playHistory}
+              keyPrefix="cq"
+              className="pr-1"
+              onTrackClick={(tr) =>
+                void playTrack(
+                  tr,
+                  queueTab === "next" ? queue : [tr, ...queue],
+                  { fromWave: waveActive },
+                )
+              }
+              onTrackContextMenu={(tr, x, y) =>
+                openTrackMenu(
+                  tr,
+                  x,
+                  y,
+                  queueTab === "next" ? queue : playHistory,
+                )
+              }
+            />
           </div>
         );
 
@@ -1858,7 +1848,7 @@ export function NowPlayingOverlay() {
             coverUrl={currentCoverUrl}
             style={backdropStyle}
             intensity={0.55}
-            paused={!isMobile && !nowPlayingOpen}
+            paused={(!isMobile && !nowPlayingOpen) || carModeOpen}
           />
         )}
 
@@ -1876,7 +1866,7 @@ export function NowPlayingOverlay() {
                     coverUrl={currentCoverUrl}
                     style={backdropStyle}
                     intensity={0.55}
-                    paused={!nowPlayingOpen}
+                    paused={!nowPlayingOpen || carModeOpen}
                   />
                 }
               />
@@ -1906,6 +1896,7 @@ export function NowPlayingOverlay() {
                             focused={false}
                             fontScale={1}
                             align="left"
+                            paused
                             onAvailabilityChange={setLyricsStatus}
                           />
                         </div>
@@ -2111,6 +2102,7 @@ export function NowPlayingOverlay() {
                         ? npModernLyricsAlign
                         : "left"
                   }
+                  paused={!nowPlayingOpen || carModeOpen || !showLyricsPanel}
                   onAvailabilityChange={setLyricsStatus}
                 />
               </div>
@@ -2140,46 +2132,19 @@ export function NowPlayingOverlay() {
                     {t("player.istoriya")}{playHistory.length})
                   </button>
                 </div>
-                <div className="flex-1 space-y-1 overflow-y-auto">
-                  {(queueTab === "next" ? upcomingTracks : playHistory).map(
-                    (t, i) => (
-                      <button
-                        key={`mq-${t.id}-${i}`}
-                        onClick={() =>
-                          void playTrack(
-                            t,
-                            queueTab === "next" ? queue : [t, ...queue],
-                            { fromWave: waveActive },
-                          )
-                        }
-                        className="flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left text-xs active:bg-hover"
-                      >
-                        <div className="h-10 w-10 shrink-0 overflow-hidden rounded-lg bg-surface">
-                          {t.coverUrl ? (
-                            <img
-                              src={t.coverUrl}
-                              alt={t.title}
-                              loading="lazy"
-                              className="h-full w-full object-cover"
-                            />
-                          ) : (
-                            <div className="flex h-full w-full items-center justify-center text-subtle">
-                              <Disc size={18} weight="duotone" />
-                            </div>
-                          )}
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <div className="truncate font-semibold text-fg">
-                            {t.title}
-                          </div>
-                          <div className="truncate text-xs text-muted">
-                            {t.artist}
-                          </div>
-                        </div>
-                      </button>
-                    ),
-                  )}
-                </div>
+                <VirtualizedQueueList
+                  key={`mq-${queueTab}`}
+                  tracks={queueTab === "next" ? upcomingTracks : playHistory}
+                  variant="mobile"
+                  keyPrefix="mq"
+                  onTrackClick={(t) =>
+                    void playTrack(
+                      t,
+                      queueTab === "next" ? queue : [t, ...queue],
+                      { fromWave: waveActive },
+                    )
+                  }
+                />
               </div>
             ) : activeAddonWidget ? (
               <div className="flex min-h-0 flex-1 flex-col rounded-2xl bg-surface/90 p-3">
@@ -2674,55 +2639,27 @@ export function NowPlayingOverlay() {
                   </button>
                 </div>
 
-                <div className="flex-1 space-y-0.5 overflow-y-auto pr-1">
-                  {(queueTab === "next" ? upcomingTracks : playHistory).map(
-                    (t, i) => (
-                      <button
-                        key={`dq-${t.id}-${i}`}
-                        onClick={() =>
-                          void playTrack(
-                            t,
-                            queueTab === "next" ? queue : [t, ...queue],
-                            { fromWave: waveActive },
-                          )
-                        }
-                        onContextMenu={(e) => {
-                          e.preventDefault();
-                          openTrackMenu(
-                            t,
-                            e.clientX,
-                            e.clientY,
-                            queueTab === "next" ? queue : playHistory,
-                          );
-                        }}
-                        className="flex w-full items-center gap-3 rounded-xl px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-hover"
-                      >
-                        <div className="h-9 w-9 shrink-0 overflow-hidden rounded-md bg-surface">
-                          {t.coverUrl ? (
-                            <img
-                              src={t.coverUrl}
-                              alt={t.title}
-                              loading="lazy"
-                              className="h-full w-full object-cover"
-                            />
-                          ) : (
-                            <div className="flex h-full w-full items-center justify-center text-subtle">
-                              <Disc size={16} weight="duotone" />
-                            </div>
-                          )}
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <div className="truncate font-medium text-fg">
-                            {t.title}
-                          </div>
-                          <div className="truncate text-xs text-muted">
-                            {t.artist}
-                          </div>
-                        </div>
-                      </button>
-                    ),
-                  )}
-                </div>
+                <VirtualizedQueueList
+                  key={`dq-${queueTab}`}
+                  tracks={queueTab === "next" ? upcomingTracks : playHistory}
+                  keyPrefix="dq"
+                  className="pr-1"
+                  onTrackClick={(t) =>
+                    void playTrack(
+                      t,
+                      queueTab === "next" ? queue : [t, ...queue],
+                      { fromWave: waveActive },
+                    )
+                  }
+                  onTrackContextMenu={(t, x, y) =>
+                    openTrackMenu(
+                      t,
+                      x,
+                      y,
+                      queueTab === "next" ? queue : playHistory,
+                    )
+                  }
+                />
               </div>
             )}
 
@@ -2752,6 +2689,7 @@ export function NowPlayingOverlay() {
                   clean
                   focused={cinemaIdle}
                   fontScale={cinemaIdle ? npFocusLyricsScale : 1}
+                  paused={!nowPlayingOpen || carModeOpen || !showLyricsPanel}
                   align={
                     isCleanLyricsFocus
                       ? "center"

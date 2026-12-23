@@ -38,6 +38,7 @@ interface LyricsViewProps {
   focused?: boolean;
   fontScale?: number;
   align?: LyricsAlign;
+  paused?: boolean;
   onAvailabilityChange?: (status: LyricsAvailability) => void;
 }
 
@@ -74,6 +75,7 @@ export function LyricsView({
   focused = false,
   fontScale = 1,
   align = "left",
+  paused = false,
   onAvailabilityChange,
 }: LyricsViewProps) {
   const { t } = useTranslation();
@@ -191,29 +193,48 @@ export function LyricsView({
   }, [positionSec, playbackAnchor, isPlaying, currentTrack.id, isRemote]);
 
   const hasSyncedLyrics = Boolean(lyrics && lyrics.hasSync);
+  const effectivePaused = paused || appInBackground;
 
-  // Full native display refresh-rate clock (60fps+) paused in background so CPU stays cool
+  // Full native display refresh-rate clock (60fps+) paused in background or when covered so CPU stays cool
   useEffect(() => {
-    if (!isPlaying || !hasSyncedLyrics || appInBackground) return;
+    if (!isPlaying || !hasSyncedLyrics || effectivePaused) return;
     let raf = 0;
     const tick = (now: number) => {
-      if (!document.hidden) {
-        if (isRemote) {
-          const anchor = useAppStore.getState().playbackAnchor;
-          if (anchor) {
-            setLiveSec(computePlaybackPositionSec(anchor, now));
-          } else {
-            setLiveSec(useAppStore.getState().positionSec);
-          }
+      if (document.hidden) {
+        raf = 0;
+        return;
+      }
+      if (isRemote) {
+        const anchor = useAppStore.getState().playbackAnchor;
+        if (anchor) {
+          setLiveSec(computePlaybackPositionSec(anchor, now));
         } else {
-          setLiveSec(audioEngine.currentTime());
+          setLiveSec(useAppStore.getState().positionSec);
         }
+      } else {
+        setLiveSec(audioEngine.currentTime());
       }
       raf = requestAnimationFrame(tick);
     };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [isPlaying, hasSyncedLyrics, appInBackground, isRemote, currentTrack.durationSec]);
+    const syncLoop = () => {
+      if (document.hidden) {
+        if (raf) {
+          cancelAnimationFrame(raf);
+          raf = 0;
+        }
+        return;
+      }
+      if (!raf) {
+        raf = requestAnimationFrame(tick);
+      }
+    };
+    document.addEventListener("visibilitychange", syncLoop);
+    syncLoop();
+    return () => {
+      document.removeEventListener("visibilitychange", syncLoop);
+      if (raf) cancelAnimationFrame(raf);
+    };
+  }, [isPlaying, hasSyncedLyrics, effectivePaused, isRemote, currentTrack.durationSec]);
 
   const enabledProviderIds = useMemo(
     () =>

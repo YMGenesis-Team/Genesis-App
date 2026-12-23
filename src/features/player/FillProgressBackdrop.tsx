@@ -101,6 +101,7 @@ export function FillProgressBackdrop({
     reducedMotion,
     appInBackground,
     nowPlayingOpen,
+    carModeOpen,
   } = useAppStore(
     useShallow((s) => ({
       hasPlayedTrack: s.hasPlayedTrack,
@@ -116,6 +117,7 @@ export function FillProgressBackdrop({
       reducedMotion: s.reducedMotion,
       appInBackground: s.appInBackground,
       nowPlayingOpen: s.nowPlayingOpen,
+      carModeOpen: s.carModeOpen,
     })),
   );
 
@@ -394,7 +396,8 @@ export function FillProgressBackdrop({
     const shouldAnimate =
       hasPlayedTrack &&
       !appInBackground &&
-      !(compact && nowPlayingOpen) &&
+      !nowPlayingOpen &&
+      !carModeOpen &&
       !(effectivePowerSaving && overrideRatio === null) &&
       (isPlaying || overrideRatio !== null);
     if (!shouldAnimate) {
@@ -438,11 +441,13 @@ export function FillProgressBackdrop({
     appInBackground,
     compact,
     nowPlayingOpen,
+    carModeOpen,
     animationFps,
     effectivePowerSaving,
   ]);
 
   useEffect(() => {
+    if (appInBackground || nowPlayingOpen || carModeOpen) return;
     drawRef.current?.(performance.now());
   }, [
     positionSec,
@@ -455,6 +460,9 @@ export function FillProgressBackdrop({
     renderQuality,
     reducedMotion,
     isRemoteControlling,
+    appInBackground,
+    nowPlayingOpen,
+    carModeOpen,
   ]);
 
   return (

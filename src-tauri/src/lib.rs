@@ -469,6 +469,7 @@ pub struct AppBootstrapInfo {
     pub themes_dir: String,
     pub stream_proxy_port: u16,
     pub authenticated: bool,
+    pub window_hidden: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -603,8 +604,15 @@ impl AppState {
 }
 
 #[tauri::command]
-async fn get_bootstrap_info(state: tauri::State<'_, AppState>) -> Result<AppBootstrapInfo, String> {
+async fn get_bootstrap_info(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<AppBootstrapInfo, String> {
     let client = state.client.read().await;
+    let window_hidden = app
+        .try_state::<priority::PriorityState>()
+        .map(|p| p.main_hidden.load(std::sync::atomic::Ordering::Acquire))
+        .unwrap_or(false);
     Ok(AppBootstrapInfo {
         version: env!("CARGO_PKG_VERSION").to_string(),
         platform: std::env::consts::OS.to_string(),
@@ -614,6 +622,7 @@ async fn get_bootstrap_info(state: tauri::State<'_, AppState>) -> Result<AppBoot
         themes_dir: state.storage.themes_dir.display().to_string(),
         stream_proxy_port: state.stream_proxy.port,
         authenticated: client.is_authenticated(),
+        window_hidden,
     })
 }
 
