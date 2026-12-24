@@ -160,11 +160,14 @@ export interface TrackLyrics {
   providerId: string;
 }
 
+export type TranslateProviderId = "yandex" | "google" | "bing";
+
 export interface TranslatedLyricsDto {
   targetLang: string;
   detectedLang: string | null;
   sameLanguage: boolean;
   lines: string[];
+  providerId: TranslateProviderId;
 }
 
 export interface YnisonDevice {
@@ -530,6 +533,7 @@ export const tauriApi = {
     trackId: string;
     lines: string[];
     targetLang: string;
+    provider?: TranslateProviderId;
     forceRefresh?: boolean;
   }) => invoke<TranslatedLyricsDto>("translate_lyrics", params),
   genesisProAuthYandex: (relayUrl: string) =>

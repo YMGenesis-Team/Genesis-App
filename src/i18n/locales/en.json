@@ -509,7 +509,9 @@
     "yandeks": "Yandex",
     "tsitata": "Quote",
     "perevod": "Translate",
-    "tekst_uzhe_na_yazyke": "Lyrics are already in the interface language",
+    "perevod_provayder": "Translation: {{provider}}",
+    "rezerv": "fallback",
+    "tekst_uzhe_na_yazyke": "Lyrics are already in the target language",
     "oshibka_perevoda": "Failed to translate lyrics"
   },
   "player": {
@@ -691,6 +693,10 @@
     "cherez_skolko_sekund_bezdeystviya_skryvat": "Hide UI after inactivity (0 = off)",
     "cherez_skolko_sekund_bezdeystviya_skryvat_b9996": "Seconds of inactivity before hiding controls and entering Focus Mode",
     "chistyy_tekst": "Clean lyrics",
+    "provayder_perevoda": "Translation provider",
+    "provayder_perevoda_desc": "Automatically falls back to another provider on error or rate limit",
+    "yazyk_perevoda": "Translation language",
+    "kak_v_interfeyse": "Match app language",
     "chto_novogo": "What's New",
     "chtoby_primenit_parametry_dvizhka_webview2": "Restart the app to apply WebView2 background throttling flags",
     "deystvie_binda": "Bind action",

@@ -14,6 +14,7 @@ import {
   tauriApi,
   type LyricWord,
   type TrackLyrics,
+  type TranslateProviderId,
 } from "../../api/tauriApi";
 import { audioEngine } from "../../audio/audioEngine";
 import {
@@ -95,6 +96,8 @@ export function LyricsView({
     simulateWordSync,
     lyricsOffsetSec,
     lyricsTranslateEnabled,
+    lyricsTranslateProvider,
+    lyricsTranslateTargetLang,
     lyricsQuoteModalOpen,
     nowPlayingOpen,
     trackLyricsOverrides,
@@ -103,6 +106,7 @@ export function LyricsView({
     setTrackLyricsOverride,
     resetTrackLyricsOverride,
     setLyricsTranslateEnabled,
+    setLyricsTranslateProvider,
     setLyricsQuoteModalOpen,
   } = useAppStore(
     useShallow((s) => ({
@@ -119,6 +123,8 @@ export function LyricsView({
       simulateWordSync: s.simulateWordSync,
       lyricsOffsetSec: s.lyricsOffsetSec,
       lyricsTranslateEnabled: s.lyricsTranslateEnabled,
+      lyricsTranslateProvider: s.lyricsTranslateProvider,
+      lyricsTranslateTargetLang: s.lyricsTranslateTargetLang,
       lyricsQuoteModalOpen: s.lyricsQuoteModalOpen,
       nowPlayingOpen: s.nowPlayingOpen,
       trackLyricsOverrides: s.trackLyricsOverrides,
@@ -127,6 +133,7 @@ export function LyricsView({
       setTrackLyricsOverride: s.setTrackLyricsOverride,
       resetTrackLyricsOverride: s.resetTrackLyricsOverride,
       setLyricsTranslateEnabled: s.setLyricsTranslateEnabled,
+      setLyricsTranslateProvider: s.setLyricsTranslateProvider,
       setLyricsQuoteModalOpen: s.setLyricsQuoteModalOpen,
     })),
   );
@@ -148,6 +155,8 @@ export function LyricsView({
   const [translating, setTranslating] = useState(false);
   const [translateSameLang, setTranslateSameLang] = useState(false);
   const [translateError, setTranslateError] = useState(false);
+  const [translateActualProvider, setTranslateActualProvider] =
+    useState<TranslateProviderId | null>(null);
   // High-frequency 60fps playback clock for buttery smooth word-by-word karaoke fill
   const [liveSec, setLiveSec] = useState(positionSec);
 
@@ -574,7 +583,10 @@ export function LyricsView({
     return lyrics.plainText ? lyrics.plainText.split(/\r?\n/) : [];
   }, [lyrics, resolvedLines]);
 
-  const targetLangCode = (i18n.language || "ru").split(/[-_]/)[0].toLowerCase();
+  const targetLangCode =
+    lyricsTranslateTargetLang && lyricsTranslateTargetLang !== "auto"
+      ? lyricsTranslateTargetLang
+      : (i18n.language || "ru").split(/[-_]/)[0].toLowerCase();
 
   useEffect(() => {
     if (!lyricsTranslateEnabled || !lyrics || rawLinesForTranslation.length === 0) {
@@ -582,6 +594,7 @@ export function LyricsView({
       setTranslating(false);
       setTranslateSameLang(false);
       setTranslateError(false);
+      setTranslateActualProvider(null);
       return;
     }
     if (!isTauriRuntime()) return;
@@ -594,16 +607,19 @@ export function LyricsView({
         trackId: currentTrack.id,
         lines: rawLinesForTranslation,
         targetLang: targetLangCode,
+        provider: lyricsTranslateProvider,
       })
       .then((res) => {
         if (!alive) return;
         setTranslateSameLang(res.sameLanguage);
         setTranslatedLines(res.lines);
+        setTranslateActualProvider(res.providerId);
       })
       .catch(() => {
         if (!alive) return;
         setTranslateError(true);
         setTranslatedLines(null);
+        setTranslateActualProvider(null);
       })
       .finally(() => {
         if (alive) setTranslating(false);
@@ -612,7 +628,14 @@ export function LyricsView({
     return () => {
       alive = false;
     };
-  }, [lyricsTranslateEnabled, lyrics, rawLinesForTranslation, currentTrack.id, targetLangCode]);
+  }, [
+    lyricsTranslateEnabled,
+    lyricsTranslateProvider,
+    lyrics,
+    rawLinesForTranslation,
+    currentTrack.id,
+    targetLangCode,
+  ]);
 
   const providerFooter = (
     <div className="mt-10 space-y-3 border-t border-border/50 pt-4 text-xs text-subtle">
@@ -838,6 +861,53 @@ export function LyricsView({
           );
         })}
       </div>
+
+      {lyricsTranslateEnabled && quoteSourceLines.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {(["yandex", "google", "bing"] as TranslateProviderId[]).map((pid) => {
+            const isSelected = lyricsTranslateProvider === pid;
+            const label =
+              pid === "yandex"
+                ? t("lyrics.yandeks", { defaultValue: "Яндекс" })
+                : pid === "google"
+                  ? "Google"
+                  : "Bing";
+            return (
+              <button
+                key={pid}
+                type="button"
+                onClick={() => setLyricsTranslateProvider(pid)}
+                className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
+                  isSelected
+                    ? "bg-accent/20 text-accent"
+                    : "bg-surface/65 text-muted hover:bg-surface-2 hover:text-fg"
+                }`}
+              >
+                {label}
+              </button>
+            );
+          })}
+          {!translating &&
+            !translateError &&
+            !translateSameLang &&
+            translateActualProvider && (
+              <span className="ml-1 text-[11px] text-subtle">
+                {t("lyrics.perevod_provayder", {
+                  provider:
+                    translateActualProvider === "yandex"
+                      ? t("lyrics.yandeks", { defaultValue: "Яндекс" })
+                      : translateActualProvider === "google"
+                        ? "Google"
+                        : "Bing",
+                  defaultValue: "Перевод: {{provider}}",
+                })}
+                {translateActualProvider !== lyricsTranslateProvider
+                  ? ` (${t("lyrics.rezerv", { defaultValue: "резерв" })})`
+                  : ""}
+              </span>
+            )}
+        </div>
+      )}
 
       {lyricsTranslateEnabled && !translating && translateSameLang && (
         <div className="text-[11px] text-subtle">
