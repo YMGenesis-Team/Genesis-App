@@ -13,6 +13,7 @@ import { BatchDownloadButton } from "../common/BatchDownloadButton";
 import { TrackList } from "../tracks/TrackList";
 import { useTranslation } from "react-i18next";
 import { AddonEntityActions } from "../../addons/components/AddonEntityActions";
+import { GeniusBadge } from "../genius/GeniusBadge";
 
 interface AlbumViewProps {
   albumId: number;
@@ -21,7 +22,7 @@ interface AlbumViewProps {
 
 export function AlbumView({ albumId, scrollContainerRef }: AlbumViewProps) {
   const { t } = useTranslation();
-  const { playList, navigate, pushRecentItem, pinnedItems, togglePinItem, wideLayout } = useAppStore(
+  const { playList, navigate, pushRecentItem, pinnedItems, togglePinItem, wideLayout, openGeniusModal } = useAppStore(
     useShallow((s) => ({
       playList: s.playList,
       navigate: s.navigate,
@@ -29,6 +30,7 @@ export function AlbumView({ albumId, scrollContainerRef }: AlbumViewProps) {
       pinnedItems: s.pinnedItems,
       togglePinItem: s.togglePinItem,
       wideLayout: s.wideLayout,
+      openGeniusModal: s.openGeniusModal,
     })),
   );
   const isMobile = useIsMobile();
@@ -224,6 +226,17 @@ export function AlbumView({ albumId, scrollContainerRef }: AlbumViewProps) {
                 );
               })()}
               <AddonEntityActions entity="album" item={album} />
+              <GeniusBadge
+                onClick={() =>
+                  openGeniusModal({
+                    kind: "album",
+                    title: album.title,
+                    artist: album.artist,
+                  })
+                }
+                title={t("genius.open_album_info", { defaultValue: "Информация об альбоме на Genius" })}
+                className="px-4 py-2.5 text-xs"
+              />
               {hasAndroidWidgets() && (
                 <button
                   type="button"

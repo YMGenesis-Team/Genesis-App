@@ -538,6 +538,40 @@ export const tauriApi = {
     provider?: TranslateProviderId;
     forceRefresh?: boolean;
   }) => invoke<TranslatedLyricsDto>("translate_lyrics", params),
+  geniusSearch: (params: { query: string; apiToken?: string | null }) =>
+    invoke<GeniusSearchResult>("genius_search", params),
+  geniusGetSong: (params: {
+    songId: number;
+    forceRefresh?: boolean;
+    includeLyrics?: boolean;
+    apiToken?: string | null;
+  }) => invoke<GeniusSongDetails>("genius_get_song", params),
+  geniusResolveTrack: (params: {
+    title: string;
+    artist: string;
+    album?: string;
+    forceRefresh?: boolean;
+    includeLyrics?: boolean;
+    apiToken?: string | null;
+  }) => invoke<GeniusSongDetails>("genius_resolve_track", params),
+  geniusGetArtist: (params: {
+    artistId: number;
+    forceRefresh?: boolean;
+    apiToken?: string | null;
+  }) => invoke<GeniusArtistDetails>("genius_get_artist", params),
+  geniusResolveArtist: (params: {
+    name: string;
+    forceRefresh?: boolean;
+    apiToken?: string | null;
+  }) => invoke<GeniusArtistDetails>("genius_resolve_artist", params),
+  geniusGetAlbum: (params: { albumId: number; forceRefresh?: boolean }) =>
+    invoke<GeniusAlbumDetails>("genius_get_album", params),
+  geniusResolveAlbum: (params: {
+    title: string;
+    artist: string;
+    forceRefresh?: boolean;
+    apiToken?: string | null;
+  }) => invoke<GeniusAlbumDetails>("genius_resolve_album", params),
   genesisProAuthYandex: (relayUrl: string) =>
     invoke<{
       token: string;
@@ -1047,4 +1081,149 @@ export interface UpdateState {
   autoUpdateEnabled: boolean;
   channel: UpdateChannel;
   isDowngrade?: boolean;
+}
+
+export interface GeniusSearchHit {
+  id: number;
+  kind: "song" | "artist" | "album" | string;
+  title: string;
+  subtitle: string;
+  imageUrl?: string | null;
+  url: string;
+  path: string;
+  pageviews?: number | null;
+  verified: boolean;
+}
+
+export interface GeniusSearchResult {
+  songs: GeniusSearchHit[];
+  artists: GeniusSearchHit[];
+  albums: GeniusSearchHit[];
+}
+
+export interface GeniusAuthor {
+  name: string;
+  iq?: number | null;
+  isVerifiedArtist: boolean;
+  avatarUrl?: string | null;
+}
+
+export interface GeniusReferent {
+  id: number;
+  fragment: string;
+  url: string;
+  classification: string;
+  verified: boolean;
+  votesTotal: number;
+  body: string;
+  authors: GeniusAuthor[];
+}
+
+export interface GeniusCreditGroup {
+  label: string;
+  artists: string[];
+}
+
+export interface GeniusRelatedSong {
+  id: number;
+  title: string;
+  artist: string;
+  coverUrl?: string | null;
+  url: string;
+}
+
+export interface GeniusRelationship {
+  relType: string;
+  songs: GeniusRelatedSong[];
+}
+
+export interface GeniusMediaLink {
+  provider: string;
+  url: string;
+}
+
+export interface GeniusSongDetails {
+  id: number;
+  title: string;
+  fullTitle: string;
+  artist: string;
+  artistId?: number | null;
+  url: string;
+  path: string;
+  coverUrl?: string | null;
+  headerImageUrl?: string | null;
+  releaseDate?: string | null;
+  recordingLocation?: string | null;
+  description: string;
+  lyricsState: string;
+  pageviews?: number | null;
+  pyongsCount?: number | null;
+  hot: boolean;
+  verifiedAnnotationsCount: number;
+  contributorsCount: number;
+  producers: string[];
+  writers: string[];
+  featuredArtists: string[];
+  customPerformances: GeniusCreditGroup[];
+  relationships: GeniusRelationship[];
+  media: GeniusMediaLink[];
+  albumId?: number | null;
+  albumName?: string | null;
+  albumUrl?: string | null;
+  albumCoverUrl?: string | null;
+  lyrics?: string | null;
+  lyricsError?: string | null;
+  referents: GeniusReferent[];
+}
+
+export interface GeniusArtistSong {
+  id: number;
+  title: string;
+  fullTitle: string;
+  coverUrl?: string | null;
+  url: string;
+  pageviews?: number | null;
+  releaseDate?: string | null;
+}
+
+export interface GeniusArtistDetails {
+  id: number;
+  name: string;
+  alternateNames: string[];
+  description: string;
+  imageUrl?: string | null;
+  headerImageUrl?: string | null;
+  url: string;
+  iq?: number | null;
+  followersCount?: number | null;
+  isVerified: boolean;
+  isMemeVerified: boolean;
+  instagramName?: string | null;
+  twitterName?: string | null;
+  facebookName?: string | null;
+  topSongs: GeniusArtistSong[];
+}
+
+export interface GeniusAlbumTrack {
+  number?: number | null;
+  id: number;
+  title: string;
+  artist: string;
+  url: string;
+  pageviews?: number | null;
+  lyricsState: string;
+}
+
+export interface GeniusAlbumDetails {
+  id: number;
+  name: string;
+  fullTitle: string;
+  artist: string;
+  artistId?: number | null;
+  releaseDate?: string | null;
+  coverUrl?: string | null;
+  url: string;
+  description: string;
+  songPageviews?: number | null;
+  tracks: GeniusAlbumTrack[];
 }
