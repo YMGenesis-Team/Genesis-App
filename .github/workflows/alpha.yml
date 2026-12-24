@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   check-version:
-    name: Check alpha version & tag
+    name: Check alpha version & create pre-release
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.ver.outputs.version }}
@@ -87,6 +87,91 @@ jobs:
             echo "should_release=${SHOULD_RELEASE}"
           } >> "${GITHUB_OUTPUT}"
 
+      - name: Generate alpha release notes
+        if: steps.ver.outputs.should_release == 'true'
+        shell: bash
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+          TAG: ${{ steps.ver.outputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          python3 - <<'PY'
+          import os, pathlib, re, subprocess
+
+          version = os.environ["VERSION"].strip()
+          tag = os.environ["TAG"].strip()
+
+          def extract_exact_from_changelog(text: str, ver: str) -> str | None:
+              lines = text.splitlines()
+              heading_re = re.compile(r"^#\s+\[?([^\]\s]+)\]?.*$")
+              start_idx = None
+              for idx, line in enumerate(lines):
+                  m = heading_re.match(line.strip())
+                  if not m:
+                      continue
+                  token = m.group(1).lstrip("vV")
+                  if "." not in token:
+                      continue
+                  if token == ver:
+                      start_idx = idx + 1
+                      break
+              if start_idx is None:
+                  return None
+              body_lines = []
+              for line in lines[start_idx:]:
+                  if line.lstrip().startswith("# "):
+                      break
+                  body_lines.append(line)
+              body = "\n".join(body_lines).strip()
+              return body or None
+
+          notes = None
+          changelog_path = pathlib.Path("CHANGELOG.md")
+          if changelog_path.exists():
+              changelog_text = changelog_path.read_text(encoding="utf-8")
+              notes = extract_exact_from_changelog(changelog_text, version)
+              pathlib.Path("release-assets/changelog.md").write_text(
+                  changelog_text,
+                  encoding="utf-8",
+              )
+
+          if not notes:
+              tags_out = subprocess.check_output(
+                  ["git", "tag", "--sort=-creatordate"],
+                  text=True,
+              ).splitlines()
+              prev_tag = next((t.strip() for t in tags_out if t.strip() and t.strip() != tag), None)
+              rev_range = f"{prev_tag}..HEAD" if prev_tag else "HEAD"
+              commits = subprocess.check_output(
+                  ["git", "log", rev_range, "--no-merges", "--pretty=format:- %s (%h)"],
+                  text=True,
+              ).strip()
+              if commits:
+                  heading = f"## Изменения с {prev_tag}" if prev_tag else "## Изменения"
+                  notes = f"{heading}\n\n{commits}"
+              else:
+                  notes = f"Тестовый пре-релиз {tag}"
+
+          pathlib.Path("release-assets/release-notes.md").write_text(notes + "\n", encoding="utf-8")
+          print("Generated release-notes.md:")
+          print(notes)
+          PY
+
+      - name: Create GitHub Pre-Release
+        if: steps.ver.outputs.should_release == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: Genesis ${{ steps.ver.outputs.tag }}
+          prerelease: true
+          make_latest: "false"
+          body_path: release-assets/release-notes.md
+          generate_release_notes: false
+          fail_on_unmatched_files: true
+          files: |
+            release-assets/*
+
   build-windows:
     name: Build & Upload Windows Alpha (.exe)
     needs: check-version
@@ -129,12 +214,14 @@ jobs:
           $hash = (Get-FileHash -Path $outSetup -Algorithm SHA256).Hash.ToLowerInvariant()
           Set-Content -Path "$outSetup.sha256" -Value $hash -NoNewline
 
-      - name: Upload Windows artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: windows-alpha
-          path: release-out/*
-          if-no-files-found: error
+      - name: Upload Windows asset to Pre-Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.check-version.outputs.tag }}
+        run: |
+          $files = Get-ChildItem -Path "release-out" -File | Select-Object -ExpandProperty FullName
+          gh release upload "$env:TAG" @files --clobber
 
   build-android:
     name: Build & Upload Android Alpha (.apk)
@@ -256,132 +343,10 @@ jobs:
           "${APKSIGNER}" verify --print-certs "${OUT_APK}"
           sha256sum "${OUT_APK}" | awk '{print $1}' | tr -d '\n' > "${OUT_APK}.sha256"
 
-      - name: Upload Android artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: android-alpha
-          path: release-out/*
-          if-no-files-found: error
-
-  publish-alpha:
-    name: Publish GitHub Pre-Release
-    needs: [check-version, build-windows, build-android]
-    if: always() && needs.check-version.outputs.should_release == 'true' && (needs.build-windows.result == 'success' || needs.build-android.result == 'success')
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Download build artifacts
-        uses: actions/download-artifact@v4
-        with:
-          path: release-assets
-          merge-multiple: true
-
-      - name: Generate alpha release notes
-        shell: bash
-        env:
-          VERSION: ${{ needs.check-version.outputs.version }}
-          TAG: ${{ needs.check-version.outputs.tag }}
-        run: |
-          set -euo pipefail
-          mkdir -p release-assets
-          python3 - <<'PY'
-          import os, pathlib, re, subprocess
-
-          version = os.environ["VERSION"].strip()
-          tag = os.environ["TAG"].strip()
-
-          def extract_exact_from_changelog(text: str, ver: str) -> str | None:
-              lines = text.splitlines()
-              heading_re = re.compile(r"^#\s+\[?([^\]\s]+)\]?.*$")
-              start_idx = None
-              for idx, line in enumerate(lines):
-                  m = heading_re.match(line.strip())
-                  if not m:
-                      continue
-                  token = m.group(1).lstrip("vV")
-                  if "." not in token:
-                      continue
-                  if token == ver:
-                      start_idx = idx + 1
-                      break
-              if start_idx is None:
-                  return None
-              body_lines = []
-              for line in lines[start_idx:]:
-                  if line.lstrip().startswith("# "):
-                      break
-                  body_lines.append(line)
-              body = "\n".join(body_lines).strip()
-              return body or None
-
-          notes = None
-          changelog_path = pathlib.Path("CHANGELOG.md")
-          if changelog_path.exists():
-              changelog_text = changelog_path.read_text(encoding="utf-8")
-              notes = extract_exact_from_changelog(changelog_text, version)
-              pathlib.Path("release-assets/changelog.md").write_text(
-                  changelog_text,
-                  encoding="utf-8",
-              )
-
-          if not notes:
-              tags_out = subprocess.check_output(
-                  ["git", "tag", "--sort=-creatordate"],
-                  text=True,
-              ).splitlines()
-              prev_tag = next((t.strip() for t in tags_out if t.strip() and t.strip() != tag), None)
-              rev_range = f"{prev_tag}..HEAD" if prev_tag else "HEAD"
-              commits = subprocess.check_output(
-                  ["git", "log", rev_range, "--no-merges", "--pretty=format:- %s (%h)"],
-                  text=True,
-              ).strip()
-              if commits:
-                  heading = f"## Изменения с {prev_tag}" if prev_tag else "## Изменения"
-                  notes = f"{heading}\n\n{commits}"
-              else:
-                  notes = f"Тестовый пре-релиз {tag}"
-
-          pathlib.Path("release-assets/release-notes.md").write_text(notes + "\n", encoding="utf-8")
-          print("Generated release-notes.md:")
-          print(notes)
-          PY
-
-      - name: Create draft GitHub Pre-Release & upload assets
-        id: create_draft
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ needs.check-version.outputs.tag }}
-          name: Genesis ${{ needs.check-version.outputs.tag }}
-          draft: true
-          prerelease: true
-          make_latest: "false"
-          body_path: release-assets/release-notes.md
-          generate_release_notes: false
-          fail_on_unmatched_files: true
-          files: |
-            release-assets/*
-
-      - name: Publish GitHub Pre-Release
+      - name: Upload Android asset to Pre-Release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_ID: ${{ steps.create_draft.outputs.id }}
+          TAG: ${{ needs.check-version.outputs.tag }}
         run: |
-          set -euo pipefail
-          if [[ -z "${RELEASE_ID}" ]]; then
-            echo "Draft release ID is empty!" >&2
-            exit 1
-          fi
-          gh api \
-            --method PATCH \
-            -H "Accept: application/vnd.github+json" \
-            "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" \
-            -F draft=false \
-            -F prerelease=true \
-            -f make_latest=false
+          gh release upload "${TAG}" release-out/* --clobber
