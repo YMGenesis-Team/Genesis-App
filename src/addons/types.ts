@@ -431,3 +431,11 @@ export interface AddonTrackBadgeItem {
   icon?: string;
   tooltip?: string;
 }
+
+export interface AddonLyricsTabRegistration {
+  addonId: string;
+  id: string;
+  label: string;
+  icon?: string;
+  file: string;
+}

@@ -15,7 +15,6 @@
       "downloadUrl": "https://github.com/YMGenesis-Team/Genesis-GENIUS/releases/latest/download/genius.gaddon",
       "homepage": "https://github.com/YMGenesis-Team/Genesis-GENIUS",
       "permissions": [
-        "lyrics.provider",
         "ui.slots",
         "network",
         "storage",

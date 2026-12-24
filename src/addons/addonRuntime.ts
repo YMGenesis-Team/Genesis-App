@@ -1070,6 +1070,30 @@ class AddonRuntimeManager {
         useAddonStore.getState().clearTrackBadge(inst.id, trackId);
         return true;
       }
+      case "ui.registerLyricsTab": {
+        this.requirePerm(inst, "ui.slots");
+        const id = String(params.id ?? "").trim();
+        const label = String(params.label ?? "").trim();
+        const file = String(params.file ?? "").trim();
+        if (!id || !label || !file) {
+          throw new Error("registerLyricsTab requires id, label, and file");
+        }
+        useAddonStore.getState().registerLyricsTab({
+          addonId: inst.id,
+          id,
+          label,
+          icon: typeof params.icon === "string" ? params.icon : undefined,
+          file,
+        });
+        return true;
+      }
+      case "ui.unregisterLyricsTab": {
+        this.requirePerm(inst, "ui.slots");
+        useAddonStore
+          .getState()
+          .unregisterLyricsTab(inst.id, String(params.id ?? ""));
+        return true;
+      }
       case "ui.registerStatusBadge": {
         this.requirePerm(inst, "ui.slots");
         const id = String(params.id ?? "").trim();
@@ -1211,6 +1235,8 @@ class AddonRuntimeManager {
             app.navigate({ view });
             break;
           case "search":
+            useAddonStore.getState().setActiveModal(null);
+            app.setNowPlayingOpen(false);
             app.navigate({
               view: "search",
               query: typeof route.query === "string" ? route.query : undefined,
