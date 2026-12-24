@@ -39,7 +39,7 @@ import {
   X,
   ArrowSquareOut,
   MagnifyingGlass,
-} from "@phosphor-icons/react";
+} from "../icons";
 import { LyricsIcon } from "../components/GenesisIcons";
 import { addonRuntime } from "./addonRuntime";
 

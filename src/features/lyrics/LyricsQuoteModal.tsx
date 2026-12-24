@@ -7,7 +7,7 @@ import {
   Quotes,
   ShareNetwork,
   X,
-} from "@phosphor-icons/react";
+} from "../../icons";
 import { useTranslation } from "react-i18next";
 import { extractCoverPalette, type CoverPalette } from "../../utils/coverPalette";
 import {

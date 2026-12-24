@@ -16,6 +16,7 @@ import { DesktopShell } from "./app/DesktopShell";
 import { MobileShell } from "./app/MobileShell";
 import { audioEngine } from "./audio/audioEngine";
 import { HotkeyHud } from "./features/player/HotkeyHud";
+import { ModularSettingsModal } from "./features/settings/ModularSettingsModal";
 import { AddonModalHost } from "./addons/components/AddonModalHost";
 import { AddonToastHost } from "./addons/components/AddonToastHost";
 import { addonRuntime } from "./addons/addonRuntime";
@@ -293,9 +294,13 @@ export function App() {
     document.addEventListener("visibilitychange", onVisibilityChange);
     window.addEventListener("genesis:foreground-reconcile", runForegroundReconcile);
     window.__genesisForegroundReconcile = runForegroundReconcile;
-    window.__genesisOpenExternalUrl = (url: string) => {
+    const handleExternalUrl = (url: string) => {
+      if (useAppStore.getState().handleJamInviteDeepLink(url)) {
+        return;
+      }
       void openYandexMusicUrl(url);
     };
+    window.__genesisOpenExternalUrl = handleExternalUrl;
     window.__genesisWidgetCommand = (rawJson: string) => {
       void handleWidgetCommand(rawJson);
     };
@@ -324,6 +329,9 @@ export function App() {
       .getBootstrapInfo()
       .then(async (info) => {
         setBootstrap(info);
+        if (info.platform !== "android" && info.windowHidden) {
+          useAppStore.getState().setDesktopWindowHidden(true);
+        }
         await hydrateSettingsFromDb();
         if (info.platform === "android") {
           useAppStore.getState().reconcileAndroidNativePlayback();
@@ -515,8 +523,17 @@ export function App() {
       "window:visibility",
       (event) => {
         const s = useAppStore.getState();
-        if (s.highPriorityBackground && s.bootstrap?.platform !== "android") {
-          s.setAppInBackground(Boolean(event.payload));
+        if (s.bootstrap?.platform !== "android") {
+          s.setDesktopWindowHidden(Boolean(event.payload));
+        }
+      },
+    );
+
+    const unlistenDeepLinkPromise = listen<string>(
+      "genesis-deep-link",
+      (event) => {
+        if (typeof event.payload === "string" && event.payload.trim()) {
+          handleExternalUrl(event.payload);
         }
       },
     );
@@ -540,6 +557,7 @@ export function App() {
       unlistenWinMediaPromise.then((unlisten) => unlisten());
       unlistenTrayPromise.then((unlisten) => unlisten());
       unlistenWindowVisPromise.then((unlisten) => unlisten());
+      unlistenDeepLinkPromise.then((unlisten) => unlisten());
     };
   }, [
     setBootstrap,
@@ -547,6 +565,8 @@ export function App() {
     setAuthModalOpen,
     hydrateSettingsFromDb,
   ]);
+
+  const winTaskbarCoverPreview = useAppStore((s) => s.winTaskbarCoverPreview);
 
   // Sync native Windows SMTC & Taskbar Thumbnail Preview + ThumbBar buttons
   useEffect(() => {
@@ -565,6 +585,7 @@ export function App() {
           isDisliked: s.dislikedIds.has(s.currentTrack.id),
           positionSec: s.positionSec,
           durationSec: s.currentTrack.durationSec,
+          showCoverPreview: s.winTaskbarCoverPreview,
         })
         .catch(() => {});
     };
@@ -583,6 +604,7 @@ export function App() {
     isPlaying,
     likedIds,
     dislikedIds,
+    winTaskbarCoverPreview,
   ]);
 
   // Sync Like/Dislike state to Android media notification
@@ -888,6 +910,7 @@ export function App() {
     <>
       {isMobile ? <MobileShell /> : <DesktopShell />}
       <HotkeyHud />
+      <ModularSettingsModal />
       <AddonToastHost />
       <AddonModalHost />
     </>

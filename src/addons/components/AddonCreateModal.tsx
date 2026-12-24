@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Plus, X } from "@phosphor-icons/react";
+import { Plus, X } from "../../icons";
 import { useTranslation } from "react-i18next";
 import { tauriApi } from "../../api/tauriApi";
 import { addonRuntime } from "../addonRuntime";

@@ -11,7 +11,7 @@ import {
   PuzzlePiece,
   SpeakerHigh,
   SquaresFour,
-} from "@phosphor-icons/react";
+} from "../../icons";
 import type { SettingsTabId } from "../../store/appStore";
 
 export type SettingsSectionId =
@@ -30,6 +30,7 @@ export type SettingsSubpageId =
   | "smart-pause"
   | "np-focus"
   | "np-cover"
+  | "np-buttons"
   | "lyrics-overrides"
   | "diagnostics";
 
@@ -295,6 +296,19 @@ export function getSettingsSearchIndex(t: TFunction): SettingsSearchEntry[] {
       keywords: t("settings.fon_oblast_volna_seychas_igraet"),
     },
     {
+      id: "setting-backdrop-dim-on-pause",
+      section: "appearance",
+      sectionLabel: secAppearance,
+      title: t("settings.zatemnyat_fon_pri_pauze", {
+        defaultValue: "Затемнять фон при паузе",
+      }),
+      description: t("settings.zatemnyat_fon_pri_pauze_desc", {
+        defaultValue:
+          "Приглушать живой фон, когда музыка на паузе (отключите, чтобы фон всегда оставался ярким)",
+      }),
+      keywords: "фон затемнение пауза яркость dim pause backdrop",
+    },
+    {
       id: "setting-wave-style",
       section: "appearance",
       sectionLabel: secAppearance,
@@ -454,6 +468,28 @@ export function getSettingsSearchIndex(t: TFunction): SettingsSearchEntry[] {
         defaultValue: "Стандартный или Модерн, чистый текст в фокусе",
       }),
       keywords: t("settings.seychas_igraet_fokus_standartnyy_chistyy"),
+    },
+    {
+      id: "setting-np-controls-on-cover",
+      section: "player",
+      subpage: "np-focus",
+      sectionLabel: secPlayer,
+      title: t("settings.knopki_na_oblozhke", { defaultValue: "Кнопки управления на обложке" }),
+      description: t("settings.knopki_na_oblozhke_desc", {
+        defaultValue: "Переносить основной ряд (дизлайк / пред / пауза / след / лайк) на нижнюю часть обложки",
+      }),
+      keywords: "кнопки обложка управление стандартный controls cover",
+    },
+    {
+      id: "setting-np-button-layout",
+      section: "player",
+      subpage: "np-buttons",
+      sectionLabel: secPlayer,
+      title: t("settings.raspolozhenie_knopok_np", { defaultValue: "Расположение кнопок" }),
+      description: t("settings.raspolozhenie_knopok_np_desc", {
+        defaultValue: "Конструктор кнопок «Сейчас играет»: верхняя панель, основной ряд, капсула и скрытые",
+      }),
+      keywords: "кнопки конструктор расположение порядок скрыть buttons layout",
     },
     {
       id: "setting-np-cover-effect",

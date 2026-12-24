@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
-import { ArrowLeft, CaretRight, MagnifyingGlass, X } from "@phosphor-icons/react";
+import { ArrowLeft, CaretRight, MagnifyingGlass, X } from "../../icons";
 import { useAppStore } from "../../store/appStore";
 import { triggerHaptic } from "../../utils/haptics";
 import { useIsMobile } from "../../utils/isMobile";
@@ -42,6 +42,7 @@ import {
   SmartPauseSubpage,
 } from "./sections/PlaybackAudioSection";
 import {
+  NpButtonsSubpage,
   NpCoverSubpage,
   NpFocusSubpage,
   PlayerNowPlayingSection,
@@ -89,7 +90,7 @@ export function SettingsView() {
   );
 
   // Required by AGENTS.md: keep fallback version string synchronized here.
-  const appVersion = bootstrap?.version ?? "1.20.0";
+  const appVersion = bootstrap?.version ?? "1.20.1";
 
   const NAV_ITEMS = useMemo(() => getSettingsNavItems(t), [t]);
   const SETTINGS_SEARCH_INDEX = useMemo(() => getSettingsSearchIndex(t), [t]);
@@ -372,6 +373,13 @@ export function SettingsView() {
       return (
         <NpCoverSubpage
           highlightedId={highlightedId}
+          onBack={() => setActiveSubpage(null)}
+        />
+      );
+    }
+    if (activeSubpage === "np-buttons") {
+      return (
+        <NpButtonsSubpage
           onBack={() => setActiveSubpage(null)}
         />
       );

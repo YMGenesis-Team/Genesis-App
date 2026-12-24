@@ -76,7 +76,7 @@ pub struct PreparedTrackStream {
 #[derive(Clone)]
 struct CachedResolve {
     stream: ResolvedAudioStream,
-    prefer_lossless: bool,
+    quality: String,
     resolved_at: Instant,
 }
 
@@ -104,6 +104,23 @@ struct FckCensorListDoc {
 pub struct StreamProxyHandle {
     pub port: u16,
     inner: Arc<ProxyInner>,
+}
+
+fn normalize_stream_quality(raw: &str) -> &'static str {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "low" | "lq" => "low",
+        "high" | "nq" => "high",
+        _ => "lossless",
+    }
+}
+
+fn cache_matches_quality(meta: &ResolvedAudioStream, requested: &str) -> bool {
+    let is_flac = meta.codec.starts_with("flac") || meta.quality == "lossless";
+    match requested {
+        "lossless" => is_flac,
+        "low" => !is_flac && (meta.quality == "lq" || (meta.bitrate > 0 && meta.bitrate <= 128)),
+        _ => !is_flac && meta.quality != "lq" && (meta.bitrate == 0 || meta.bitrate > 128),
+    }
 }
 
 impl StreamProxyHandle {
@@ -195,8 +212,9 @@ impl StreamProxyHandle {
     pub async fn prepare_track(
         &self,
         track_id: &str,
-        prefer_lossless: bool,
+        quality: &str,
     ) -> Result<PreparedTrackStream, StreamError> {
+        let req_quality = normalize_stream_quality(quality);
         let safe_id = sanitize_id(track_id);
         let fck_resolved = resolve_fck_censor_stream(&self.inner, track_id).await;
         let is_fck_active = fck_resolved.is_some();
@@ -226,11 +244,10 @@ impl StreamProxyHandle {
             if let Ok(raw) = tokio::fs::read_to_string(&cache_meta).await {
                 if let Ok(meta) = serde_json::from_str::<ResolvedAudioStream>(&raw) {
                     let meta_is_fck = meta.transport == "fckcensor";
-                    let is_flac = meta.codec.starts_with("flac") || meta.quality == "lossless";
                     let matches = if is_fck_active {
                         meta_is_fck
                     } else {
-                        !meta_is_fck && is_flac == prefer_lossless
+                        !meta_is_fck && cache_matches_quality(&meta, req_quality)
                     };
                     if matches {
                         return Ok(PreparedTrackStream {
@@ -255,7 +272,7 @@ impl StreamProxyHandle {
         } else {
             let client = self.inner.ym_client.read().await.clone();
             client
-                .resolve_audio_stream(track_id, prefer_lossless)
+                .resolve_audio_stream(track_id, req_quality)
                 .await?
         };
 
@@ -263,7 +280,7 @@ impl StreamProxyHandle {
             track_id.to_string(),
             CachedResolve {
                 stream: resolved.clone(),
-                prefer_lossless,
+                quality: req_quality.to_string(),
                 resolved_at: Instant::now(),
             },
         );
@@ -288,8 +305,9 @@ impl StreamProxyHandle {
     pub async fn download_track_offline(
         &self,
         track_id: &str,
-        prefer_lossless: bool,
+        quality: &str,
     ) -> Result<PreparedTrackStream, StreamError> {
+        let req_quality = normalize_stream_quality(quality);
         let safe_id = sanitize_id(track_id);
         let off_audio = self.inner.offline_dir.join(format!("{safe_id}.audio"));
         let off_meta = self.inner.offline_dir.join(format!("{safe_id}.meta.json"));
@@ -310,28 +328,30 @@ impl StreamProxyHandle {
             }
         }
 
-        // Fast-path: move from rolling cache into offline app data (no duplicate copy in cache)
+        // Fast-path: move from rolling cache into offline app data if quality matches
         let cache_audio = self.inner.cache_dir.join(format!("{safe_id}.audio"));
         let cache_meta = self.inner.cache_dir.join(format!("{safe_id}.meta.json"));
         if cache_audio.exists() && cache_meta.exists() {
             if let Ok(raw) = tokio::fs::read_to_string(&cache_meta).await {
                 if let Ok(meta) = serde_json::from_str::<ResolvedAudioStream>(&raw) {
-                    if tokio::fs::rename(&cache_audio, &off_audio).await.is_err() {
-                        let _ = tokio::fs::copy(&cache_audio, &off_audio).await;
-                        let _ = tokio::fs::remove_file(&cache_audio).await;
+                    if meta.transport == "fckcensor" || cache_matches_quality(&meta, req_quality) {
+                        if tokio::fs::rename(&cache_audio, &off_audio).await.is_err() {
+                            let _ = tokio::fs::copy(&cache_audio, &off_audio).await;
+                            let _ = tokio::fs::remove_file(&cache_audio).await;
+                        }
+                        if tokio::fs::rename(&cache_meta, &off_meta).await.is_err() {
+                            let _ = tokio::fs::copy(&cache_meta, &off_meta).await;
+                            let _ = tokio::fs::remove_file(&cache_meta).await;
+                        }
+                        return Ok(PreparedTrackStream {
+                            track_id: track_id.to_string(),
+                            stream_url: self.build_stream_url(track_id),
+                            codec: meta.codec.clone(),
+                            bitrate: meta.bitrate,
+                            quality_badge: meta.quality_badge(),
+                            from_cache: true,
+                        });
                     }
-                    if tokio::fs::rename(&cache_meta, &off_meta).await.is_err() {
-                        let _ = tokio::fs::copy(&cache_meta, &off_meta).await;
-                        let _ = tokio::fs::remove_file(&cache_meta).await;
-                    }
-                    return Ok(PreparedTrackStream {
-                        track_id: track_id.to_string(),
-                        stream_url: self.build_stream_url(track_id),
-                        codec: meta.codec.clone(),
-                        bitrate: meta.bitrate,
-                        quality_badge: meta.quality_badge(),
-                        from_cache: true,
-                    });
                 }
             }
         }
@@ -342,7 +362,7 @@ impl StreamProxyHandle {
         } else {
             let client = self.inner.ym_client.read().await.clone();
             client
-                .resolve_audio_stream(track_id, prefer_lossless)
+                .resolve_audio_stream(track_id, req_quality)
                 .await?
         };
         let resp = send_with_retry(&self.inner.http, &resolved.url, None)
@@ -436,6 +456,30 @@ impl StreamProxyHandle {
         let safe_id = sanitize_id(track_id);
         let _ = tokio::fs::remove_file(self.inner.offline_dir.join(format!("{safe_id}.audio"))).await;
         let _ = tokio::fs::remove_file(self.inner.offline_dir.join(format!("{safe_id}.meta.json"))).await;
+    }
+
+    /// Returns a map of track ID stem -> file size in bytes for all offline `.audio` files.
+    pub async fn get_offline_track_sizes(&self) -> HashMap<String, u64> {
+        let mut sizes = HashMap::new();
+        let Ok(mut rd) = tokio::fs::read_dir(&self.inner.offline_dir).await else {
+            return sizes;
+        };
+        while let Ok(Some(entry)) = rd.next_entry().await {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            let Some(id_stem) = name.strip_suffix(".audio") else {
+                continue;
+            };
+            if let Ok(meta) = entry.metadata().await {
+                sizes.insert(id_stem.to_string(), meta.len());
+            }
+        }
+        sizes
     }
 
     /// Prunes cached stream files so only non-downloaded tracks in `keep_ids` remain in `cache_dir`.
@@ -853,11 +897,11 @@ async fn get_or_refresh_resolved(
     if let Some(fck) = resolve_fck_censor_stream(inner, track_id).await {
         return Ok(fck);
     }
-    let mut stored_prefer_lossless = true;
+    let mut stored_quality = "lossless".to_string();
     {
         let cache = inner.resolved_cache.read().await;
         if let Some(entry) = cache.get(track_id) {
-            stored_prefer_lossless = entry.prefer_lossless;
+            stored_quality = entry.quality.clone();
             if !force_refresh && entry.resolved_at.elapsed() < Duration::from_secs(RESOLVED_TTL_SECS)
             {
                 return Ok(entry.stream.clone());
@@ -866,13 +910,13 @@ async fn get_or_refresh_resolved(
     }
     let client = inner.ym_client.read().await.clone();
     let resolved = client
-        .resolve_audio_stream(track_id, stored_prefer_lossless)
+        .resolve_audio_stream(track_id, &stored_quality)
         .await?;
     inner.resolved_cache.write().await.insert(
         track_id.to_string(),
         CachedResolve {
             stream: resolved.clone(),
-            prefer_lossless: stored_prefer_lossless,
+            quality: stored_quality,
             resolved_at: Instant::now(),
         },
     );

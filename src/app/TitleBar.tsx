@@ -9,7 +9,7 @@ import {
   SidebarSimple,
   Square,
   X,
-} from "@phosphor-icons/react";
+} from "../icons";
 import { isTauriRuntime } from "../api/tauriApi";
 import { useAppStore } from "../store/appStore";
 import { usePlaybackSourceBadge } from "../utils/usePlaybackSourceBadge";

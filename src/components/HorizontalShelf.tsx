@@ -6,7 +6,7 @@ import {
   type ReactNode,
   type WheelEvent,
 } from "react";
-import { CaretLeft, CaretRight } from "@phosphor-icons/react";
+import { CaretLeft, CaretRight } from "../icons";
 import { useTranslation } from "react-i18next";
 
 interface HorizontalShelfProps {

@@ -4,13 +4,11 @@ import type { TFunction } from "i18next";
 import { useShallow } from "zustand/react/shallow";
 import {
   ArrowCounterClockwise,
-  ArrowDown,
-  ArrowUp,
   Disc,
   MagnifyingGlass,
   SlidersHorizontal,
   Trash,
-} from "@phosphor-icons/react";
+} from "../../../icons";
 import i18n from "../../../i18n";
 import {
   useAppStore,
@@ -20,35 +18,11 @@ import {
 import {
   SettingsGroup,
   SettingsNavRow,
-  SettingsRow,
   SettingsSectionHeader,
   SettingsSubpageHeader,
-  SettingsSwitch,
 } from "../SettingsPrimitives";
 import type { SettingsSubpageId } from "../settingsNavigation";
-
-function getProviderMeta(
-  t: TFunction,
-): Record<LyricsProviderId, { name: string; desc: string }> {
-  return {
-    better_lyrics: {
-      name: "Better Lyrics",
-      desc: t("settings.ttml_poslovnaya_sinkhronizatsiya_kak_v"),
-    },
-    lrcmux: {
-      name: "LrcMux",
-      desc: t("settings.agregator_kugou_musixmatch_netease_poslovn"),
-    },
-    lrclib: {
-      name: "LRCLIB",
-      desc: t("settings.otkrytaya_baza_sinkhronnykh_lrc_tekstov"),
-    },
-    yandex: {
-      name: t("settings.yandeks_muzyka"),
-      desc: t("settings.ofitsialnye_teksty_yandeks_muzyki"),
-    },
-  };
-}
+import { LyricsSettingsModule } from "../modules/LyricsSettingsModule";
 
 function getTrackSyncModeLabels(
   t: TFunction,
@@ -376,38 +350,7 @@ export function LyricsSection({
   onOpenSubpage: (subpage: SettingsSubpageId) => void;
 }) {
   const { t } = useTranslation();
-  const PROVIDER_META = useMemo(() => getProviderMeta(t), [t]);
-
-  const {
-    lyricsProviders,
-    preferWordSync,
-    simulateWordSync,
-    lyricsOffsetSec,
-    lyricsTranslateEnabled,
-    trackLyricsOverrides,
-    moveLyricsProvider,
-    toggleLyricsProvider,
-    setPreferWordSync,
-    setSimulateWordSync,
-    setLyricsOffsetSec,
-    setLyricsTranslateEnabled,
-  } = useAppStore(
-    useShallow((s) => ({
-      lyricsProviders: s.lyricsProviders,
-      preferWordSync: s.preferWordSync,
-      simulateWordSync: s.simulateWordSync,
-      lyricsOffsetSec: s.lyricsOffsetSec,
-      lyricsTranslateEnabled: s.lyricsTranslateEnabled,
-      trackLyricsOverrides: s.trackLyricsOverrides,
-      moveLyricsProvider: s.moveLyricsProvider,
-      toggleLyricsProvider: s.toggleLyricsProvider,
-      setPreferWordSync: s.setPreferWordSync,
-      setSimulateWordSync: s.setSimulateWordSync,
-      setLyricsOffsetSec: s.setLyricsOffsetSec,
-      setLyricsTranslateEnabled: s.setLyricsTranslateEnabled,
-    })),
-  );
-
+  const trackLyricsOverrides = useAppStore((s) => s.trackLyricsOverrides);
   const overridesCount = Object.keys(trackLyricsOverrides).length;
 
   return (
@@ -416,170 +359,7 @@ export function LyricsSection({
         title={t("settings.teksty_pesen")}
       />
 
-      <SettingsGroup>
-        <SettingsRow
-          id="setting-lyrics-translate"
-          highlighted={highlightedId === "setting-lyrics-translate"}
-          title={t("lyrics.perevod", { defaultValue: "Перевод" })}
-          control={
-            <SettingsSwitch
-              checked={lyricsTranslateEnabled}
-              label={t("lyrics.perevod", { defaultValue: "Перевод" })}
-              onChange={setLyricsTranslateEnabled}
-            />
-          }
-        />
-      </SettingsGroup>
-
-      <SettingsGroup title={t("settings.sinkhronizatsiya_i_offset")}>
-        <SettingsRow
-          id="setting-word-sync"
-          highlighted={highlightedId === "setting-word-sync"}
-          title={t("settings.predpochitat_poslovnuyu_sinkhronizatsiyu")}
-          description={t("settings.esli_pervyy_istochnik_vernul_tolko")}
-          control={
-            <SettingsSwitch
-              checked={preferWordSync}
-              label={t("settings.predpochitat_poslovnuyu_sinkhronizatsiyu")}
-              onChange={setPreferWordSync}
-            />
-          }
-        />
-
-        <SettingsRow
-          id="setting-sim-sync"
-          highlighted={highlightedId === "setting-sim-sync"}
-          title={t("settings.imitatsiya_poslovnogo_karaoke")}
-          description={t("settings.esli_tekst_prishyol_tolko_po")}
-          control={
-            <SettingsSwitch
-              checked={simulateWordSync}
-              label={t("settings.imitatsiya_poslovnogo_karaoke")}
-              onChange={setSimulateWordSync}
-            />
-          }
-        />
-
-        <SettingsRow
-          id="setting-lyrics-offset"
-          highlighted={highlightedId === "setting-lyrics-offset"}
-          stacked
-          title={t("settings.globalnyy_sdvig_subtitrov_offset")}
-          description={t("settings.sdvigaet_vremya_teksta_dlya_vsekh")}
-          control={
-            <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setLyricsOffsetSec(lyricsOffsetSec - 0.5)}
-                className="min-h-[36px] rounded-xl bg-bg/55 px-2.5 py-1.5 font-mono text-xs font-semibold text-fg/75 ring-1 ring-border/45 transition-colors hover:bg-fg/10 hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-              >
-                {t("settings.0_5s")}
-              </button>
-              <button
-                type="button"
-                onClick={() => setLyricsOffsetSec(lyricsOffsetSec - 0.1)}
-                className="min-h-[36px] rounded-xl bg-bg/55 px-2.5 py-1.5 font-mono text-xs font-semibold text-fg/75 ring-1 ring-border/45 transition-colors hover:bg-fg/10 hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-              >
-                {t("settings.0_1s")}
-              </button>
-              <span
-                className={`min-w-[66px] rounded-xl px-3 py-1.5 text-center font-mono text-xs font-bold tabular-nums ${
-                  lyricsOffsetSec !== 0
-                    ? "bg-accent/20 text-accent"
-                    : "bg-bg/55 text-fg ring-1 ring-border/45"
-                }`}
-              >
-                {formatLyricsOffset(lyricsOffsetSec)}
-              </span>
-              <button
-                type="button"
-                onClick={() => setLyricsOffsetSec(lyricsOffsetSec + 0.1)}
-                className="min-h-[36px] rounded-xl bg-bg/55 px-2.5 py-1.5 font-mono text-xs font-semibold text-fg/75 ring-1 ring-border/45 transition-colors hover:bg-fg/10 hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-              >
-                {t("settings.0_1s_b149a")}
-              </button>
-              <button
-                type="button"
-                onClick={() => setLyricsOffsetSec(lyricsOffsetSec + 0.5)}
-                className="min-h-[36px] rounded-xl bg-bg/55 px-2.5 py-1.5 font-mono text-xs font-semibold text-fg/75 ring-1 ring-border/45 transition-colors hover:bg-fg/10 hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-              >
-                {t("settings.0_5s_c0506")}
-              </button>
-              {lyricsOffsetSec !== 0 && (
-                <button
-                  type="button"
-                  onClick={() => setLyricsOffsetSec(0)}
-                  className="min-h-[36px] rounded-xl bg-surface-2 px-3 py-1.5 text-xs font-semibold text-fg/75 transition-colors hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-                >
-                  {t("settings.sbros")}
-                </button>
-              )}
-            </div>
-          }
-        />
-      </SettingsGroup>
-
-      <div id="setting-lyrics-providers" className="scroll-mt-20">
-        <SettingsGroup title={t("settings.prioritet_istochnikov_sverkhu_vniz")}>
-          {lyricsProviders.map((prov, idx) => {
-            const meta = PROVIDER_META[prov.id];
-            return (
-              <div
-                key={prov.id}
-                className={`flex items-center justify-between gap-3 px-4 py-3 transition-colors first:rounded-t-2xl last:rounded-b-2xl sm:px-5 ${
-                  highlightedId === "setting-lyrics-providers"
-                    ? "bg-accent/[0.09]"
-                    : ""
-                }`}
-              >
-                <div className="flex min-w-0 items-center gap-3">
-                  <span className="w-4 shrink-0 text-center font-mono text-xs font-bold tabular-nums text-subtle">
-                    {idx + 1}
-                  </span>
-                  <div className="flex flex-col gap-1">
-                    <button
-                      type="button"
-                      aria-label={t("settings.podnyat_arg0", { arg0: meta.name })}
-                      disabled={idx === 0}
-                      onClick={() => moveLyricsProvider(prov.id, -1)}
-                      className="flex h-7 w-7 items-center justify-center rounded text-fg/70 transition-colors hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-25 sm:h-6 sm:w-6"
-                    >
-                      <ArrowUp size={13} weight="bold" />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={t("settings.opustit_arg0", { arg0: meta.name })}
-                      disabled={idx === lyricsProviders.length - 1}
-                      onClick={() => moveLyricsProvider(prov.id, 1)}
-                      className="flex h-7 w-7 items-center justify-center rounded text-fg/70 transition-colors hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-25 sm:h-6 sm:w-6"
-                    >
-                      <ArrowDown size={13} weight="bold" />
-                    </button>
-                  </div>
-                  <div className="min-w-0">
-                    <div
-                      className={`text-sm font-semibold ${
-                        prov.enabled ? "text-fg" : "text-subtle"
-                      }`}
-                    >
-                      {meta.name}
-                    </div>
-                    <div className="text-xs text-fg/65 [text-wrap:pretty]">
-                      {meta.desc}
-                    </div>
-                  </div>
-                </div>
-
-                <SettingsSwitch
-                  checked={prov.enabled}
-                  label={t("settings.vklyuchit_arg0", { arg0: meta.name })}
-                  onChange={() => toggleLyricsProvider(prov.id)}
-                />
-              </div>
-            );
-          })}
-        </SettingsGroup>
-      </div>
+      <LyricsSettingsModule highlightedId={highlightedId} />
 
       <SettingsGroup title={t("settings.isklyucheniya_po_trekam")}>
         <SettingsNavRow

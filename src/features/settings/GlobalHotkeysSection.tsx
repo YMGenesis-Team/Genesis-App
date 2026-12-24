@@ -5,7 +5,7 @@ import {
   Plus,
   Trash,
   WarningCircle,
-} from "@phosphor-icons/react";
+} from "../../icons";
 import {
   isTauriRuntime,
   tauriApi,

@@ -119,7 +119,7 @@ function YmOriginalWaveGL({
   secondaryRgb: string | null;
 }) {
   const paused = useAppStore(
-    (s) => s.appInBackground || s.nowPlayingOpen || s.route.view !== "wave",
+    (s) => s.appInBackground || s.nowPlayingOpen || s.carModeOpen || s.route.view !== "wave",
   );
   const rawAnimationFps = useAppStore((s) => s.animationFps);
   const rawRenderQuality = useAppStore((s) => s.renderQuality);
@@ -265,6 +265,11 @@ function YmOriginalWaveGL({
       geo.dispose();
       mat.dispose();
       renderer.dispose();
+      try {
+        renderer.forceContextLoss();
+      } catch {
+        // ignore if context already lost
+      }
     };
   }, [renderQuality, reducedMotion]);
 
@@ -282,7 +287,7 @@ export function WaveVisualStage({
   secondaryRgb,
 }: WaveVisualStageProps) {
   const paused = useAppStore(
-    (s) => s.appInBackground || s.nowPlayingOpen || s.route.view !== "wave",
+    (s) => s.appInBackground || s.nowPlayingOpen || s.carModeOpen || s.route.view !== "wave",
   );
   const rawAnimationFps = useAppStore((s) => s.animationFps);
   const rawRenderQuality = useAppStore((s) => s.renderQuality);

@@ -13,9 +13,8 @@ import {
   Screencast,
   SpeakerHigh,
   Television,
-  UsersThree,
   X,
-} from "@phosphor-icons/react";
+} from "../../icons";
 import { isTauriRuntime, type YnisonDevice } from "../../api/tauriApi";
 import { useAppStore } from "../../store/appStore";
 import { resolveDeviceCategory } from "../../utils/deviceSync";
@@ -84,10 +83,6 @@ export function DevicesDrawer({ onSelected }: { onSelected?: () => void }) {
     unhideAllYnisonDevices,
     disconnectYnison,
     reconnectYnison,
-    jamStatus,
-    jamRoomCode,
-    jamMembers,
-    setJamModalOpen,
   } = useAppStore(
     useShallow((s) => ({
       bootstrap: s.bootstrap,
@@ -104,10 +99,6 @@ export function DevicesDrawer({ onSelected }: { onSelected?: () => void }) {
       unhideAllYnisonDevices: s.unhideAllYnisonDevices,
       disconnectYnison: s.disconnectYnison,
       reconnectYnison: s.reconnectYnison,
-      jamStatus: s.jamStatus,
-      jamRoomCode: s.jamRoomCode,
-      jamMembers: s.jamMembers,
-      setJamModalOpen: s.setJamModalOpen,
     })),
   );
 
@@ -325,29 +316,6 @@ export function DevicesDrawer({ onSelected }: { onSelected?: () => void }) {
       </div>
 
       <div className="mt-1 space-y-0.5 border-t border-border/50 pt-1.5">
-        <button
-          type="button"
-          onClick={() => {
-            onSelected?.();
-            setJamModalOpen(true);
-          }}
-          className="flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-xs font-semibold text-fg transition-colors hover:bg-hover"
-        >
-          <span className="flex min-w-0 items-center gap-2">
-            <UsersThree size={15} weight="duotone" className="shrink-0 text-accent" />
-            <span className="truncate">
-              {jamStatus === "connected" && jamRoomCode
-                ? `Jam · ${jamRoomCode}`
-                : t("jam.drawer_label", { defaultValue: "Jam-комната" })}
-            </span>
-          </span>
-          {jamStatus === "connected" && (
-            <span className="shrink-0 rounded-full bg-accent/18 px-2 py-0.5 text-[10px] font-bold text-accent">
-              {jamMembers.length}
-            </span>
-          )}
-        </button>
-
         {hiddenCount > 0 && (
           <button
             type="button"

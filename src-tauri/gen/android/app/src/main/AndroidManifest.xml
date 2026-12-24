@@ -51,6 +51,18 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="yandexmusic" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="ymgenesis" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="genesis.ikuza.space" android:pathPrefix="/jam" />
+            </intent-filter>
         </activity>
 
         <meta-data

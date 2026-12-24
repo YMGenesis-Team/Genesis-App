@@ -127,7 +127,7 @@ export function WaveStage3D({ active, coverRgb }: WaveStage3DProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const paused = useAppStore(
-    (s) => s.appInBackground || s.nowPlayingOpen || s.route.view !== "wave",
+    (s) => s.appInBackground || s.nowPlayingOpen || s.carModeOpen || s.route.view !== "wave",
   );
   const rawAnimationFps = useAppStore((s) => s.animationFps);
   const rawRenderQuality = useAppStore((s) => s.renderQuality);
@@ -326,6 +326,11 @@ export function WaveStage3D({ active, coverRgb }: WaveStage3DProps) {
       orbGeo.dispose();
       orbMat.dispose();
       renderer.dispose();
+      try {
+        renderer.forceContextLoss();
+      } catch {
+        // ignore if context already lost
+      }
     };
   }, [renderQuality, reducedMotion]);
 

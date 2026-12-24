@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { Play } from "@phosphor-icons/react";
+import { Play, StationIcon } from "../../icons";
 import { isTauriRuntime, tauriApi, type AlbumSummary } from "../../api/tauriApi";
 import { WaveIcon } from "../../components/GenesisIcons";
 import { useAppStore, type ForYouSectionId } from "../../store/appStore";
@@ -144,10 +144,18 @@ export function ForYouSectionView({ section }: { section: ForYouSectionId }) {
                     {st.name}
                   </span>
                 </div>
-                <WaveIcon
+                <StationIcon
+                  stationId={st.id}
+                  fallbackUrl={st.iconUrl}
                   size={44}
-                  weight="duotone"
-                  className="pointer-events-none absolute -bottom-2 -right-2 text-fg/15 transition-transform group-hover:scale-110"
+                  className="pointer-events-none absolute -bottom-2 -right-2 text-fg/25 opacity-80 transition-transform group-hover:scale-110"
+                  fallback={
+                    <WaveIcon
+                      size={44}
+                      weight="duotone"
+                      className="pointer-events-none absolute -bottom-2 -right-2 text-fg/15 transition-transform group-hover:scale-110"
+                    />
+                  }
                 />
               </button>
             ))}

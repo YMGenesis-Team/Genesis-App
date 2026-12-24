@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { Check, Copy, Key, QrCode, SignIn, X } from "@phosphor-icons/react";
+import { Check, Copy, Key, QrCode, SignIn, X } from "../../icons";
 import {
   isTauriRuntime,
   tauriApi,

@@ -8,7 +8,7 @@ import {
   SkipForward,
   ThumbsDown,
   Waveform,
-} from "@phosphor-icons/react";
+} from "../../../icons";
 import {
   canPinAndroidWidgets,
   requestPinWidget,

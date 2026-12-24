@@ -15,7 +15,7 @@ import {
   Sparkle,
   SquaresFour,
   User,
-} from "@phosphor-icons/react";
+} from "../../icons";
 import { hasAndroidWidgets, pinEntityToHomeScreen } from "../../utils/androidWidgets";
 import { ExpandableDescription } from "../../components/ExpandableDescription";
 import { WaveIcon } from "../../components/GenesisIcons";

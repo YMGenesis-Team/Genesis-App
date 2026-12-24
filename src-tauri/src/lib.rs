@@ -26,7 +26,7 @@ use ym_api::auth::{
 use ym_api::models::{
     AccountStatus, AlbumDetailsDto, AlbumSummaryDto, ArtistProfileDto, ArtistRef,
     ArtistTracksPageDto, ForYouFeedDto, LibraryIdsDto, PlaylistDto, RotorFeedbackPayload,
-    SearchDto, TrackLyricsDto, TrackSummary, WaveBatchDto, WaveSettingsInput,
+    SearchDto, TrackLyricsDto, TrackSummary, WaveBatchDto, WaveSettingsInput, WaveStationDto,
 };
 use ym_api::{ClientIdentity, YmClient};
 use ym_storage::{ListeningStatsDto, StorageDb, StoragePaths, TokenStore};
@@ -469,6 +469,7 @@ pub struct AppBootstrapInfo {
     pub themes_dir: String,
     pub stream_proxy_port: u16,
     pub authenticated: bool,
+    pub window_hidden: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -603,8 +604,15 @@ impl AppState {
 }
 
 #[tauri::command]
-async fn get_bootstrap_info(state: tauri::State<'_, AppState>) -> Result<AppBootstrapInfo, String> {
+async fn get_bootstrap_info(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<AppBootstrapInfo, String> {
     let client = state.client.read().await;
+    let window_hidden = app
+        .try_state::<priority::PriorityState>()
+        .map(|p| p.main_hidden.load(std::sync::atomic::Ordering::Acquire))
+        .unwrap_or(false);
     Ok(AppBootstrapInfo {
         version: env!("CARGO_PKG_VERSION").to_string(),
         platform: std::env::consts::OS.to_string(),
@@ -614,6 +622,7 @@ async fn get_bootstrap_info(state: tauri::State<'_, AppState>) -> Result<AppBoot
         themes_dir: state.storage.themes_dir.display().to_string(),
         stream_proxy_port: state.stream_proxy.port,
         authenticated: client.is_authenticated(),
+        window_hidden,
     })
 }
 
@@ -1492,16 +1501,180 @@ async fn set_album_presave(
     }
 }
 
+fn sanitize_station_icon_key(station_id: &str) -> String {
+    let mut out = String::with_capacity(station_id.len());
+    for ch in station_id.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' {
+            out.push(ch);
+        } else if ch == ':' {
+            out.push_str("__");
+        } else {
+            out.push('_');
+        }
+    }
+    if out.is_empty() {
+        "station".to_string()
+    } else {
+        out
+    }
+}
+
+fn station_icon_mime_for_ext(ext: &str) -> &'static str {
+    match ext {
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "webp" => "image/webp",
+        "jpg" | "jpeg" => "image/jpeg",
+        _ => "application/octet-stream",
+    }
+}
+
+fn detect_station_icon_ext(content_type: Option<&str>, url: &str, bytes: &[u8]) -> &'static str {
+    if let Some(ct) = content_type {
+        let lower = ct.to_ascii_lowercase();
+        if lower.contains("svg") {
+            return "svg";
+        }
+        if lower.contains("png") {
+            return "png";
+        }
+        if lower.contains("webp") {
+            return "webp";
+        }
+        if lower.contains("jpeg") || lower.contains("jpg") {
+            return "jpg";
+        }
+    }
+    let path_lower = url.split(['?', '#']).next().unwrap_or(url).to_ascii_lowercase();
+    if path_lower.ends_with(".svg") {
+        return "svg";
+    }
+    if path_lower.ends_with(".png") {
+        return "png";
+    }
+    if path_lower.ends_with(".webp") {
+        return "webp";
+    }
+    if path_lower.ends_with(".jpg") || path_lower.ends_with(".jpeg") {
+        return "jpg";
+    }
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return "png";
+    }
+    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        return "webp";
+    }
+    if bytes.starts_with(b"\xff\xd8\xff") {
+        return "jpg";
+    }
+    let prefix = std::str::from_utf8(&bytes[..bytes.len().min(256)]).unwrap_or("");
+    if prefix.trim_start().starts_with("<svg") || prefix.contains("<svg") {
+        return "svg";
+    }
+    "png"
+}
+
+fn encode_station_icon_data_url(ext: &str, bytes: &[u8]) -> String {
+    use base64::Engine as _;
+    let mime = station_icon_mime_for_ext(ext);
+    let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+    format!("data:{mime};base64,{b64}")
+}
+
+fn read_cached_station_icon(cache_dir: &std::path::Path, safe_id: &str) -> Option<String> {
+    for ext in ["svg", "png", "webp", "jpg"] {
+        let path = cache_dir.join(format!("{safe_id}.{ext}"));
+        if let Ok(bytes) = std::fs::read(&path) {
+            if !bytes.is_empty() {
+                return Some(encode_station_icon_data_url(ext, &bytes));
+            }
+        }
+    }
+    None
+}
+
+async fn hydrate_station_icons_locally(
+    stations: &mut [WaveStationDto],
+    app_data_dir: &std::path::Path,
+) {
+    let cache_dir = app_data_dir.join("station-icons");
+    let _ = std::fs::create_dir_all(&cache_dir);
+
+    let mut to_download: Vec<(usize, String, String)> = Vec::new();
+    for (idx, st) in stations.iter_mut().enumerate() {
+        let safe_id = sanitize_station_icon_key(&st.id);
+        if let Some(data_url) = read_cached_station_icon(&cache_dir, &safe_id) {
+            st.icon_url = Some(data_url);
+            continue;
+        }
+        if let Some(remote) = st.icon_url.as_deref() {
+            let trimmed = remote.trim();
+            if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+                to_download.push((idx, safe_id, trimmed.to_string()));
+            }
+        }
+    }
+
+    if to_download.is_empty() {
+        return;
+    }
+
+    let http = match reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(5))
+        .build()
+    {
+        Ok(c) => c,
+        Err(_) => return,
+    };
+
+    let downloads = to_download.into_iter().map(|(idx, safe_id, url)| {
+        let http = http.clone();
+        let cache_dir = cache_dir.clone();
+        async move {
+            let resp = http.get(&url).send().await.ok()?;
+            if !resp.status().is_success() {
+                return None;
+            }
+            let content_type = resp
+                .headers()
+                .get(reqwest::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string);
+            let bytes = resp.bytes().await.ok()?;
+            if bytes.is_empty() {
+                return None;
+            }
+            let ext = detect_station_icon_ext(content_type.as_deref(), &url, &bytes);
+            let final_path = cache_dir.join(format!("{safe_id}.{ext}"));
+            let tmp_path = cache_dir.join(format!("{safe_id}.{ext}.tmp"));
+            if std::fs::write(&tmp_path, &bytes).is_ok() {
+                let _ = std::fs::rename(&tmp_path, &final_path);
+            }
+            Some((idx, encode_station_icon_data_url(ext, &bytes)))
+        }
+    });
+
+    for result in futures_util::future::join_all(downloads).await.into_iter().flatten() {
+        let (idx, data_url) = result;
+        if let Some(st) = stations.get_mut(idx) {
+            st.icon_url = Some(data_url);
+        }
+    }
+}
+
 #[tauri::command]
 async fn get_for_you_feed(state: tauri::State<'_, AppState>) -> Result<ForYouFeedDto, String> {
     let client = state.client.read().await.clone();
     match client.for_you_feed().await {
-        Ok(feed) => {
+        Ok(mut feed) => {
+            hydrate_station_icons_locally(&mut feed.stations, &state.storage.app_data_dir).await;
             let _ = state.db.set_json("for_you_feed", &feed);
             Ok(feed)
         }
         Err(err) => {
-            if let Ok(Some(cached)) = state.db.get_json::<ForYouFeedDto>("for_you_feed") {
+            if let Ok(Some(mut cached)) = state.db.get_json::<ForYouFeedDto>("for_you_feed") {
+                hydrate_station_icons_locally(&mut cached.stations, &state.storage.app_data_dir)
+                    .await;
                 return Ok(cached);
             }
             Err(err.to_string())
@@ -1597,6 +1770,10 @@ async fn get_track_lyrics(
     Ok(dto)
 }
 
+fn default_translate_provider() -> String {
+    "google".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TranslatedLyricsDto {
@@ -1604,6 +1781,24 @@ pub struct TranslatedLyricsDto {
     pub detected_lang: Option<String>,
     pub same_language: bool,
     pub lines: Vec<String>,
+    #[serde(default = "default_translate_provider")]
+    pub provider_id: String,
+}
+
+fn normalize_translate_provider(raw: Option<&str>) -> &'static str {
+    match raw.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+        Some("google") => "google",
+        Some("bing") => "bing",
+        _ => "yandex",
+    }
+}
+
+fn translate_fallback_order(primary: &'static str) -> [&'static str; 3] {
+    match primary {
+        "google" => ["google", "bing", "yandex"],
+        "bing" => ["bing", "google", "yandex"],
+        _ => ["yandex", "google", "bing"],
+    }
 }
 
 fn normalize_lang_code(raw: &str) -> String {
@@ -1650,16 +1845,16 @@ async fn fetch_google_translate_chunk(
         .timeout(std::time::Duration::from_secs(10))
         .send()
         .await
-        .map_err(|e| format!("Translation request failed: {e}"))?;
+        .map_err(|e| format!("Google translation request failed: {e}"))?;
 
     if !resp.status().is_success() {
-        return Err(format!("Translation HTTP status {}", resp.status()));
+        return Err(format!("Google translation HTTP status {}", resp.status()));
     }
 
     let json: serde_json::Value = resp
         .json()
         .await
-        .map_err(|e| format!("Translation JSON parse failed: {e}"))?;
+        .map_err(|e| format!("Google translation JSON parse failed: {e}"))?;
 
     let mut out = String::new();
     if let Some(segments) = json.get(0).and_then(|v| v.as_array()) {
@@ -1675,6 +1870,245 @@ async fn fetch_google_translate_chunk(
         .map(normalize_lang_code);
 
     Ok((out, detected))
+}
+
+async fn translate_lines_google(
+    client: &reqwest::Client,
+    total_len: usize,
+    non_empty: &[(usize, String)],
+    target_lang: &str,
+) -> Result<(Vec<String>, Option<String>), String> {
+    let mut out_lines: Vec<String> = vec![String::new(); total_len];
+    let mut detected_lang: Option<String> = None;
+    let mut chunks: Vec<Vec<(usize, String)>> = Vec::new();
+    let mut cur_chunk: Vec<(usize, String)> = Vec::new();
+    let mut cur_len: usize = 0;
+
+    for item in non_empty {
+        let add_len = item.1.len() + 1;
+        if !cur_chunk.is_empty() && cur_len + add_len > 1500 {
+            chunks.push(cur_chunk);
+            cur_chunk = Vec::new();
+            cur_len = 0;
+        }
+        cur_len += add_len;
+        cur_chunk.push(item.clone());
+    }
+    if !cur_chunk.is_empty() {
+        chunks.push(cur_chunk);
+    }
+
+    for chunk in chunks {
+        let joined = chunk
+            .iter()
+            .map(|(_, s)| s.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let (translated, det) = fetch_google_translate_chunk(client, &joined, target_lang).await?;
+        if detected_lang.is_none() {
+            detected_lang = det;
+        }
+        let split_lines: Vec<&str> = translated.split('\n').collect();
+        if split_lines.len() == chunk.len() {
+            for ((idx, _), tr) in chunk.iter().zip(split_lines.iter()) {
+                out_lines[*idx] = tr.trim().to_string();
+            }
+        } else {
+            // Fallback when the translator altered line breaks inside a batch
+            for (idx, orig) in &chunk {
+                if let Ok((single, det_single)) =
+                    fetch_google_translate_chunk(client, orig, target_lang).await
+                {
+                    if detected_lang.is_none() {
+                        detected_lang = det_single;
+                    }
+                    out_lines[*idx] = single.trim().to_string();
+                } else {
+                    out_lines[*idx] = orig.clone();
+                }
+            }
+        }
+    }
+
+    Ok((out_lines, detected_lang))
+}
+
+async fn translate_lines_yandex(
+    client: &reqwest::Client,
+    total_len: usize,
+    non_empty: &[(usize, String)],
+    target_lang: &str,
+) -> Result<(Vec<String>, Option<String>), String> {
+    let mut out_lines: Vec<String> = vec![String::new(); total_len];
+    let mut detected_lang: Option<String> = None;
+    let mut chunks: Vec<Vec<(usize, String)>> = Vec::new();
+    let mut cur_chunk: Vec<(usize, String)> = Vec::new();
+    let mut cur_len: usize = 0;
+
+    for item in non_empty {
+        let add_len = item.1.len();
+        if !cur_chunk.is_empty() && (cur_chunk.len() >= 40 || cur_len + add_len > 4000) {
+            chunks.push(cur_chunk);
+            cur_chunk = Vec::new();
+            cur_len = 0;
+        }
+        cur_len += add_len;
+        cur_chunk.push(item.clone());
+    }
+    if !cur_chunk.is_empty() {
+        chunks.push(cur_chunk);
+    }
+
+    for chunk in chunks {
+        let pairs: Vec<(&str, &str)> = chunk.iter().map(|(_, s)| ("text", s.as_str())).collect();
+        let resp = client
+            .post("https://browser.translate.yandex.net/api/v1/tr.json/translate")
+            .query(&[("srv", "browser_video_translation"), ("lang", target_lang)])
+            .form(&pairs)
+            .timeout(std::time::Duration::from_secs(10))
+            .send()
+            .await
+            .map_err(|e| format!("Yandex translation request failed: {e}"))?;
+
+        if !resp.status().is_success() {
+            return Err(format!("Yandex translation HTTP status {}", resp.status()));
+        }
+
+        let json: serde_json::Value = resp
+            .json()
+            .await
+            .map_err(|e| format!("Yandex translation JSON parse failed: {e}"))?;
+
+        if json.get("code").and_then(|v| v.as_i64()) != Some(200) {
+            return Err(format!(
+                "Yandex translation API error: {}",
+                json.get("message")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("unexpected code")
+            ));
+        }
+
+        let arr = json
+            .get("text")
+            .and_then(|v| v.as_array())
+            .ok_or_else(|| "Yandex translation response missing text array".to_string())?;
+
+        if arr.len() != chunk.len() {
+            return Err(format!(
+                "Yandex translation line count mismatch: expected {}, got {}",
+                chunk.len(),
+                arr.len()
+            ));
+        }
+
+        if detected_lang.is_none() {
+            if let Some(lang_pair) = json.get("lang").and_then(|v| v.as_str()) {
+                if let Some(src) = lang_pair.split('-').next() {
+                    if !src.trim().is_empty() {
+                        detected_lang = Some(normalize_lang_code(src));
+                    }
+                }
+            }
+        }
+
+        for ((idx, orig), tr_val) in chunk.iter().zip(arr.iter()) {
+            let tr = tr_val.as_str().unwrap_or(orig.as_str());
+            out_lines[*idx] = tr.trim().to_string();
+        }
+    }
+
+    Ok((out_lines, detected_lang))
+}
+
+async fn translate_lines_bing(
+    client: &reqwest::Client,
+    total_len: usize,
+    non_empty: &[(usize, String)],
+    target_lang: &str,
+) -> Result<(Vec<String>, Option<String>), String> {
+    const EDGE_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0";
+
+    let mut out_lines: Vec<String> = vec![String::new(); total_len];
+    let mut detected_lang: Option<String> = None;
+    let mut chunks: Vec<Vec<(usize, String)>> = Vec::new();
+    let mut cur_chunk: Vec<(usize, String)> = Vec::new();
+    let mut cur_len: usize = 0;
+
+    for item in non_empty {
+        let add_len = item.1.len();
+        if !cur_chunk.is_empty() && (cur_chunk.len() >= 50 || cur_len + add_len > 4500) {
+            chunks.push(cur_chunk);
+            cur_chunk = Vec::new();
+            cur_len = 0;
+        }
+        cur_len += add_len;
+        cur_chunk.push(item.clone());
+    }
+    if !cur_chunk.is_empty() {
+        chunks.push(cur_chunk);
+    }
+
+    for chunk in chunks {
+        let texts: Vec<&str> = chunk.iter().map(|(_, s)| s.as_str()).collect();
+        let resp = client
+            .post("https://edge.microsoft.com/translate/translatetext")
+            .query(&[
+                ("from", ""),
+                ("to", target_lang),
+                ("isEnterpriseClient", "false"),
+            ])
+            .header(reqwest::header::USER_AGENT, EDGE_UA)
+            .json(&texts)
+            .timeout(std::time::Duration::from_secs(10))
+            .send()
+            .await
+            .map_err(|e| format!("Bing translation request failed: {e}"))?;
+
+        if !resp.status().is_success() {
+            return Err(format!("Bing translation HTTP status {}", resp.status()));
+        }
+
+        let json: serde_json::Value = resp
+            .json()
+            .await
+            .map_err(|e| format!("Bing translation JSON parse failed: {e}"))?;
+
+        let arr = json
+            .as_array()
+            .ok_or_else(|| "Bing translation response is not an array".to_string())?;
+
+        if arr.len() != chunk.len() {
+            return Err(format!(
+                "Bing translation line count mismatch: expected {}, got {}",
+                chunk.len(),
+                arr.len()
+            ));
+        }
+
+        for ((idx, orig), item) in chunk.iter().zip(arr.iter()) {
+            if detected_lang.is_none() {
+                if let Some(lang) = item
+                    .get("detectedLanguage")
+                    .and_then(|v| v.get("language"))
+                    .and_then(|v| v.as_str())
+                {
+                    if !lang.trim().is_empty() {
+                        detected_lang = Some(normalize_lang_code(lang));
+                    }
+                }
+            }
+            let tr = item
+                .get("translations")
+                .and_then(|v| v.as_array())
+                .and_then(|a| a.first())
+                .and_then(|t| t.get("text"))
+                .and_then(|v| v.as_str())
+                .unwrap_or(orig.as_str());
+            out_lines[*idx] = tr.trim().to_string();
+        }
+    }
+
+    Ok((out_lines, detected_lang))
 }
 
 #[tauri::command]
@@ -1722,19 +2156,21 @@ async fn translate_lyrics(
     track_id: String,
     lines: Vec<String>,
     target_lang: String,
+    provider: Option<String>,
     force_refresh: Option<bool>,
 ) -> Result<TranslatedLyricsDto, String> {
+    let primary = normalize_translate_provider(provider.as_deref());
     let lang = normalize_lang_code(&target_lang);
     let hash = fnv1a_hash_lines(&lines);
-    let cache_key = format!("lyrics_tr_v1:{track_id}:{lang}:{hash}");
+    let refresh = force_refresh.unwrap_or(false);
 
-    if !force_refresh.unwrap_or(false) {
-        if let Ok(Some(cached)) = state.db.get_json::<TranslatedLyricsDto>(&cache_key) {
+    if !refresh {
+        let primary_key = format!("lyrics_tr_v2:{primary}:{track_id}:{lang}:{hash}");
+        if let Ok(Some(cached)) = state.db.get_json::<TranslatedLyricsDto>(&primary_key) {
             return Ok(cached);
         }
     }
 
-    let mut out_lines: Vec<String> = vec![String::new(); lines.len()];
     let non_empty: Vec<(usize, String)> = lines
         .iter()
         .enumerate()
@@ -1753,7 +2189,8 @@ async fn translate_lyrics(
             target_lang: lang,
             detected_lang: None,
             same_language: true,
-            lines: out_lines,
+            lines: vec![String::new(); lines.len()],
+            provider_id: primary.to_string(),
         });
     }
 
@@ -1762,77 +2199,52 @@ async fn translate_lyrics(
         .build()
         .map_err(|e| e.to_string())?;
 
-    let mut detected_lang: Option<String> = None;
-    let mut chunks: Vec<Vec<(usize, String)>> = Vec::new();
-    let mut cur_chunk: Vec<(usize, String)> = Vec::new();
-    let mut cur_len: usize = 0;
-
-    for item in non_empty {
-        let add_len = item.1.len() + 1;
-        if !cur_chunk.is_empty() && cur_len + add_len > 1500 {
-            chunks.push(cur_chunk);
-            cur_chunk = Vec::new();
-            cur_len = 0;
-        }
-        cur_len += add_len;
-        cur_chunk.push(item);
-    }
-    if !cur_chunk.is_empty() {
-        chunks.push(cur_chunk);
-    }
-
-    for chunk in chunks {
-        let joined = chunk
-            .iter()
-            .map(|(_, s)| s.as_str())
-            .collect::<Vec<_>>()
-            .join("\n");
-        let (translated, det) = fetch_google_translate_chunk(&http_client, &joined, &lang).await?;
-        if detected_lang.is_none() {
-            detected_lang = det;
-        }
-        let split_lines: Vec<&str> = translated.split('\n').collect();
-        if split_lines.len() == chunk.len() {
-            for ((idx, _), tr) in chunk.iter().zip(split_lines.iter()) {
-                out_lines[*idx] = tr.trim().to_string();
+    let mut errors: Vec<String> = Vec::new();
+    for prov in translate_fallback_order(primary) {
+        let cache_key = format!("lyrics_tr_v2:{prov}:{track_id}:{lang}:{hash}");
+        if prov != primary && !refresh {
+            if let Ok(Some(cached)) = state.db.get_json::<TranslatedLyricsDto>(&cache_key) {
+                return Ok(cached);
             }
-        } else {
-            // Fallback when the translator altered line breaks inside a batch
-            for (idx, orig) in &chunk {
-                if let Ok((single, det_single)) =
-                    fetch_google_translate_chunk(&http_client, orig, &lang).await
-                {
-                    if detected_lang.is_none() {
-                        detected_lang = det_single;
-                    }
-                    out_lines[*idx] = single.trim().to_string();
-                } else {
-                    out_lines[*idx] = orig.clone();
-                }
+        }
+
+        let res = match prov {
+            "yandex" => translate_lines_yandex(&http_client, lines.len(), &non_empty, &lang).await,
+            "bing" => translate_lines_bing(&http_client, lines.len(), &non_empty, &lang).await,
+            _ => translate_lines_google(&http_client, lines.len(), &non_empty, &lang).await,
+        };
+
+        match res {
+            Ok((out_lines, detected_lang)) => {
+                let all_unchanged = lines
+                    .iter()
+                    .zip(out_lines.iter())
+                    .filter(|(orig, _)| !orig.trim().is_empty())
+                    .all(|(orig, tr)| orig.trim().eq_ignore_ascii_case(tr.trim()));
+
+                let same_language = detected_lang
+                    .as_deref()
+                    .map(|d| d == lang.as_str())
+                    .unwrap_or(false)
+                    || all_unchanged;
+
+                let dto = TranslatedLyricsDto {
+                    target_lang: lang,
+                    detected_lang,
+                    same_language,
+                    lines: out_lines,
+                    provider_id: prov.to_string(),
+                };
+                let _ = state.db.set_json(&cache_key, &dto);
+                return Ok(dto);
+            }
+            Err(e) => {
+                errors.push(format!("{prov}: {e}"));
             }
         }
     }
 
-    let all_unchanged = lines
-        .iter()
-        .zip(out_lines.iter())
-        .filter(|(orig, _)| !orig.trim().is_empty())
-        .all(|(orig, tr)| orig.trim().eq_ignore_ascii_case(tr.trim()));
-
-    let same_language = detected_lang
-        .as_deref()
-        .map(|d| d == lang.as_str())
-        .unwrap_or(false)
-        || all_unchanged;
-
-    let dto = TranslatedLyricsDto {
-        target_lang: lang,
-        detected_lang,
-        same_language,
-        lines: out_lines,
-    };
-    let _ = state.db.set_json(&cache_key, &dto);
-    Ok(dto)
+    Err(errors.join("; "))
 }
 
 #[tauri::command]
@@ -1846,14 +2258,39 @@ async fn get_offline_tracks(state: tauri::State<'_, AppState>) -> Result<Vec<Tra
 }
 
 #[tauri::command]
+async fn get_offline_track_sizes(
+    state: tauri::State<'_, AppState>,
+) -> Result<std::collections::HashMap<String, u64>, String> {
+    Ok(state.stream_proxy.get_offline_track_sizes().await)
+}
+
+fn resolve_requested_quality(quality: Option<String>, prefer_lossless: Option<bool>) -> String {
+    if let Some(q) = quality {
+        match q.trim().to_ascii_lowercase().as_str() {
+            "low" | "lq" => return "low".to_string(),
+            "high" | "nq" => return "high".to_string(),
+            "lossless" => return "lossless".to_string(),
+            _ => {}
+        }
+    }
+    if prefer_lossless == Some(false) {
+        "high".to_string()
+    } else {
+        "lossless".to_string()
+    }
+}
+
+#[tauri::command]
 async fn download_track_offline(
     state: tauri::State<'_, AppState>,
     track: TrackSummary,
+    quality: Option<String>,
     prefer_lossless: Option<bool>,
 ) -> Result<PreparedTrackStream, String> {
+    let req_quality = resolve_requested_quality(quality, prefer_lossless);
     let prepared = state
         .stream_proxy
-        .download_track_offline(&track.id, prefer_lossless.unwrap_or(true))
+        .download_track_offline(&track.id, &req_quality)
         .await
         .map_err(|e| e.to_string())?;
 
@@ -2655,6 +3092,7 @@ async fn get_playlist_by_owner_kind(
 async fn prepare_track_stream(
     state: tauri::State<'_, AppState>,
     track_id: String,
+    quality: Option<String>,
     prefer_lossless: Option<bool>,
 ) -> Result<PreparedTrackStream, String> {
     if track_id.starts_with("local:") {
@@ -2664,9 +3102,10 @@ async fn prepare_track_stream(
             .await
             .map_err(|e| e.to_string());
     }
+    let req_quality = resolve_requested_quality(quality, prefer_lossless);
     state
         .stream_proxy
-        .prepare_track(&track_id, prefer_lossless.unwrap_or(true))
+        .prepare_track(&track_id, &req_quality)
         .await
         .map_err(|e| e.to_string())
 }
@@ -3156,6 +3595,7 @@ pub fn run() {
             translate_lyrics,
             genesis_pro_auth_yandex,
             get_offline_tracks,
+            get_offline_track_sizes,
             download_track_offline,
             remove_offline_track,
             save_app_settings,

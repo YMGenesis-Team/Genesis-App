@@ -8,7 +8,7 @@ import {
   Screencast,
   SpeakerHigh,
   Television,
-} from "@phosphor-icons/react";
+} from "../../icons";
 import { useAppStore } from "../../store/appStore";
 import { isLocalOnlyDeviceId, resolveDeviceCategory } from "../../utils/deviceSync";
 import { DevicesDrawer } from "./DevicesDrawer";

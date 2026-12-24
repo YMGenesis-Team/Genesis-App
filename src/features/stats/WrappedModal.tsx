@@ -14,7 +14,7 @@ import {
   SpeakerHigh,
   SpeakerSlash,
   X,
-} from "@phosphor-icons/react";
+} from "../../icons";
 import { useTranslation } from "react-i18next";
 import type { ListeningStats, TrackItem } from "../../api/tauriApi";
 import { useAppStore } from "../../store/appStore";

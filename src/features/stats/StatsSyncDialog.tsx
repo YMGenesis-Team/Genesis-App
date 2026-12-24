@@ -7,7 +7,7 @@ import {
   LinkBreak,
   WifiHigh,
   X,
-} from "@phosphor-icons/react";
+} from "../../icons";
 import { useTranslation } from "react-i18next";
 import type { StatsSyncStatus, SyncPreferences } from "../../api/tauriApi";
 import type { AppRoute } from "../../store/appStore";

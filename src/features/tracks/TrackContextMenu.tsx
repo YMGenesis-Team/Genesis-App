@@ -5,6 +5,7 @@ import {
   CircleNotch,
   Disc,
   DownloadSimple,
+  GearSix,
   Heart,
   HeartBreak,
   Link,
@@ -17,7 +18,7 @@ import {
   Trash,
   UploadSimple,
   User,
-} from "@phosphor-icons/react";
+} from "../../icons";
 import { useTranslation } from "react-i18next";
 import { tauriApi, type TrackItem } from "../../api/tauriApi";
 import { LyricsIcon, WaveIcon } from "../../components/GenesisIcons";
@@ -74,6 +75,14 @@ export function TrackContextMenu() {
     resetTrackLyricsOverride,
     navigate,
     setNowPlayingOpen,
+    openSettingsModal,
+    openNpLayoutEditor,
+    nowPlayingOpen,
+    nowPlayingSideMode,
+    jamStatus,
+    jamRole,
+    jamSettings,
+    addTrackToJamQueue,
   } = useAppStore(
     useShallow((s) => ({
       route: s.route,
@@ -103,6 +112,14 @@ export function TrackContextMenu() {
       resetTrackLyricsOverride: s.resetTrackLyricsOverride,
       navigate: s.navigate,
       setNowPlayingOpen: s.setNowPlayingOpen,
+      openSettingsModal: s.openSettingsModal,
+      openNpLayoutEditor: s.openNpLayoutEditor,
+      nowPlayingOpen: s.nowPlayingOpen,
+      nowPlayingSideMode: s.nowPlayingSideMode,
+      jamStatus: s.jamStatus,
+      jamRole: s.jamRole,
+      jamSettings: s.jamSettings,
+      addTrackToJamQueue: s.addTrackToJamQueue,
     })),
   );
 
@@ -561,6 +578,20 @@ export function TrackContextMenu() {
             closeTrackMenu();
           }}
         />
+        {jamStatus === "connected" &&
+          (jamRole === "host" ||
+            jamRole === "dj" ||
+            (jamSettings?.mode !== "radio" && (jamSettings?.guestCanAddQueue ?? true))) && (
+            <MenuButton
+              isMobile={isMobile}
+              icon={<ListPlus size={iconSize} className="text-accent" />}
+              label="Добавить в Jam-очередь"
+              onClick={() => {
+                addTrackToJamQueue(track);
+                closeTrackMenu();
+              }}
+            />
+          )}
         <MenuButton
           isMobile={isMobile}
           icon={<ListDashes size={iconSize} />}
@@ -651,6 +682,58 @@ export function TrackContextMenu() {
           trailing={<CaretRight size={14} weight="bold" className="text-subtle" />}
           onClick={() => openModalFromMenu("lyrics")}
         />
+        {(contextMenu?.source === "now_playing" || nowPlayingOpen) && (
+          <MenuButton
+            isMobile={isMobile}
+            icon={<GearSix size={iconSize} />}
+            label={t("settings.nastroit_seychas_igraet", {
+              defaultValue: "Настроить «Сейчас играет»",
+            })}
+            onClick={() => {
+              closeTrackMenu();
+              openSettingsModal("now_playing");
+            }}
+          />
+        )}
+        {!isMobile && (contextMenu?.source === "now_playing" || nowPlayingOpen) && (
+          <MenuButton
+            isMobile={isMobile}
+            icon={<SquaresFour size={iconSize} />}
+            label={t("settings.redaktirovat_maket", {
+              defaultValue: "Редактировать макет",
+            })}
+            onClick={() => {
+              closeTrackMenu();
+              openNpLayoutEditor();
+            }}
+          />
+        )}
+        {contextMenu?.source === "player_bar" && (
+          <MenuButton
+            isMobile={isMobile}
+            icon={<GearSix size={iconSize} />}
+            label={t("settings.nastroit_pleer", {
+              defaultValue: "Настроить плеер",
+            })}
+            onClick={() => {
+              closeTrackMenu();
+              openSettingsModal("player_bar");
+            }}
+          />
+        )}
+        {(contextMenu?.source === "now_playing" || nowPlayingSideMode === "lyrics") && (
+          <MenuButton
+            isMobile={isMobile}
+            icon={<LyricsIcon size={iconSize} />}
+            label={t("settings.nastroit_teksty", {
+              defaultValue: "Настроить тексты",
+            })}
+            onClick={() => {
+              closeTrackMenu();
+              openSettingsModal("lyrics");
+            }}
+          />
+        )}
 
         {addonContextItems.length > 0 && (
           <>

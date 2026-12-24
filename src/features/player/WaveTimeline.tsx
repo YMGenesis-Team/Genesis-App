@@ -3,7 +3,6 @@ import { audioEngine } from "../../audio/audioEngine";
 import { useAppStore } from "../../store/appStore";
 import { computePlaybackPositionSec } from "../../utils/deviceSync";
 import {
-  getScaledDpr,
   getTargetFrameIntervalMs,
   isEffectiveReducedMotion,
 } from "../../utils/animationPerf";
@@ -18,6 +17,7 @@ interface WaveTimelineProps {
   durationSec: number;
   isPlaying: boolean;
   waveEnabled: boolean;
+  paused?: boolean;
   onSeek: (sec: number) => void;
 }
 
@@ -26,6 +26,7 @@ export function WaveTimeline({
   durationSec,
   isPlaying,
   waveEnabled,
+  paused = false,
   onSeek,
 }: WaveTimelineProps) {
   const { t } = useTranslation();
@@ -48,7 +49,9 @@ export function WaveTimeline({
   const reducedMotion = isEffectiveReducedMotion(reducedMotionSetting);
   const effectiveWaveEnabled = waveEnabled && !reducedMotion;
   const wrapRef = useRef<HTMLDivElement>(null);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const svgRef = useRef<SVGSVGElement>(null);
+  const unplayedPathRef = useRef<SVGPathElement>(null);
+  const playedPathRef = useRef<SVGPathElement>(null);
   const [dragging, setDragging] = useState(false);
   const [dragRatio, setDragRatio] = useState<number | null>(null);
 
@@ -56,6 +59,7 @@ export function WaveTimeline({
   const liveRatio = Math.max(0, Math.min(1, currentSec / safeDur));
   const ratio = dragRatio !== null ? dragRatio : liveRatio;
 
+  const effectivePaused = paused || appInBackground;
   const stateRef = useRef({
     ratio,
     dragRatio,
@@ -64,7 +68,7 @@ export function WaveTimeline({
     isRemoteControlling,
     playbackAnchor,
     waveEnabled: effectiveWaveEnabled,
-    appInBackground,
+    appInBackground: effectivePaused,
     timelineAccentColor,
     animationFps,
     renderQuality,
@@ -77,7 +81,7 @@ export function WaveTimeline({
     isRemoteControlling,
     playbackAnchor,
     waveEnabled: effectiveWaveEnabled,
-    appInBackground,
+    appInBackground: effectivePaused,
     timelineAccentColor,
     animationFps,
     renderQuality,
@@ -116,13 +120,13 @@ export function WaveTimeline({
 
   useEffect(() => {
     const wrap = wrapRef.current;
-    const canvas = canvasRef.current;
-    if (!wrap || !canvas) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
+    const svg = svgRef.current;
+    const unplayedPath = unplayedPathRef.current;
+    const playedPath = playedPathRef.current;
+    if (!wrap || !svg || !unplayedPath || !playedPath) return;
 
-    let width = wrap.clientWidth || 300;
-    let height = wrap.clientHeight || 24;
+    let width = Math.max(1, wrap.clientWidth || 300);
+    let height = Math.max(1, wrap.clientHeight || 24);
 
     let phase = 0;
     let smoothAmp = 0;
@@ -159,8 +163,6 @@ export function WaveTimeline({
         phase += dt * (2.8 + energy.bass * 2.4);
       }
 
-      ctx.clearRect(0, 0, width, height);
-
       const cy = height / 2;
       const padX = 6;
       const usableW = Math.max(1, width - padX * 2);
@@ -172,54 +174,53 @@ export function WaveTimeline({
       const trackColor = colorsRef.current.track;
 
       // 1. Unplayed straight track
+      unplayedPath.setAttribute("stroke", trackColor);
       if (splitX < width - padX) {
-        ctx.beginPath();
-        ctx.strokeStyle = trackColor;
-        ctx.lineWidth = 3;
-        ctx.lineCap = "round";
-        ctx.moveTo(splitX, cy);
-        ctx.lineTo(width - padX, cy);
-        ctx.stroke();
+        unplayedPath.setAttribute(
+          "d",
+          `M${splitX.toFixed(2)},${cy.toFixed(2)}L${(width - padX).toFixed(2)},${cy.toFixed(2)}`,
+        );
+      } else {
+        unplayedPath.setAttribute("d", "");
       }
 
-      // 2. Played portion: smooth animated 2D audio-reactive wave (or crisp line when off/paused)
+      // 2. Played portion: crisp vector audio-reactive wave (or straight line when off/paused)
+      playedPath.setAttribute("stroke", progressColor);
       if (splitX > padX + 0.5) {
-        ctx.beginPath();
-        ctx.strokeStyle = progressColor;
-        ctx.lineWidth = 3;
-        ctx.lineCap = "round";
-        ctx.lineJoin = "round";
-
         if (smoothAmp < 0.08) {
-          ctx.moveTo(padX, cy);
-          ctx.lineTo(splitX, cy);
+          playedPath.setAttribute(
+            "d",
+            `M${padX.toFixed(2)},${cy.toFixed(2)}L${splitX.toFixed(2)},${cy.toFixed(2)}`,
+          );
         } else {
           const playedLen = splitX - padX;
           const step = 2;
           const freq = 0.14;
+          let d = "";
           for (let dx = 0; dx <= playedLen; dx += step) {
             const x = padX + dx;
             const edgeFade = Math.min(1, dx / 14, (playedLen - dx) / 14);
             const y =
               cy + Math.sin(x * freq - phase) * smoothAmp * Math.max(0, edgeFade);
-            if (dx === 0) ctx.moveTo(x, y);
-            else ctx.lineTo(x, y);
+            d +=
+              dx === 0
+                ? `M${x.toFixed(2)},${y.toFixed(2)}`
+                : `L${x.toFixed(2)},${y.toFixed(2)}`;
           }
-          ctx.lineTo(splitX, cy);
+          d += `L${splitX.toFixed(2)},${cy.toFixed(2)}`;
+          playedPath.setAttribute("d", d);
         }
-        ctx.stroke();
+      } else {
+        playedPath.setAttribute("d", "");
       }
     };
 
     drawFrameRef.current = draw;
 
     const resize = () => {
-      const dpr = getScaledDpr(stateRef.current.renderQuality, 2, 1.5);
       width = Math.max(1, wrap.clientWidth);
       height = Math.max(1, wrap.clientHeight);
-      canvas.width = Math.round(width * dpr);
-      canvas.height = Math.round(height * dpr);
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
       draw(performance.now());
     };
     resize();
@@ -235,7 +236,7 @@ export function WaveTimeline({
 
   // Only run rAF loop when wave animation or smooth remote playback is active and visible; otherwise draw static updates
   useEffect(() => {
-    if (!isPlaying || (!effectiveWaveEnabled && !isRemoteControlling) || appInBackground) {
+    if (!isPlaying || (!effectiveWaveEnabled && !isRemoteControlling) || effectivePaused) {
       drawFrameRef.current?.(performance.now());
       return;
     }
@@ -243,8 +244,11 @@ export function WaveTimeline({
     let rafId = 0;
     let lastDrawMs = 0;
     const loop = (now: number) => {
+      if (document.hidden || stateRef.current.appInBackground) {
+        rafId = 0;
+        return;
+      }
       rafId = window.requestAnimationFrame(loop);
-      if (document.hidden || stateRef.current.appInBackground) return;
       const minInterval = getTargetFrameIntervalMs(stateRef.current.animationFps);
       if (minInterval > 0 && lastDrawMs > 0 && now - lastDrawMs < minInterval * 0.9) {
         return;
@@ -252,9 +256,25 @@ export function WaveTimeline({
       lastDrawMs = now;
       drawFrameRef.current?.(now);
     };
-    rafId = window.requestAnimationFrame(loop);
-    return () => window.cancelAnimationFrame(rafId);
-  }, [isPlaying, effectiveWaveEnabled, isRemoteControlling, appInBackground, animationFps]);
+    const syncLoop = () => {
+      if (document.hidden || stateRef.current.appInBackground) {
+        if (rafId !== 0) {
+          window.cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+        return;
+      }
+      if (rafId === 0) {
+        rafId = window.requestAnimationFrame(loop);
+      }
+    };
+    document.addEventListener("visibilitychange", syncLoop);
+    syncLoop();
+    return () => {
+      document.removeEventListener("visibilitychange", syncLoop);
+      if (rafId !== 0) window.cancelAnimationFrame(rafId);
+    };
+  }, [isPlaying, effectiveWaveEnabled, isRemoteControlling, effectivePaused, animationFps]);
 
   // Redraw static progress bar when ratio changes while paused/wave off
   useEffect(() => {
@@ -315,7 +335,27 @@ export function WaveTimeline({
       }}
       className="group relative flex h-6 flex-1 cursor-pointer items-center select-none touch-none"
     >
-      <canvas ref={canvasRef} className="block h-full w-full" />
+      <svg
+        ref={svgRef}
+        aria-hidden="true"
+        shapeRendering="geometricPrecision"
+        className="block h-full w-full overflow-visible"
+      >
+        <path
+          ref={unplayedPathRef}
+          fill="none"
+          strokeWidth={3}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <path
+          ref={playedPathRef}
+          fill="none"
+          strokeWidth={3}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
 
       {/* Thumb appears smoothly ONLY on hover or drag */}
       <span

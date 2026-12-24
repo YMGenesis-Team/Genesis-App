@@ -10,18 +10,47 @@ import {
   computeJamTargetPositionSec,
   createLavaProCheckout,
   createProJamRoom,
+  fetchFriends,
   fetchProProfile,
+  fetchPublicJamRooms,
   jamClient,
-  normalizeJamRoomCode,
+  normalizeJamQueueItem,
+  parseJamInviteInput,
   redeemProKey,
+  removeFriend as removeJamFriendApi,
+  respondFriendRequest,
+  sendFriendRequest,
   type GenesisProUser,
   type JamConnectionStatus,
+  type JamContextSourceKind,
+  type JamFriend,
   type JamMember,
+  type JamMemberRole,
+  type JamPartyPoolSummary,
+  type JamPlaybackState,
+  type JamPublicRoom,
+  type JamQueueItem,
+  type JamRepeatMode,
+  type JamRoomSettings,
+  type JamRoomSettingsInput,
   type JamRoomState,
   type JamTrack,
 } from "../utils/jamClient";
+import {
+  evaluateDriftCorrection,
+  shouldPrefetchNextJamTrack,
+} from "../utils/jamSyncEngine";
 import { extractCoverPalette } from "../utils/coverPalette";
 import { isMobilePlatform } from "../utils/isMobile";
+import { PlaySessionTracker } from "../utils/playSessionTracker";
+import {
+  cloneLayoutConfig,
+  getDefaultNpCustomLayout,
+  normalizeNpCustomLayout,
+  normalizeNpCustomPresets,
+  type NpCustomLayoutConfig,
+  type NpCustomLayoutPreset,
+} from "../features/player/npCustomLayout";
 import type { AnimationFpsMode, RenderQuality } from "../utils/animationPerf";
 import {
   DEFAULT_POWER_DEVICE_STATE,
@@ -98,13 +127,50 @@ import {
   type StatsSyncStatus,
   type SyncedLyricsEntry,
   type SyncPreferences,
+  type AudioQuality,
   type TrackItem,
+  type TranslateProviderId,
   type UpdateChannel,
   type UpdateState,
   type WaveSettingsInput,
   type YnisonPlayerState,
   type YnisonSnapshot,
 } from "../api/tauriApi";
+
+const VALID_TRANSLATE_PROVIDERS = new Set<TranslateProviderId>([
+  "yandex",
+  "google",
+  "bing",
+]);
+
+function normalizeTranslateProvider(raw: unknown): TranslateProviderId {
+  if (typeof raw === "string") {
+    const lower = raw.trim().toLowerCase() as TranslateProviderId;
+    if (VALID_TRANSLATE_PROVIDERS.has(lower)) return lower;
+  }
+  return "yandex";
+}
+
+const VALID_TRANSLATE_LANGS = new Set<string>([
+  "auto",
+  "ru",
+  "en",
+  "uk",
+  "kk",
+  "de",
+  "fr",
+  "es",
+  "ja",
+  "ko",
+]);
+
+function normalizeTranslateTargetLang(raw: unknown): string {
+  if (typeof raw === "string") {
+    const lower = raw.trim().toLowerCase();
+    if (VALID_TRANSLATE_LANGS.has(lower)) return lower;
+  }
+  return "auto";
+}
 
 export type AppRoute =
   | { view: "wave" }
@@ -173,15 +239,146 @@ export interface TrackLyricsOverride {
   updatedAt: number;
 }
 
+export type TrackContextMenuSource = "default" | "now_playing" | "player_bar";
+
+export type SettingsModalContext = "now_playing" | "player_bar" | "wave" | "lyrics";
+
+export type NowPlayingButtonId =
+  | "dislike"
+  | "prev"
+  | "play"
+  | "next"
+  | "like"
+  | "shuffle"
+  | "lyrics"
+  | "queue"
+  | "addons"
+  | "repeat"
+  | "volume"
+  | "devices"
+  | "translate"
+  | "quote"
+  | "focus"
+  | "menu"
+  | "settings";
+
+export type NowPlayingButtonZone = "top" | "primary" | "capsule" | "hidden";
+
+export type NowPlayingButtonLayout = Record<NowPlayingButtonZone, NowPlayingButtonId[]>;
+
+export const ALL_NP_BUTTON_IDS: NowPlayingButtonId[] = [
+  "dislike",
+  "prev",
+  "play",
+  "next",
+  "like",
+  "shuffle",
+  "lyrics",
+  "queue",
+  "addons",
+  "repeat",
+  "volume",
+  "devices",
+  "translate",
+  "quote",
+  "focus",
+  "menu",
+  "settings",
+];
+
+export const DEFAULT_NP_BUTTON_LAYOUT: NowPlayingButtonLayout = {
+  top: ["devices", "translate", "quote", "focus", "menu"],
+  primary: ["dislike", "prev", "play", "next", "like"],
+  capsule: ["shuffle", "lyrics", "queue", "addons", "repeat", "volume"],
+  hidden: ["settings"],
+};
+
+export function normalizeNpButtonLayout(val: unknown): NowPlayingButtonLayout {
+  const validSet = new Set<string>(ALL_NP_BUTTON_IDS);
+  const seen = new Set<NowPlayingButtonId>();
+  const result: NowPlayingButtonLayout = {
+    top: [],
+    primary: [],
+    capsule: [],
+    hidden: [],
+  };
+  const zones: NowPlayingButtonZone[] = ["top", "primary", "capsule", "hidden"];
+
+  if (val && typeof val === "object") {
+    const obj = val as Record<string, unknown>;
+    for (const zone of zones) {
+      const arr = obj[zone];
+      if (!Array.isArray(arr)) continue;
+      for (const item of arr) {
+        if (typeof item !== "string" || !validSet.has(item)) continue;
+        const id = item as NowPlayingButtonId;
+        if (seen.has(id)) continue;
+        seen.add(id);
+        result[zone].push(id);
+      }
+    }
+  }
+
+  for (const zone of zones) {
+    for (const id of DEFAULT_NP_BUTTON_LAYOUT[zone]) {
+      if (!seen.has(id)) {
+        seen.add(id);
+        result[zone].push(id);
+      }
+    }
+  }
+
+  // Guard: Play/Pause cannot be hidden.
+  const hiddenPlayIdx = result.hidden.indexOf("play");
+  if (hiddenPlayIdx !== -1) {
+    result.hidden.splice(hiddenPlayIdx, 1);
+    const insertIdx = Math.min(2, result.primary.length);
+    result.primary.splice(insertIdx, 0, "play");
+  }
+
+  return result;
+}
+
 export interface TrackContextMenuState {
   track: TrackItem;
   x: number;
   y: number;
   contextTracks?: TrackItem[];
   playbackSource?: PlaybackSource;
+  source?: TrackContextMenuSource;
 }
 
-export type RightDrawerTab = "closed" | "queue" | "lyrics";
+export type RightDrawerTab = "closed" | "queue" | "lyrics" | "jam";
+export type ResizableDrawerTab = Exclude<RightDrawerTab, "closed">;
+export type DrawerWidths = Record<ResizableDrawerTab, number>;
+export const DEFAULT_DRAWER_WIDTHS: DrawerWidths = {
+  queue: 304,
+  lyrics: 304,
+  jam: 352,
+};
+export const MIN_DRAWER_WIDTHS: DrawerWidths = {
+  queue: 240,
+  lyrics: 240,
+  jam: 280,
+};
+export const MAX_DRAWER_WIDTH = 720;
+
+function normalizeDrawerWidths(raw: unknown): DrawerWidths {
+  const src = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const clampTab = (tab: ResizableDrawerTab): number => {
+    const val = src[tab];
+    if (typeof val !== "number" || !Number.isFinite(val)) {
+      return DEFAULT_DRAWER_WIDTHS[tab];
+    }
+    return Math.min(MAX_DRAWER_WIDTH, Math.max(MIN_DRAWER_WIDTHS[tab], Math.round(val)));
+  };
+  return {
+    queue: clampTab("queue"),
+    lyrics: clampTab("lyrics"),
+    jam: clampTab("jam"),
+  };
+}
+
 export type NowPlayingSideMode = "none" | "queue" | "lyrics";
 export type ForYouSectionId =
   | "personal"
@@ -233,7 +430,7 @@ export type RepeatMode = "off" | "all" | "one";
 export type TimelineWaveMode = "everywhere" | "now_playing" | "off";
 export type PlayerBarStyle = "classic" | "fill";
 export type PlayerFillEdgeEffect = "off" | "cloud";
-export type NowPlayingFocusMode = "standard" | "modern";
+export type NowPlayingFocusMode = "standard" | "modern" | "custom";
 export type NowPlayingModernNoLyricsPos = "center" | "bottom_left";
 export type NowPlayingModernProgressPos = "bottom" | "top" | "title_fill";
 export type NowPlayingLyricsAlign = "left" | "center" | "right";
@@ -285,7 +482,44 @@ export type BackdropStyle =
   | "off";
 export type BackdropScope = "everywhere" | "wave_and_np" | "np_only";
 export type WaveVisualStyle = "orb" | "original" | "rings" | "none";
-export type QualityMode = "auto" | "lossless" | "high";
+export type QualityMode = AudioQuality;
+export type AutoDownloadQuality = "same" | AudioQuality;
+
+const AUTO_DL_META_KEY = "genesis_auto_dl_meta_v1";
+
+interface AutoDownloadedTrackMeta {
+  downloadedAtMs: number;
+  lastPlayedAtMs: number;
+}
+
+function loadAutoDlMeta(): Record<string, AutoDownloadedTrackMeta> {
+  try {
+    const raw = localStorage.getItem(AUTO_DL_META_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveAutoDlMeta(meta: Record<string, AutoDownloadedTrackMeta>): void {
+  try {
+    localStorage.setItem(AUTO_DL_META_KEY, JSON.stringify(meta));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function normalizeAudioQuality(raw: unknown, fallback: AudioQuality = "lossless"): AudioQuality {
+  if (raw === "low" || raw === "high" || raw === "lossless") return raw;
+  return fallback;
+}
+
+function normalizeAutoDownloadQuality(raw: unknown): AutoDownloadQuality {
+  if (raw === "same" || raw === "low" || raw === "high" || raw === "lossless") return raw;
+  return "same";
+}
 export type LyricsProviderId = "better_lyrics" | "lrcmux" | "lrclib" | "yandex";
 export type SleepTimerMode = "off" | "end_of_track" | "countdown";
 
@@ -615,6 +849,11 @@ interface PersistedSettings {
   npFocusExitByButtonOnly: boolean;
   npFocusMode: NowPlayingFocusMode;
   npStandardCleanLyrics: boolean;
+  npStandardControlsOnCover: boolean;
+  npButtonLayout: NowPlayingButtonLayout;
+  npCustomLayout: NpCustomLayoutConfig;
+  npCustomPresets: NpCustomLayoutPreset[];
+  npActivePresetId: string | null;
   npFocusCoverScale: number;
   npFocusLyricsScale: number;
   npModernProgressPos: NowPlayingModernProgressPos;
@@ -641,11 +880,13 @@ interface PersistedSettings {
   backdropEnabled: boolean;
   backdropStyle: BackdropStyle;
   backdropScope: BackdropScope;
+  backdropDimOnPause: boolean;
   waveVisualStyle: WaveVisualStyle;
   waveTitleInvert: boolean;
   waveTitleInvertMode: WaveTitleInvertMode;
   waveTitleInvertStrength: number;
   wideLayout: boolean;
+  drawerWidths: DrawerWidths;
   hideTabLabels: boolean;
   endlessStream: boolean;
   skipDislikedTracks: boolean;
@@ -668,11 +909,19 @@ interface PersistedSettings {
   waveNoRepeat: boolean;
   uiScale: UiScaleSettings;
   autoDownloadLiked: boolean;
+  autoDownloadMaxSizeMb: number;
+  autoDownloadMaxTracks: number;
+  autoDownloadMaxDurationMin: number;
+  autoDownloadStaleDays: number;
+  autoDownloadQuality: AutoDownloadQuality;
+  winTaskbarCoverPreview: boolean;
   lyricsProviders: LyricsProviderConfig[];
   preferWordSync: boolean;
   simulateWordSync: boolean;
   lyricsOffsetSec: number;
   lyricsTranslateEnabled: boolean;
+  lyricsTranslateProvider: TranslateProviderId;
+  lyricsTranslateTargetLang: string;
   trackLyricsOverrides: Record<string, TrackLyricsOverride>;
   nowPlayingLyricsOpen: boolean;
   globalHotkeys: GlobalHotkeyBinding[];
@@ -687,6 +936,7 @@ interface PersistedSettings {
   ynisonStartupMode: YnisonStartupMode;
   hiddenYnisonDeviceIds: string[];
   qualityMode: QualityMode;
+  mobileQualityMode: AudioQuality;
   preferLossless: boolean;
   volume: number;
   eqEnabled: boolean;
@@ -856,6 +1106,7 @@ function normalizeNpFocusDelay(val: unknown): number {
 
 function normalizeNpFocusMode(val: unknown): NowPlayingFocusMode {
   if (val === "modern") return "modern";
+  if (val === "custom") return "custom";
   return "standard";
 }
 
@@ -1011,6 +1262,16 @@ function loadSettings(): PersistedSettings {
     npFocusExitByButtonOnly: false,
     npFocusMode: "standard",
     npStandardCleanLyrics: false,
+    npStandardControlsOnCover: false,
+    npButtonLayout: {
+      top: [...DEFAULT_NP_BUTTON_LAYOUT.top],
+      primary: [...DEFAULT_NP_BUTTON_LAYOUT.primary],
+      capsule: [...DEFAULT_NP_BUTTON_LAYOUT.capsule],
+      hidden: [...DEFAULT_NP_BUTTON_LAYOUT.hidden],
+    },
+    npCustomLayout: getDefaultNpCustomLayout(),
+    npCustomPresets: [],
+    npActivePresetId: null,
     npFocusCoverScale: 1.15,
     npFocusLyricsScale: 1.25,
     npModernProgressPos: "title_fill",
@@ -1037,11 +1298,13 @@ function loadSettings(): PersistedSettings {
     backdropEnabled: true,
     backdropStyle: mobile ? "gradient" : "shader",
     backdropScope: mobile ? "np_only" : "everywhere",
+    backdropDimOnPause: true,
     waveVisualStyle: mobile ? "rings" : "orb",
     waveTitleInvert: true,
     waveTitleInvertMode: "difference",
     waveTitleInvertStrength: 1,
     wideLayout: false,
+    drawerWidths: { ...DEFAULT_DRAWER_WIDTHS },
     hideTabLabels: false,
     endlessStream: true,
     skipDislikedTracks: true,
@@ -1064,11 +1327,19 @@ function loadSettings(): PersistedSettings {
     waveNoRepeat: false,
     uiScale: DEFAULT_UI_SCALE,
     autoDownloadLiked: false,
+    autoDownloadMaxSizeMb: 0,
+    autoDownloadMaxTracks: 0,
+    autoDownloadMaxDurationMin: 0,
+    autoDownloadStaleDays: 0,
+    autoDownloadQuality: "same",
+    winTaskbarCoverPreview: false,
     lyricsProviders: DEFAULT_LYRICS_PROVIDERS,
     preferWordSync: true,
     simulateWordSync: false,
     lyricsOffsetSec: 0,
     lyricsTranslateEnabled: false,
+    lyricsTranslateProvider: "yandex",
+    lyricsTranslateTargetLang: "auto",
     trackLyricsOverrides: {},
     nowPlayingLyricsOpen: false,
     globalHotkeys: [],
@@ -1082,7 +1353,8 @@ function loadSettings(): PersistedSettings {
     startupMode: "paused",
     ynisonStartupMode: "off",
     hiddenYnisonDeviceIds: [],
-    qualityMode: mobile ? "auto" : "lossless",
+    qualityMode: "lossless",
+    mobileQualityMode: "high",
     preferLossless: true,
     volume: 0.78,
     eqEnabled: true,
@@ -1100,13 +1372,19 @@ function loadSettings(): PersistedSettings {
     if (!raw) return defaults;
     const parsed = JSON.parse(raw) as Partial<PersistedSettings>;
     const qualityMode: QualityMode =
-      parsed.qualityMode === "auto" ||
-      parsed.qualityMode === "lossless" ||
-      parsed.qualityMode === "high"
+      parsed.qualityMode === "low" ||
+      parsed.qualityMode === "high" ||
+      parsed.qualityMode === "lossless"
         ? parsed.qualityMode
-        : parsed.preferLossless === false
-          ? "high"
-          : defaults.qualityMode;
+        : parsed.qualityMode === "auto"
+          ? "lossless"
+          : parsed.preferLossless === false
+            ? "high"
+            : defaults.qualityMode;
+    const mobileQualityMode: AudioQuality = normalizeAudioQuality(
+      parsed.mobileQualityMode,
+      defaults.mobileQualityMode,
+    );
     return {
       ...defaults,
       ...parsed,
@@ -1115,12 +1393,14 @@ function loadSettings(): PersistedSettings {
           ? parsed.language.trim()
           : defaults.language,
       qualityMode,
+      mobileQualityMode,
       accentColorSource: normalizeAccentColorSource(parsed.accentColorSource),
       timelineAccentColor:
         parsed.timelineAccentColor !== undefined
           ? Boolean(parsed.timelineAccentColor)
           : defaults.timelineAccentColor,
       playerBarInset: Boolean(parsed.playerBarInset),
+      drawerWidths: normalizeDrawerWidths(parsed.drawerWidths),
       playerFillEdgeEffect: normalizePlayerFillEdgeEffect(
         parsed.playerFillEdgeEffect,
       ),
@@ -1209,6 +1489,17 @@ function loadSettings(): PersistedSettings {
           : (parsed.npFocusMode as string | undefined) === "clean_lyrics"
             ? true
             : defaults.npStandardCleanLyrics,
+      npStandardControlsOnCover:
+        parsed.npStandardControlsOnCover !== undefined
+          ? Boolean(parsed.npStandardControlsOnCover)
+          : defaults.npStandardControlsOnCover,
+      npButtonLayout: normalizeNpButtonLayout(parsed.npButtonLayout),
+      npCustomLayout: normalizeNpCustomLayout(parsed.npCustomLayout),
+      npCustomPresets: normalizeNpCustomPresets(parsed.npCustomPresets),
+      npActivePresetId:
+        typeof parsed.npActivePresetId === "string" && parsed.npActivePresetId.trim()
+          ? parsed.npActivePresetId
+          : null,
       npFocusCoverScale: clampRange(parsed.npFocusCoverScale, 1, 1.35, 1.15),
       npFocusLyricsScale: clampRange(parsed.npFocusLyricsScale, 1, 1.6, 1.25),
       npModernProgressPos: normalizeNpModernProgressPos(parsed.npModernProgressPos),
@@ -1271,6 +1562,8 @@ function loadSettings(): PersistedSettings {
       ),
       lyricsOffsetSec: roundLyricsOffset(Number(parsed.lyricsOffsetSec ?? 0)),
       lyricsTranslateEnabled: Boolean(parsed.lyricsTranslateEnabled),
+      lyricsTranslateProvider: normalizeTranslateProvider(parsed.lyricsTranslateProvider),
+      lyricsTranslateTargetLang: normalizeTranslateTargetLang(parsed.lyricsTranslateTargetLang),
       trackLyricsOverrides: sanitizeTrackLyricsOverrides(
         parsed.trackLyricsOverrides,
       ),
@@ -1392,6 +1685,7 @@ interface AppStore {
   historyIndex: number;
   sidebarCollapsed: boolean;
   drawer: RightDrawerTab;
+  drawerWidths: DrawerWidths;
   nowPlayingOpen: boolean;
   nowPlayingSideMode: NowPlayingSideMode;
   authModalOpen: boolean;
@@ -1400,6 +1694,7 @@ interface AppStore {
   devicesPopoverOpen: boolean;
   appInBackground: boolean;
   contextMenu: TrackContextMenuState | null;
+  settingsModal: SettingsModalContext | null;
 
   // Appearance & Preferences
   language: string;
@@ -1431,6 +1726,12 @@ interface AppStore {
   npFocusExitByButtonOnly: boolean;
   npFocusMode: NowPlayingFocusMode;
   npStandardCleanLyrics: boolean;
+  npStandardControlsOnCover: boolean;
+  npButtonLayout: NowPlayingButtonLayout;
+  npCustomLayout: NpCustomLayoutConfig;
+  npCustomPresets: NpCustomLayoutPreset[];
+  npActivePresetId: string | null;
+  npLayoutEditorOpen: boolean;
   npFocusCoverScale: number;
   npFocusLyricsScale: number;
   npModernProgressPos: NowPlayingModernProgressPos;
@@ -1457,6 +1758,7 @@ interface AppStore {
   backdropEnabled: boolean;
   backdropStyle: BackdropStyle;
   backdropScope: BackdropScope;
+  backdropDimOnPause: boolean;
   waveVisualStyle: WaveVisualStyle;
   waveTitleInvert: boolean;
   waveTitleInvertMode: WaveTitleInvertMode;
@@ -1485,11 +1787,19 @@ interface AppStore {
   waveNoRepeat: boolean;
   uiScale: UiScaleSettings;
   autoDownloadLiked: boolean;
+  autoDownloadMaxSizeMb: number;
+  autoDownloadMaxTracks: number;
+  autoDownloadMaxDurationMin: number;
+  autoDownloadStaleDays: number;
+  autoDownloadQuality: AutoDownloadQuality;
+  winTaskbarCoverPreview: boolean;
   lyricsProviders: LyricsProviderConfig[];
   preferWordSync: boolean;
   simulateWordSync: boolean;
   lyricsOffsetSec: number;
   lyricsTranslateEnabled: boolean;
+  lyricsTranslateProvider: TranslateProviderId;
+  lyricsTranslateTargetLang: string;
   lyricsQuoteModalOpen: boolean;
   trackLyricsOverrides: Record<string, TrackLyricsOverride>;
   globalHotkeys: GlobalHotkeyBinding[];
@@ -1515,6 +1825,7 @@ interface AppStore {
   isBuffering: boolean;
   playbackError: string | null;
   qualityMode: QualityMode;
+  mobileQualityMode: AudioQuality;
   preferLossless: boolean;
   positionSec: number;
   volume: number;
@@ -1537,11 +1848,35 @@ interface AppStore {
   genesisProSyncing: boolean;
   jamStatus: JamConnectionStatus;
   jamError: string | null;
+  jamErrorCode: string | null;
   jamRoomCode: string | null;
-  jamRole: "host" | "guest" | null;
+  jamVersion: number;
+  jamRole: JamMemberRole | null;
+  jamLocalPaused: boolean;
+  jamHostGraceUntilMs: number | null;
   jamMembers: JamMember[];
   jamGuestCanControl: boolean;
-  jamQueue: JamTrack[];
+  jamSettings: JamRoomSettings | null;
+  jamPlayback: JamPlaybackState | null;
+  jamQueue: JamQueueItem[];
+  jamContextQueue: JamTrack[];
+  jamPartyPools: JamPartyPoolSummary[];
+  jamPausedAtQueueEnd: boolean;
+  jamPartyContribute: boolean;
+  jamHistoryCount: number;
+  jamVoteSkipIds: string[];
+  jamClockOffsetMs: number;
+  jamClockRttMs: number;
+  jamDriftMs: number;
+  jamUnavailableTrackId: string | null;
+  jamPublicRooms: JamPublicRoom[];
+  jamPublicRoomsLoading: boolean;
+  jamFriendCode: string | null;
+  jamFriends: JamFriend[];
+  jamIncomingRequests: JamFriend[];
+  jamOutgoingRequests: JamFriend[];
+  jamFriendsLoading: boolean;
+  jamPendingPinCode: string | null;
 
   // Current track & queue
   currentTrack: GenesisTrackSummary;
@@ -1613,6 +1948,8 @@ interface AppStore {
   goForward: () => void;
   toggleSidebar: () => void;
   toggleDrawer: (tab: Exclude<RightDrawerTab, "closed">) => void;
+  setDrawerWidth: (tab: ResizableDrawerTab, width: number, persist?: boolean) => void;
+  resetDrawerWidth: (tab: ResizableDrawerTab) => void;
   setNowPlayingOpen: (open: boolean) => void;
   setNowPlayingSideMode: (mode: NowPlayingSideMode) => void;
   setAuthModalOpen: (open: boolean) => void;
@@ -1620,14 +1957,18 @@ interface AppStore {
   setEqPopoverOpen: (open: boolean) => void;
   setDevicesPopoverOpen: (open: boolean) => void;
   setAppInBackground: (bg: boolean) => void;
+  setDesktopWindowHidden: (hidden: boolean) => void;
   openTrackMenu: (
     track: TrackItem,
     x: number,
     y: number,
     contextTracks?: TrackItem[],
     playbackSource?: PlaybackSource,
+    source?: TrackContextMenuSource,
   ) => void;
   closeTrackMenu: () => void;
+  openSettingsModal: (ctx: SettingsModalContext) => void;
+  closeSettingsModal: () => void;
 
   // Actions — Appearance & Startup
   setAccentMode: (mode: AccentMode) => void;
@@ -1656,6 +1997,19 @@ interface AppStore {
   setNpFocusExitByButtonOnly: (enabled: boolean) => void;
   setNpFocusMode: (mode: NowPlayingFocusMode) => void;
   setNpStandardCleanLyrics: (enabled: boolean) => void;
+  setNpStandardControlsOnCover: (enabled: boolean) => void;
+  setNpButtonLayout: (layout: NowPlayingButtonLayout) => void;
+  resetNpButtonLayout: () => void;
+  setNpCustomLayout: (layout: NpCustomLayoutConfig) => void;
+  saveNpCustomPreset: (name: string, layout?: NpCustomLayoutConfig) => NpCustomLayoutPreset;
+  updateNpCustomPreset: (
+    id: string,
+    patch: { name?: string; layout?: NpCustomLayoutConfig },
+  ) => void;
+  deleteNpCustomPreset: (id: string) => void;
+  applyNpCustomPreset: (id: string) => void;
+  openNpLayoutEditor: () => void;
+  closeNpLayoutEditor: () => void;
   setNpFocusCoverScale: (scale: number) => void;
   setNpFocusLyricsScale: (scale: number) => void;
   setNpModernProgressPos: (pos: NowPlayingModernProgressPos) => void;
@@ -1680,6 +2034,7 @@ interface AppStore {
   setBackdropEnabled: (enabled: boolean) => void;
   setBackdropStyle: (style: BackdropStyle) => void;
   setBackdropScope: (scope: BackdropScope) => void;
+  setBackdropDimOnPause: (enabled: boolean) => void;
   setWaveVisualStyle: (style: WaveVisualStyle) => void;
   setWaveTitleInvert: (enabled: boolean) => void;
   setWaveTitleInvertMode: (mode: WaveTitleInvertMode) => void;
@@ -1693,12 +2048,20 @@ interface AppStore {
   setUiScale: (patch: Partial<UiScaleSettings>) => void;
   resetUiScale: () => void;
   setAutoDownloadLiked: (enabled: boolean) => void;
+  setAutoDownloadMaxSizeMb: (mb: number) => void;
+  setAutoDownloadMaxTracks: (count: number) => void;
+  setAutoDownloadMaxDurationMin: (min: number) => void;
+  setAutoDownloadStaleDays: (days: number) => void;
+  setAutoDownloadQuality: (quality: AutoDownloadQuality) => void;
+  setWinTaskbarCoverPreview: (enabled: boolean) => void;
   moveLyricsProvider: (id: LyricsProviderId, dir: -1 | 1) => void;
   toggleLyricsProvider: (id: LyricsProviderId) => void;
   setPreferWordSync: (prefer: boolean) => void;
   setSimulateWordSync: (simulate: boolean) => void;
   setLyricsOffsetSec: (offsetSec: number) => void;
   setLyricsTranslateEnabled: (enabled: boolean) => void;
+  setLyricsTranslateProvider: (provider: TranslateProviderId) => void;
+  setLyricsTranslateTargetLang: (lang: string) => void;
   setLyricsQuoteModalOpen: (open: boolean) => void;
   setTrackLyricsOverride: (
     track: {
@@ -1764,6 +2127,7 @@ interface AppStore {
 
   // Actions — Audio
   setQualityMode: (mode: QualityMode) => void;
+  setMobileQualityMode: (mode: AudioQuality) => void;
   setPreferLossless: (prefer: boolean) => void;
   toggleShuffle: () => void;
   setRepeatMode: (mode: RepeatMode) => void;
@@ -1781,12 +2145,32 @@ interface AppStore {
   toggleCarModeBluetoothDevice: (device: { id: string; name: string }) => void;
   removeCarModeBluetoothDevice: (deviceId: string) => void;
   setJamModalOpen: (open: boolean) => void;
+  openJamPanel: () => void;
   setJamRelayUrl: (url: string) => void;
-  createJamRoom: () => Promise<void>;
-  joinJamRoom: (roomCode: string) => void;
+  createJamRoom: (settings?: JamRoomSettingsInput) => Promise<void>;
+  joinJamRoom: (roomCodeOrUrl: string, pin?: string | null) => void;
+  clearJamPendingPin: () => void;
   leaveJamRoom: () => void;
+  closeJamRoom: () => void;
   addCurrentTrackToJamQueue: () => void;
+  addTrackToJamQueue: (track: TrackItem) => void;
+  removeJamQueueItem: (uid: string) => void;
+  reorderJamQueueItem: (uid: string, toIndex: number) => void;
+  playJamQueueItemNow: (uid: string) => void;
+  voteSkipJamTrack: () => void;
   setJamGuestCanControl: (allowed: boolean) => void;
+  setJamPartyContribute: (enabled: boolean) => void;
+  updateJamRoomSettings: (settings: JamRoomSettingsInput) => void;
+  setJamMemberRole: (targetClientId: string, role: "dj" | "guest") => void;
+  kickJamMember: (targetClientId: string) => void;
+  banJamMember: (targetClientId: string) => void;
+  transferJamHost: (targetClientId: string) => void;
+  loadPublicJamRooms: () => Promise<void>;
+  loadJamFriends: () => Promise<void>;
+  sendJamFriendRequest: (params: { query?: string; targetUserId?: string }) => Promise<{ ok: boolean; error?: string; status?: string; alreadyFriends?: boolean }>;
+  respondJamFriendRequest: (userId: string, action: "accept" | "decline") => Promise<void>;
+  removeJamFriend: (userId: string) => Promise<void>;
+  handleJamInviteDeepLink: (rawUrl: string) => boolean;
   refreshGenesisProStatus: () => Promise<void>;
   syncGenesisProWithYandex: () => Promise<{ ok: boolean; error?: string }>;
   startGenesisProCheckout: (email: string) => Promise<{ ok: boolean; error?: string }>;
@@ -1912,7 +2296,11 @@ interface AppStore {
   setLikedPlaylists: (playlists: PlaylistItem[]) => void;
   setLikedAlbums: (albums: AlbumSummary[]) => void;
   setOfflineTracks: (tracks: TrackItem[]) => void;
-  downloadTrackOffline: (track: TrackItem) => Promise<void>;
+  downloadTrackOffline: (
+    track: TrackItem,
+    opts?: { auto?: boolean },
+  ) => Promise<void>;
+  pruneAutoDownloadedTracks: () => Promise<void>;
   toggleBatchDownload: (key: string, tracks: TrackItem[]) => void;
   stopBatchDownload: () => void;
   removeOfflineTrack: (trackId: string) => Promise<void>;
@@ -2195,6 +2583,13 @@ function reportLocalStateToYnison(
   overrides?: { paused?: boolean; progressMs?: number; forceActive?: boolean },
 ) {
   if (!isTauriRuntime()) return;
+  if (
+    s.jamStatus === "connected" ||
+    s.jamStatus === "connecting" ||
+    s.jamStatus === "reconnecting"
+  ) {
+    return;
+  }
   const ourId = s.bootstrap?.deviceId;
   if (
     !shouldEmitReportLocalState({
@@ -2299,20 +2694,21 @@ let offlineHandledSeq = 0;
 let playbackStartedSeq = 0;
 let lastRequestedStartSec = 0;
 
-function resolvePreferLossless(
+function resolveEffectiveQuality(
   mode: QualityMode,
-  fallbackPreferLossless: boolean,
-): boolean {
-  if (mode === "lossless") return true;
-  if (mode === "high") return false;
-  if (typeof window !== "undefined" && window.AndroidNetwork?.isWifi) {
+  mobileMode: AudioQuality,
+  _fallbackPreferLossless?: boolean,
+): AudioQuality {
+  if (isMobilePlatform() && typeof window !== "undefined" && window.AndroidNetwork?.isWifi) {
     try {
-      return window.AndroidNetwork.isWifi();
+      return window.AndroidNetwork.isWifi()
+        ? normalizeAudioQuality(mode, "lossless")
+        : normalizeAudioQuality(mobileMode, "high");
     } catch {
-      return fallbackPreferLossless;
+      return normalizeAudioQuality(mode, "lossless");
     }
   }
-  return fallbackPreferLossless;
+  return normalizeAudioQuality(mode, "lossless");
 }
 
 const prefetchedLyricsKeys = new Set<string>();
@@ -2491,6 +2887,8 @@ function applyAccentCss(
   }
 }
 
+let desktopWindowHidden = false;
+
 export const useAppStore = create<AppStore>((set, get) => {
   const initialSettings = loadSettings();
   const initialPinsState = loadPinnedItemsState();
@@ -2518,11 +2916,554 @@ export const useAppStore = create<AppStore>((set, get) => {
   }
   let lastAppliedAudioOutputId: string | null = null;
   let carModeAutoTriggeredById: string | null = null;
-  let applyingRemoteJamState = false;
-  let lastJamBroadcastAtMs = 0;
-  let lastJamTrackId = "";
-  let lastJamPlaying = false;
-  let lastJamPosSec = 0;
+  const JAM_FRIENDS_CACHE_KEY = "genesis.jam.friends.v1";
+  const loadCachedJamFriends = (): { friendCode: string | null; friends: JamFriend[] } => {
+    try {
+      const raw = typeof localStorage !== "undefined" ? localStorage.getItem(JAM_FRIENDS_CACHE_KEY) : null;
+      if (!raw) return { friendCode: null, friends: [] };
+      const parsed = JSON.parse(raw) as { friendCode?: string | null; friends?: JamFriend[] };
+      return {
+        friendCode: typeof parsed.friendCode === "string" ? parsed.friendCode : null,
+        friends: Array.isArray(parsed.friends) ? parsed.friends : [],
+      };
+    } catch {
+      return { friendCode: null, friends: [] };
+    }
+  };
+  const saveCachedJamFriends = (friendCode: string | null, friends: JamFriend[]) => {
+    try {
+      if (typeof localStorage !== "undefined") {
+        localStorage.setItem(JAM_FRIENDS_CACHE_KEY, JSON.stringify({ friendCode, friends }));
+      }
+    } catch {
+      // ignore storage errors
+    }
+  };
+  const cachedFriends = loadCachedJamFriends();
+
+  type JamContextSource =
+    | { kind: "wave"; stationId: string; sessionId: string | null; lastTrackId: string | null }
+    | { kind: "finite"; tracks: JamTrack[]; cursor: number };
+
+  let jamRemoteApplyDepth = 0;
+  let lastAppliedRemoteVersion = 0;
+  let jamApplyToken = 0;
+  let lastJamHardSeekAtMs = 0;
+  let lastJamTrackRecoveryAtMs = 0;
+  let lastJamPrefetchedTrackId: string | null = null;
+  let wasJamBuffering = false;
+  let initialHostStateSentForRoom = "";
+  let savedLocalRepeatBeforeJam: RepeatMode | null = null;
+  let jamHostSource: JamContextSource | null = null;
+  let hostSourceGen = 0;
+  let hostContextRefillInFlight = false;
+  let lastHostRefillAtMs = 0;
+  let jamPartySource: JamContextSource | null = null;
+  let partySourceGen = 0;
+  let partyPoolSyncedForRoomKey = "";
+  let partyPoolSyncInFlight = false;
+  let lastPartyRefillAtMs = 0;
+
+  const isStreamableJamTrack = (tr: { id?: string | null } | null | undefined): boolean =>
+    Boolean(tr?.id && tr.id !== "idle" && !tr.id.startsWith("local:"));
+
+  const resetJamSyncWatermarks = () => {
+    lastAppliedRemoteVersion = 0;
+    jamApplyToken += 1;
+    lastJamHardSeekAtMs = 0;
+    lastJamTrackRecoveryAtMs = 0;
+    lastJamPrefetchedTrackId = null;
+    wasJamBuffering = false;
+    initialHostStateSentForRoom = "";
+    jamHostSource = null;
+    hostSourceGen += 1;
+    hostContextRefillInFlight = false;
+    lastHostRefillAtMs = 0;
+    jamPartySource = null;
+    partySourceGen += 1;
+    partyPoolSyncedForRoomKey = "";
+    partyPoolSyncInFlight = false;
+    lastPartyRefillAtMs = 0;
+    audioEngine.setPlaybackRate(1.0);
+  };
+
+  const canControlJamPlayback = (s: AppStore): boolean => {
+    if (s.jamStatus !== "connected") return false;
+    if (s.jamRole === "host" || s.jamRole === "dj") return true;
+    if (s.jamSettings?.mode === "radio") return false;
+    return s.jamGuestCanControl;
+  };
+
+  const trackItemToJamTrack = (tr: TrackItem): JamTrack => ({
+    id: tr.id,
+    title: tr.title,
+    artist: tr.artist,
+    album: tr.album,
+    albumId: tr.albumId ?? null,
+    durationSec: tr.durationMs > 0 ? tr.durationMs / 1000 : 0,
+    coverUrl: tr.coverUrl ?? null,
+  });
+
+  const buildUpcomingContextTracks = (
+    list: TrackItem[] | undefined,
+    fallbackQueue: TrackItem[],
+    currentId: string,
+  ): JamTrack[] => {
+    const src = (list && list.length > 0 ? list : fallbackQueue).filter(isStreamableJamTrack);
+    if (!src || src.length === 0) return [];
+    const idx = src.findIndex((t) => t.id === currentId);
+    const upcoming = idx >= 0 ? src.slice(idx + 1, idx + 31) : src.slice(0, 30);
+    return upcoming.filter((t) => t.id !== currentId).map(trackItemToJamTrack);
+  };
+
+  const captureHostSourceFromState = (
+    s: AppStore,
+    list: TrackItem[] | undefined,
+    currentId: string,
+    fromWave?: boolean,
+  ): void => {
+    hostSourceGen += 1;
+    const isWave = fromWave !== undefined ? fromWave : s.waveActive;
+    if (isWave) {
+      jamHostSource = {
+        kind: "wave",
+        stationId: s.waveStationId || "user:onyourwave",
+        sessionId: s.waveSessionId ?? null,
+        lastTrackId: currentId || null,
+      };
+      return;
+    }
+    const srcList = (list && list.length > 0 ? list : s.queue)
+      .filter(isStreamableJamTrack)
+      .map(trackItemToJamTrack);
+    if (srcList.length === 0) {
+      jamHostSource = null;
+      return;
+    }
+    const idx = srcList.findIndex((t) => t.id === currentId);
+    const cursor = idx >= 0 ? Math.min(srcList.length, idx + 31) : Math.min(srcList.length, 30);
+    jamHostSource = { kind: "finite", tracks: srcList, cursor };
+  };
+
+  const captureLocalPartySource = (s: AppStore): void => {
+    partySourceGen += 1;
+    const streamable = s.queue.filter(isStreamableJamTrack).map(trackItemToJamTrack);
+    if (s.waveActive) {
+      jamPartySource = {
+        kind: "wave",
+        stationId: s.waveStationId || "user:onyourwave",
+        sessionId: s.waveSessionId ?? null,
+        lastTrackId: streamable[streamable.length - 1]?.id ?? (isStreamableJamTrack(s.currentTrack) ? s.currentTrack.id : null),
+      };
+      return;
+    }
+    if (streamable.length > 0) {
+      jamPartySource = { kind: "finite", tracks: streamable, cursor: 0 };
+      return;
+    }
+    jamPartySource = null;
+  };
+
+  const fetchWaveBatchForJam = async (
+    stationId: string,
+    lastTrackId: string | null,
+    sessionId: string | null,
+  ): Promise<{ tracks: JamTrack[]; sessionId: string | null; stationId: string }> => {
+    if (!isTauriRuntime()) return { tracks: [], sessionId, stationId };
+    const callOnce = async (targetStation: string, targetSession: string | null, createSession: boolean) => {
+      const batch = await tauriApi.getWaveTracks(targetStation, lastTrackId, {
+        sessionId: targetSession,
+        createSession,
+      });
+      const tracks = (batch.tracks || [])
+        .filter(isStreamableJamTrack)
+        .map(trackItemToJamTrack);
+      return {
+        tracks,
+        sessionId: batch.radioSessionId ?? targetSession,
+        stationId: batch.stationId || targetStation,
+      };
+    };
+
+    try {
+      const first = await callOnce(stationId, sessionId, !sessionId);
+      if (first.tracks.length > 0) return first;
+      if (sessionId) {
+        const recreated = await callOnce(stationId, null, true);
+        if (recreated.tracks.length > 0) return recreated;
+      }
+      if (stationId !== "user:onyourwave") {
+        return await callOnce("user:onyourwave", null, true);
+      }
+      return first;
+    } catch {
+      if (stationId !== "user:onyourwave") {
+        try {
+          return await callOnce("user:onyourwave", null, true);
+        } catch {
+          return { tracks: [], sessionId: null, stationId: "user:onyourwave" };
+        }
+      }
+      return { tracks: [], sessionId: null, stationId };
+    }
+  };
+
+  const refillHostContextIfNeeded = async (opts?: {
+    force?: boolean;
+    autoAdvanceIfPaused?: boolean;
+    lastTrackIdHint?: string | null;
+  }): Promise<void> => {
+    const s = get();
+    if (s.jamStatus !== "connected" || s.jamRole !== "host") return;
+    const roomMode = s.jamSettings?.mode ?? "party";
+    if (roomMode === "round_robin") return;
+    if (hostContextRefillInFlight) return;
+    const now = Date.now();
+    if (!opts?.force && now - lastHostRefillAtMs < 3500) return;
+
+    const repeatMode: JamRepeatMode = s.jamSettings?.repeatMode ?? "off";
+    const autoAdvance = Boolean(opts?.autoAdvanceIfPaused);
+
+    if (jamHostSource?.kind === "wave") {
+      if (!opts?.force && s.jamContextQueue.length > 3) return;
+      hostContextRefillInFlight = true;
+      lastHostRefillAtMs = now;
+      const gen = hostSourceGen;
+      try {
+        const seed =
+          s.jamContextQueue[s.jamContextQueue.length - 1]?.id ??
+          jamHostSource.lastTrackId ??
+          s.jamPlayback?.track?.id ??
+          null;
+        const res = await fetchWaveBatchForJam(
+          jamHostSource.stationId,
+          seed,
+          jamHostSource.sessionId,
+        );
+        const latest = get();
+        if (
+          gen !== hostSourceGen ||
+          latest.jamStatus !== "connected" ||
+          latest.jamRole !== "host" ||
+          (latest.jamSettings?.mode ?? "party") === "round_robin"
+        ) {
+          return;
+        }
+        if (res.tracks.length > 0) {
+          jamHostSource = {
+            kind: "wave",
+            stationId: res.stationId,
+            sessionId: res.sessionId,
+            lastTrackId: res.tracks[res.tracks.length - 1].id,
+          };
+          jamClient.sendContextAppend(res.tracks, { autoAdvanceIfPaused: autoAdvance });
+        }
+      } finally {
+        hostContextRefillInFlight = false;
+      }
+      return;
+    }
+
+    if (jamHostSource?.kind === "finite") {
+      // If playlist has more unsent tracks (> 30 tracks), append next slice early
+      if (jamHostSource.cursor < jamHostSource.tracks.length) {
+        if (!opts?.force && s.jamContextQueue.length > 5) return;
+        const slice = jamHostSource.tracks.slice(
+          jamHostSource.cursor,
+          jamHostSource.cursor + 25,
+        );
+        jamHostSource.cursor += slice.length;
+        lastHostRefillAtMs = now;
+        if (slice.length > 0) {
+          jamClient.sendContextAppend(slice, { autoAdvanceIfPaused: autoAdvance });
+        }
+        return;
+      }
+
+      // Finite playlist/album reached the end: wait until contextQueue is empty
+      if (s.jamContextQueue.length > 0) return;
+      if (!opts?.force) {
+        const pb = s.jamPlayback;
+        const dur = pb?.track?.durationSec || s.currentTrack.durationSec || 0;
+        const remaining = dur > 0 ? dur - s.positionSec : 0;
+        if (!pb?.isPlaying || remaining > 20) return;
+      }
+
+      if (repeatMode === "one") return;
+
+      if (repeatMode === "all" && jamHostSource.tracks.length > 0) {
+        const loopSlice = jamHostSource.tracks.slice(0, 30);
+        jamHostSource.cursor = loopSlice.length;
+        lastHostRefillAtMs = now;
+        jamClient.sendContextAppend(loopSlice, {
+          allowDuplicates: true,
+          autoAdvanceIfPaused: autoAdvance,
+        });
+        return;
+      }
+
+      // repeatMode === "off": automatically transition to infinite Wave by last track (`track:<id>`)
+      hostContextRefillInFlight = true;
+      lastHostRefillAtMs = now;
+      const gen = hostSourceGen;
+      try {
+        const seedId =
+          opts?.lastTrackIdHint ||
+          s.jamPlayback?.track?.id ||
+          jamHostSource.tracks[jamHostSource.tracks.length - 1]?.id ||
+          null;
+        const stationId = seedId ? `track:${seedId}` : "user:onyourwave";
+        const res = await fetchWaveBatchForJam(stationId, seedId, null);
+        const latest = get();
+        if (
+          gen !== hostSourceGen ||
+          latest.jamStatus !== "connected" ||
+          latest.jamRole !== "host" ||
+          (latest.jamSettings?.mode ?? "party") === "round_robin"
+        ) {
+          return;
+        }
+        if (res.tracks.length > 0) {
+          jamHostSource = {
+            kind: "wave",
+            stationId: res.stationId,
+            sessionId: res.sessionId,
+            lastTrackId: res.tracks[res.tracks.length - 1].id,
+          };
+          jamClient.sendContextAppend(res.tracks, { autoAdvanceIfPaused: autoAdvance });
+        }
+      } finally {
+        hostContextRefillInFlight = false;
+      }
+      return;
+    }
+
+    // No host source yet, only refill on explicit fallback
+    if (!opts?.force) return;
+    hostContextRefillInFlight = true;
+    lastHostRefillAtMs = now;
+    const gen = hostSourceGen;
+    try {
+      const seedId = opts?.lastTrackIdHint || s.jamPlayback?.track?.id || null;
+      const stationId = seedId ? `track:${seedId}` : "user:onyourwave";
+      const res = await fetchWaveBatchForJam(stationId, seedId, null);
+      const latest = get();
+      if (
+        gen !== hostSourceGen ||
+        latest.jamStatus !== "connected" ||
+        latest.jamRole !== "host" ||
+        (latest.jamSettings?.mode ?? "party") === "round_robin"
+      ) {
+        return;
+      }
+      if (res.tracks.length > 0) {
+        jamHostSource = {
+          kind: "wave",
+          stationId: res.stationId,
+          sessionId: res.sessionId,
+          lastTrackId: res.tracks[res.tracks.length - 1].id,
+        };
+        jamClient.sendContextAppend(res.tracks, { autoAdvanceIfPaused: autoAdvance });
+      }
+    } finally {
+      hostContextRefillInFlight = false;
+    }
+  };
+
+  const syncLocalPartyPool = async (opts: {
+    mode: "replace" | "append";
+    force?: boolean;
+    autoAdvanceIfPaused?: boolean;
+  }): Promise<void> => {
+    const s = get();
+    if (s.jamStatus !== "connected") return;
+    if ((s.jamSettings?.mode ?? "party") !== "party") return;
+    if (!s.jamPartyContribute) return;
+    if (partyPoolSyncInFlight) return;
+    const now = Date.now();
+    if (opts.mode === "append" && !opts.force && now - lastPartyRefillAtMs < 3500) return;
+
+    partyPoolSyncInFlight = true;
+    lastPartyRefillAtMs = now;
+    const playingId = s.jamPlayback?.track?.id ?? "";
+    const autoAdvance = Boolean(opts.autoAdvanceIfPaused);
+    const repeatMode: JamRepeatMode = s.jamSettings?.repeatMode ?? "off";
+
+    try {
+      if (opts.mode === "replace") {
+        if (!jamPartySource) {
+          captureLocalPartySource(s);
+        }
+        if (jamPartySource?.kind === "finite" && jamPartySource.tracks.length > 0) {
+          const slice = jamPartySource.tracks
+            .slice(0, 20)
+            .filter((t) => t.id !== playingId);
+          jamPartySource.cursor = Math.min(jamPartySource.tracks.length, 20);
+          if (slice.length > 0) {
+            jamClient.sendPartyPoolSync({
+              tracks: slice,
+              sourceKind: "playlist",
+              mode: "replace",
+              enabled: true,
+              autoAdvanceIfPaused: autoAdvance,
+            });
+            return;
+          }
+        }
+
+        // Local queue empty (or wave active) -> use local wave queue tracks or fetch My Wave
+        const localWaveQueue = s.waveActive
+          ? s.queue.filter(isStreamableJamTrack).map(trackItemToJamTrack).filter((t) => t.id !== playingId).slice(0, 20)
+          : [];
+        if (localWaveQueue.length > 0) {
+          jamPartySource = {
+            kind: "wave",
+            stationId: s.waveStationId || "user:onyourwave",
+            sessionId: s.waveSessionId ?? null,
+            lastTrackId: localWaveQueue[localWaveQueue.length - 1].id,
+          };
+          jamClient.sendPartyPoolSync({
+            tracks: localWaveQueue,
+            sourceKind: "wave",
+            mode: "replace",
+            enabled: true,
+            autoAdvanceIfPaused: autoAdvance,
+          });
+          return;
+        }
+
+        const stationId =
+          jamPartySource?.kind === "wave" ? jamPartySource.stationId : "user:onyourwave";
+        const sessionId = jamPartySource?.kind === "wave" ? jamPartySource.sessionId : null;
+        const gen = partySourceGen;
+        const res = await fetchWaveBatchForJam(stationId, null, sessionId);
+        const latest = get();
+        if (
+          gen !== partySourceGen ||
+          latest.jamStatus !== "connected" ||
+          (latest.jamSettings?.mode ?? "party") !== "party" ||
+          !latest.jamPartyContribute
+        ) {
+          return;
+        }
+        const filtered = res.tracks.filter((t) => t.id !== playingId);
+        if (filtered.length > 0) {
+          jamPartySource = {
+            kind: "wave",
+            stationId: res.stationId,
+            sessionId: res.sessionId,
+            lastTrackId: filtered[filtered.length - 1].id,
+          };
+          jamClient.sendPartyPoolSync({
+            tracks: filtered,
+            sourceKind: "wave",
+            mode: "replace",
+            enabled: true,
+            autoAdvanceIfPaused: autoAdvance,
+          });
+        }
+        return;
+      }
+
+      // mode === "append" (pool running low)
+      if (jamPartySource?.kind === "finite") {
+        if (jamPartySource.cursor < jamPartySource.tracks.length) {
+          const slice = jamPartySource.tracks.slice(
+            jamPartySource.cursor,
+            jamPartySource.cursor + 20,
+          );
+          jamPartySource.cursor += slice.length;
+          if (slice.length > 0) {
+            jamClient.sendPartyPoolSync({
+              tracks: slice,
+              sourceKind: "playlist",
+              mode: "append",
+              enabled: true,
+              autoAdvanceIfPaused: autoAdvance,
+            });
+            return;
+          }
+        }
+        if (repeatMode === "all" && jamPartySource.tracks.length > 0) {
+          const loopSlice = jamPartySource.tracks.slice(0, 20);
+          jamPartySource.cursor = loopSlice.length;
+          jamClient.sendPartyPoolSync({
+            tracks: loopSlice,
+            sourceKind: "playlist",
+            mode: "append",
+            enabled: true,
+            allowDuplicates: true,
+            autoAdvanceIfPaused: autoAdvance,
+          });
+          return;
+        }
+        // Transition finite participant pool to Wave by their last track
+        const seedId = jamPartySource.tracks[jamPartySource.tracks.length - 1]?.id ?? null;
+        const stationId = seedId ? `track:${seedId}` : "user:onyourwave";
+        const gen = partySourceGen;
+        const res = await fetchWaveBatchForJam(stationId, seedId, null);
+        const latest = get();
+        if (
+          gen !== partySourceGen ||
+          latest.jamStatus !== "connected" ||
+          (latest.jamSettings?.mode ?? "party") !== "party" ||
+          !latest.jamPartyContribute
+        ) {
+          return;
+        }
+        if (res.tracks.length > 0) {
+          jamPartySource = {
+            kind: "wave",
+            stationId: res.stationId,
+            sessionId: res.sessionId,
+            lastTrackId: res.tracks[res.tracks.length - 1].id,
+          };
+          jamClient.sendPartyPoolSync({
+            tracks: res.tracks,
+            sourceKind: "wave",
+            mode: "append",
+            enabled: true,
+            autoAdvanceIfPaused: autoAdvance,
+          });
+        }
+        return;
+      }
+
+      // Wave refill (or no source yet -> user:onyourwave)
+      const stationId =
+        jamPartySource?.kind === "wave" ? jamPartySource.stationId : "user:onyourwave";
+      const sessionId = jamPartySource?.kind === "wave" ? jamPartySource.sessionId : null;
+      const lastId = jamPartySource?.kind === "wave" ? jamPartySource.lastTrackId : null;
+      const gen = partySourceGen;
+      const res = await fetchWaveBatchForJam(stationId, lastId, sessionId);
+      const latest = get();
+      if (
+        gen !== partySourceGen ||
+        latest.jamStatus !== "connected" ||
+        (latest.jamSettings?.mode ?? "party") !== "party" ||
+        !latest.jamPartyContribute
+      ) {
+        return;
+      }
+      if (res.tracks.length > 0) {
+        jamPartySource = {
+          kind: "wave",
+          stationId: res.stationId,
+          sessionId: res.sessionId,
+          lastTrackId: res.tracks[res.tracks.length - 1].id,
+        };
+        jamClient.sendPartyPoolSync({
+          tracks: res.tracks,
+          sourceKind: "wave",
+          mode: "append",
+          enabled: true,
+          autoAdvanceIfPaused: autoAdvance,
+        });
+      }
+    } finally {
+      partyPoolSyncInFlight = false;
+    }
+  };
 
   const buildLocalJamTrack = (s: AppStore): JamTrack | null => {
     if (!s.currentTrack || s.currentTrack.id === "idle") return null;
@@ -2537,82 +3478,310 @@ export const useAppStore = create<AppStore>((set, get) => {
     };
   };
 
+  const triggerJamTrackLoad = (
+    track: JamTrack,
+    pb: JamPlaybackState,
+    pbVersion: number,
+    applyToken: number,
+    targetPos: number,
+  ) => {
+    lastJamPrefetchedTrackId = null;
+    const item: TrackItem = {
+      id: track.id,
+      title: track.title,
+      artist: track.artist,
+      album: track.album,
+      albumId: track.albumId,
+      durationMs: Math.round((track.durationSec || 0) * 1000),
+      coverUrl: track.coverUrl,
+      available: true,
+      explicit: false,
+      accentColor: null,
+      artists: [],
+    };
+    const s = get();
+    // Hold jamRemoteApplyDepth ONLY synchronously while entering playTrack so it bypasses the
+    // Jam user-action guard without blocking togglePlay() or jamSyncInterval during stream loading.
+    jamRemoteApplyDepth += 1;
+    let loadPromise: Promise<void>;
+    try {
+      loadPromise = s.playTrack(item, undefined, { autoplay: pb.isPlaying, startSec: targetPos });
+    } finally {
+      jamRemoteApplyDepth = Math.max(0, jamRemoteApplyDepth - 1);
+    }
+    void loadPromise.then(() => {
+      const cur = get();
+      if (cur.jamStatus !== "connected") return;
+      const latestPb = cur.jamPlayback;
+      if (!latestPb?.isPlaying || cur.jamLocalPaused) {
+        audioEngine.setPlaybackRate(1.0);
+        audioEngine.pause();
+        return;
+      }
+      if (
+        applyToken !== jamApplyToken ||
+        (pbVersion > 0 && lastAppliedRemoteVersion !== pbVersion) ||
+        cur.currentTrack.id !== track.id
+      ) {
+        return;
+      }
+      const postTarget = computeJamTargetPositionSec(
+        latestPb,
+        Date.now(),
+        jamClient.getServerClockOffsetMs(),
+      );
+      const livePos = audioEngine.currentTime();
+      if (Math.abs((Number.isFinite(livePos) ? livePos : cur.positionSec || 0) - postTarget) > 0.6) {
+        audioEngine.seek(postTarget);
+        lastJamHardSeekAtMs = Date.now();
+      }
+      if (latestPb.isPlaying && !cur.isPlaying) {
+        void audioEngine.play().catch(() => {});
+      }
+    });
+  };
+
   jamClient.setCallbacks({
-    onStatusChange: (status, error) => {
-      set({
+    onStatusChange: (status, error, errorCode) => {
+      if (status === "disconnected" || status === "error" || status === "reconnecting") {
+        resetJamSyncWatermarks();
+      }
+      const restoredRepeat =
+        status === "disconnected" && savedLocalRepeatBeforeJam !== null
+          ? savedLocalRepeatBeforeJam
+          : undefined;
+      if (status === "disconnected") {
+        savedLocalRepeatBeforeJam = null;
+      }
+      set((prev) => ({
         jamStatus: status,
         jamError: error ?? null,
+        jamErrorCode: errorCode ?? null,
+        ...(restoredRepeat !== undefined ? { repeat: restoredRepeat } : {}),
+        ...(errorCode === "invalid_pin" && prev.jamRoomCode
+          ? { jamPendingPinCode: prev.jamRoomCode }
+          : {}),
         ...(status === "disconnected"
           ? {
               jamRoomCode: null,
+              jamVersion: 0,
               jamRole: null,
+              jamLocalPaused: false,
+              jamHostGraceUntilMs: null,
               jamMembers: [],
               jamGuestCanControl: false,
+              jamSettings: null,
+              jamPlayback: null,
               jamQueue: [],
+              jamContextQueue: [],
+              jamPartyPools: [],
+              jamPausedAtQueueEnd: false,
+              jamHistoryCount: 0,
+              jamVoteSkipIds: [],
+              jamClockOffsetMs: 0,
+              jamClockRttMs: 0,
+              jamDriftMs: 0,
+              jamUnavailableTrackId: null,
+              jamPendingPinCode: null,
             }
           : {}),
+      }));
+      if (status === "disconnected") {
+        window.setTimeout(() => {
+          void get().loadPublicJamRooms();
+          void get().loadJamFriends();
+        }, 350);
+      }
+    },
+    onClockSync: (stats) => {
+      set({
+        jamClockOffsetMs: stats.offsetMs,
+        jamClockRttMs: stats.rttMs,
       });
     },
     onRoomState: (roomState: JamRoomState, serverClockOffsetMs: number) => {
       const clientId = jamClient.getClientId();
       const myMember = roomState.members.find((m) => m.id === clientId);
-      const role: "host" | "guest" =
+      const role: JamMemberRole =
         roomState.hostId === clientId ? "host" : myMember?.role ?? "guest";
-      set({
+      const normalizedQueue = (roomState.queue || []).map((item, idx) =>
+        normalizeJamQueueItem(item, idx),
+      );
+      const settings = roomState.settings ?? null;
+      const guestCanControl = settings?.guestCanControl ?? roomState.guestCanControl;
+      const roomVersion =
+        typeof roomState.version === "number"
+          ? roomState.version
+          : roomState.playback?.version ?? roomState.playback?.seq ?? 0;
+      const prevState = get();
+      const prevRole = prevState.jamRole;
+      const prevPbTrackId = prevState.jamPlayback?.track?.id ?? "";
+      const nextPbTrackId = roomState.playback?.track?.id ?? "";
+      const roomRepeatMode: RepeatMode | undefined =
+        settings?.repeatMode === "off" ||
+        settings?.repeatMode === "all" ||
+        settings?.repeatMode === "one"
+          ? settings.repeatMode
+          : undefined;
+      if (savedLocalRepeatBeforeJam === null) {
+        savedLocalRepeatBeforeJam = prevState.repeat;
+      }
+
+      const becameHost = role === "host" && prevRole !== "host";
+      const canControlNow =
+        role === "host" ||
+        role === "dj" ||
+        ((settings?.mode ?? "party") !== "radio" && guestCanControl);
+
+      set((prev) => ({
         jamRoomCode: roomState.roomCode,
+        jamVersion: roomVersion,
         jamRole: role,
+        ...(canControlNow && prev.jamLocalPaused ? { jamLocalPaused: false } : {}),
+        jamHostGraceUntilMs: roomState.hostGraceUntilMs ?? null,
         jamMembers: roomState.members,
-        jamGuestCanControl: roomState.guestCanControl,
-        jamQueue: roomState.queue,
-      });
+        jamGuestCanControl: guestCanControl,
+        jamSettings: settings,
+        jamPlayback: roomState.playback ?? null,
+        jamQueue: normalizedQueue,
+        jamContextQueue: Array.isArray(roomState.contextQueue) ? roomState.contextQueue : [],
+        jamPartyPools: Array.isArray(roomState.partyPools) ? roomState.partyPools : [],
+        jamPausedAtQueueEnd: Boolean(roomState.pausedAtQueueEnd),
+        jamHistoryCount: typeof roomState.historyCount === "number" ? roomState.historyCount : 0,
+        jamVoteSkipIds: roomState.voteSkipIds ?? [],
+        ...(roomRepeatMode !== undefined ? { repeat: roomRepeatMode } : {}),
+        jamUnavailableTrackId:
+          prevPbTrackId !== nextPbTrackId ? null : prev.jamUnavailableTrackId,
+        jamPendingPinCode: null,
+        jamError: null,
+        jamErrorCode: null,
+      }));
+
+      // Clear stale host source if demoted from host; initialize fresh source when promoted to host
+      if (prevRole === "host" && role !== "host") {
+        jamHostSource = null;
+        hostSourceGen += 1;
+      } else if (becameHost && !jamHostSource) {
+        const ctx = Array.isArray(roomState.contextQueue) ? roomState.contextQueue : [];
+        if (ctx.length > 0) {
+          jamHostSource = { kind: "finite", tracks: ctx.slice(), cursor: ctx.length };
+        } else if (roomState.playback?.track) {
+          jamHostSource = {
+            kind: "wave",
+            stationId: `track:${roomState.playback.track.id}`,
+            sessionId: null,
+            lastTrackId: roomState.playback.track.id,
+          };
+        }
+      }
+
+      const roomMode = settings?.mode ?? "party";
+      // Auto-contribute local context (or My Wave) when entering Party mode
+      const partySyncKey = `${roomState.roomCode}:${roomMode}`;
+      if (roomMode === "party" && partyPoolSyncedForRoomKey !== partySyncKey) {
+        partyPoolSyncedForRoomKey = partySyncKey;
+        const curState = get();
+        if (curState.jamPartyContribute) {
+          void syncLocalPartyPool({ mode: "replace" });
+        } else {
+          jamClient.sendPartyPoolSync({ enabled: false, tracks: [], mode: "replace" });
+        }
+      } else if (roomMode !== "party" && partyPoolSyncedForRoomKey) {
+        partyPoolSyncedForRoomKey = "";
+      }
 
       const pb = roomState.playback;
-      if (!pb || pb.updatedById === clientId) return;
-      if (role === "host" && !roomState.guestCanControl) return;
+      // Host immediately seeds the room with current local track & upcoming context queue
+      if (!pb && role === "host" && initialHostStateSentForRoom !== roomState.roomCode) {
+        initialHostStateSentForRoom = roomState.roomCode;
+        const cur = get();
+        const localTrack = buildLocalJamTrack(cur);
+        if (localTrack && isStreamableJamTrack(localTrack)) {
+          captureHostSourceFromState(cur, undefined, localTrack.id, cur.waveActive);
+          const contextQueue =
+            roomMode === "round_robin"
+              ? []
+              : buildUpcomingContextTracks(undefined, cur.queue, localTrack.id);
+          jamClient.sendPlayTrack(localTrack, {
+            positionSec: Number.isFinite(cur.positionSec) ? cur.positionSec : 0,
+            isPlaying: Boolean(cur.isPlaying),
+            contextQueue,
+          });
+        }
+        return;
+      }
 
+      if (!pb) return;
+
+      const pbVersion = pb.version ?? pb.seq ?? 0;
+      if (pbVersion > 0 && pbVersion <= lastAppliedRemoteVersion) return;
+      if (pbVersion > 0) lastAppliedRemoteVersion = pbVersion;
+
+      const applyToken = ++jamApplyToken;
       const s = get();
-      applyingRemoteJamState = true;
-      try {
-        const targetPos = computeJamTargetPositionSec(pb, Date.now(), serverClockOffsetMs);
-        if (pb.track && pb.track.id !== s.currentTrack.id) {
-          const item: TrackItem = {
-            id: pb.track.id,
-            title: pb.track.title,
-            artist: pb.track.artist,
-            album: pb.track.album,
-            albumId: pb.track.albumId,
-            durationMs: Math.round((pb.track.durationSec || 0) * 1000),
-            coverUrl: pb.track.coverUrl,
-            available: true,
-            explicit: false,
-            accentColor: null,
-            artists: [],
-          };
-          void s
-            .playTrack(item, undefined, { autoplay: pb.isPlaying })
-            .then(() => {
-              if (targetPos > 1.5) {
-                get().seekTo(targetPos);
-              }
-            })
-            .finally(() => {
-              window.setTimeout(() => {
-                applyingRemoteJamState = false;
-              }, 350);
-            });
-          return;
-        }
 
-        if (pb.isPlaying !== s.isPlaying) {
-          s.togglePlay();
+      // Guest has locally paused their own playback: stay paused until they hit Play
+      if (s.jamLocalPaused && !canControlNow) {
+        audioEngine.setPlaybackRate(1.0);
+        audioEngine.pause();
+        if (s.isPlaying) set({ isPlaying: false });
+        return;
+      }
+
+      const targetPos = computeJamTargetPositionSec(pb, Date.now(), serverClockOffsetMs);
+      const mustLoadTrack = Boolean(pb.track) && pb.track!.id !== s.currentTrack.id;
+      if (mustLoadTrack && pb.track) {
+        triggerJamTrackLoad(pb.track, pb, pbVersion, applyToken, targetPos);
+        return;
+      }
+
+      const liveLocalPos = audioEngine.currentTime();
+      const effectiveLocalPos = Number.isFinite(liveLocalPos) ? liveLocalPos : s.positionSec || 0;
+      if (
+        Math.abs(effectiveLocalPos - targetPos) > 0.5 ||
+        (pb.isPlaying && targetPos < 1.5 && !s.isPlaying)
+      ) {
+        audioEngine.setPlaybackRate(1.0);
+        audioEngine.seek(targetPos);
+        lastJamHardSeekAtMs = Date.now();
+      }
+      if (pb.isPlaying) {
+        if (!s.isPlaying) {
+          void audioEngine.play().catch(() => {});
         }
-        if (Math.abs((s.positionSec || 0) - targetPos) > 1.8) {
-          s.seekTo(targetPos);
+      } else {
+        // Unconditionally pause so async loading / stale local state can never keep playing
+        audioEngine.setPlaybackRate(1.0);
+        audioEngine.pause();
+      }
+    },
+    onQueueEmptyFallback: (info) => {
+      const s = get();
+      if (s.jamStatus !== "connected") return;
+      const roomMode = info?.mode ?? s.jamSettings?.mode ?? "party";
+      if (roomMode === "round_robin") return;
+      if (roomMode === "party") {
+        if (s.jamPartyContribute) {
+          void syncLocalPartyPool({ mode: "append", force: true, autoAdvanceIfPaused: true });
         }
-      } finally {
-        window.setTimeout(() => {
-          applyingRemoteJamState = false;
-        }, 350);
+        return;
+      }
+      if (s.jamRole === "host") {
+        void refillHostContextIfNeeded({
+          force: true,
+          autoAdvanceIfPaused: true,
+          lastTrackIdHint: info?.lastTrackId ?? null,
+        });
+      }
+    },
+    onPartyPoolLow: () => {
+      const s = get();
+      if (
+        s.jamStatus === "connected" &&
+        (s.jamSettings?.mode ?? "party") === "party" &&
+        s.jamPartyContribute
+      ) {
+        void syncLocalPartyPool({ mode: "append", force: true });
       }
     },
   });
@@ -2621,47 +3790,149 @@ export const useAppStore = create<AppStore>((set, get) => {
     get().handleAudioOutputChanged(device);
   });
 
+  // Continuous Spotify Jam Sync Engine loop (drift correction, buffering catch-up, track/pause recovery, prefetch)
   if (typeof window !== "undefined") {
     window.setInterval(() => {
-      if (applyingRemoteJamState) return;
+      if (jamRemoteApplyDepth > 0) return;
       const s = get();
       if (s.jamStatus !== "connected") return;
-      const canControl = s.jamRole === "host" || s.jamGuestCanControl;
-      if (!canControl) return;
+      const pb = s.jamPlayback;
+      if (!pb || !pb.track) return;
 
-      const trackId = s.currentTrack?.id ?? "";
-      const playing = Boolean(s.isPlaying);
-      const posSec = Number.isFinite(s.positionSec) ? s.positionSec : 0;
-      const trackChanged = trackId !== lastJamTrackId;
-      const playChanged = playing !== lastJamPlaying;
-      const posJump = Math.abs(posSec - lastJamPosSec) > 2.2;
       const now = Date.now();
-      const periodic = playing && now - lastJamBroadcastAtMs > 5000;
+      const offsetMs = jamClient.getServerClockOffsetMs();
+      const targetPos = computeJamTargetPositionSec(pb, now, offsetMs);
+      const rawEnginePos = audioEngine.currentTime();
+      const liveLocalPos = Number.isFinite(rawEnginePos) ? rawEnginePos : s.positionSec;
 
-      if (trackChanged || playChanged || posJump || periodic) {
-        lastJamTrackId = trackId;
-        lastJamPlaying = playing;
-        lastJamPosSec = posSec;
-        lastJamBroadcastAtMs = now;
-        jamClient.sendStateUpdate({
-          track: buildLocalJamTrack(s),
-          isPlaying: playing,
-          positionSec: posSec,
-        });
+      // Guest local pause: keep audio silent and skip drift/prefetch until they resume
+      if (s.jamLocalPaused && !canControlJamPlayback(s)) {
+        audioEngine.setPlaybackRate(1.0);
+        if (s.isPlaying) audioEngine.pause();
+        return;
       }
-    }, 450);
+
+      // Reconcile pause state unconditionally
+      if (!pb.isPlaying) {
+        audioEngine.setPlaybackRate(1.0);
+        if (s.isPlaying) {
+          audioEngine.pause();
+        }
+      }
+
+      // Heal track mismatch if a room_state track load was missed or interrupted
+      if (
+        s.currentTrack.id !== pb.track.id &&
+        s.jamUnavailableTrackId !== pb.track.id &&
+        !s.isBuffering &&
+        now - lastJamTrackRecoveryAtMs >= 2000
+      ) {
+        lastJamTrackRecoveryAtMs = now;
+        const pbVersion = pb.version ?? pb.seq ?? 0;
+        triggerJamTrackLoad(pb.track, pb, pbVersion, ++jamApplyToken, targetPos);
+        return;
+      }
+
+      // Heal play-state mismatch when room is playing but local audio is unexpectedly paused
+      if (
+        pb.isPlaying &&
+        !s.isPlaying &&
+        !s.isBuffering &&
+        s.currentTrack.id === pb.track.id &&
+        s.jamUnavailableTrackId !== pb.track.id
+      ) {
+        if (Math.abs(liveLocalPos - targetPos) > 0.5) {
+          audioEngine.setPlaybackRate(1.0);
+          audioEngine.seek(targetPos);
+          lastJamHardSeekAtMs = now;
+        }
+        void audioEngine.play().catch(() => {});
+      }
+
+      // Buffering catch-up: never pause room while buffering; jump to live position once resumed
+      const forceCatchup = wasJamBuffering && !s.isBuffering && pb.isPlaying;
+      wasJamBuffering = s.isBuffering;
+
+      // Drift correction (dead zone <=80ms, smooth playbackRate 80..1500ms, hard seek >1500ms)
+      if (s.currentTrack.id === pb.track.id && s.jamUnavailableTrackId !== pb.track.id) {
+        const decision = evaluateDriftCorrection({
+          localPosSec: liveLocalPos,
+          targetPosSec: targetPos,
+          isPlaying: s.isPlaying && pb.isPlaying,
+          isBuffering: s.isBuffering,
+          supportsPlaybackRate: audioEngine.supportsPlaybackRate(),
+          nowMs: now,
+          lastHardSeekAtMs: lastJamHardSeekAtMs,
+          currentPlaybackRate: audioEngine.getPlaybackRate(),
+          forceCatchup,
+        });
+
+        if (decision.action === "rate") {
+          audioEngine.setPlaybackRate(decision.playbackRate);
+        } else if (decision.action === "seek" && typeof decision.seekToSec === "number") {
+          audioEngine.setPlaybackRate(1.0);
+          audioEngine.seek(decision.seekToSec);
+          lastJamHardSeekAtMs = now;
+        }
+
+        const roundedDrift = Math.round(decision.driftMs);
+        if (Math.abs(roundedDrift - s.jamDriftMs) >= 15) {
+          set({ jamDriftMs: roundedDrift });
+        }
+      }
+
+      // Proactive context / party-pool auto-refill before tracks run out
+      const activeMode = s.jamSettings?.mode ?? "party";
+      if (activeMode === "radio" && s.jamRole === "host") {
+        void refillHostContextIfNeeded();
+      } else if (activeMode === "party" && s.jamPartyContribute) {
+        const myId = jamClient.getClientId();
+        const myPool = s.jamPartyPools.find((p) => p.clientId === myId);
+        if (myPool && myPool.enabled && myPool.count <= 3) {
+          void syncLocalPartyPool({ mode: "append" });
+        }
+      }
+
+      // Prefetch next track (manual queue priority, then context queue) <= 15s before end
+      const nextToPrefetch = shouldPrefetchNextJamTrack({
+        currentPosSec: liveLocalPos,
+        durationSec: pb.track.durationSec || s.currentTrack.durationSec,
+        isPlaying: s.isPlaying && pb.isPlaying,
+        role: s.jamRole,
+        queue: s.jamQueue,
+        contextQueue: s.jamContextQueue,
+        prefetchedTrackId: lastJamPrefetchedTrackId,
+        repeatMode: s.jamSettings?.repeatMode ?? "off",
+      });
+      if (nextToPrefetch && isTauriRuntime()) {
+        lastJamPrefetchedTrackId = nextToPrefetch.id;
+        const nextQuality = resolveEffectiveQuality(
+          s.qualityMode,
+          s.mobileQualityMode,
+        );
+        void tauriApi.prepareTrackStream(nextToPrefetch.id, nextQuality).catch(() => {});
+      }
+    }, 500);
   }
+
+  const playSessionTracker = new PlaySessionTracker();
 
   function recordLocalPlayStat(
     track: GenesisTrackSummary,
     coverUrl: string | null,
     playedSec: number,
+    overrideTime?: { dayKey: string; hour: number },
   ) {
     if (!isTauriRuntime() || track.id === "idle" || playedSec < 5) return;
     const now = new Date();
     const y = now.getFullYear();
     const m = String(now.getMonth() + 1).padStart(2, "0");
     const d = String(now.getDate()).padStart(2, "0");
+    const dayKey = overrideTime?.dayKey || `${y}-${m}-${d}`;
+    const hour =
+      overrideTime && Number.isFinite(overrideTime.hour)
+        ? overrideTime.hour
+        : now.getHours();
     void tauriApi
       .recordPlayStat({
         trackId: track.id,
@@ -2670,8 +3941,8 @@ export const useAppStore = create<AppStore>((set, get) => {
         album: track.album,
         coverUrl,
         playedSec: Math.round(playedSec),
-        dayKey: `${y}-${m}-${d}`,
-        hour: now.getHours(),
+        dayKey,
+        hour,
       })
       .catch(() => {});
   }
@@ -2703,6 +3974,11 @@ export const useAppStore = create<AppStore>((set, get) => {
       npFocusExitByButtonOnly: s.npFocusExitByButtonOnly,
       npFocusMode: s.npFocusMode,
       npStandardCleanLyrics: s.npStandardCleanLyrics,
+      npStandardControlsOnCover: s.npStandardControlsOnCover,
+      npButtonLayout: s.npButtonLayout,
+      npCustomLayout: s.npCustomLayout,
+      npCustomPresets: s.npCustomPresets,
+      npActivePresetId: s.npActivePresetId,
       npFocusCoverScale: s.npFocusCoverScale,
       npFocusLyricsScale: s.npFocusLyricsScale,
       npModernProgressPos: s.npModernProgressPos,
@@ -2729,11 +4005,13 @@ export const useAppStore = create<AppStore>((set, get) => {
       backdropEnabled: s.backdropEnabled,
       backdropStyle: s.backdropStyle,
       backdropScope: s.backdropScope,
+      backdropDimOnPause: s.backdropDimOnPause,
       waveVisualStyle: s.waveVisualStyle,
       waveTitleInvert: s.waveTitleInvert,
       waveTitleInvertMode: s.waveTitleInvertMode,
       waveTitleInvertStrength: s.waveTitleInvertStrength,
       wideLayout: s.wideLayout,
+      drawerWidths: s.drawerWidths,
       hideTabLabels: s.hideTabLabels,
       endlessStream: s.endlessStream,
       skipDislikedTracks: s.skipDislikedTracks,
@@ -2756,11 +4034,19 @@ export const useAppStore = create<AppStore>((set, get) => {
       waveNoRepeat: s.waveNoRepeat,
       uiScale: s.uiScale,
       autoDownloadLiked: s.autoDownloadLiked,
+      autoDownloadMaxSizeMb: s.autoDownloadMaxSizeMb,
+      autoDownloadMaxTracks: s.autoDownloadMaxTracks,
+      autoDownloadMaxDurationMin: s.autoDownloadMaxDurationMin,
+      autoDownloadStaleDays: s.autoDownloadStaleDays,
+      autoDownloadQuality: s.autoDownloadQuality,
+      winTaskbarCoverPreview: s.winTaskbarCoverPreview,
       lyricsProviders: s.lyricsProviders,
       preferWordSync: s.preferWordSync,
       simulateWordSync: s.simulateWordSync,
       lyricsOffsetSec: s.lyricsOffsetSec,
       lyricsTranslateEnabled: s.lyricsTranslateEnabled,
+      lyricsTranslateProvider: s.lyricsTranslateProvider,
+      lyricsTranslateTargetLang: s.lyricsTranslateTargetLang,
       trackLyricsOverrides: s.trackLyricsOverrides,
       nowPlayingLyricsOpen: s.nowPlayingSideMode === "lyrics",
       globalHotkeys: s.globalHotkeys,
@@ -2775,6 +4061,7 @@ export const useAppStore = create<AppStore>((set, get) => {
       ynisonStartupMode: s.ynisonStartupMode,
       hiddenYnisonDeviceIds: s.hiddenYnisonDeviceIds,
       qualityMode: s.qualityMode,
+      mobileQualityMode: s.mobileQualityMode,
       preferLossless: s.preferLossless,
       volume: s.volume,
       eqEnabled: s.eqEnabled,
@@ -3019,6 +4306,28 @@ export const useAppStore = create<AppStore>((set, get) => {
           : (saved.npFocusMode as string | undefined) === "clean_lyrics"
             ? true
             : cur.npStandardCleanLyrics,
+      npStandardControlsOnCover:
+        typeof saved.npStandardControlsOnCover === "boolean"
+          ? saved.npStandardControlsOnCover
+          : cur.npStandardControlsOnCover,
+      npButtonLayout:
+        saved.npButtonLayout !== undefined
+          ? normalizeNpButtonLayout(saved.npButtonLayout)
+          : cur.npButtonLayout,
+      npCustomLayout:
+        saved.npCustomLayout !== undefined
+          ? normalizeNpCustomLayout(saved.npCustomLayout)
+          : cur.npCustomLayout,
+      npCustomPresets:
+        saved.npCustomPresets !== undefined
+          ? normalizeNpCustomPresets(saved.npCustomPresets)
+          : cur.npCustomPresets,
+      npActivePresetId:
+        saved.npActivePresetId !== undefined
+          ? typeof saved.npActivePresetId === "string"
+            ? saved.npActivePresetId
+            : null
+          : cur.npActivePresetId,
       npFocusCoverScale:
         saved.npFocusCoverScale !== undefined
           ? clampRange(saved.npFocusCoverScale, 1, 1.35, 1.15)
@@ -3117,6 +4426,10 @@ export const useAppStore = create<AppStore>((set, get) => {
           : cur.backdropEnabled,
       backdropStyle: saved.backdropStyle ?? cur.backdropStyle,
       backdropScope: saved.backdropScope ?? cur.backdropScope,
+      backdropDimOnPause:
+        typeof saved.backdropDimOnPause === "boolean"
+          ? saved.backdropDimOnPause
+          : cur.backdropDimOnPause,
       waveVisualStyle: saved.waveVisualStyle ?? cur.waveVisualStyle,
       waveTitleInvert:
         typeof saved.waveTitleInvert === "boolean"
@@ -3132,6 +4445,10 @@ export const useAppStore = create<AppStore>((set, get) => {
           : cur.waveTitleInvertStrength,
       wideLayout:
         typeof saved.wideLayout === "boolean" ? saved.wideLayout : cur.wideLayout,
+      drawerWidths:
+        saved.drawerWidths !== undefined
+          ? normalizeDrawerWidths(saved.drawerWidths)
+          : cur.drawerWidths,
       hideTabLabels:
         typeof saved.hideTabLabels === "boolean"
           ? saved.hideTabLabels
@@ -3217,6 +4534,38 @@ export const useAppStore = create<AppStore>((set, get) => {
         typeof saved.autoDownloadLiked === "boolean"
           ? saved.autoDownloadLiked
           : cur.autoDownloadLiked,
+      autoDownloadMaxSizeMb:
+        typeof saved.autoDownloadMaxSizeMb === "number" &&
+        Number.isFinite(saved.autoDownloadMaxSizeMb) &&
+        saved.autoDownloadMaxSizeMb >= 0
+          ? Math.round(saved.autoDownloadMaxSizeMb)
+          : cur.autoDownloadMaxSizeMb,
+      autoDownloadMaxTracks:
+        typeof saved.autoDownloadMaxTracks === "number" &&
+        Number.isFinite(saved.autoDownloadMaxTracks) &&
+        saved.autoDownloadMaxTracks >= 0
+          ? Math.round(saved.autoDownloadMaxTracks)
+          : cur.autoDownloadMaxTracks,
+      autoDownloadMaxDurationMin:
+        typeof saved.autoDownloadMaxDurationMin === "number" &&
+        Number.isFinite(saved.autoDownloadMaxDurationMin) &&
+        saved.autoDownloadMaxDurationMin >= 0
+          ? Math.round(saved.autoDownloadMaxDurationMin)
+          : cur.autoDownloadMaxDurationMin,
+      autoDownloadStaleDays:
+        typeof saved.autoDownloadStaleDays === "number" &&
+        Number.isFinite(saved.autoDownloadStaleDays) &&
+        saved.autoDownloadStaleDays >= 0
+          ? Math.round(saved.autoDownloadStaleDays)
+          : cur.autoDownloadStaleDays,
+      autoDownloadQuality:
+        saved.autoDownloadQuality !== undefined
+          ? normalizeAutoDownloadQuality(saved.autoDownloadQuality)
+          : cur.autoDownloadQuality,
+      winTaskbarCoverPreview:
+        typeof saved.winTaskbarCoverPreview === "boolean"
+          ? saved.winTaskbarCoverPreview
+          : cur.winTaskbarCoverPreview,
       lyricsProviders:
         Array.isArray(saved.lyricsProviders) &&
         saved.lyricsProviders.length > 0
@@ -3238,6 +4587,14 @@ export const useAppStore = create<AppStore>((set, get) => {
         typeof saved.lyricsTranslateEnabled === "boolean"
           ? saved.lyricsTranslateEnabled
           : cur.lyricsTranslateEnabled,
+      lyricsTranslateProvider:
+        typeof saved.lyricsTranslateProvider === "string"
+          ? normalizeTranslateProvider(saved.lyricsTranslateProvider)
+          : cur.lyricsTranslateProvider,
+      lyricsTranslateTargetLang:
+        typeof saved.lyricsTranslateTargetLang === "string"
+          ? normalizeTranslateTargetLang(saved.lyricsTranslateTargetLang)
+          : cur.lyricsTranslateTargetLang,
       trackLyricsOverrides:
         saved.trackLyricsOverrides !== undefined
           ? sanitizeTrackLyricsOverrides(saved.trackLyricsOverrides)
@@ -3289,15 +4646,21 @@ export const useAppStore = create<AppStore>((set, get) => {
           ? normalizeHiddenDeviceIds(saved.hiddenYnisonDeviceIds)
           : cur.hiddenYnisonDeviceIds,
       qualityMode:
-        saved.qualityMode === "auto" ||
-        saved.qualityMode === "lossless" ||
-        saved.qualityMode === "high"
+        saved.qualityMode === "low" ||
+        saved.qualityMode === "high" ||
+        saved.qualityMode === "lossless"
           ? saved.qualityMode
-          : typeof saved.preferLossless === "boolean"
-            ? saved.preferLossless
-              ? "lossless"
-              : "high"
-            : cur.qualityMode,
+          : saved.qualityMode === "auto"
+            ? "lossless"
+            : typeof saved.preferLossless === "boolean"
+              ? saved.preferLossless
+                ? "lossless"
+                : "high"
+              : cur.qualityMode,
+      mobileQualityMode:
+        saved.mobileQualityMode !== undefined
+          ? normalizeAudioQuality(saved.mobileQualityMode, cur.mobileQualityMode)
+          : cur.mobileQualityMode,
       preferLossless:
         typeof saved.preferLossless === "boolean"
           ? saved.preferLossless
@@ -3901,7 +5264,8 @@ export const useAppStore = create<AppStore>((set, get) => {
 
   audioEngine.bindCallbacks({
     onTimeUpdate: (currentSec, durationSec) => {
-      if (isRemoteControlActive(get())) return;
+      const curState = get();
+      if (isRemoteControlActive(curState)) return;
       if (
         playbackStartedSeq !== playTrackSeq &&
         currentSec > lastRequestedStartSec + 0.1
@@ -3930,7 +5294,8 @@ export const useAppStore = create<AppStore>((set, get) => {
       });
     },
     onPlaying: () => {
-      if (isRemoteControlActive(get())) return;
+      const curState = get();
+      if (isRemoteControlActive(curState)) return;
       markPlaybackStarted();
     },
     onPlayStateChange: (playing) => {
@@ -3999,6 +5364,19 @@ export const useAppStore = create<AppStore>((set, get) => {
       }
 
       const curSec = audioEngine.currentTime();
+      if (state.currentTrack.id !== "idle") {
+        if (playing && playSessionTracker.getCurrentTrackId() !== state.currentTrack.id) {
+          playSessionTracker.startSession(
+            state.currentTrack.id,
+            state.currentTrack.durationSec,
+            true,
+            Date.now(),
+          );
+        } else {
+          playSessionTracker.updateDuration(state.currentTrack.durationSec);
+          playSessionTracker.setPlaying(playing, Date.now());
+        }
+      }
       set({
         isPlaying: playing,
         positionSec: curSec,
@@ -4032,7 +5410,7 @@ export const useAppStore = create<AppStore>((set, get) => {
           state.likedIds.has(state.currentTrackRaw.id) &&
           !state.offlineIds.has(state.currentTrackRaw.id)
         ) {
-          void get().downloadTrackOffline(state.currentTrackRaw);
+          void get().downloadTrackOffline(state.currentTrackRaw, { auto: true });
         }
         void tauriApi.reportPlayAudio({
           trackId: state.currentTrack.id,
@@ -4041,11 +5419,14 @@ export const useAppStore = create<AppStore>((set, get) => {
           totalSeconds: state.currentTrack.durationSec,
           endPositionSeconds: state.currentTrack.durationSec,
         });
-        recordLocalPlayStat(
-          state.currentTrack,
-          state.currentCoverUrl,
-          state.currentTrack.durationSec,
-        );
+        const consumedPlay = playSessionTracker.consume(Date.now());
+        if (consumedPlay && consumedPlay.elapsedSec >= 5) {
+          recordLocalPlayStat(
+            state.currentTrack,
+            state.currentCoverUrl,
+            consumedPlay.elapsedSec,
+          );
+        }
         if (state.waveActive && offlineFallbackState.phase !== "playing_offline") {
           const trackBatchId =
             waveTrackBatchIds.get(state.currentTrack.id) ?? state.waveBatchId;
@@ -4067,7 +5448,19 @@ export const useAppStore = create<AppStore>((set, get) => {
         return;
       }
 
+      if (state.jamStatus === "connected") {
+        const pbVersion = state.jamPlayback?.version ?? state.jamVersion;
+        jamClient.sendTrackEnded(state.currentTrack.id, pbVersion);
+        return;
+      }
+
       if (state.repeat === "one") {
+        playSessionTracker.startSession(
+          state.currentTrack.id,
+          state.currentTrack.durationSec,
+          true,
+          Date.now(),
+        );
         audioEngine.seek(0);
         void audioEngine.play();
         return;
@@ -4077,6 +5470,22 @@ export const useAppStore = create<AppStore>((set, get) => {
     onError: (message) => {
       const cur = get();
       if (isRemoteControlActive(cur)) return;
+      if (
+        cur.jamStatus === "connected" &&
+        cur.currentTrack.id !== "idle" &&
+        cur.jamPlayback?.track?.id === cur.currentTrack.id
+      ) {
+        set({
+          jamUnavailableTrackId: cur.currentTrack.id,
+          isBuffering: false,
+          playbackError: null,
+        });
+        jamClient.sendTrackUnavailable(
+          cur.currentTrack.id,
+          cur.jamPlayback?.version ?? cur.jamVersion,
+        );
+        return;
+      }
       if (
         cur.offlineFallbackEnabled &&
         isTauriRuntime() &&
@@ -4107,6 +5516,14 @@ export const useAppStore = create<AppStore>((set, get) => {
     onDislikeTrack: () => get().executeHotkeyAction("dislike"),
     onRemotePlay: () => {
       const s = get();
+      if (s.jamStatus === "connected") {
+        if (canControlJamPlayback(s)) {
+          if (!s.jamPlayback?.isPlaying) s.togglePlay();
+        } else if (s.jamLocalPaused) {
+          s.togglePlay();
+        }
+        return;
+      }
       if (isRemoteControlActive(s)) {
         if (!s.isPlaying) s.togglePlay();
       } else {
@@ -4115,6 +5532,14 @@ export const useAppStore = create<AppStore>((set, get) => {
     },
     onRemotePause: () => {
       const s = get();
+      if (s.jamStatus === "connected") {
+        if (canControlJamPlayback(s)) {
+          if (s.jamPlayback?.isPlaying) s.togglePlay();
+        } else if (!s.jamLocalPaused) {
+          s.togglePlay();
+        }
+        return;
+      }
       if (isRemoteControlActive(s)) {
         if (s.isPlaying) s.togglePlay();
       } else {
@@ -4123,6 +5548,10 @@ export const useAppStore = create<AppStore>((set, get) => {
     },
     onRemoteSeek: (sec) => {
       const s = get();
+      if (s.jamStatus === "connected") {
+        s.seekTo(sec);
+        return;
+      }
       if (isRemoteControlActive(s)) {
         s.seekTo(sec);
       } else {
@@ -4155,7 +5584,11 @@ export const useAppStore = create<AppStore>((set, get) => {
       ) {
         return;
       }
-      set({ appInBackground: hidden });
+      const nextBg =
+        isTauriRuntime() && !isMobilePlatform()
+          ? desktopWindowHidden || hidden
+          : hidden;
+      set({ appInBackground: nextBg });
       if (hidden) persistSnapshot();
     });
     (
@@ -4178,6 +5611,7 @@ export const useAppStore = create<AppStore>((set, get) => {
     historyIndex: 0,
     sidebarCollapsed: false,
     drawer: "closed",
+    drawerWidths: initialSettings.drawerWidths,
     nowPlayingOpen: false,
     nowPlayingSideMode: initialSettings.nowPlayingLyricsOpen ? "lyrics" : "none",
     authModalOpen: false,
@@ -4186,6 +5620,7 @@ export const useAppStore = create<AppStore>((set, get) => {
     devicesPopoverOpen: false,
     appInBackground: false,
     contextMenu: null,
+    settingsModal: null,
 
     language: initialSettings.language ?? "auto",
     accentMode: initialSettings.accentMode,
@@ -4237,6 +5672,12 @@ export const useAppStore = create<AppStore>((set, get) => {
       : (initialSettings.npFocusExitByGesture ?? true),
     npFocusMode: initialSettings.npFocusMode ?? "standard",
     npStandardCleanLyrics: initialSettings.npStandardCleanLyrics ?? false,
+    npStandardControlsOnCover: initialSettings.npStandardControlsOnCover ?? false,
+    npButtonLayout: normalizeNpButtonLayout(initialSettings.npButtonLayout),
+    npCustomLayout: normalizeNpCustomLayout(initialSettings.npCustomLayout),
+    npCustomPresets: normalizeNpCustomPresets(initialSettings.npCustomPresets),
+    npActivePresetId: initialSettings.npActivePresetId ?? null,
+    npLayoutEditorOpen: false,
     npFocusCoverScale: initialSettings.npFocusCoverScale ?? 1.15,
     npFocusLyricsScale: initialSettings.npFocusLyricsScale ?? 1.25,
     npModernProgressPos: initialSettings.npModernProgressPos ?? "title_fill",
@@ -4263,6 +5704,7 @@ export const useAppStore = create<AppStore>((set, get) => {
     backdropEnabled: initialSettings.backdropEnabled,
     backdropStyle: initialSettings.backdropStyle,
     backdropScope: initialSettings.backdropScope,
+    backdropDimOnPause: initialSettings.backdropDimOnPause ?? true,
     waveVisualStyle: initialSettings.waveVisualStyle,
     waveTitleInvert: initialSettings.waveTitleInvert ?? true,
     waveTitleInvertMode: initialSettings.waveTitleInvertMode ?? "difference",
@@ -4296,6 +5738,14 @@ export const useAppStore = create<AppStore>((set, get) => {
     waveNoRepeat: initialSettings.waveNoRepeat,
     uiScale: initialSettings.uiScale,
     autoDownloadLiked: initialSettings.autoDownloadLiked,
+    autoDownloadMaxSizeMb: initialSettings.autoDownloadMaxSizeMb ?? 0,
+    autoDownloadMaxTracks: initialSettings.autoDownloadMaxTracks ?? 0,
+    autoDownloadMaxDurationMin: initialSettings.autoDownloadMaxDurationMin ?? 0,
+    autoDownloadStaleDays: initialSettings.autoDownloadStaleDays ?? 0,
+    autoDownloadQuality: normalizeAutoDownloadQuality(
+      initialSettings.autoDownloadQuality,
+    ),
+    winTaskbarCoverPreview: initialSettings.winTaskbarCoverPreview ?? false,
     lyricsProviders:
       Array.isArray(initialSettings.lyricsProviders) &&
       initialSettings.lyricsProviders.length > 0
@@ -4305,6 +5755,12 @@ export const useAppStore = create<AppStore>((set, get) => {
     simulateWordSync: initialSettings.simulateWordSync ?? false,
     lyricsOffsetSec: initialSettings.lyricsOffsetSec ?? 0,
     lyricsTranslateEnabled: initialSettings.lyricsTranslateEnabled ?? false,
+    lyricsTranslateProvider: normalizeTranslateProvider(
+      initialSettings.lyricsTranslateProvider,
+    ),
+    lyricsTranslateTargetLang: normalizeTranslateTargetLang(
+      initialSettings.lyricsTranslateTargetLang,
+    ),
     lyricsQuoteModalOpen: false,
     trackLyricsOverrides: initialSettings.trackLyricsOverrides ?? {},
     globalHotkeys: Array.isArray(initialSettings.globalHotkeys)
@@ -4331,7 +5787,11 @@ export const useAppStore = create<AppStore>((set, get) => {
     isBuffering: false,
     playbackError: null,
     qualityMode: initialSettings.qualityMode,
-    preferLossless: initialSettings.preferLossless,
+    mobileQualityMode: normalizeAudioQuality(
+      initialSettings.mobileQualityMode,
+      "high",
+    ),
+    preferLossless: initialSettings.qualityMode === "lossless",
     positionSec: 0,
     volume: initialSettings.volume,
     hotkeyHudVisible: false,
@@ -4353,11 +5813,35 @@ export const useAppStore = create<AppStore>((set, get) => {
     genesisProSyncing: false,
     jamStatus: "disconnected",
     jamError: null,
+    jamErrorCode: null,
     jamRoomCode: null,
+    jamVersion: 0,
     jamRole: null,
+    jamLocalPaused: false,
+    jamHostGraceUntilMs: null,
     jamMembers: [],
     jamGuestCanControl: false,
+    jamSettings: null,
+    jamPlayback: null,
     jamQueue: [],
+    jamContextQueue: [],
+    jamPartyPools: [],
+    jamPausedAtQueueEnd: false,
+    jamPartyContribute: true,
+    jamHistoryCount: 0,
+    jamVoteSkipIds: [],
+    jamClockOffsetMs: 0,
+    jamClockRttMs: 0,
+    jamDriftMs: 0,
+    jamUnavailableTrackId: null,
+    jamPublicRooms: [],
+    jamPublicRoomsLoading: false,
+    jamFriendCode: cachedFriends.friendCode,
+    jamFriends: cachedFriends.friends,
+    jamIncomingRequests: [],
+    jamOutgoingRequests: [],
+    jamFriendsLoading: false,
+    jamPendingPinCode: null,
 
     currentTrack: IDLE_TRACK,
     currentTrackRaw: null,
@@ -4452,7 +5936,36 @@ export const useAppStore = create<AppStore>((set, get) => {
         drawer: state.drawer === tab ? "closed" : tab,
       })),
 
-    setNowPlayingOpen: (nowPlayingOpen) => set({ nowPlayingOpen }),
+    setDrawerWidth: (tab, width, persist = true) => {
+      const clamped = Math.min(
+        MAX_DRAWER_WIDTH,
+        Math.max(MIN_DRAWER_WIDTHS[tab], Math.round(width)),
+      );
+      set((state) => ({
+        drawerWidths:
+          state.drawerWidths[tab] === clamped
+            ? state.drawerWidths
+            : { ...state.drawerWidths, [tab]: clamped },
+      }));
+      if (persist) persistCurrentSettings();
+    },
+
+    resetDrawerWidth: (tab) => {
+      set((state) => ({
+        drawerWidths: {
+          ...state.drawerWidths,
+          [tab]: DEFAULT_DRAWER_WIDTHS[tab],
+        },
+      }));
+      persistCurrentSettings();
+    },
+
+    setNowPlayingOpen: (nowPlayingOpen) =>
+      set(
+        nowPlayingOpen
+          ? { nowPlayingOpen }
+          : { nowPlayingOpen: false, npLayoutEditorOpen: false },
+      ),
     setNowPlayingSideMode: (nowPlayingSideMode) => {
       set({ nowPlayingSideMode });
       persistCurrentSettings();
@@ -4462,9 +5975,19 @@ export const useAppStore = create<AppStore>((set, get) => {
     setEqPopoverOpen: (eqPopoverOpen) => set({ eqPopoverOpen }),
     setDevicesPopoverOpen: (devicesPopoverOpen) => set({ devicesPopoverOpen }),
     setAppInBackground: (appInBackground) => set({ appInBackground }),
-    openTrackMenu: (track, x, y, contextTracks, playbackSource) =>
-      set({ contextMenu: { track, x, y, contextTracks, playbackSource } }),
+    setDesktopWindowHidden: (hidden) => {
+      desktopWindowHidden = hidden;
+      const cur = get();
+      const nextBg = cur.highPriorityBackground
+        ? hidden
+        : hidden || (typeof document !== "undefined" && document.hidden);
+      set({ appInBackground: nextBg });
+    },
+    openTrackMenu: (track, x, y, contextTracks, playbackSource, source) =>
+      set({ contextMenu: { track, x, y, contextTracks, playbackSource, source } }),
     closeTrackMenu: () => set({ contextMenu: null }),
+    openSettingsModal: (settingsModal) => set({ settingsModal }),
+    closeSettingsModal: () => set({ settingsModal: null }),
 
     setAccentMode: (accentMode) => {
       const s = get();
@@ -4750,13 +6273,120 @@ export const useAppStore = create<AppStore>((set, get) => {
     },
 
     setNpFocusMode: (mode) => {
-      set({ npFocusMode: normalizeNpFocusMode(mode) });
+      const normalized = normalizeNpFocusMode(mode);
+      set(
+        normalized === "custom"
+          ? { npFocusMode: normalized }
+          : { npFocusMode: normalized, npLayoutEditorOpen: false },
+      );
       persistCurrentSettings();
     },
 
     setNpStandardCleanLyrics: (npStandardCleanLyrics) => {
       set({ npStandardCleanLyrics });
       persistCurrentSettings();
+    },
+
+    setNpStandardControlsOnCover: (npStandardControlsOnCover) => {
+      set({ npStandardControlsOnCover });
+      persistCurrentSettings();
+    },
+
+    setNpButtonLayout: (layout) => {
+      set({ npButtonLayout: normalizeNpButtonLayout(layout) });
+      persistCurrentSettings();
+    },
+
+    resetNpButtonLayout: () => {
+      set({
+        npButtonLayout: {
+          top: [...DEFAULT_NP_BUTTON_LAYOUT.top],
+          primary: [...DEFAULT_NP_BUTTON_LAYOUT.primary],
+          capsule: [...DEFAULT_NP_BUTTON_LAYOUT.capsule],
+          hidden: [...DEFAULT_NP_BUTTON_LAYOUT.hidden],
+        },
+      });
+      persistCurrentSettings();
+    },
+
+    setNpCustomLayout: (layout) => {
+      set({ npCustomLayout: normalizeNpCustomLayout(layout) });
+      persistCurrentSettings();
+    },
+
+    saveNpCustomPreset: (name, layout) => {
+      const s = get();
+      const trimmed = name.trim().slice(0, 60) || `Пресет ${s.npCustomPresets.length + 1}`;
+      const preset: NpCustomLayoutPreset = {
+        id: `preset_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+        name: trimmed,
+        updatedAt: Date.now(),
+        layout: cloneLayoutConfig(normalizeNpCustomLayout(layout ?? s.npCustomLayout)),
+      };
+      set({
+        npCustomPresets: [preset, ...s.npCustomPresets].slice(0, 24),
+        npActivePresetId: preset.id,
+        npCustomLayout: cloneLayoutConfig(preset.layout),
+      });
+      persistCurrentSettings();
+      return preset;
+    },
+
+    updateNpCustomPreset: (id, patch) => {
+      const s = get();
+      const next = s.npCustomPresets.map((p) => {
+        if (p.id !== id) return p;
+        return {
+          ...p,
+          name:
+            patch.name !== undefined && patch.name.trim()
+              ? patch.name.trim().slice(0, 60)
+              : p.name,
+          layout:
+            patch.layout !== undefined
+              ? cloneLayoutConfig(normalizeNpCustomLayout(patch.layout))
+              : p.layout,
+          updatedAt: Date.now(),
+        };
+      });
+      set({ npCustomPresets: next });
+      persistCurrentSettings();
+    },
+
+    deleteNpCustomPreset: (id) => {
+      const s = get();
+      const next = s.npCustomPresets.filter((p) => p.id !== id);
+      set({
+        npCustomPresets: next,
+        npActivePresetId: s.npActivePresetId === id ? null : s.npActivePresetId,
+      });
+      persistCurrentSettings();
+    },
+
+    applyNpCustomPreset: (id) => {
+      const s = get();
+      const found = s.npCustomPresets.find((p) => p.id === id);
+      if (!found) return;
+      set({
+        npCustomLayout: cloneLayoutConfig(found.layout),
+        npActivePresetId: found.id,
+      });
+      persistCurrentSettings();
+    },
+
+    openNpLayoutEditor: () => {
+      if (isMobilePlatform()) return;
+      set({
+        npFocusMode: "custom",
+        nowPlayingOpen: true,
+        settingsModal: null,
+        npLayoutEditorOpen: true,
+      });
+      persistCurrentSettings();
+    },
+
+    closeNpLayoutEditor: () => {
+      set({ npLayoutEditorOpen: false });
     },
 
     setNpFocusCoverScale: (scale) => {
@@ -4879,6 +6509,11 @@ export const useAppStore = create<AppStore>((set, get) => {
 
     setBackdropScope: (backdropScope) => {
       set({ backdropScope });
+      persistCurrentSettings();
+    },
+
+    setBackdropDimOnPause: (backdropDimOnPause) => {
+      set({ backdropDimOnPause });
       persistCurrentSettings();
     },
 
@@ -5037,6 +6672,39 @@ export const useAppStore = create<AppStore>((set, get) => {
       persistCurrentSettings();
     },
 
+    setAutoDownloadMaxSizeMb: (mb) => {
+      set({ autoDownloadMaxSizeMb: Math.max(0, Math.round(mb)) });
+      persistCurrentSettings();
+      void get().pruneAutoDownloadedTracks();
+    },
+
+    setAutoDownloadMaxTracks: (count) => {
+      set({ autoDownloadMaxTracks: Math.max(0, Math.round(count)) });
+      persistCurrentSettings();
+      void get().pruneAutoDownloadedTracks();
+    },
+
+    setAutoDownloadMaxDurationMin: (min) => {
+      set({ autoDownloadMaxDurationMin: Math.max(0, Math.round(min)) });
+      persistCurrentSettings();
+    },
+
+    setAutoDownloadStaleDays: (days) => {
+      set({ autoDownloadStaleDays: Math.max(0, Math.round(days)) });
+      persistCurrentSettings();
+      void get().pruneAutoDownloadedTracks();
+    },
+
+    setAutoDownloadQuality: (quality) => {
+      set({ autoDownloadQuality: normalizeAutoDownloadQuality(quality) });
+      persistCurrentSettings();
+    },
+
+    setWinTaskbarCoverPreview: (winTaskbarCoverPreview) => {
+      set({ winTaskbarCoverPreview });
+      persistCurrentSettings();
+    },
+
     moveLyricsProvider: (id, dir) => {
       set((state) => {
         const list = [...state.lyricsProviders];
@@ -5080,6 +6748,16 @@ export const useAppStore = create<AppStore>((set, get) => {
 
     setLyricsTranslateEnabled: (enabled) => {
       set({ lyricsTranslateEnabled: enabled });
+      persistCurrentSettings();
+    },
+
+    setLyricsTranslateProvider: (provider) => {
+      set({ lyricsTranslateProvider: normalizeTranslateProvider(provider) });
+      persistCurrentSettings();
+    },
+
+    setLyricsTranslateTargetLang: (lang) => {
+      set({ lyricsTranslateTargetLang: normalizeTranslateTargetLang(lang) });
       persistCurrentSettings();
     },
 
@@ -5530,6 +7208,14 @@ export const useAppStore = create<AppStore>((set, get) => {
           break;
         }
         case "stop": {
+          if (state.jamStatus === "connected") {
+            if (canControlJamPlayback(state)) {
+              jamClient.sendPause(0);
+            } else if (!state.jamLocalPaused) {
+              state.togglePlay();
+            }
+            break;
+          }
           if (isRemoteControlActive(state)) {
             if (state.hasPlayedTrack) {
               const nowMono = monotonicNowMs();
@@ -5802,19 +7488,20 @@ export const useAppStore = create<AppStore>((set, get) => {
 
     setQualityMode: (qualityMode) => {
       const prev = get();
-      const nextPreferLossless = qualityMode !== "high";
+      const nextMode = normalizeAudioQuality(qualityMode, "lossless");
+      const nextPreferLossless = nextMode === "lossless";
       if (
-        prev.qualityMode === qualityMode &&
+        prev.qualityMode === nextMode &&
         prev.preferLossless === nextPreferLossless
       ) {
         return;
       }
-      set({ qualityMode, preferLossless: nextPreferLossless });
+      set({ qualityMode: nextMode, preferLossless: nextPreferLossless });
       persistCurrentSettings();
 
-      const effectiveLossless = resolvePreferLossless(
-        qualityMode,
-        nextPreferLossless,
+      const effectiveQuality = resolveEffectiveQuality(
+        nextMode,
+        prev.mobileQualityMode,
       );
       // Immediately reload the active track stream with the newly selected quality
       if (isTauriRuntime() && prev.hasPlayedTrack && prev.currentTrackRaw) {
@@ -5823,7 +7510,60 @@ export const useAppStore = create<AppStore>((set, get) => {
         const wasPlaying = prev.isPlaying;
         set({ isBuffering: true, playbackError: null });
         void tauriApi
-          .prepareTrackStream(track.id, effectiveLossless)
+          .prepareTrackStream(track.id, effectiveQuality)
+          .then(async (prepared) => {
+            if (get().currentTrack.id !== track.id) return;
+            const durSec = Math.max(1, Math.round(track.durationMs / 1000));
+            set((state) => ({
+              currentTrack: {
+                ...state.currentTrack,
+                qualityLabel: prepared.qualityBadge,
+              },
+              isBuffering: false,
+            }));
+            await audioEngine.loadSource(
+              prepared.streamUrl,
+              resumeAt,
+              wasPlaying,
+              {
+                title: track.title,
+                artist: track.artist,
+                album: track.album,
+                coverUrl: track.coverUrl,
+                durationSec: durSec,
+              },
+            );
+          })
+          .catch((err) => {
+            set({
+              isBuffering: false,
+              playbackError: i18n.t("store.ne_udalos_pereklyuchit_kachestvo_arg0", { arg0: String(err) }),
+            });
+          });
+      }
+    },
+
+    setMobileQualityMode: (mobileQualityMode) => {
+      const prev = get();
+      const nextMobile = normalizeAudioQuality(mobileQualityMode, "high");
+      if (prev.mobileQualityMode === nextMobile) return;
+      set({ mobileQualityMode: nextMobile });
+      persistCurrentSettings();
+      if (
+        isMobilePlatform() &&
+        isTauriRuntime() &&
+        prev.hasPlayedTrack &&
+        prev.currentTrackRaw &&
+        typeof window !== "undefined" &&
+        window.AndroidNetwork?.isWifi &&
+        !window.AndroidNetwork.isWifi()
+      ) {
+        const track = prev.currentTrackRaw;
+        const resumeAt = audioEngine.currentTime() || prev.positionSec;
+        const wasPlaying = prev.isPlaying;
+        set({ isBuffering: true, playbackError: null });
+        void tauriApi
+          .prepareTrackStream(track.id, nextMobile)
           .then(async (prepared) => {
             if (get().currentTrack.id !== track.id) return;
             const durSec = Math.max(1, Math.round(track.durationMs / 1000));
@@ -5866,6 +7606,15 @@ export const useAppStore = create<AppStore>((set, get) => {
     },
     setRepeatMode: (mode) => {
       const prev = get();
+      if (prev.jamStatus === "connected") {
+        if (!canControlJamPlayback(prev)) return;
+        set({
+          repeat: mode,
+          jamSettings: prev.jamSettings ? { ...prev.jamSettings, repeatMode: mode } : null,
+        });
+        jamClient.sendSetRepeatMode(mode);
+        return;
+      }
       const isRemote = isRemoteControlActive(prev);
       const isTargetRadio = isRemote
         ? prev.ynisonState?.playerState?.entityType === "RADIO"
@@ -5892,6 +7641,18 @@ export const useAppStore = create<AppStore>((set, get) => {
     },
     cycleRepeat: () => {
       const prev = get();
+      if (prev.jamStatus === "connected") {
+        if (!canControlJamPlayback(prev)) return;
+        const currentJamRepeat: RepeatMode = prev.jamSettings?.repeatMode ?? prev.repeat;
+        const nextJamRepeat: RepeatMode =
+          currentJamRepeat === "off"
+            ? "all"
+            : currentJamRepeat === "all"
+              ? "one"
+              : "off";
+        get().setRepeatMode(nextJamRepeat);
+        return;
+      }
       const isRemote = isRemoteControlActive(prev);
       const isTargetRadio = isRemote
         ? prev.ynisonState?.playerState?.entityType === "RADIO"
@@ -6058,14 +7819,34 @@ export const useAppStore = create<AppStore>((set, get) => {
       persistCurrentSettings();
     },
 
-    setJamModalOpen: (open) => set({ jamModalOpen: open }),
+    setJamModalOpen: (open) => {
+      if (isMobilePlatform()) {
+        set({ jamModalOpen: open });
+      } else {
+        set((s) => ({
+          jamModalOpen: open,
+          drawer: open ? "jam" : s.drawer === "jam" ? "closed" : s.drawer,
+        }));
+      }
+    },
+
+    openJamPanel: () => {
+      if (isMobilePlatform()) {
+        set({ jamModalOpen: true });
+      } else {
+        set((s) => ({
+          drawer: s.drawer === "jam" ? "closed" : "jam",
+          jamModalOpen: false,
+        }));
+      }
+    },
 
     setJamRelayUrl: (url) => {
       set({ jamRelayUrl: url.trim() });
       persistCurrentSettings();
     },
 
-    createJamRoom: async () => {
+    createJamRoom: async (settings) => {
       const s = get();
       const relayUrl = s.jamRelayUrl.trim() || DEFAULT_GENESIS_RELAY_URL;
       let token = s.genesisProToken;
@@ -6077,12 +7858,22 @@ export const useAppStore = create<AppStore>((set, get) => {
         set({
           jamStatus: "error",
           jamError: "Для создания Jam-комнаты нужна подписка Genesis Pro",
+          jamErrorCode: "pro_required",
         });
         return;
       }
-      set({ jamStatus: "connecting", jamError: null });
+      resetJamSyncWatermarks();
+      captureLocalPartySource(s);
+      if (savedLocalRepeatBeforeJam === null) {
+        savedLocalRepeatBeforeJam = s.repeat;
+      }
+      set({ jamStatus: "connecting", jamError: null, jamErrorCode: null, jamPendingPinCode: null });
       try {
-        const { roomCode } = await createProJamRoom(relayUrl, token);
+        const { roomCode, settings: createdSettings } = await createProJamRoom(
+          relayUrl,
+          token,
+          settings,
+        );
         const clientId =
           s.bootstrap?.deviceId || `jam-${Math.random().toString(36).slice(2, 10)}`;
         const clientName =
@@ -6090,41 +7881,48 @@ export const useAppStore = create<AppStore>((set, get) => {
           s.account?.account.displayName ||
           s.account?.account.login ||
           "Host";
-        set({ jamRoomCode: roomCode, jamRole: "host", jamError: null });
-        const ok = jamClient.connect({
+        set({
+          jamRoomCode: roomCode,
+          jamRole: "host",
+          jamLocalPaused: false,
+          jamSettings: createdSettings ?? null,
+          jamError: null,
+          jamErrorCode: null,
+        });
+        jamClient.connect({
           relayUrl,
           roomCode,
           clientId,
           clientName,
+          avatarUrl: s.account?.account.avatarUrl ?? s.genesisProUser?.avatarUrl ?? null,
           token,
+          pin: settings?.pin ?? null,
         });
-        if (ok) {
-          window.setTimeout(() => {
-            const cur = get();
-            if (cur.jamStatus === "connected") {
-              jamClient.sendStateUpdate({
-                track: buildLocalJamTrack(cur),
-                isPlaying: cur.isPlaying,
-                positionSec: cur.positionSec,
-              });
-            }
-          }, 700);
-        }
       } catch (err) {
         set({
           jamStatus: "error",
           jamError: err instanceof Error ? err.message : String(err),
+          jamErrorCode: "create_failed",
         });
       }
     },
 
-    joinJamRoom: (rawCode) => {
+    joinJamRoom: (rawCodeOrUrl, pin) => {
       const s = get();
       const relayUrl = s.jamRelayUrl.trim() || DEFAULT_GENESIS_RELAY_URL;
-      const code = normalizeJamRoomCode(rawCode);
-      if (code.length < 4) {
-        set({ jamStatus: "error", jamError: "Invalid room code" });
+      const parsed = parseJamInviteInput(rawCodeOrUrl);
+      if (!parsed) {
+        set({
+          jamStatus: "error",
+          jamError: "Неверный код или ссылка комнаты",
+          jamErrorCode: "invalid_code",
+        });
         return;
+      }
+      resetJamSyncWatermarks();
+      captureLocalPartySource(s);
+      if (savedLocalRepeatBeforeJam === null) {
+        savedLocalRepeatBeforeJam = s.repeat;
       }
       const clientId =
         s.bootstrap?.deviceId || `jam-${Math.random().toString(36).slice(2, 10)}`;
@@ -6133,15 +7931,26 @@ export const useAppStore = create<AppStore>((set, get) => {
         s.account?.account.displayName ||
         s.account?.account.login ||
         "Guest";
-      set({ jamRoomCode: code, jamRole: "guest", jamError: null });
+      set({
+        jamRoomCode: parsed.code,
+        jamRole: "guest",
+        jamLocalPaused: false,
+        jamError: null,
+        jamErrorCode: null,
+        jamPendingPinCode: null,
+      });
       jamClient.connect({
         relayUrl,
-        roomCode: code,
+        roomCode: parsed.code,
         clientId,
         clientName,
+        avatarUrl: s.account?.account.avatarUrl ?? s.genesisProUser?.avatarUrl ?? null,
         token: s.genesisProToken,
+        pin: pin ?? parsed.pin ?? null,
       });
     },
+
+    clearJamPendingPin: () => set({ jamPendingPinCode: null, jamError: null, jamErrorCode: null }),
 
     refreshGenesisProStatus: async () => {
       const s = get();
@@ -6253,16 +8062,79 @@ export const useAppStore = create<AppStore>((set, get) => {
     },
 
     leaveJamRoom: () => {
+      resetJamSyncWatermarks();
       jamClient.disconnect(true);
       set({
         jamStatus: "disconnected",
         jamError: null,
+        jamErrorCode: null,
         jamRoomCode: null,
+        jamVersion: 0,
         jamRole: null,
+        jamLocalPaused: false,
+        jamHostGraceUntilMs: null,
         jamMembers: [],
         jamGuestCanControl: false,
+        jamSettings: null,
+        jamPlayback: null,
         jamQueue: [],
+        jamContextQueue: [],
+        jamPartyPools: [],
+        jamPausedAtQueueEnd: false,
+        jamHistoryCount: 0,
+        jamVoteSkipIds: [],
+        ...(savedLocalRepeatBeforeJam !== null ? { repeat: savedLocalRepeatBeforeJam } : {}),
+        jamClockOffsetMs: 0,
+        jamClockRttMs: 0,
+        jamDriftMs: 0,
+        jamUnavailableTrackId: null,
+        jamPendingPinCode: null,
       });
+      savedLocalRepeatBeforeJam = null;
+      window.setTimeout(() => {
+        void get().loadPublicJamRooms();
+        void get().loadJamFriends();
+      }, 300);
+    },
+
+    closeJamRoom: () => {
+      const s = get();
+      if (s.jamRole !== "host" || (s.jamStatus !== "connected" && s.jamStatus !== "reconnecting")) {
+        return;
+      }
+      resetJamSyncWatermarks();
+      jamClient.closeRoomAndDisconnect();
+      set({
+        jamStatus: "disconnected",
+        jamError: null,
+        jamErrorCode: null,
+        jamRoomCode: null,
+        jamVersion: 0,
+        jamRole: null,
+        jamLocalPaused: false,
+        jamHostGraceUntilMs: null,
+        jamMembers: [],
+        jamGuestCanControl: false,
+        jamSettings: null,
+        jamPlayback: null,
+        jamQueue: [],
+        jamContextQueue: [],
+        jamPartyPools: [],
+        jamPausedAtQueueEnd: false,
+        jamHistoryCount: 0,
+        jamVoteSkipIds: [],
+        ...(savedLocalRepeatBeforeJam !== null ? { repeat: savedLocalRepeatBeforeJam } : {}),
+        jamClockOffsetMs: 0,
+        jamClockRttMs: 0,
+        jamDriftMs: 0,
+        jamUnavailableTrackId: null,
+        jamPendingPinCode: null,
+      });
+      savedLocalRepeatBeforeJam = null;
+      window.setTimeout(() => {
+        void get().loadPublicJamRooms();
+        void get().loadJamFriends();
+      }, 400);
     },
 
     addCurrentTrackToJamQueue: () => {
@@ -6272,15 +8144,244 @@ export const useAppStore = create<AppStore>((set, get) => {
       jamClient.sendQueueAdd(tr);
     },
 
+    addTrackToJamQueue: (track) => {
+      const s = get();
+      if (s.jamStatus !== "connected") return;
+      jamClient.sendQueueAdd(trackItemToJamTrack(track));
+    },
+
+    removeJamQueueItem: (uid) => {
+      if (get().jamStatus !== "connected") return;
+      jamClient.sendQueueRemove(uid);
+    },
+
+    reorderJamQueueItem: (uid, toIndex) => {
+      if (get().jamStatus !== "connected") return;
+      jamClient.sendQueueReorder(uid, toIndex);
+    },
+
+    playJamQueueItemNow: (uid) => {
+      if (get().jamStatus !== "connected") return;
+      jamClient.sendQueuePlayNow(uid);
+    },
+
+    voteSkipJamTrack: () => {
+      if (get().jamStatus !== "connected") return;
+      jamClient.sendVoteSkip();
+    },
+
     setJamGuestCanControl: (allowed) => {
       const s = get();
       if (s.jamRole !== "host" || s.jamStatus !== "connected") return;
-      set({ jamGuestCanControl: allowed });
-      jamClient.sendSetPermissions(allowed);
+      set({
+        jamGuestCanControl: allowed,
+        jamSettings: s.jamSettings ? { ...s.jamSettings, guestCanControl: allowed } : null,
+      });
+      jamClient.sendUpdateSettings({ guestCanControl: allowed });
+    },
+
+    setJamPartyContribute: (enabled) => {
+      const s = get();
+      partySourceGen += 1;
+      set({ jamPartyContribute: enabled });
+      if (s.jamStatus !== "connected" || (s.jamSettings?.mode ?? "party") !== "party") return;
+      if (enabled) {
+        void syncLocalPartyPool({ mode: "replace", force: true });
+      } else {
+        jamClient.sendPartyPoolSync({ enabled: false, tracks: [], mode: "replace" });
+      }
+    },
+
+    updateJamRoomSettings: (settings) => {
+      const s = get();
+      if (s.jamRole !== "host" || s.jamStatus !== "connected") return;
+      jamClient.sendUpdateSettings(settings);
+    },
+
+    setJamMemberRole: (targetClientId, role) => {
+      const s = get();
+      if (s.jamRole !== "host" || s.jamStatus !== "connected") return;
+      jamClient.sendSetRole(targetClientId, role);
+    },
+
+    kickJamMember: (targetClientId) => {
+      if (get().jamStatus !== "connected") return;
+      jamClient.sendKickMember(targetClientId);
+    },
+
+    banJamMember: (targetClientId) => {
+      const s = get();
+      if (s.jamRole !== "host" || s.jamStatus !== "connected") return;
+      jamClient.sendBanMember(targetClientId);
+    },
+
+    transferJamHost: (targetClientId) => {
+      const s = get();
+      if (s.jamRole !== "host" || s.jamStatus !== "connected") return;
+      jamClient.sendTransferHost(targetClientId);
+    },
+
+    loadPublicJamRooms: async () => {
+      const relayUrl = get().jamRelayUrl.trim() || DEFAULT_GENESIS_RELAY_URL;
+      set({ jamPublicRoomsLoading: true });
+      try {
+        const rooms = await fetchPublicJamRooms(relayUrl);
+        set({ jamPublicRooms: rooms, jamPublicRoomsLoading: false });
+      } catch {
+        set({ jamPublicRoomsLoading: false });
+      }
+    },
+
+    loadJamFriends: async () => {
+      let s = get();
+      const relayUrl = s.jamRelayUrl.trim() || DEFAULT_GENESIS_RELAY_URL;
+      let token = s.genesisProToken;
+      if (!token && isTauriRuntime()) {
+        const authRes = await get().syncGenesisProWithYandex();
+        if (authRes.ok) token = get().genesisProToken;
+      }
+      if (!token) return;
+      set({ jamFriendsLoading: true });
+      try {
+        const payload = await fetchFriends(relayUrl, token);
+        saveCachedJamFriends(payload.friendCode || null, payload.friends);
+        set({
+          jamFriendCode: payload.friendCode || null,
+          jamFriends: payload.friends,
+          jamIncomingRequests: payload.incoming,
+          jamOutgoingRequests: payload.outgoing,
+          jamFriendsLoading: false,
+        });
+      } catch {
+        set({ jamFriendsLoading: false });
+      }
+    },
+
+    sendJamFriendRequest: async (params) => {
+      let s = get();
+      const relayUrl = s.jamRelayUrl.trim() || DEFAULT_GENESIS_RELAY_URL;
+      let token = s.genesisProToken;
+      if (!token && isTauriRuntime()) {
+        const authRes = await get().syncGenesisProWithYandex();
+        if (authRes.ok) token = get().genesisProToken;
+      }
+      if (!token) return { ok: false, error: "Нужна авторизация в аккаунте Яндекса" };
+      try {
+        const res = await sendFriendRequest(relayUrl, token, params);
+        void get().loadJamFriends();
+        return res;
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    },
+
+    respondJamFriendRequest: async (userId, action) => {
+      const s = get();
+      if (!s.genesisProToken) return;
+      const relayUrl = s.jamRelayUrl.trim() || DEFAULT_GENESIS_RELAY_URL;
+      try {
+        await respondFriendRequest(relayUrl, s.genesisProToken, userId, action);
+        void get().loadJamFriends();
+      } catch {
+        // ignore
+      }
+    },
+
+    removeJamFriend: async (userId) => {
+      const s = get();
+      if (!s.genesisProToken) return;
+      const relayUrl = s.jamRelayUrl.trim() || DEFAULT_GENESIS_RELAY_URL;
+      try {
+        await removeJamFriendApi(relayUrl, s.genesisProToken, userId);
+        void get().loadJamFriends();
+      } catch {
+        // ignore
+      }
+    },
+
+    handleJamInviteDeepLink: (rawUrl) => {
+      const parsed = parseJamInviteInput(rawUrl);
+      if (!parsed) return false;
+      if (isMobilePlatform()) {
+        set({ jamModalOpen: true });
+      } else {
+        set({ drawer: "jam", jamModalOpen: false });
+      }
+      get().joinJamRoom(parsed.code, parsed.pin ?? null);
+      return true;
     },
 
     togglePlay: () => {
       const state = get();
+      if (state.jamStatus === "connected" && jamRemoteApplyDepth === 0) {
+        if (!canControlJamPlayback(state)) {
+          // Guest without room control: toggle local pause, rejoining live broadcast on Play
+          if (!state.jamLocalPaused) {
+            audioEngine.setPlaybackRate(1.0);
+            audioEngine.pause();
+            set({ isPlaying: false, jamLocalPaused: true });
+          } else {
+            set({ jamLocalPaused: false });
+            const pb = state.jamPlayback;
+            if (pb?.track) {
+              const targetPos = computeJamTargetPositionSec(
+                pb,
+                Date.now(),
+                jamClient.getServerClockOffsetMs(),
+              );
+              if (state.currentTrack.id !== pb.track.id) {
+                triggerJamTrackLoad(
+                  pb.track,
+                  pb,
+                  pb.version ?? pb.seq ?? 0,
+                  ++jamApplyToken,
+                  targetPos,
+                );
+              } else {
+                audioEngine.setPlaybackRate(1.0);
+                audioEngine.seek(targetPos);
+                lastJamHardSeekAtMs = Date.now();
+                if (pb.isPlaying) {
+                  void audioEngine.play().catch(() => {});
+                }
+              }
+            }
+          }
+          return;
+        }
+        if (state.jamLocalPaused) set({ jamLocalPaused: false });
+        if (state.jamPlayback?.track) {
+          const livePos =
+            !state.isBuffering && state.currentTrack.id === state.jamPlayback.track.id
+              ? audioEngine.currentTime()
+              : undefined;
+          const posArg =
+            typeof livePos === "number" && Number.isFinite(livePos) ? livePos : undefined;
+          if (state.jamPlayback.isPlaying) {
+            jamClient.sendPause(posArg);
+          } else {
+            jamClient.sendPlay(posArg);
+          }
+          return;
+        }
+        const localTrack = buildLocalJamTrack(state);
+        if (localTrack && isStreamableJamTrack(localTrack)) {
+          const roomMode = state.jamSettings?.mode ?? "party";
+          if (state.jamRole === "host") {
+            captureHostSourceFromState(state, undefined, localTrack.id, state.waveActive);
+          }
+          const contextQueue =
+            roomMode === "round_robin"
+              ? []
+              : buildUpcomingContextTracks(undefined, state.queue, localTrack.id);
+          jamClient.sendPlayTrack(localTrack, {
+            positionSec: Number.isFinite(state.positionSec) ? state.positionSec : 0,
+            isPlaying: true,
+            contextQueue,
+          });
+          return;
+        }
+      }
       if (isRemoteControlActive(state)) {
         const nextPaused = state.isPlaying;
         const nowMono = monotonicNowMs();
@@ -6364,6 +8465,68 @@ export const useAppStore = create<AppStore>((set, get) => {
       const fallbackRole = opts?._fallbackRole;
       const isOfflineFallbackTrack = fallbackRole === "offline_track";
       const isRestoredSession = Boolean(opts?._restoredSession);
+
+      if (
+        prevState.jamStatus === "connected" &&
+        jamRemoteApplyDepth === 0 &&
+        !isRestoredSession &&
+        !isOfflineFallbackTrack
+      ) {
+        if (!canControlJamPlayback(prevState)) {
+          // Guest without playback control: in Jam rooms, add to collaborative queue if allowed
+          if (
+            prevState.jamSettings?.mode !== "radio" &&
+            (prevState.jamSettings?.guestCanAddQueue ?? true) &&
+            isStreamableJamTrack(track)
+          ) {
+            jamClient.sendQueueAdd(trackItemToJamTrack(track));
+          }
+          return;
+        }
+        if (!isStreamableJamTrack(track)) return;
+        const roomMode = prevState.jamSettings?.mode ?? "party";
+        if (prevState.jamRole === "host") {
+          captureHostSourceFromState(prevState, list, track.id, fromWave);
+        }
+        const contextQueue =
+          roomMode === "round_robin"
+            ? []
+            : buildUpcomingContextTracks(list, prevState.queue, track.id);
+        jamClient.sendPlayTrack(trackItemToJamTrack(track), {
+          positionSec: startSec,
+          isPlaying: autoplay,
+          contextQueue,
+        });
+        if (roomMode === "party" && prevState.jamPartyContribute && (list?.length || fromWave)) {
+          const sourceKind: JamContextSourceKind = fromWave ? "wave" : "playlist";
+          partySourceGen += 1;
+          if (fromWave) {
+            jamPartySource = {
+              kind: "wave",
+              stationId: prevState.waveStationId || "user:onyourwave",
+              sessionId: prevState.waveSessionId ?? null,
+              lastTrackId: contextQueue[contextQueue.length - 1]?.id ?? track.id,
+            };
+          } else if (list && list.length > 0) {
+            const full = list.filter(isStreamableJamTrack).map(trackItemToJamTrack);
+            const idx = full.findIndex((t) => t.id === track.id);
+            jamPartySource = {
+              kind: "finite",
+              tracks: full,
+              cursor: idx >= 0 ? Math.min(full.length, idx + 21) : Math.min(full.length, 20),
+            };
+          }
+          if (contextQueue.length > 0) {
+            jamClient.sendPartyPoolSync({
+              tracks: contextQueue.slice(0, 20),
+              sourceKind,
+              mode: "replace",
+              enabled: true,
+            });
+          }
+        }
+        return;
+      }
       const syncSource: MutationSource = opts?._syncSource ?? "local_user";
       lastRequestedStartSec = startSec;
       indexTrackInCache(syncState.trackCache, track);
@@ -6397,6 +8560,27 @@ export const useAppStore = create<AppStore>((set, get) => {
         }
       }
 
+      const isSameTrackReload =
+        isOfflineFallbackTrack && prevState.currentTrack.id === track.id;
+
+      if (
+        autoplay &&
+        syncSource !== "remote_sync" &&
+        isTauriRuntime() &&
+        prevState.account &&
+        prevState.currentTrack.id !== "idle" &&
+        !isSameTrackReload
+      ) {
+        const prevConsumed = playSessionTracker.consume(Date.now());
+        if (prevConsumed && prevConsumed.elapsedSec >= 5) {
+          recordLocalPlayStat(
+            prevState.currentTrack,
+            prevState.currentCoverUrl,
+            prevConsumed.elapsedSec,
+          );
+        }
+      }
+
       if (
         autoplay &&
         syncSource !== "remote_sync" &&
@@ -6412,11 +8596,6 @@ export const useAppStore = create<AppStore>((set, get) => {
           totalSeconds: prevState.currentTrack.durationSec,
           endPositionSeconds: prevState.positionSec,
         });
-        recordLocalPlayStat(
-          prevState.currentTrack,
-          prevState.currentCoverUrl,
-          prevState.positionSec,
-        );
         if (
           prevState.waveActive &&
           prevState.positionSec < prevState.currentTrack.durationSec * 0.85
@@ -6439,9 +8618,9 @@ export const useAppStore = create<AppStore>((set, get) => {
       const nextQueue = list && list.length > 0 ? list : prevState.queue;
       const idx = nextQueue.findIndex((t) => t.id === track.id);
 
-      const effectiveLossless = resolvePreferLossless(
+      const effectiveQuality = resolveEffectiveQuality(
         prevState.qualityMode,
-        prevState.preferLossless,
+        prevState.mobileQualityMode,
       );
       const summary: GenesisTrackSummary = {
         id: track.id,
@@ -6449,8 +8628,28 @@ export const useAppStore = create<AppStore>((set, get) => {
         artist: track.artist,
         album: track.album,
         durationSec: Math.max(1, Math.round(track.durationMs / 1000)),
-        qualityLabel: effectiveLossless ? "FLAC" : "MP3",
+        qualityLabel:
+          effectiveQuality === "lossless"
+            ? "FLAC"
+            : effectiveQuality === "low"
+              ? "LQ"
+              : "MP3",
       };
+
+      const autoDlMeta = loadAutoDlMeta();
+      if (autoDlMeta[track.id]) {
+        autoDlMeta[track.id].lastPlayedAtMs = Date.now();
+        saveAutoDlMeta(autoDlMeta);
+      }
+
+      if (!isSameTrackReload) {
+        playSessionTracker.startSession(
+          track.id,
+          summary.durationSec,
+          false,
+          Date.now(),
+        );
+      }
 
       // Resting accent stays neutral on startup if restored on pause!
       const { primaryRgb: coverRgb, secondaryRgb } = applyTrackAccent(
@@ -6692,13 +8891,13 @@ export const useAppStore = create<AppStore>((set, get) => {
 
       try {
         const curState = get();
-        const wantLossless = resolvePreferLossless(
+        const wantQuality = resolveEffectiveQuality(
           curState.qualityMode,
-          curState.preferLossless,
+          curState.mobileQualityMode,
         );
         const prepared = await tauriApi.prepareTrackStream(
           track.id,
-          wantLossless,
+          wantQuality,
         );
         if (reqSeq !== playTrackSeq) return;
         set((state) => ({
@@ -6709,10 +8908,27 @@ export const useAppStore = create<AppStore>((set, get) => {
           isBuffering: false,
         }));
 
+        const latestBeforeLoad = get();
+        const isJamActiveNow = latestBeforeLoad.jamStatus === "connected";
+        const effectiveAutoplay = isJamActiveNow
+          ? Boolean(
+              latestBeforeLoad.jamPlayback?.isPlaying &&
+                !latestBeforeLoad.jamLocalPaused,
+            )
+          : autoplay;
+        const effectiveStartSec =
+          isJamActiveNow && latestBeforeLoad.jamPlayback?.track?.id === track.id
+            ? computeJamTargetPositionSec(
+                latestBeforeLoad.jamPlayback,
+                Date.now(),
+                jamClient.getServerClockOffsetMs(),
+              )
+            : startSec;
+
         await audioEngine.loadSource(
           prepared.streamUrl,
-          startSec,
-          autoplay,
+          effectiveStartSec,
+          effectiveAutoplay,
           {
             title: track.title,
             artist: track.artist,
@@ -6722,6 +8938,16 @@ export const useAppStore = create<AppStore>((set, get) => {
           },
         );
         if (reqSeq !== playTrackSeq) return;
+        if (isJamActiveNow) {
+          const afterLoad = get();
+          if (
+            afterLoad.jamStatus === "connected" &&
+            (!afterLoad.jamPlayback?.isPlaying || afterLoad.jamLocalPaused)
+          ) {
+            audioEngine.setPlaybackRate(1.0);
+            audioEngine.pause();
+          }
+        }
 
         if (autoplay) {
           const cur = get();
@@ -6732,7 +8958,7 @@ export const useAppStore = create<AppStore>((set, get) => {
             cur.likedIds.has(track.id) &&
             !cur.offlineIds.has(track.id)
           ) {
-            void cur.downloadTrackOffline(track);
+            void cur.downloadTrackOffline(track, { auto: true });
           }
         }
 
@@ -6783,11 +9009,11 @@ export const useAppStore = create<AppStore>((set, get) => {
           );
           const nextTrack = nextPlayableIdx >= 0 ? q[nextPlayableIdx] : null;
           if (nextTrack && !curAfter.offlineIds.has(nextTrack.id)) {
-            const nextLossless = resolvePreferLossless(
+            const nextQuality = resolveEffectiveQuality(
               curAfter.qualityMode,
-              curAfter.preferLossless,
+              curAfter.mobileQualityMode,
             );
-            void tauriApi.prepareTrackStream(nextTrack.id, nextLossless);
+            void tauriApi.prepareTrackStream(nextTrack.id, nextQuality);
           }
         }
       } catch (err) {
@@ -6849,6 +9075,11 @@ export const useAppStore = create<AppStore>((set, get) => {
 
     playNext: async () => {
       const state = get();
+      if (state.jamStatus === "connected" && jamRemoteApplyDepth === 0) {
+        if (!canControlJamPlayback(state)) return;
+        jamClient.sendNextTrack();
+        return;
+      }
       if (isRemoteControlActive(state)) {
         const allowLocal = isCastDeviceId(state.ynisonControlTargetId);
         const ps = state.ynisonState?.playerState;
@@ -7061,6 +9292,11 @@ export const useAppStore = create<AppStore>((set, get) => {
 
     playPrev: async () => {
       const state = get();
+      if (state.jamStatus === "connected" && jamRemoteApplyDepth === 0) {
+        if (!canControlJamPlayback(state)) return;
+        jamClient.sendPrevTrack();
+        return;
+      }
       const { queue, queueIndex, positionSec, repeat, waveActive, playTrack } =
         state;
       if (isRemoteControlActive(state)) {
@@ -7201,6 +9437,11 @@ export const useAppStore = create<AppStore>((set, get) => {
 
     seekTo: (sec, opts) => {
       const state = get();
+      if (state.jamStatus === "connected" && jamRemoteApplyDepth === 0) {
+        if (!canControlJamPlayback(state)) return;
+        jamClient.sendSeek(sec);
+        return;
+      }
       const isRemote = isRemoteControlActive(state);
       const shouldResume =
         Boolean(opts?.userInitiated) &&
@@ -7349,6 +9590,15 @@ export const useAppStore = create<AppStore>((set, get) => {
     setYnisonState: (snapshot) => {
       const prev = get();
       if (!prev.account) return;
+      if (
+        prev.jamStatus === "connected" ||
+        prev.jamStatus === "connecting" ||
+        prev.jamStatus === "reconnecting"
+      ) {
+        // Isolate Ynison while a Jam session is active so multi-device sync cannot hijack or pause Jam audio
+        set({ ynisonState: snapshot });
+        return;
+      }
       const nowMono = monotonicNowMs();
       const nowWall = Date.now();
       const ourId = prev.bootstrap?.deviceId ?? (snapshot.selfDeviceId || undefined);
@@ -8107,6 +10357,13 @@ export const useAppStore = create<AppStore>((set, get) => {
       if (!isTauriRuntime()) return;
       const state = get();
       if (!state.account) return;
+      if (
+        state.jamStatus === "connected" ||
+        state.jamStatus === "connecting" ||
+        state.jamStatus === "reconnecting"
+      ) {
+        return;
+      }
       if (isRemoteControlActive(state)) {
         state.recomputePlaybackPosition();
         try {
@@ -8634,8 +10891,12 @@ export const useAppStore = create<AppStore>((set, get) => {
           : stationOverride && stationOverride !== state.waveStationId
             ? null
             : state.waveStationLabel;
+      const isJamWithActiveTrack =
+        state.jamStatus === "connected" &&
+        Boolean(state.jamPlayback?.track) &&
+        !state.jamPausedAtQueueEnd;
       set({
-        isBuffering: true,
+        ...(isJamWithActiveTrack ? {} : { isBuffering: true }),
         playbackError: null,
         waveNotice: null,
         waveStationId: targetStation,
@@ -8779,7 +11040,7 @@ export const useAppStore = create<AppStore>((set, get) => {
           waveNotice: res.exhausted
             ? i18n.t("store.svezhie_treki_po_tekushchim_filtram")
             : null,
-          repeat: cur.repeat === "all" ? "off" : cur.repeat,
+          ...(cur.jamStatus !== "connected" && cur.repeat === "all" ? { repeat: "off" } : {}),
         });
         if (res.exhausted) {
           if (waveNoticeTimer !== null) window.clearTimeout(waveNoticeTimer);
@@ -8803,6 +11064,125 @@ export const useAppStore = create<AppStore>((set, get) => {
               totalPlayedSeconds: null,
             })
             .catch(() => {});
+        }
+
+        const latestJam = get();
+        if (latestJam.jamStatus === "connected") {
+          const roomMode = latestJam.jamSettings?.mode ?? "party";
+          const playingId = latestJam.jamPlayback?.track?.id ?? "";
+          const isRoomEmptyOrEnded =
+            !latestJam.jamPlayback?.track || latestJam.jamPausedAtQueueEnd;
+          const waveJamTracks = res.tracks
+            .filter(isStreamableJamTrack)
+            .map(trackItemToJamTrack);
+          const canControl = canControlJamPlayback(latestJam);
+
+          if (waveJamTracks.length === 0) {
+            set({ isBuffering: false });
+            return;
+          }
+
+          if (roomMode === "party") {
+            const poolCandidates = isRoomEmptyOrEnded
+              ? waveJamTracks
+              : waveJamTracks.filter((t) => t.id !== playingId);
+            const poolTracks = (poolCandidates.length > 0 ? poolCandidates : waveJamTracks).slice(
+              0,
+              20,
+            );
+            partySourceGen += 1;
+            jamPartySource = {
+              kind: "wave",
+              stationId: resolvedStation,
+              sessionId: res.radioSessionId ?? null,
+              lastTrackId: poolTracks[poolTracks.length - 1]?.id ?? waveJamTracks[0].id,
+            };
+            if (!latestJam.jamPartyContribute) {
+              set({ jamPartyContribute: true });
+            }
+
+            if (isRoomEmptyOrEnded && canControl) {
+              const first = waveJamTracks[0];
+              const rest = waveJamTracks.slice(1, 21);
+              if (latestJam.jamRole === "host") {
+                captureHostSourceFromState(get(), res.tracks, first.id, true);
+              }
+              jamClient.sendPartyPoolSync({
+                tracks: rest.length > 0 ? rest : waveJamTracks.slice(0, 20),
+                sourceKind: "wave",
+                mode: "replace",
+                enabled: true,
+              });
+              jamClient.sendPlayTrack(first, {
+                positionSec: 0,
+                isPlaying: true,
+                contextQueue: rest,
+              });
+            } else {
+              // Do not interrupt currently playing track and do not add to manual queue
+              jamClient.sendPartyPoolSync({
+                tracks: poolTracks,
+                sourceKind: "wave",
+                mode: "replace",
+                enabled: true,
+                autoAdvanceIfPaused: isRoomEmptyOrEnded,
+              });
+            }
+            set({ isBuffering: false });
+            return;
+          }
+
+          if (roomMode === "radio") {
+            if (canControl) {
+              if (isRoomEmptyOrEnded) {
+                const first = waveJamTracks[0];
+                const rest = waveJamTracks.slice(1, 31);
+                if (latestJam.jamRole === "host") {
+                  captureHostSourceFromState(get(), res.tracks, first.id, true);
+                }
+                jamClient.sendPlayTrack(first, {
+                  positionSec: 0,
+                  isPlaying: true,
+                  contextQueue: rest,
+                });
+              } else {
+                // Update host contextQueue to Wave without interrupting the playing track
+                const upcoming = waveJamTracks
+                  .filter((t) => t.id !== playingId)
+                  .slice(0, 30);
+                if (latestJam.jamRole === "host") {
+                  hostSourceGen += 1;
+                  jamHostSource = {
+                    kind: "wave",
+                    stationId: resolvedStation,
+                    sessionId: res.radioSessionId ?? null,
+                    lastTrackId:
+                      upcoming[upcoming.length - 1]?.id ?? waveJamTracks[0].id,
+                  };
+                }
+                jamClient.sendContextSync(upcoming);
+              }
+            }
+            set({ isBuffering: false });
+            return;
+          }
+
+          // round_robin mode
+          if (isRoomEmptyOrEnded && canControl) {
+            jamClient.sendPlayTrack(waveJamTracks[0], {
+              positionSec: 0,
+              isPlaying: true,
+              contextQueue: [],
+            });
+          } else if (
+            latestJam.jamRole === "host" ||
+            latestJam.jamRole === "dj" ||
+            (latestJam.jamSettings?.guestCanAddQueue ?? true)
+          ) {
+            jamClient.sendQueueAdd(waveJamTracks[0]);
+          }
+          set({ isBuffering: false });
+          return;
         }
 
         await get().playTrack(res.tracks[0], nextQueue, { fromWave: true });
@@ -9148,7 +11528,7 @@ export const useAppStore = create<AppStore>((set, get) => {
           !curTrack.id.startsWith("local:") &&
           !before.offlineIds.has(trackId)
         ) {
-          void get().downloadTrackOffline(curTrack);
+          void get().downloadTrackOffline(curTrack, { auto: true });
         }
       }
     },
@@ -9218,26 +11598,144 @@ export const useAppStore = create<AppStore>((set, get) => {
     setLikedPlaylists: (likedPlaylists) => set({ likedPlaylists }),
     setLikedAlbums: (likedAlbums) => set({ likedAlbums }),
 
-    setOfflineTracks: (offlineTracks) =>
+    setOfflineTracks: (offlineTracks) => {
       set({
         offlineTracks,
         offlineIds: new Set(offlineTracks.map((t) => t.id)),
-      }),
+      });
+      if (isTauriRuntime()) {
+        void get().pruneAutoDownloadedTracks();
+      }
+    },
 
-    downloadTrackOffline: async (track) => {
+    pruneAutoDownloadedTracks: async () => {
       if (!isTauriRuntime()) return;
       const state = get();
+      const maxSizeMb = state.autoDownloadMaxSizeMb ?? 0;
+      const maxTracks = state.autoDownloadMaxTracks ?? 0;
+      const staleDays = state.autoDownloadStaleDays ?? 0;
+      if (maxSizeMb <= 0 && maxTracks <= 0 && staleDays <= 0) return;
+
+      const metaMap = loadAutoDlMeta();
+      const activeId = state.currentTrack.id;
+      const now = Date.now();
+      const staleMs = staleDays > 0 ? staleDays * 86_400_000 : 0;
+
+      // Only consider offline tracks that were auto-downloaded (never manual downloads)
+      const candidates = state.offlineTracks.filter((t) => Boolean(metaMap[t.id]));
+      if (candidates.length === 0) return;
+
+      const toRemove = new Set<string>();
+
+      // A. Stale cleanup
+      if (staleMs > 0) {
+        for (const t of candidates) {
+          if (t.id === activeId) continue;
+          const m = metaMap[t.id];
+          const lastUsed = Math.max(m?.lastPlayedAtMs ?? 0, m?.downloadedAtMs ?? 0);
+          if (lastUsed > 0 && now - lastUsed > staleMs) {
+            toRemove.add(t.id);
+          }
+        }
+      }
+
+      // Sort remaining by oldest played first
+      let remaining = candidates
+        .filter((t) => !toRemove.has(t.id))
+        .sort((a, b) => {
+          const ma = metaMap[a.id];
+          const mb = metaMap[b.id];
+          const ta = Math.max(ma?.lastPlayedAtMs ?? 0, ma?.downloadedAtMs ?? 0);
+          const tb = Math.max(mb?.lastPlayedAtMs ?? 0, mb?.downloadedAtMs ?? 0);
+          return ta - tb;
+        });
+
+      // B. Track count limit
+      if (maxTracks > 0 && remaining.length > maxTracks) {
+        const nextRemaining: TrackItem[] = [];
+        let excess = remaining.length - maxTracks;
+        for (const t of remaining) {
+          if (excess > 0 && t.id !== activeId) {
+            toRemove.add(t.id);
+            excess -= 1;
+          } else {
+            nextRemaining.push(t);
+          }
+        }
+        remaining = nextRemaining;
+      }
+
+      // C. Total size limit (MB)
+      if (maxSizeMb > 0 && remaining.length > 0) {
+        const maxBytes = maxSizeMb * 1024 * 1024;
+        let sizes: Record<string, number> = {};
+        try {
+          sizes = await tauriApi.getOfflineTrackSizes();
+        } catch {
+          sizes = {};
+        }
+        let totalBytes = remaining.reduce((sum, t) => sum + (sizes[t.id] ?? 0), 0);
+        if (totalBytes > maxBytes) {
+          for (const t of remaining) {
+            if (totalBytes <= maxBytes) break;
+            if (t.id === activeId) continue;
+            toRemove.add(t.id);
+            totalBytes -= sizes[t.id] ?? 0;
+          }
+        }
+      }
+
+      if (toRemove.size === 0) return;
+
+      for (const id of toRemove) {
+        try {
+          await tauriApi.removeOfflineTrack(id);
+          delete metaMap[id];
+        } catch {
+          // ignore single remove failure
+        }
+      }
+      saveAutoDlMeta(metaMap);
+      set((s) => {
+        const off = s.offlineTracks.filter((t) => !toRemove.has(t.id));
+        return {
+          offlineTracks: off,
+          offlineIds: new Set(off.map((t) => t.id)),
+        };
+      });
+    },
+
+    downloadTrackOffline: async (track, opts) => {
+      if (!isTauriRuntime()) return;
+      const state = get();
+      const isAuto = Boolean(opts?.auto);
       if (state.downloadingIds.has(track.id) || state.offlineIds.has(track.id)) {
         return;
       }
+      if (isAuto && state.autoDownloadMaxDurationMin > 0) {
+        const durSec = Math.max(0, track.durationMs / 1000);
+        if (durSec > state.autoDownloadMaxDurationMin * 60) {
+          return;
+        }
+      }
+      const effectiveQuality =
+        state.autoDownloadQuality === "same"
+          ? resolveEffectiveQuality(state.qualityMode, state.mobileQualityMode)
+          : normalizeAudioQuality(state.autoDownloadQuality, "lossless");
       const nextDl = new Set(state.downloadingIds);
       nextDl.add(track.id);
       set({ downloadingIds: nextDl });
       try {
-        await tauriApi.downloadTrackOffline(
-          track,
-          resolvePreferLossless(state.qualityMode, state.preferLossless),
-        );
+        await tauriApi.downloadTrackOffline(track, effectiveQuality);
+        const metaMap = loadAutoDlMeta();
+        if (isAuto) {
+          const now = Date.now();
+          metaMap[track.id] = { downloadedAtMs: now, lastPlayedAtMs: now };
+        } else {
+          // Manual download promotes/protects track from auto-cleanup
+          delete metaMap[track.id];
+        }
+        saveAutoDlMeta(metaMap);
         set((s) => {
           const off = [track, ...s.offlineTracks.filter((t) => t.id !== track.id)];
           const dl = new Set(s.downloadingIds);
@@ -9248,6 +11746,9 @@ export const useAppStore = create<AppStore>((set, get) => {
             downloadingIds: dl,
           };
         });
+        if (isAuto) {
+          void get().pruneAutoDownloadedTracks();
+        }
       } catch (err) {
         set((s) => {
           const dl = new Set(s.downloadingIds);
@@ -9609,7 +12110,28 @@ export const useAppStore = create<AppStore>((set, get) => {
         return;
       }
       const snap = audioEngine.getNativePlaybackSnapshot(true);
-      if (!snap || !snap.hasMedia) return;
+      if (!snap) return;
+
+      if (Array.isArray(snap.completedPlays) && snap.completedPlays.length > 0 && s.account) {
+        for (const entry of snap.completedPlays) {
+          if (!entry || !entry.trackId || entry.playedSec < 5) continue;
+          recordLocalPlayStat(
+            {
+              id: entry.trackId,
+              title: entry.title || "",
+              artist: entry.artist || "",
+              album: entry.album || "",
+              durationSec: entry.playedSec,
+              qualityLabel: s.currentTrack.qualityLabel,
+            },
+            entry.coverUrl || null,
+            entry.playedSec,
+            { dayKey: entry.dayKey, hour: entry.hour },
+          );
+        }
+      }
+
+      if (!snap.hasMedia) return;
 
       const posSec = Math.max(0, (snap.positionMs ?? 0) / 1000);
       const isPlaying = Boolean(snap.isPlaying);
@@ -9623,6 +12145,7 @@ export const useAppStore = create<AppStore>((set, get) => {
             snap.durationMs && snap.durationMs > 0
               ? snap.durationMs / 1000
               : Math.max(0, (tr.durationMs || 0) / 1000);
+          playSessionTracker.syncTrack(tr.id, durSec, isPlaying, Date.now());
           set({
             queueIndex: idx,
             currentTrack: {
@@ -9662,6 +12185,15 @@ export const useAppStore = create<AppStore>((set, get) => {
           }
           return;
         }
+      }
+
+      if (trackId && trackId === s.currentTrack.id) {
+        playSessionTracker.syncTrack(
+          trackId,
+          s.currentTrack.durationSec,
+          isPlaying,
+          Date.now(),
+        );
       }
 
       if (

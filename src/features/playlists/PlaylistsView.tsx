@@ -15,7 +15,7 @@ import {
   PushPin,
   Trash,
   X,
-} from "@phosphor-icons/react";
+} from "../../icons";
 import { isTauriRuntime, tauriApi, type PlaylistItem } from "../../api/tauriApi";
 import { playlistKey, useAppStore } from "../../store/appStore";
 import { useClampedMenuPosition } from "../../utils/useClampedMenuPosition";

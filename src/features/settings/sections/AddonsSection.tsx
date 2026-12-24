@@ -17,7 +17,7 @@ import {
   Trash,
   UploadSimple,
   WarningCircle,
-} from "@phosphor-icons/react";
+} from "../../../icons";
 import { useTranslation } from "react-i18next";
 import { isTauriRuntime, tauriApi } from "../../../api/tauriApi";
 import { useAppStore } from "../../../store/appStore";

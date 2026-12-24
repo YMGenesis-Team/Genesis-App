@@ -41,6 +41,8 @@ pub struct WindowsMediaUpdate {
     pub is_disliked: bool,
     pub position_sec: f64,
     pub duration_sec: f64,
+    #[serde(default)]
+    pub show_cover_preview: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -137,6 +139,7 @@ mod imp {
         thumb_dirty: bool,
         cover_updated: bool,
         taskbar_reset_needed: bool,
+        show_cover_preview: bool,
         labels: ThumbLabels,
     }
 
@@ -158,6 +161,7 @@ mod imp {
         thumb_dirty: bool,
         cover_updated: bool,
         taskbar_reset_needed: bool,
+        show_cover_preview: bool,
         labels: ThumbLabels,
     }
 
@@ -241,6 +245,7 @@ mod imp {
                 thumb_dirty: true,
                 cover_updated: false,
                 taskbar_reset_needed: false,
+                show_cover_preview: false,
                 labels: ThumbLabels::default(),
             }));
 
@@ -282,6 +287,7 @@ mod imp {
             st.has_track = has_track;
             st.position_sec = upd.position_sec;
             st.duration_sec = upd.duration_sec;
+            st.show_cover_preview = upd.show_cover_preview;
             if meta_changed {
                 st.smtc_meta_dirty = true;
             }
@@ -593,6 +599,7 @@ mod imp {
             thumb_dirty,
             cover_updated,
             taskbar_reset_needed,
+            show_cover_preview: st.show_cover_preview,
             labels: st.labels.clone(),
         })
     }
@@ -723,7 +730,7 @@ mod imp {
             }
 
             // 3. Toggle iconic cover thumbnail on taskbar hover
-            let want_iconic = snap.has_track && snap.has_cover_bytes;
+            let want_iconic = snap.show_cover_preview && snap.has_track && snap.has_cover_bytes;
             if want_iconic != iconic_enabled {
                 let val = BOOL::from(want_iconic);
                 let _ = DwmSetWindowAttribute(
@@ -887,155 +894,82 @@ mod imp {
         hicon
     }
 
-    fn blend_px(buf: &mut [u8], size: i32, x: i32, y: i32, r: u8, g: u8, b: u8, a: f32) {
-        if x < 0 || y < 0 || x >= size || y >= size || a <= 0.0 {
-            return;
-        }
-        let alpha = a.clamp(0.0, 1.0);
-        let idx = ((y * size + x) * 4) as usize;
-        // Premultiplied BGRA
-        let pa = (alpha * 255.0).round() as u8;
-        if pa > buf[idx + 3] {
-            buf[idx] = (b as f32 * alpha).round() as u8;
-            buf[idx + 1] = (g as f32 * alpha).round() as u8;
-            buf[idx + 2] = (r as f32 * alpha).round() as u8;
-            buf[idx + 3] = pa;
-        }
-    }
+    // --- Embedded 32x32 RGBA PNG HICONs generated from app SVGs (public/icons/ui) ---
 
-    fn render_icon<F>(f: F) -> HICON
-    where
-        F: Fn(f32, f32) -> (u8, u8, u8, f32),
-    {
-        const S: i32 = 32;
-        let mut buf = vec![0u8; (S * S * 4) as usize];
-        for y in 0..S {
-            for x in 0..S {
-                // 2x2 supersampling for crisp anti-aliased edges
-                let mut ar = 0.0f32;
-                let mut ag = 0.0f32;
-                let mut ab = 0.0f32;
-                let mut aa = 0.0f32;
-                for sy in [0.25f32, 0.75] {
-                    for sx in [0.25f32, 0.75] {
-                        let nx = (x as f32 + sx) / S as f32;
-                        let ny = (y as f32 + sy) / S as f32;
-                        let (r, g, b, a) = f(nx, ny);
-                        ar += r as f32 * a;
-                        ag += g as f32 * a;
-                        ab += b as f32 * a;
-                        aa += a;
-                    }
-                }
-                if aa > 0.01 {
-                    let a = aa / 4.0;
-                    let r = (ar / aa).clamp(0.0, 255.0) as u8;
-                    let g = (ag / aa).clamp(0.0, 255.0) as u8;
-                    let b = (ab / aa).clamp(0.0, 255.0) as u8;
-                    blend_px(&mut buf, S, x, y, r, g, b, a);
-                }
-            }
-        }
-        unsafe { rgba_to_hicon(&buf, S) }
-    }
+    const ICON_DISLIKE_PNG: &[u8] = include_bytes!("../icons/thumbbar/dislike.png");
+    const ICON_DISLIKE_ACTIVE_PNG: &[u8] = include_bytes!("../icons/thumbbar/dislike_active.png");
+    const ICON_PREV_PNG: &[u8] = include_bytes!("../icons/thumbbar/prev.png");
+    const ICON_PLAY_PNG: &[u8] = include_bytes!("../icons/thumbbar/play.png");
+    const ICON_PAUSE_PNG: &[u8] = include_bytes!("../icons/thumbbar/pause.png");
+    const ICON_NEXT_PNG: &[u8] = include_bytes!("../icons/thumbbar/next.png");
+    const ICON_LIKE_PNG: &[u8] = include_bytes!("../icons/thumbbar/like.png");
+    const ICON_LIKE_ACTIVE_PNG: &[u8] = include_bytes!("../icons/thumbbar/like_active.png");
 
-    fn heart_sdf(nx: f32, ny: f32) -> f32 {
-        // Normalized heart SDF centered at (0.5, 0.52)
-        let x = ((nx - 0.5) * 2.55).abs();
-        let y = -(ny - 0.56) * 2.55;
-        let a = x * x + y * y - 1.0;
-        // Implicit heart curve: (x^2 + y^2 - 1)^3 - x^2 * y^3 <= 0
-        a * a * a - x * x * y * y * y
+    unsafe fn png_bytes_to_hicon(bytes: &[u8]) -> HICON {
+        const S: u32 = 32;
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let Ok(factory) =
+            CoCreateInstance::<_, IWICImagingFactory>(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)
+        else {
+            return HICON::default();
+        };
+        let Ok(stream) = factory.CreateStream() else {
+            return HICON::default();
+        };
+        if stream.InitializeFromMemory(bytes).is_err() {
+            return HICON::default();
+        }
+        let Ok(decoder) =
+            factory.CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnLoad)
+        else {
+            return HICON::default();
+        };
+        let Ok(frame) = decoder.GetFrame(0) else {
+            return HICON::default();
+        };
+        let Ok(converter) = factory.CreateFormatConverter() else {
+            return HICON::default();
+        };
+        if converter
+            .Initialize(
+                &frame,
+                &GUID_WICPixelFormat32bppBGRA,
+                WICBitmapDitherTypeNone,
+                None,
+                0.0,
+                WICBitmapPaletteTypeCustom,
+            )
+            .is_err()
+        {
+            return HICON::default();
+        }
+        let stride = S * 4;
+        let mut buf = vec![0u8; (stride * S) as usize];
+        if converter.CopyPixels(std::ptr::null(), stride, &mut buf).is_err() {
+            return HICON::default();
+        }
+        // Premultiply RGB by alpha for clean Windows taskbar icon compositing
+        for px in buf.chunks_exact_mut(4) {
+            let a = px[3] as u16;
+            px[0] = ((px[0] as u16 * a) / 255) as u8;
+            px[1] = ((px[1] as u16 * a) / 255) as u8;
+            px[2] = ((px[2] as u16 * a) / 255) as u8;
+        }
+        rgba_to_hicon(&buf, S as i32)
     }
 
     fn create_all_icons() -> Icons {
-        // Play triangle
-        let play = render_icon(|x, y| {
-            let inside = x >= 0.28
-                && x <= 0.80
-                && y >= 0.20 + (x - 0.28) * (0.30 / 0.52)
-                && y <= 0.80 - (x - 0.28) * (0.30 / 0.52);
-            (255, 255, 255, if inside { 1.0 } else { 0.0 })
-        });
-
-        // Pause bars
-        let pause = render_icon(|x, y| {
-            let left = (0.26..=0.43).contains(&x) && (0.20..=0.80).contains(&y);
-            let right = (0.57..=0.74).contains(&x) && (0.20..=0.80).contains(&y);
-            (255, 255, 255, if left || right { 1.0 } else { 0.0 })
-        });
-
-        // Next: triangle + right bar
-        let next = render_icon(|x, y| {
-            let tri = x >= 0.20
-                && x <= 0.64
-                && y >= 0.22 + (x - 0.20) * (0.28 / 0.44)
-                && y <= 0.78 - (x - 0.20) * (0.28 / 0.44);
-            let bar = (0.68..=0.80).contains(&x) && (0.22..=0.78).contains(&y);
-            (255, 255, 255, if tri || bar { 1.0 } else { 0.0 })
-        });
-
-        // Prev: left bar + reversed triangle
-        let prev = render_icon(|x, y| {
-            let bar = (0.20..=0.32).contains(&x) && (0.22..=0.78).contains(&y);
-            let tri = x >= 0.36
-                && x <= 0.80
-                && y >= 0.22 + (0.80 - x) * (0.28 / 0.44)
-                && y <= 0.78 - (0.80 - x) * (0.28 / 0.44);
-            (255, 255, 255, if tri || bar { 1.0 } else { 0.0 })
-        });
-
-        // Like (heart outline vs filled rose)
-        let like = render_icon(|x, y| {
-            let v = heart_sdf(x, y);
-            let ring = v <= 0.0 && v >= -0.34;
-            (235, 235, 240, if ring { 0.92 } else { 0.0 })
-        });
-        let like_active = render_icon(|x, y| {
-            let v = heart_sdf(x, y);
-            (244, 63, 94, if v <= 0.0 { 1.0 } else { 0.0 })
-        });
-
-        let crack_x = |y: f32| -> Option<f32> {
-            if !(0.30..=0.85).contains(&y) {
-                return None;
+        unsafe {
+            Icons {
+                dislike: png_bytes_to_hicon(ICON_DISLIKE_PNG),
+                dislike_active: png_bytes_to_hicon(ICON_DISLIKE_ACTIVE_PNG),
+                prev: png_bytes_to_hicon(ICON_PREV_PNG),
+                play: png_bytes_to_hicon(ICON_PLAY_PNG),
+                pause: png_bytes_to_hicon(ICON_PAUSE_PNG),
+                next: png_bytes_to_hicon(ICON_NEXT_PNG),
+                like: png_bytes_to_hicon(ICON_LIKE_PNG),
+                like_active: png_bytes_to_hicon(ICON_LIKE_ACTIVE_PNG),
             }
-            let cx = if y < 0.45 {
-                0.50 + ((y - 0.30) / 0.15) * 0.05
-            } else if y < 0.58 {
-                0.55 - ((y - 0.45) / 0.13) * 0.11
-            } else if y < 0.71 {
-                0.44 + ((y - 0.58) / 0.13) * 0.09
-            } else {
-                0.53 - ((y - 0.71) / 0.14) * 0.04
-            };
-            Some(cx)
-        };
-
-        // Dislike (broken heart matching HeartBreak)
-        let dislike = render_icon(|x, y| {
-            let v = heart_sdf(x, y);
-            let near_crack = crack_x(y).is_some_and(|cx| (x - cx).abs() < 0.042);
-            let ring = v <= 0.0 && v >= -0.34;
-            let inner_crack = v <= -0.04 && near_crack;
-            (220, 220, 228, if ring || inner_crack { 0.85 } else { 0.0 })
-        });
-        let dislike_active = render_icon(|x, y| {
-            let v = heart_sdf(x, y);
-            let crack_gap = crack_x(y).is_some_and(|cx| (x - cx).abs() < 0.048);
-            let filled = v <= 0.0 && !crack_gap;
-            (239, 68, 68, if filled { 1.0 } else { 0.0 })
-        });
-
-        Icons {
-            dislike,
-            dislike_active,
-            prev,
-            play,
-            pause,
-            next,
-            like,
-            like_active,
         }
     }
 

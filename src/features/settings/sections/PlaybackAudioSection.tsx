@@ -9,7 +9,7 @@ import {
   Headphones,
   Play,
   Trash,
-} from "@phosphor-icons/react";
+} from "../../../icons";
 import { isTauriRuntime } from "../../../api/tauriApi";
 import { useAppStore } from "../../../store/appStore";
 import { useIsMobile } from "../../../utils/isMobile";
@@ -173,6 +173,7 @@ export function PlaybackAudioSection({
 
   const {
     qualityMode,
+    mobileQualityMode,
     startupMode,
     endlessStream,
     skipDislikedTracks,
@@ -184,6 +185,7 @@ export function PlaybackAudioSection({
     smartPauseRestoreVolumeOnPlay,
     smartPauseResumeOnSeek,
     volumeCurve,
+    volumeDisplayMode,
     fckCensorEnabled,
     fckCensorIds,
     deviceAutoProfilesEnabled,
@@ -192,12 +194,14 @@ export function PlaybackAudioSection({
     carModeAutoEnabled,
     carModeBluetoothDevices,
     setQualityMode,
+    setMobileQualityMode,
     setStartupMode,
     setEndlessStream,
     setSkipDislikedTracks,
     setOfflineFallbackEnabled,
     setCrossfadeSec,
     setVolumeCurve,
+    setVolumeDisplayMode,
     setFckCensorEnabled,
     refreshFckCensorIds,
     setDeviceAutoProfilesEnabled,
@@ -211,6 +215,7 @@ export function PlaybackAudioSection({
   } = useAppStore(
     useShallow((s) => ({
       qualityMode: s.qualityMode,
+      mobileQualityMode: s.mobileQualityMode,
       startupMode: s.startupMode,
       endlessStream: s.endlessStream,
       skipDislikedTracks: s.skipDislikedTracks,
@@ -222,6 +227,7 @@ export function PlaybackAudioSection({
       smartPauseRestoreVolumeOnPlay: s.smartPauseRestoreVolumeOnPlay,
       smartPauseResumeOnSeek: s.smartPauseResumeOnSeek,
       volumeCurve: s.volumeCurve,
+      volumeDisplayMode: s.volumeDisplayMode,
       fckCensorEnabled: s.fckCensorEnabled,
       fckCensorIds: s.fckCensorIds,
       deviceAutoProfilesEnabled: s.deviceAutoProfilesEnabled,
@@ -230,12 +236,14 @@ export function PlaybackAudioSection({
       carModeAutoEnabled: s.carModeAutoEnabled,
       carModeBluetoothDevices: s.carModeBluetoothDevices,
       setQualityMode: s.setQualityMode,
+      setMobileQualityMode: s.setMobileQualityMode,
       setStartupMode: s.setStartupMode,
       setEndlessStream: s.setEndlessStream,
       setSkipDislikedTracks: s.setSkipDislikedTracks,
       setOfflineFallbackEnabled: s.setOfflineFallbackEnabled,
       setCrossfadeSec: s.setCrossfadeSec,
       setVolumeCurve: s.setVolumeCurve,
+      setVolumeDisplayMode: s.setVolumeDisplayMode,
       setFckCensorEnabled: s.setFckCensorEnabled,
       refreshFckCensorIds: s.refreshFckCensorIds,
       setDeviceAutoProfilesEnabled: s.setDeviceAutoProfilesEnabled,
@@ -280,25 +288,58 @@ export function PlaybackAudioSection({
         <SettingsPickerRow
           id="setting-quality"
           highlighted={highlightedId === "setting-quality"}
-          title={t("settings.kachestvo_audiopotoka")}
+          title={t("settings.kachestvo_audiopotoka_po_umolchaniyu", {
+            defaultValue: "Качество аудио по умолчанию",
+          })}
           columns={3}
           value={qualityMode}
           onChange={setQualityMode}
           options={[
             {
-              id: "auto",
-              label: t("settings.avto_flac_aac"),
-            },
-            {
-              id: "lossless",
-              label: "Lossless · FLAC",
+              id: "low",
+              label: t("settings.ekonomnoe_kachestvo", {
+                defaultValue: "Экономное",
+              }),
             },
             {
               id: "high",
               label: t("settings.vysokoe_aac_mp3"),
             },
+            {
+              id: "lossless",
+              label: "Lossless · FLAC",
+            },
           ]}
         />
+
+        {isMobile && (
+          <SettingsPickerRow
+            id="setting-mobile-quality"
+            highlighted={highlightedId === "setting-mobile-quality"}
+            title={t("settings.kachestvo_v_mobilnoy_seti", {
+              defaultValue: "В мобильной сети",
+            })}
+            columns={3}
+            value={mobileQualityMode}
+            onChange={setMobileQualityMode}
+            options={[
+              {
+                id: "low",
+                label: t("settings.ekonomnoe_kachestvo", {
+                  defaultValue: "Экономное",
+                }),
+              },
+              {
+                id: "high",
+                label: t("settings.vysokoe_aac_mp3"),
+              },
+              {
+                id: "lossless",
+                label: "Lossless · FLAC",
+              },
+            ]}
+          />
+        )}
 
         <SettingsPickerRow
           id="setting-startup"
@@ -444,6 +485,34 @@ export function PlaybackAudioSection({
             { id: "linear", label: t("settings.lineynaya_staraya") },
           ]}
         />
+
+        {!isMobile && (
+          <SettingsPickerRow
+            title={t("settings.indikator_gromkosti")}
+            desktopMode="select"
+            value={volumeDisplayMode}
+            onChange={setVolumeDisplayMode}
+            options={[
+              {
+                id: "hover_beside_slider",
+                label: t("settings.sprava_ot_poloski_pri_navedenii"),
+              },
+              { id: "icon_only", label: t("settings.tolko_ikonka") },
+              {
+                id: "hover_replace_icon",
+                label: t("settings.vmesto_ikonki_pri_navedenii"),
+              },
+              {
+                id: "always_replace_icon",
+                label: t("settings.vsegda_vmesto_ikonki"),
+              },
+              {
+                id: "always_beside_icon",
+                label: t("settings.vsegda_sprava_ot_ikonki"),
+              },
+            ]}
+          />
+        )}
 
         <div
           id="setting-fckcensor"

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { CircleNotch, MagnifyingGlass, Play, Shuffle } from "@phosphor-icons/react";
+import { CircleNotch, MagnifyingGlass, Play, Shuffle } from "../../icons";
 import {
   isTauriRuntime,
   tauriApi,

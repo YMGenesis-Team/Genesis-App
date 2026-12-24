@@ -20,7 +20,8 @@ import {
   SkipForward,
   SpeakerHigh,
   Television,
-} from "@phosphor-icons/react";
+  UsersThree,
+} from "../../icons";
 import { tauriApi, type YnisonDevice } from "../../api/tauriApi";
 import { LyricsIcon } from "../../components/GenesisIcons";
 import { MarqueeText } from "../../components/MarqueeText";
@@ -93,11 +94,18 @@ export function PlayerBar() {
     toggleShuffle,
     cycleRepeat,
     toggleDrawer,
+    jamStatus,
+    jamRoomCode,
+    jamSettings,
+    jamMembers,
+    nowPlayingOpen,
+    carModeOpen,
     setNowPlayingOpen,
     markTrackLiked,
     dislikeTrack,
     navigate,
     openTrackMenu,
+    openSettingsModal,
   } = useAppStore();
 
   const isLiked = hasPlayedTrack && likedIds.has(currentTrack.id);
@@ -111,16 +119,21 @@ export function PlayerBar() {
   const isRemoteControlling = Boolean(
     ynisonControlTargetId && ourDeviceId && ynisonControlTargetId !== ourDeviceId,
   );
+  const isJamConnected = jamStatus === "connected";
   const isTargetRadio = isRemoteControlling
     ? ynisonState?.playerState?.entityType === "RADIO"
     : waveActive;
-  const effectiveRepeat = isTargetRadio && repeat === "all" ? "off" : repeat;
+  const effectiveRepeat = isJamConnected
+    ? (jamSettings?.repeatMode ?? repeat)
+    : isTargetRadio && repeat === "all"
+      ? "off"
+      : repeat;
   const repeatTitle =
     effectiveRepeat === "one"
       ? t("player.povtor_tekushchego_treka")
       : effectiveRepeat === "all"
         ? t("player.povtor_spiska")
-        : isTargetRadio
+        : !isJamConnected && isTargetRadio
           ? t("player.povtor_vykl_v_potoke_tolko")
           : t("player.povtor_vykl");
   const waveInBar = timelineWaveMode === "everywhere";
@@ -163,6 +176,14 @@ export function PlayerBar() {
   return (
     <div className="relative z-20 flex shrink-0 flex-col">
       <footer
+        onContextMenu={(e) => {
+          const target = e.target as HTMLElement | null;
+          if (target?.closest("button, a, input, select, textarea, [role='slider']")) {
+            return;
+          }
+          e.preventDefault();
+          openSettingsModal("player_bar");
+        }}
         className={`relative z-20 flex h-20 shrink-0 items-center justify-between backdrop-blur-xl transition-colors duration-500 ${
           isFillBar ? "bg-bg/25 pt-3" : "bg-bg/35"
         } ${
@@ -433,6 +454,7 @@ export function PlayerBar() {
               durationSec={currentTrack.durationSec}
               isPlaying={isPlaying}
               waveEnabled={waveInBar}
+              paused={nowPlayingOpen || carModeOpen}
               onSeek={(sec) => seekTo(sec, { userInitiated: true })}
             />
             <span className="w-9">{formatTime(currentTrack.durationSec)}</span>
@@ -508,6 +530,50 @@ export function PlayerBar() {
           <Queue size={18} weight={drawer === "queue" ? "fill" : "regular"} />
         </button>
 
+        <button
+          aria-label="Jam-комнаты"
+          title={
+            jamStatus === "connected" || jamStatus === "reconnecting"
+              ? `Jam · ${jamSettings?.title || jamRoomCode || ""} (${
+                  jamSettings?.mode === "radio"
+                    ? "Радио"
+                    : jamSettings?.mode === "round_robin"
+                      ? "По очереди"
+                      : "Вечеринка"
+                } · ${jamMembers.length} уч.)`
+              : "Jam-комнаты"
+          }
+          onClick={() => toggleDrawer("jam")}
+          className={`relative flex h-8 items-center justify-center gap-1 rounded-lg px-1.5 transition-colors hover:bg-hover ${
+            drawer === "jam" || jamStatus === "connected" || jamStatus === "reconnecting"
+              ? "text-accent"
+              : "text-fg/75 hover:text-fg"
+          }`}
+        >
+          <UsersThree
+            size={18}
+            weight={
+              drawer === "jam" || jamStatus === "connected" || jamStatus === "reconnecting"
+                ? "fill"
+                : "regular"
+            }
+          />
+          {(jamStatus === "connected" || jamStatus === "reconnecting") && (
+            <>
+              <span className="tabular-nums text-[11px] font-bold">
+                {jamMembers.length}
+              </span>
+              <span
+                className={`absolute right-0.5 top-1 h-1.5 w-1.5 rounded-full ${
+                  jamStatus === "connected"
+                    ? "bg-emerald-400"
+                    : "bg-amber-400 animate-pulse"
+                }`}
+              />
+            </>
+          )}
+        </button>
+
         <DevicesPopoverButton />
 
         <VolumeControl direction="up" />
@@ -526,7 +592,7 @@ export function PlayerBar() {
             aria-label={t("player.deystviya_s_trekom")}
             title={t("player.prochee")}
             onClick={(e) =>
-              openTrackMenu(currentTrackRaw, e.clientX - 200, e.clientY - 260)
+              openTrackMenu(currentTrackRaw, e.clientX - 200, e.clientY - 260, undefined, undefined, "player_bar")
             }
             className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-fg/75 transition-colors hover:bg-hover hover:text-fg"
           >

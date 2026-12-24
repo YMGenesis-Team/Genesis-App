@@ -5,7 +5,7 @@ import {
   DownloadSimple,
   HeartBreak,
   UploadSimple,
-} from "@phosphor-icons/react";
+} from "../../../icons";
 import { useAppStore } from "../../../store/appStore";
 import {
   SettingsGroup,
@@ -13,6 +13,7 @@ import {
   SettingsPickerRow,
   SettingsRow,
   SettingsSectionHeader,
+  SettingsSelect,
   SettingsSwitch,
 } from "../SettingsPrimitives";
 
@@ -27,10 +28,20 @@ export function DataSyncSection({
     ynisonStartupMode,
     syncPreferences,
     autoDownloadLiked,
+    autoDownloadMaxSizeMb,
+    autoDownloadMaxTracks,
+    autoDownloadMaxDurationMin,
+    autoDownloadStaleDays,
+    autoDownloadQuality,
     dislikedIds,
     setYnisonStartupMode,
     setSyncPreferences,
     setAutoDownloadLiked,
+    setAutoDownloadMaxSizeMb,
+    setAutoDownloadMaxTracks,
+    setAutoDownloadMaxDurationMin,
+    setAutoDownloadStaleDays,
+    setAutoDownloadQuality,
     exportSettingsJson,
     importSettingsJson,
     navigate,
@@ -39,10 +50,20 @@ export function DataSyncSection({
       ynisonStartupMode: s.ynisonStartupMode,
       syncPreferences: s.syncPreferences,
       autoDownloadLiked: s.autoDownloadLiked,
+      autoDownloadMaxSizeMb: s.autoDownloadMaxSizeMb,
+      autoDownloadMaxTracks: s.autoDownloadMaxTracks,
+      autoDownloadMaxDurationMin: s.autoDownloadMaxDurationMin,
+      autoDownloadStaleDays: s.autoDownloadStaleDays,
+      autoDownloadQuality: s.autoDownloadQuality,
       dislikedIds: s.dislikedIds,
       setYnisonStartupMode: s.setYnisonStartupMode,
       setSyncPreferences: s.setSyncPreferences,
       setAutoDownloadLiked: s.setAutoDownloadLiked,
+      setAutoDownloadMaxSizeMb: s.setAutoDownloadMaxSizeMb,
+      setAutoDownloadMaxTracks: s.setAutoDownloadMaxTracks,
+      setAutoDownloadMaxDurationMin: s.setAutoDownloadMaxDurationMin,
+      setAutoDownloadStaleDays: s.setAutoDownloadStaleDays,
+      setAutoDownloadQuality: s.setAutoDownloadQuality,
       exportSettingsJson: s.exportSettingsJson,
       importSettingsJson: s.importSettingsJson,
       navigate: s.navigate,
@@ -207,6 +228,125 @@ export function DataSyncSection({
             />
           }
         />
+
+        {autoDownloadLiked && (
+          <>
+            <SettingsRow
+              title={t("settings.avto_skachivanie_limit_pamyati", {
+                defaultValue: "Лимит по памяти",
+              })}
+              control={
+                <SettingsSelect
+                  ariaLabel={t("settings.avto_skachivanie_limit_pamyati", {
+                    defaultValue: "Лимит по памяти",
+                  })}
+                  value={String(autoDownloadMaxSizeMb)}
+                  onChange={(v) => setAutoDownloadMaxSizeMb(Number(v))}
+                  options={[
+                    { id: "0", label: t("settings.bez_ogranicheniy", { defaultValue: "Без ограничений" }) },
+                    { id: "512", label: "500 МБ" },
+                    { id: "1024", label: "1 ГБ" },
+                    { id: "2048", label: "2 ГБ" },
+                    { id: "5120", label: "5 ГБ" },
+                    { id: "10240", label: "10 ГБ" },
+                  ]}
+                />
+              }
+            />
+            <SettingsRow
+              title={t("settings.avto_skachivanie_limit_trekov", {
+                defaultValue: "Лимит по количеству треков",
+              })}
+              control={
+                <SettingsSelect
+                  ariaLabel={t("settings.avto_skachivanie_limit_trekov", {
+                    defaultValue: "Лимит по количеству треков",
+                  })}
+                  value={String(autoDownloadMaxTracks)}
+                  onChange={(v) => setAutoDownloadMaxTracks(Number(v))}
+                  options={[
+                    { id: "0", label: t("settings.bez_ogranicheniy", { defaultValue: "Без ограничений" }) },
+                    { id: "50", label: "50" },
+                    { id: "100", label: "100" },
+                    { id: "250", label: "250" },
+                    { id: "500", label: "500" },
+                    { id: "1000", label: "1000" },
+                  ]}
+                />
+              }
+            />
+            <SettingsRow
+              title={t("settings.avto_skachivanie_maks_dlitelnost", {
+                defaultValue: "Макс. длительность трека",
+              })}
+              control={
+                <SettingsSelect
+                  ariaLabel={t("settings.avto_skachivanie_maks_dlitelnost", {
+                    defaultValue: "Макс. длительность трека",
+                  })}
+                  value={String(autoDownloadMaxDurationMin)}
+                  onChange={(v) => setAutoDownloadMaxDurationMin(Number(v))}
+                  options={[
+                    { id: "0", label: t("settings.bez_ogranicheniy", { defaultValue: "Без ограничений" }) },
+                    { id: "5", label: t("settings.do_arg0_min", { arg0: 5, defaultValue: "До 5 мин" }) },
+                    { id: "10", label: t("settings.do_arg0_min", { arg0: 10, defaultValue: "До 10 мин" }) },
+                    { id: "15", label: t("settings.do_arg0_min", { arg0: 15, defaultValue: "До 15 мин" }) },
+                    { id: "30", label: t("settings.do_arg0_min", { arg0: 30, defaultValue: "До 30 мин" }) },
+                  ]}
+                />
+              }
+            />
+            <SettingsRow
+              title={t("settings.avto_skachivanie_starye_dni", {
+                defaultValue: "Удалять давно не включавшиеся",
+              })}
+              description={t("settings.avto_skachivanie_starye_desc", {
+                defaultValue: "Только авто-скачанные треки; ручные загрузки сохраняются",
+              })}
+              control={
+                <SettingsSelect
+                  ariaLabel={t("settings.avto_skachivanie_starye_dni", {
+                    defaultValue: "Удалять давно не включавшиеся",
+                  })}
+                  value={String(autoDownloadStaleDays)}
+                  onChange={(v) => setAutoDownloadStaleDays(Number(v))}
+                  options={[
+                    { id: "0", label: t("settings.vykl", { defaultValue: "Выкл" }) },
+                    { id: "7", label: t("settings.cherez_arg0_dn", { arg0: 7, defaultValue: "Через 7 дн." }) },
+                    { id: "14", label: t("settings.cherez_arg0_dn", { arg0: 14, defaultValue: "Через 14 дн." }) },
+                    { id: "30", label: t("settings.cherez_arg0_dn", { arg0: 30, defaultValue: "Через 30 дн." }) },
+                    { id: "60", label: t("settings.cherez_arg0_dn", { arg0: 60, defaultValue: "Через 60 дн." }) },
+                    { id: "90", label: t("settings.cherez_arg0_dn", { arg0: 90, defaultValue: "Через 90 дн." }) },
+                  ]}
+                />
+              }
+            />
+            <SettingsRow
+              title={t("settings.avto_skachivanie_kachestvo", {
+                defaultValue: "Качество для скачивания",
+              })}
+              control={
+                <SettingsSelect
+                  ariaLabel={t("settings.avto_skachivanie_kachestvo", {
+                    defaultValue: "Качество для скачивания",
+                  })}
+                  value={autoDownloadQuality}
+                  onChange={(v) =>
+                    setAutoDownloadQuality(
+                      v as "same" | "low" | "high" | "lossless",
+                    )
+                  }
+                  options={[
+                    { id: "same", label: t("settings.kak_v_pleere", { defaultValue: "Как в плеере" }) },
+                    { id: "low", label: t("settings.ekonomnoe_kachestvo", { defaultValue: "Экономное" }) },
+                    { id: "high", label: t("settings.vysokoe_aac_mp3") },
+                    { id: "lossless", label: "Lossless · FLAC" },
+                  ]}
+                />
+              }
+            />
+          </>
+        )}
 
         <SettingsNavRow
           id="setting-dislikes"

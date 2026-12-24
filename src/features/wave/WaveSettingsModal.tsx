@@ -10,7 +10,7 @@ import {
   PushPin,
   Sparkle,
   X,
-} from "@phosphor-icons/react";
+} from "../../icons";
 import type { WaveSettingsInput } from "../../api/tauriApi";
 import { useAppStore } from "../../store/appStore";
 import {

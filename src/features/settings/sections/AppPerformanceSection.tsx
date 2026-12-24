@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
-import { ArrowClockwise, Info } from "@phosphor-icons/react";
+import { ArrowClockwise, Info } from "../../../icons";
 import { listAvailableLocales, resolveEffectiveLanguage } from "../../../i18n";
 import { useAppStore } from "../../../store/appStore";
 import { useIsMobile } from "../../../utils/isMobile";

@@ -527,6 +527,9 @@ class GenesisAudioEngine {
       window.clearTimeout(this.stallRecoveryTimer);
       this.stallRecoveryTimer = null;
     }
+    if (this.audio.src) {
+      this.audio.playbackRate = 1.0;
+    }
     if (autoplay) {
       this.ensureGraph();
     }
@@ -551,6 +554,9 @@ class GenesisAudioEngine {
       this.updateMediaSessionMetadata(meta);
     }
 
+    if (this.audio.src) {
+      this.audio.playbackRate = 1.0;
+    }
     if (autoplay) {
       if (this.crossfadeSec > 0 && startSec === 0 && this.gainNode && this.ctx) {
         const now = this.ctx.currentTime;
@@ -592,7 +598,30 @@ class GenesisAudioEngine {
       window.AndroidMedia.pause();
       return;
     }
+    this.audio.playbackRate = 1.0;
     this.audio.pause();
+  }
+
+  supportsPlaybackRate(): boolean {
+    return !this.useNativeAndroid();
+  }
+
+  getPlaybackRate(): number {
+    if (this.useNativeAndroid()) return 1.0;
+    return Number.isFinite(this.audio.playbackRate) ? this.audio.playbackRate : 1.0;
+  }
+
+  setPlaybackRate(rate: number): void {
+    if (this.useNativeAndroid()) return;
+    const clamped = Number.isFinite(rate) ? Math.max(0.9, Math.min(1.1, rate)) : 1.0;
+    if (Math.abs(this.audio.playbackRate - clamped) < 0.0005) return;
+    const el = this.audio as HTMLAudioElement & {
+      preservesPitch?: boolean;
+      webkitPreservesPitch?: boolean;
+    };
+    if ("preservesPitch" in el) el.preservesPitch = true;
+    if ("webkitPreservesPitch" in el) el.webkitPreservesPitch = true;
+    this.audio.playbackRate = clamped;
   }
 
   seek(seconds: number): void {
@@ -763,13 +792,20 @@ class GenesisAudioEngine {
       return;
     }
     const ms = navigator.mediaSession;
-    ms.setActionHandler("play", () => void this.play());
-    ms.setActionHandler("pause", () => this.pause());
+    ms.setActionHandler("play", () => {
+      if (this.callbacks?.onRemotePlay) this.callbacks.onRemotePlay();
+      else void this.play();
+    });
+    ms.setActionHandler("pause", () => {
+      if (this.callbacks?.onRemotePause) this.callbacks.onRemotePause();
+      else this.pause();
+    });
     ms.setActionHandler("previoustrack", () => this.callbacks?.onPrevTrack());
     ms.setActionHandler("nexttrack", () => this.callbacks?.onNextTrack());
     ms.setActionHandler("seekto", (details) => {
       if (typeof details.seekTime === "number") {
-        this.seek(details.seekTime);
+        if (this.callbacks?.onRemoteSeek) this.callbacks.onRemoteSeek(details.seekTime);
+        else this.seek(details.seekTime);
       }
     });
   }
@@ -821,6 +857,10 @@ class GenesisAudioEngine {
         this.nativePlaying = false;
         this.nativePositionStampMs = this.nowMs();
         this.callbacks?.onEnded();
+      } else if (eventType === "reconcile") {
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("genesis:foreground-reconcile"));
+        }
       } else if (eventType === "error") {
         this.nativePlaying = false;
         this.nativePositionStampMs = this.nowMs();
@@ -922,6 +962,16 @@ class GenesisAudioEngine {
     durationMs?: number;
     isPlaying?: boolean;
     changedWhileHeadless?: boolean;
+    completedPlays?: Array<{
+      trackId: string;
+      title: string;
+      artist: string;
+      album: string;
+      coverUrl: string;
+      playedSec: number;
+      dayKey: string;
+      hour: number;
+    }>;
   } | null {
     if (!this.useNativeAndroid() || typeof window.AndroidMedia?.getPlaybackSnapshot !== "function") {
       return null;

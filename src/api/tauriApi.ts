@@ -27,6 +27,7 @@ export interface BootstrapInfo {
   themesDir: string;
   streamProxyPort: number;
   authenticated: boolean;
+  windowHidden?: boolean;
 }
 
 export interface PreparedTrackStream {
@@ -159,11 +160,16 @@ export interface TrackLyrics {
   providerId: string;
 }
 
+export type AudioQuality = "low" | "high" | "lossless";
+
+export type TranslateProviderId = "yandex" | "google" | "bing";
+
 export interface TranslatedLyricsDto {
   targetLang: string;
   detectedLang: string | null;
   sameLanguage: boolean;
   lines: string[];
+  providerId: TranslateProviderId;
 }
 
 export interface YnisonDevice {
@@ -529,6 +535,7 @@ export const tauriApi = {
     trackId: string;
     lines: string[];
     targetLang: string;
+    provider?: TranslateProviderId;
     forceRefresh?: boolean;
   }) => invoke<TranslatedLyricsDto>("translate_lyrics", params),
   genesisProAuthYandex: (relayUrl: string) =>
@@ -544,10 +551,13 @@ export const tauriApi = {
       };
     }>("genesis_pro_auth_yandex", { relayUrl }),
   getOfflineTracks: () => invoke<TrackItem[]>("get_offline_tracks"),
-  downloadTrackOffline: (track: TrackItem, preferLossless = true) =>
+  getOfflineTrackSizes: () =>
+    invoke<Record<string, number>>("get_offline_track_sizes"),
+  downloadTrackOffline: (track: TrackItem, quality: AudioQuality = "lossless") =>
     invoke<PreparedTrackStream>("download_track_offline", {
       track,
-      preferLossless,
+      quality,
+      preferLossless: quality === "lossless",
     }),
   removeOfflineTrack: (trackId: string) =>
     invoke<void>("remove_offline_track", { trackId }),
@@ -609,10 +619,11 @@ export const tauriApi = {
       version: version ?? null,
       fromVersion: fromVersion ?? null,
     }),
-  prepareTrackStream: (trackId: string, preferLossless = true) =>
+  prepareTrackStream: (trackId: string, quality: AudioQuality = "lossless") =>
     invoke<PreparedTrackStream>("prepare_track_stream", {
       trackId,
-      preferLossless,
+      quality,
+      preferLossless: quality === "lossless",
     }),
   pruneStreamCache: (keepTrackIds: string[]) =>
     invoke<void>("prune_stream_cache", { keepTrackIds }),
@@ -865,6 +876,7 @@ export interface WindowsMediaUpdate {
   isDisliked: boolean;
   positionSec: number;
   durationSec: number;
+  showCoverPreview?: boolean;
 }
 
 export interface WindowsMediaActionEvent {
@@ -914,6 +926,7 @@ export interface DiscordRpcUpdate {
   isPlaying: boolean;
   positionSec: number;
   durationSec: number;
+  showCoverPreview?: boolean;
 }
 
 export interface StatTopTrack {

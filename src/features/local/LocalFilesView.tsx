@@ -7,7 +7,7 @@ import {
   Play,
   Shuffle,
   Trash,
-} from "@phosphor-icons/react";
+} from "../../icons";
 import { isTauriRuntime, tauriApi, type TrackItem } from "../../api/tauriApi";
 import { useAppStore } from "../../store/appStore";
 import { TrackList } from "../tracks/TrackList";

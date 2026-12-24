@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { Disc } from "@phosphor-icons/react";
+import { Disc } from "../../icons";
 import { useShallow } from "zustand/react/shallow";
 import { audioEngine } from "../../audio/audioEngine";
 import { useAppStore, type NowPlayingCoverEffect } from "../../store/appStore";
@@ -119,6 +119,8 @@ export function NowPlayingCoverArt({
     animationFps,
     reducedMotion,
     appInBackground,
+    nowPlayingOpen,
+    carModeOpen,
     npCoverTiltEnabled,
     npCoverTiltMaxDeg,
     npCoverTiltSensitivity,
@@ -131,6 +133,8 @@ export function NowPlayingCoverArt({
       animationFps: s.animationFps,
       reducedMotion: s.reducedMotion,
       appInBackground: s.appInBackground,
+      nowPlayingOpen: s.nowPlayingOpen,
+      carModeOpen: s.carModeOpen,
       npCoverTiltEnabled: s.npCoverTiltEnabled,
       npCoverTiltMaxDeg: s.npCoverTiltMaxDeg,
       npCoverTiltSensitivity: s.npCoverTiltSensitivity,
@@ -174,11 +178,13 @@ export function NowPlayingCoverArt({
   const coreInset = Math.round(edgeInset + 8 + dissolveStrength * 11); // 19 .. 35
   const baseDispScale = Math.round(10 + dissolveStrength * 22); // 14 .. 32
 
-  // Procedural Dissolve is always animated (unless reduced motion or backgrounded);
+  // Procedural Dissolve is always animated (unless reduced motion or backgrounded/covered);
   // Pulse animates when audio is playing.
   const shouldRunLoop =
     !effectiveReduced &&
     !appInBackground &&
+    nowPlayingOpen &&
+    !carModeOpen &&
     (isDissolve || (isPulse && isPlaying));
 
   useEffect(() => {
@@ -205,6 +211,10 @@ export function NowPlayingCoverArt({
     const frameInterval = getTargetFrameIntervalMs(animationFps);
 
     const tick = (now: number) => {
+      if (document.hidden) {
+        rafId = 0;
+        return;
+      }
       rafId = window.requestAnimationFrame(tick);
       if (frameInterval > 0 && now - lastDraw < frameInterval) return;
       lastDraw = now;
@@ -313,8 +323,25 @@ export function NowPlayingCoverArt({
       }
     };
 
-    rafId = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(rafId);
+    const syncLoop = () => {
+      if (document.hidden) {
+        if (rafId !== 0) {
+          window.cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+        return;
+      }
+      if (rafId === 0) {
+        lastStep = performance.now();
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+    document.addEventListener("visibilitychange", syncLoop);
+    syncLoop();
+    return () => {
+      document.removeEventListener("visibilitychange", syncLoop);
+      if (rafId !== 0) window.cancelAnimationFrame(rafId);
+    };
   }, [
     shouldRunLoop,
     isDissolve,

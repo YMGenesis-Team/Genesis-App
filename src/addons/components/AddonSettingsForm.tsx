@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ArrowCounterClockwise, X } from "@phosphor-icons/react";
+import { ArrowCounterClockwise, X } from "../../icons";
 import { useTranslation } from "react-i18next";
 import { addonRuntime } from "../addonRuntime";
 import { SettingsSwitch } from "../../features/settings/SettingsPrimitives";
