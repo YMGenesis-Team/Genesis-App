@@ -6,12 +6,13 @@
     {
       "id": "genius",
       "name": "Genius",
-      "version": "1.0.2",
+      "version": "1.0.3",
       "platform": "both",
       "minAppVersion": "1.20.1",
       "author": "YMGenesis Team",
       "description": "Официальная интеграция Genius: тексты песен, аннотации, информация об исполнителях, альбомах и треках с авторизацией через Genius OAuth.",
       "tags": ["lyrics", "metadata", "official"],
+      "iconUrl": "https://raw.githubusercontent.com/YMGenesis-Team/Genesis-GENIUS/main/icon.svg",
       "downloadUrl": "https://github.com/YMGenesis-Team/Genesis-GENIUS/releases/latest/download/genius.gaddon",
       "homepage": "https://github.com/YMGenesis-Team/Genesis-GENIUS",
       "permissions": [
@@ -22,7 +23,7 @@
         "system.openUrl",
         "player.read"
       ],
-      "networkDomains": ["api.genius.com", "genius.com"]
+      "networkDomains": ["*.genius.com", "genius.com", "*.rapgenius.com"]
     }
   ]
 }
