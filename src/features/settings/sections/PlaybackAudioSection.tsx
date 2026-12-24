@@ -173,6 +173,7 @@ export function PlaybackAudioSection({
 
   const {
     qualityMode,
+    mobileQualityMode,
     startupMode,
     endlessStream,
     skipDislikedTracks,
@@ -193,6 +194,7 @@ export function PlaybackAudioSection({
     carModeAutoEnabled,
     carModeBluetoothDevices,
     setQualityMode,
+    setMobileQualityMode,
     setStartupMode,
     setEndlessStream,
     setSkipDislikedTracks,
@@ -213,6 +215,7 @@ export function PlaybackAudioSection({
   } = useAppStore(
     useShallow((s) => ({
       qualityMode: s.qualityMode,
+      mobileQualityMode: s.mobileQualityMode,
       startupMode: s.startupMode,
       endlessStream: s.endlessStream,
       skipDislikedTracks: s.skipDislikedTracks,
@@ -233,6 +236,7 @@ export function PlaybackAudioSection({
       carModeAutoEnabled: s.carModeAutoEnabled,
       carModeBluetoothDevices: s.carModeBluetoothDevices,
       setQualityMode: s.setQualityMode,
+      setMobileQualityMode: s.setMobileQualityMode,
       setStartupMode: s.setStartupMode,
       setEndlessStream: s.setEndlessStream,
       setSkipDislikedTracks: s.setSkipDislikedTracks,
@@ -284,25 +288,58 @@ export function PlaybackAudioSection({
         <SettingsPickerRow
           id="setting-quality"
           highlighted={highlightedId === "setting-quality"}
-          title={t("settings.kachestvo_audiopotoka")}
+          title={t("settings.kachestvo_audiopotoka_po_umolchaniyu", {
+            defaultValue: "Качество аудио по умолчанию",
+          })}
           columns={3}
           value={qualityMode}
           onChange={setQualityMode}
           options={[
             {
-              id: "auto",
-              label: t("settings.avto_flac_aac"),
-            },
-            {
-              id: "lossless",
-              label: "Lossless · FLAC",
+              id: "low",
+              label: t("settings.ekonomnoe_kachestvo", {
+                defaultValue: "Экономное",
+              }),
             },
             {
               id: "high",
               label: t("settings.vysokoe_aac_mp3"),
             },
+            {
+              id: "lossless",
+              label: "Lossless · FLAC",
+            },
           ]}
         />
+
+        {isMobile && (
+          <SettingsPickerRow
+            id="setting-mobile-quality"
+            highlighted={highlightedId === "setting-mobile-quality"}
+            title={t("settings.kachestvo_v_mobilnoy_seti", {
+              defaultValue: "В мобильной сети",
+            })}
+            columns={3}
+            value={mobileQualityMode}
+            onChange={setMobileQualityMode}
+            options={[
+              {
+                id: "low",
+                label: t("settings.ekonomnoe_kachestvo", {
+                  defaultValue: "Экономное",
+                }),
+              },
+              {
+                id: "high",
+                label: t("settings.vysokoe_aac_mp3"),
+              },
+              {
+                id: "lossless",
+                label: "Lossless · FLAC",
+              },
+            ]}
+          />
+        )}
 
         <SettingsPickerRow
           id="setting-startup"

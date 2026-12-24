@@ -566,6 +566,8 @@ export function App() {
     hydrateSettingsFromDb,
   ]);
 
+  const winTaskbarCoverPreview = useAppStore((s) => s.winTaskbarCoverPreview);
+
   // Sync native Windows SMTC & Taskbar Thumbnail Preview + ThumbBar buttons
   useEffect(() => {
     if (!isTauriRuntime() || bootstrap?.platform !== "windows") return;
@@ -583,6 +585,7 @@ export function App() {
           isDisliked: s.dislikedIds.has(s.currentTrack.id),
           positionSec: s.positionSec,
           durationSec: s.currentTrack.durationSec,
+          showCoverPreview: s.winTaskbarCoverPreview,
         })
         .catch(() => {});
     };
@@ -601,6 +604,7 @@ export function App() {
     isPlaying,
     likedIds,
     dislikedIds,
+    winTaskbarCoverPreview,
   ]);
 
   // Sync Like/Dislike state to Android media notification

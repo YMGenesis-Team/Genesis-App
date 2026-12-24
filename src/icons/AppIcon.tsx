@@ -11,6 +11,8 @@ import type {
 export const ICON_MANIFEST: IconsManifest = manifest;
 
 const TAILWIND_SIZE_CLASS_RE = /(?:^|\s)(?:[a-z0-9-]+:)*[wh]-/;
+const TAILWIND_DISPLAY_CLASS_RE =
+  /(?:^|\s)(?:hidden|block|inline|inline-block|flex|inline-flex|grid|inline-grid)(?:\s|$)/;
 
 function toCssSize(value: number | string): string {
   return typeof value === "number" ? `${value}px` : value;
@@ -68,6 +70,10 @@ function renderResolvedIcon(
         ? undefined
         : true;
 
+  const hasDisplayClass =
+    typeof className === "string" && TAILWIND_DISPLAY_CLASS_RE.test(className);
+  const displayClass = hasDisplayClass ? "" : "inline-block ";
+
   if (spec.renderMode === "tint") {
     const maskUrl = `url("${spec.url.replace(/"/g, '\\"')}")`;
     return (
@@ -92,7 +98,7 @@ function renderResolvedIcon(
           ...style,
           ...(transform ? { transform } : {}),
         }}
-        className={`inline-block shrink-0 align-middle ${className ?? ""}`}
+        className={`${displayClass}shrink-0 align-middle ${className ?? ""}`}
       />
     );
   }
@@ -114,7 +120,7 @@ function renderResolvedIcon(
         ...style,
         ...(transform ? { transform } : {}),
       }}
-      className={`inline-block shrink-0 align-middle select-none ${
+      className={`${displayClass}shrink-0 align-middle select-none ${
         className ?? ""
       }`}
     />

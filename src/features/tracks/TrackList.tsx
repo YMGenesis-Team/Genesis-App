@@ -302,14 +302,14 @@ export function TrackList({
                       <span className="eq-bar h-full w-[3px] rounded-full bg-accent" />
                       <span className="eq-bar h-full w-[3px] rounded-full bg-accent" />
                     </div>
+                  ) : active ? (
+                    <span className="font-semibold text-accent">{idx + 1}</span>
                   ) : (
                     <>
                       <span className="group-hover:hidden">{idx + 1}</span>
-                      <Play
-                        size={14}
-                        weight="fill"
-                        className="hidden text-fg group-hover:block"
-                      />
+                      <span className="hidden items-center justify-center group-hover:inline-flex">
+                        <Play size={14} weight="fill" className="text-fg" />
+                      </span>
                     </>
                   )}
                 </div>
