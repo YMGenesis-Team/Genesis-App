@@ -15,6 +15,7 @@ use axum::routing::get;
 use axum::Router;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
+use ed25519_dalek::{Signature, VerifyingKey};
 use futures_util::{stream, SinkExt, StreamExt};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::redirect::Policy;
@@ -27,6 +28,10 @@ use url::Url;
 use crate::AppState;
 
 const ADDONS_REGISTRY_KEY: &str = "addons:registry";
+const OFFICIAL_ADDON_PUBKEY_HEX: &str =
+    "656961ccdedf95c2f7aeafb9d722f8b3ee61e0638b0f8c69ba79b1a9a8d40b0a";
+const OFFICIAL_GITHUB_PREFIX: &str = "https://github.com/YMGenesis-Team/";
+const ADDON_SIGNATURE_FILE: &str = "signature.ed25519";
 const ADDON_KV_PREFIX: &str = "addon_kv:";
 const MAX_ZIP_BYTES: usize = 20 * 1024 * 1024;
 const MAX_ZIP_UNCOMPRESSED_BYTES: u64 = 50 * 1024 * 1024;
@@ -515,6 +520,105 @@ fn read_icon_data_url(addon_dir: &Path, icon_rel: Option<&str>) -> Option<String
     Some(format!("data:{mime};base64,{}", BASE64.encode(&bytes)))
 }
 
+fn collect_addon_file_hashes(
+    root: &Path,
+    dir: &Path,
+    out: &mut Vec<(String, String)>,
+) -> Result<(), String> {
+    let entries = std::fs::read_dir(dir)
+        .map_err(|e| format!("Failed to read addon directory: {e}"))?;
+    for item in entries {
+        let item = item.map_err(|e| format!("Failed to read directory entry: {e}"))?;
+        let path = item.path();
+        let file_name = match path.file_name().and_then(|s| s.to_str()) {
+            Some(s) => s,
+            None => continue,
+        };
+        if matches!(file_name, ".git" | ".DS_Store" | "Thumbs.db" | "__MACOSX") {
+            continue;
+        }
+        let meta = std::fs::symlink_metadata(&path)
+            .map_err(|e| format!("Failed to stat addon file: {e}"))?;
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.is_dir() {
+            collect_addon_file_hashes(root, &path, out)?;
+        } else if meta.is_file() {
+            let rel = path
+                .strip_prefix(root)
+                .map_err(|e| format!("Failed to compute relative path: {e}"))?;
+            let rel_str = rel
+                .components()
+                .filter_map(|c| match c {
+                    Component::Normal(os) => os.to_str(),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join("/");
+            if rel_str.is_empty() || rel_str == ADDON_SIGNATURE_FILE {
+                continue;
+            }
+            let bytes = std::fs::read(&path)
+                .map_err(|e| format!("Failed to read addon file '{rel_str}': {e}"))?;
+            let hash = hex::encode(Sha256::digest(&bytes));
+            out.push((rel_str, hash));
+        }
+    }
+    Ok(())
+}
+
+fn build_canonical_addon_payload(addon_dir: &Path) -> Result<Vec<u8>, String> {
+    let mut entries = Vec::new();
+    collect_addon_file_hashes(addon_dir, addon_dir, &mut entries)?;
+    entries.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
+    let mut payload = String::from("GENESIS-ADDON-SIG-V1\n");
+    for (rel, hash) in entries {
+        payload.push_str(&rel);
+        payload.push('\t');
+        payload.push_str(&hash);
+        payload.push('\n');
+    }
+    Ok(payload.into_bytes())
+}
+
+fn verify_official_addon_signature_with_key(addon_dir: &Path, pubkey_hex: &str) -> bool {
+    let sig_path = addon_dir.join(ADDON_SIGNATURE_FILE);
+    let sig_text = match std::fs::read_to_string(&sig_path) {
+        Ok(s) => s,
+        Err(_) => return false,
+    };
+    let sig_bytes = match BASE64.decode(sig_text.trim()) {
+        Ok(b) => b,
+        Err(_) => return false,
+    };
+    let sig = match Signature::from_slice(&sig_bytes) {
+        Ok(s) => s,
+        Err(_) => return false,
+    };
+    let pk_bytes = match hex::decode(pubkey_hex.trim()) {
+        Ok(b) => b,
+        Err(_) => return false,
+    };
+    let pk_arr: [u8; 32] = match pk_bytes.try_into() {
+        Ok(a) => a,
+        Err(_) => return false,
+    };
+    let verifying_key = match VerifyingKey::from_bytes(&pk_arr) {
+        Ok(k) => k,
+        Err(_) => return false,
+    };
+    let payload = match build_canonical_addon_payload(addon_dir) {
+        Ok(p) => p,
+        Err(_) => return false,
+    };
+    verifying_key.verify_strict(&payload, &sig).is_ok()
+}
+
+fn verify_official_addon_signature(addon_dir: &Path) -> bool {
+    verify_official_addon_signature_with_key(addon_dir, OFFICIAL_ADDON_PUBKEY_HEX)
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InstalledAddonDto {
@@ -533,6 +637,8 @@ pub struct InstalledAddonDto {
     pub icon_data_url: Option<String>,
     pub source_url: Option<String>,
     pub registry_url: Option<String>,
+    #[serde(default)]
+    pub official: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -582,6 +688,8 @@ pub struct CatalogAddonEntry {
     pub compatible: bool,
     #[serde(default)]
     pub incompatible_reason: Option<String>,
+    #[serde(default)]
+    pub official: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -722,6 +830,7 @@ pub async fn addon_list(
                     reg_dirty = true;
                 }
                 let icon_data_url = read_icon_data_url(&path, manifest.icon.as_deref());
+                let official = verify_official_addon_signature(&path);
                 addons.push(InstalledAddonDto {
                     id: manifest.id.clone(),
                     folder_name,
@@ -737,6 +846,7 @@ pub async fn addon_list(
                     icon_data_url,
                     source_url: entry.source_url.clone(),
                     registry_url: entry.registry_url.clone(),
+                    official,
                     manifest: Some(manifest),
                 });
             }
@@ -757,6 +867,7 @@ pub async fn addon_list(
                     icon_data_url: None,
                     source_url: None,
                     registry_url: None,
+                    official: false,
                 });
             }
         }
@@ -1584,6 +1695,7 @@ genesis.on("ui:action", async function(ev) {
         icon_data_url: None,
         source_url: None,
         registry_url: None,
+        official: false,
     })
 }
 
@@ -1813,6 +1925,7 @@ async fn install_addon_archive_bytes(
         icon_data_url: read_icon_data_url(&target_dir, manifest.icon.as_deref()),
         source_url: entry.source_url.clone(),
         registry_url: entry.registry_url.clone(),
+        official: verify_official_addon_signature(&target_dir),
         manifest: Some(manifest),
     };
     save_registry(state, &reg)?;
@@ -1996,6 +2109,8 @@ async fn fetch_catalog_internal(state: &AppState) -> Result<AddonCatalogResponse
                             compatible = false;
                             incompatible_reason = Some(e);
                         }
+                        let is_official = reg_url == DEFAULT_OFFICIAL_REGISTRY_URL
+                            && item.download_url.starts_with(OFFICIAL_GITHUB_PREFIX);
                         let entry = CatalogAddonEntry {
                             id: item.id.clone(),
                             name: item.name,
@@ -2015,6 +2130,7 @@ async fn fetch_catalog_internal(state: &AppState) -> Result<AddonCatalogResponse
                             registry_url: reg_url.clone(),
                             compatible,
                             incompatible_reason,
+                            official: is_official,
                         };
                         let replace = match by_id.get(&item.id) {
                             None => true,
@@ -4089,5 +4205,42 @@ mod tests {
         assert!(verify_sha256_hex(data, Some(&good)).is_ok());
         assert!(verify_sha256_hex(data, Some(&good.to_ascii_uppercase())).is_ok());
         assert!(verify_sha256_hex(data, Some("deadbeef")).is_err());
+    }
+
+    #[test]
+    fn official_ed25519_signature_verification() {
+        use ed25519_dalek::{Signer, SigningKey};
+
+        let dir = std::env::temp_dir().join(format!("genesis-sig-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("manifest.json"), b"{\"id\":\"demo\"}").unwrap();
+        std::fs::write(dir.join("main.js"), b"console.log('ok');").unwrap();
+
+        let signing_key = SigningKey::from_bytes(&[7u8; 32]);
+        let pubkey_hex = hex::encode(signing_key.verifying_key().to_bytes());
+        let payload = build_canonical_addon_payload(&dir).unwrap();
+        let sig = signing_key.sign(&payload);
+        std::fs::write(dir.join(ADDON_SIGNATURE_FILE), BASE64.encode(sig.to_bytes())).unwrap();
+
+        assert!(verify_official_addon_signature_with_key(&dir, &pubkey_hex));
+
+        // Tampered file invalidates signature
+        std::fs::write(dir.join("main.js"), b"console.log('tampered');").unwrap();
+        assert!(!verify_official_addon_signature_with_key(&dir, &pubkey_hex));
+
+        // Restoring original file passes again
+        std::fs::write(dir.join("main.js"), b"console.log('ok');").unwrap();
+        assert!(verify_official_addon_signature_with_key(&dir, &pubkey_hex));
+
+        // Extra un-signed file invalidates signature
+        std::fs::write(dir.join("evil.js"), b"alert(1)").unwrap();
+        assert!(!verify_official_addon_signature_with_key(&dir, &pubkey_hex));
+
+        // Missing signature fails
+        std::fs::remove_file(dir.join("evil.js")).unwrap();
+        std::fs::remove_file(dir.join(ADDON_SIGNATURE_FILE)).unwrap();
+        assert!(!verify_official_addon_signature_with_key(&dir, &pubkey_hex));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

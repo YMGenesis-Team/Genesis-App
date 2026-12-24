@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { ArrowCounterClockwise, X } from "../../icons";
 import { useTranslation } from "react-i18next";
 import { addonRuntime } from "../addonRuntime";
@@ -54,7 +55,6 @@ export function AddonSettingsModal({
   addon: InstalledAddon;
   onClose: () => void;
 }) {
-  const { t } = useTranslation();
   const manifest = addon.manifest;
   const [values, setValues] = useState<Record<string, unknown>>({});
   const [loaded, setLoaded] = useState(false);
@@ -94,19 +94,23 @@ export function AddonSettingsModal({
     isFieldVisible(field, values, manifest.settingsSchema),
   );
 
-  return (
-    <div className="fixed inset-0 z-[85] flex items-center justify-center p-4">
+  const modal = (
+    <div
+      className="fixed inset-0 z-[120] flex items-center justify-center p-4"
+      role="dialog"
+      aria-modal="true"
+    >
       <button
         type="button"
         onClick={onClose}
-        aria-label="Close"
+        aria-label="Закрыть"
         className="absolute inset-0 bg-bg/75 backdrop-blur-sm"
       />
-      <div className="relative z-10 flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-bg/95 shadow-2xl ring-1 ring-border-strong backdrop-blur-xl">
-        <div className="flex items-center justify-between gap-3 border-b border-border/45 px-5 py-3.5">
+      <div className="relative z-10 flex max-h-[min(86vh,680px)] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-bg/95 shadow-2xl ring-1 ring-border-strong backdrop-blur-xl">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border/45 px-5 py-3.5">
           <div className="min-w-0">
             <div className="text-[10px] font-semibold uppercase tracking-wider text-muted">
-              {t("addons.settings_title", { defaultValue: "Addon settings" })}
+              Настройки аддона
             </div>
             <h3 className="truncate text-base font-bold text-fg">
               {manifest.name}
@@ -115,7 +119,8 @@ export function AddonSettingsModal({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1.5 text-muted hover:bg-hover hover:text-fg"
+            aria-label="Закрыть"
+            className="rounded-lg p-1.5 text-muted transition-colors hover:bg-hover hover:text-fg"
           >
             <X size={16} weight="bold" />
           </button>
@@ -374,31 +379,29 @@ export function AddonSettingsModal({
         </div>
 
         {!manifest.settingsPage && loaded && manifest.settingsSchema.length > 0 && (
-          <div className="flex items-center justify-between gap-2 border-t border-border/45 px-5 py-3">
+          <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border/45 px-5 py-3">
             <button
               type="button"
               onClick={handleResetDefaults}
               className="inline-flex items-center gap-1.5 rounded-xl bg-surface px-3 py-1.5 text-xs font-medium text-muted ring-1 ring-border/50 transition-colors hover:bg-hover hover:text-fg"
             >
               <ArrowCounterClockwise size={13} weight="bold" />
-              <span>
-                {t("addons.reset_defaults", {
-                  defaultValue: "Reset to defaults",
-                })}
-              </span>
+              <span>Сбросить по умолчанию</span>
             </button>
             <button
               type="button"
               onClick={onClose}
               className="rounded-xl bg-accent px-4 py-1.5 text-xs font-semibold text-accent-fg transition-opacity hover:opacity-90"
             >
-              {t("addons.close", { defaultValue: "Close" })}
+              Закрыть
             </button>
           </div>
         )}
       </div>
     </div>
   );
+
+  return typeof document !== "undefined" ? createPortal(modal, document.body) : modal;
 }
 
 export function AddonSettingsSectionView({

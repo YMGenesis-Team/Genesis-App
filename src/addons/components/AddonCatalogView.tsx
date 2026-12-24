@@ -16,22 +16,23 @@ import { isTauriRuntime } from "../../api/tauriApi";
 import { addonRuntime } from "../addonRuntime";
 import { useAddonStore } from "../addonStore";
 import { getHighestRisk } from "../permissions";
+import { OfficialAddonBadge } from "./OfficialAddonBadge";
 import type {
   CatalogAddonEntry,
   InstalledAddon,
   PermissionRisk,
 } from "../types";
 
-function riskPillClass(risk: PermissionRisk): string {
+function riskLabel(risk: PermissionRisk): string {
   switch (risk) {
     case "safe":
-      return "bg-emerald-500/12 text-emerald-300 ring-emerald-500/25";
+      return "Безопасно";
     case "standard":
-      return "bg-sky-500/12 text-sky-300 ring-sky-500/25";
+      return "Стандарт";
     case "elevated":
-      return "bg-amber-500/15 text-amber-300 ring-amber-500/30";
+      return "Повышенный";
     case "dangerous":
-      return "bg-danger/15 text-danger ring-danger/35";
+      return "Высокий риск";
   }
 }
 
@@ -138,9 +139,7 @@ export function AddonCatalogView({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder={t("addons.catalog_search", {
-              defaultValue: "Search catalog addons...",
-            })}
+            placeholder="Поиск по каталогу..."
             className="w-full rounded-xl bg-surface/70 py-1.5 pl-8 pr-3 text-xs text-fg ring-1 ring-border/55 focus:outline-none focus:ring-accent"
           />
         </div>
@@ -154,7 +153,7 @@ export function AddonCatalogView({
               : "bg-surface text-muted ring-border/55 hover:text-fg"
           }`}
         >
-          {t("addons.compatible_only", { defaultValue: "Compatible only" })}
+          Совместимые
         </button>
 
         <button
@@ -167,7 +166,7 @@ export function AddonCatalogView({
           }`}
         >
           <Globe size={14} weight="bold" />
-          <span>{t("addons.registries", { defaultValue: "Registries" })}</span>
+          <span>Реестры</span>
         </button>
 
         <button
@@ -186,7 +185,7 @@ export function AddonCatalogView({
             weight="bold"
             className={catalogLoading ? "animate-spin" : ""}
           />
-          <span>{t("addons.refresh", { defaultValue: "Refresh" })}</span>
+          <span>Обновить</span>
         </button>
       </div>
 
@@ -201,7 +200,7 @@ export function AddonCatalogView({
                 : "bg-surface/60 text-muted ring-border/45 hover:text-fg"
             }`}
           >
-            {t("addons.all_tags", { defaultValue: "All" })}
+            Все
           </button>
           {allTags.map((tag) => (
             <button
@@ -318,15 +317,10 @@ export function AddonCatalogView({
             <PuzzlePiece size={24} weight="duotone" />
           </div>
           <h3 className="mt-3 text-sm font-bold text-fg">
-            {t("addons.catalog_empty_title", {
-              defaultValue: "No addons found in catalog",
-            })}
+            Аддоны не найдены
           </h3>
           <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed text-muted">
-            {t("addons.catalog_empty_desc", {
-              defaultValue:
-                "Try changing filters, adding a custom registry URL, or installing an addon directly from a URL or GitHub repository in the Installed tab.",
-            })}
+            Попробуйте изменить фильтры, добавить свой реестр или установить аддон по ссылке во вкладке «Установленные».
           </p>
         </div>
       ) : (
@@ -339,15 +333,15 @@ export function AddonCatalogView({
             return (
               <div
                 key={item.id}
-                className="flex flex-wrap items-start justify-between gap-3 rounded-2xl bg-surface/55 px-4 py-3.5 ring-1 ring-border/45 sm:px-5"
+                className="flex flex-wrap items-start justify-between gap-4 rounded-2xl bg-surface/60 px-4 py-4 ring-1 ring-border/50 transition-colors hover:bg-surface/75 sm:px-5"
               >
-                <div className="flex min-w-0 flex-1 items-start gap-3">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-surface-2 text-accent ring-1 ring-border/45">
+                <div className="flex min-w-0 flex-1 items-start gap-3.5">
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-surface-2 p-2 text-accent ring-1 ring-border/55">
                     {item.iconUrl ? (
                       <img
                         src={item.iconUrl}
                         alt=""
-                        className="h-full w-full object-cover"
+                        className="h-full w-full object-contain"
                       />
                     ) : (
                       <PuzzlePiece size={20} weight="duotone" />
@@ -358,32 +352,28 @@ export function AddonCatalogView({
                       <span className="truncate text-sm font-bold text-fg">
                         {item.name}
                       </span>
-                      <span className="rounded-md bg-bg/70 px-1.5 py-0.5 font-mono text-[10px] text-muted">
+                      <span className="font-mono text-[11px] text-muted">
                         v{item.version}
                       </span>
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ring-1 ${riskPillClass(
-                          highestRisk,
-                        )}`}
-                      >
-                        {highestRisk}
-                      </span>
-                      <span className="rounded-full bg-bg/70 px-2 py-0.5 text-[10px] text-fg/75 ring-1 ring-border/45">
-                        {item.platform === "both"
-                          ? "Windows & Android"
-                          : item.platform}
-                      </span>
+                      {item.official && <OfficialAddonBadge />}
                     </div>
                     {item.description && (
-                      <p className="mt-1 text-xs text-fg/75">
+                      <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-fg/75">
                         {item.description}
                       </p>
                     )}
-                    <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted">
-                      <span className="font-mono">{item.id}</span>
-                      {item.author && <span>by {item.author}</span>}
-                      <span>{item.registryName}</span>
-                      <span>{(item.permissions ?? []).length} permissions</span>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted">
+                      {item.author && <span>{item.author}</span>}
+                      <span>·</span>
+                      <span>
+                        {item.platform === "both"
+                          ? "Windows и Android"
+                          : item.platform === "windows"
+                            ? "Windows"
+                            : "Android"}
+                      </span>
+                      <span>·</span>
+                      <span>{(item.permissions ?? []).length} разр. ({riskLabel(highestRisk)})</span>
                     </div>
                     {!item.compatible && item.incompatibleReason && (
                       <div className="mt-1.5 text-[11px] text-danger">
@@ -396,44 +386,34 @@ export function AddonCatalogView({
                 <div className="shrink-0">
                   {!item.compatible ? (
                     <span className="inline-flex rounded-xl bg-danger/12 px-3 py-1.5 text-xs font-semibold text-danger ring-1 ring-danger/25">
-                      {t("addons.status_incompatible", {
-                        defaultValue: "Incompatible",
-                      })}
+                      Несовместим
                     </span>
                   ) : installed && upd ? (
                     <button
                       type="button"
                       disabled={isBusy}
                       onClick={() => void handleInstall(item)}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500/20 px-3 py-1.5 text-xs font-semibold text-amber-200 ring-1 ring-amber-500/40 hover:bg-amber-500/30 disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500/20 px-3.5 py-1.5 text-xs font-semibold text-amber-200 ring-1 ring-amber-500/40 hover:bg-amber-500/30 disabled:opacity-50"
                     >
                       <ArrowCircleUp size={14} weight="bold" />
                       <span>
-                        {isBusy ? "..." : `Update v${upd.latestVersion}`}
+                        {isBusy ? "..." : `Обновить до v${upd.latestVersion}`}
                       </span>
                     </button>
                   ) : installed ? (
-                    <span className="inline-flex items-center gap-1 rounded-xl bg-emerald-500/12 px-3 py-1.5 text-xs font-semibold text-emerald-300 ring-1 ring-emerald-500/25">
+                    <span className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500/12 px-3 py-1.5 text-xs font-semibold text-emerald-300 ring-1 ring-emerald-500/25">
                       <CheckCircle size={14} weight="fill" />
-                      <span>
-                        {t("addons.installed_badge", {
-                          defaultValue: "Installed",
-                        })}
-                      </span>
+                      <span>Установлен</span>
                     </span>
                   ) : (
                     <button
                       type="button"
                       disabled={isBusy}
                       onClick={() => void handleInstall(item)}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-3 py-1.5 text-xs font-semibold text-accent-fg hover:opacity-90 disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-3.5 py-1.5 text-xs font-semibold text-accent-fg transition-opacity hover:opacity-90 disabled:opacity-50"
                     >
                       <DownloadSimple size={14} weight="bold" />
-                      <span>
-                        {isBusy
-                          ? "..."
-                          : t("addons.install_btn", { defaultValue: "Install" })}
-                      </span>
+                      <span>{isBusy ? "..." : "Установить"}</span>
                     </button>
                   )}
                 </div>

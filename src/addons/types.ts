@@ -117,6 +117,7 @@ export interface InstalledAddon {
   iconDataUrl?: string | null;
   sourceUrl?: string | null;
   registryUrl?: string | null;
+  official?: boolean;
 }
 
 export type AddonSafeModeReason = "cli" | "crash-guard";
@@ -156,6 +157,7 @@ export interface CatalogAddonEntry {
   registryUrl: string;
   compatible: boolean;
   incompatibleReason?: string | null;
+  official?: boolean;
 }
 
 export interface CatalogRegistryStatus {

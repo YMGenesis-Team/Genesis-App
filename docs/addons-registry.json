@@ -6,7 +6,7 @@
     {
       "id": "genius",
       "name": "Genius",
-      "version": "1.0.4",
+      "version": "1.0.5",
       "platform": "both",
       "minAppVersion": "1.20.1",
       "author": "YMGenesis Team",
@@ -29,7 +29,7 @@
     {
       "id": "betterify",
       "name": "Betterify",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "platform": "windows",
       "minAppVersion": "1.21.0",
       "author": "YMGenesis Team",

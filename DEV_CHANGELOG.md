@@ -1,3 +1,5 @@
 - В Addon SDK добавлены динамическое применение стилей (`ui.setCss` с санитизацией через `sanitizeAddonCss` и очисткой при остановке аддона) и регистрация нативных вкладок в настройках (`ui.registerSettingsTab` / `ui.unregisterSettingsTab` + компонент `AddonSettingsSectionView` в стиле оригинальных настроек `SettingsView`).
 - В `PlayerBar` добавлены семантические селекторы `data-genesis-player-bar` и `data-genesis-player-cover` для аддонов стилизации.
-- В каталог официальных аддонов (`docs/addons-registry.json`) добавлен ПК-аддон `betterify` (`v1.0.0`).
+- В каталог официальных аддонов (`docs/addons-registry.json`) добавлен ПК-аддон `betterify` (`v1.0.1`), а `genius` обновлён до подписанной версии `v1.0.5`.
+- Добавлена криптографическая проверка подлинности официальных аддонов (Ed25519): в `src-tauri/src/addons.rs` зашит публичный ключ `YMGenesis Team`, проверяется `signature.ed25519` по каноническим SHA-256 всех файлов на диске (`official: boolean`), в UI добавлен бейдж `OfficialAddonBadge`.
+- Полностью переработана вкладка «Аддоны» (`AddonsSection`, `AddonCatalogView`) и её модальные окна (`AddonPermissionModal`, `AddonSettingsModal`): 100% русская локализация, рендер модалок через `createPortal` (без обрезки), чистая иерархия карточек без лишнего визуального шума.
