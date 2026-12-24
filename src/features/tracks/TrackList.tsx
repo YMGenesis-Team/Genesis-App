@@ -251,6 +251,9 @@ export function TrackList({
             return (
               <div
                 key={`${track.id}-${track.albumId ?? "0"}-${idx}`}
+                data-genesis-track-row=""
+                data-active={active ? "true" : "false"}
+                data-playing={active && isPlaying ? "true" : "false"}
                 draggable={Boolean(onReorderTrack)}
                 onDragStart={(e) => {
                   if (!onReorderTrack) return;

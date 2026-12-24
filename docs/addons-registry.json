@@ -29,11 +29,11 @@
     {
       "id": "betterify",
       "name": "Betterify",
-      "version": "1.0.1",
+      "version": "1.1.0",
       "platform": "windows",
       "minAppVersion": "1.21.0",
       "author": "YMGenesis Team",
-      "description": "Официальный аддон стилизации для ПК: настраиваемые визуальные улучшения клиента, не вошедшие в стабильную сборку, с собственной вкладкой в настройках.",
+      "description": "Официальный аддон стилизации для ПК: настраиваемый нижний плеер (обводка, парящий dock, стекло, анимация обложки), списки треков, карточки, скроллбар, плёночное зерно и плотность интерфейса. Всё выключено по умолчанию.",
       "tags": ["theme", "ui", "customization", "official"],
       "iconUrl": "https://raw.githubusercontent.com/YMGenesis-Team/Genesis-Betterify/main/icon.svg",
       "downloadUrl": "https://github.com/YMGenesis-Team/Genesis-Betterify/releases/latest/download/betterify.gaddon",

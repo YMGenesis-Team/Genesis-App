@@ -175,9 +175,10 @@ export function PlayerBar() {
   }
 
   return (
-    <div className="relative z-20 flex shrink-0 flex-col">
+    <div data-genesis-player-bar-wrap="" className="relative z-20 flex shrink-0 flex-col">
       <footer
         data-genesis-player-bar=""
+        data-playing={isPlaying ? "true" : "false"}
         onContextMenu={(e) => {
           const target = e.target as HTMLElement | null;
           if (target?.closest("button, a, input, select, textarea, [role='slider']")) {
@@ -290,6 +291,7 @@ export function PlayerBar() {
       >
         <button
           data-genesis-player-cover=""
+          data-playing={isPlaying ? "true" : "false"}
           aria-label={t("player.razvernut_ekran_seychas_igraet")}
           onClick={() => hasPlayedTrack && setNowPlayingOpen(true)}
           className="group relative h-14 w-14 shrink-0 overflow-hidden rounded-lg bg-surface-2 shadow-lg"
