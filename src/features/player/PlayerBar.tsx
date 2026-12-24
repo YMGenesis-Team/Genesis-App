@@ -25,7 +25,7 @@ import {
 import { tauriApi, type YnisonDevice } from "../../api/tauriApi";
 import { LyricsIcon } from "../../components/GenesisIcons";
 import { MarqueeText } from "../../components/MarqueeText";
-import { GeniusBadge } from "../genius/GeniusBadge";
+import { AddonTrackBadges } from "../../addons/components/AddonTrackBadges";
 import { useAppStore } from "../../store/appStore";
 import { resolveDeviceCategory } from "../../utils/deviceSync";
 import { DevicesPopoverButton } from "../devices/DevicesPopoverButton";
@@ -107,8 +107,6 @@ export function PlayerBar() {
     navigate,
     openTrackMenu,
     openSettingsModal,
-    geniusTrackBindings,
-    openGeniusModal,
   } = useAppStore();
 
   const isLiked = hasPlayedTrack && likedIds.has(currentTrack.id);
@@ -314,7 +312,7 @@ export function PlayerBar() {
 
         <div className="min-w-0 flex-1">
           {hasPlayedTrack && currentAlbumId ? (
-            <div className="flex items-center gap-1.5 min-w-0">
+            <div className="flex min-w-0 items-center gap-1.5">
               <button
                 onClick={() =>
                   navigate({
@@ -327,48 +325,14 @@ export function PlayerBar() {
               >
                 <MarqueeText>{currentTrack.title}</MarqueeText>
               </button>
-              {geniusTrackBindings[currentTrack.id] && (
-                <GeniusBadge
-                  compact
-                  onClick={() =>
-                    openGeniusModal({
-                      kind: "track",
-                      trackId: currentTrack.id,
-                      title: currentTrack.title,
-                      artist: currentTrack.artist,
-                      album: currentTrack.album,
-                      geniusId: geniusTrackBindings[currentTrack.id]?.songId,
-                    })
-                  }
-                  title={t("genius.track_info", { defaultValue: "Информация Genius" })}
-                  className="shrink-0"
-                />
-              )}
+              <AddonTrackBadges trackId={currentTrack.id} compact />
             </div>
           ) : (
-            <div className="flex items-center gap-1.5 min-w-0">
+            <div className="flex min-w-0 items-center gap-1.5">
               <MarqueeText className="min-w-0 flex-1 text-sm font-semibold text-fg">
                 {currentTrack.title}
               </MarqueeText>
-              {hasPlayedTrack &&
-                currentTrack.id !== "idle" &&
-                geniusTrackBindings[currentTrack.id] && (
-                  <GeniusBadge
-                    compact
-                    onClick={() =>
-                      openGeniusModal({
-                        kind: "track",
-                        trackId: currentTrack.id,
-                        title: currentTrack.title,
-                        artist: currentTrack.artist,
-                        album: currentTrack.album,
-                        geniusId: geniusTrackBindings[currentTrack.id]?.songId,
-                      })
-                    }
-                    title={t("genius.track_info", { defaultValue: "Информация Genius" })}
-                    className="shrink-0"
-                  />
-                )}
+              {hasPlayedTrack && <AddonTrackBadges trackId={currentTrack.id} compact />}
             </div>
           )}
 

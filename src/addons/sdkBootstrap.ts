@@ -298,6 +298,8 @@ function buildSdkBootstrapScript(opts: SandboxDocOptions): string {
       registerStatusBadge: function(opts) { return rpc("ui.registerStatusBadge", opts || {}); },
       updateStatusBadge: function(id, patch) { return rpc("ui.updateStatusBadge", { id: id, patch: patch || {} }); },
       unregisterStatusBadge: function(id) { return rpc("ui.unregisterStatusBadge", { id: id }); },
+      setTrackBadge: function(opts) { return rpc("ui.setTrackBadge", opts || {}); },
+      clearTrackBadge: function(trackId) { return rpc("ui.clearTrackBadge", { trackId: trackId }); },
       registerHomeSection: function(opts) { return rpc("ui.registerHomeSection", opts || {}); },
       unregisterHomeSection: function(id) { return rpc("ui.unregisterHomeSection", { id: id }); },
       registerHotkey: function(opts) { return rpc("ui.registerHotkey", opts || {}); },

@@ -1,6 +1,28 @@
 {
   "schemaVersion": 1,
   "name": "Genesis Official Addons",
-  "updatedAt": "2026-12-19T00:00:00Z",
-  "addons": []
+  "updatedAt": "2026-12-24T00:00:00Z",
+  "addons": [
+    {
+      "id": "genius",
+      "name": "Genius",
+      "version": "1.0.0",
+      "platform": "both",
+      "minAppVersion": "1.20.1",
+      "author": "YMGenesis Team",
+      "description": "Официальная интеграция Genius: тексты песен, аннотации, информация об исполнителях, альбомах и треках с авторизацией через Genius OAuth.",
+      "tags": ["lyrics", "metadata", "official"],
+      "downloadUrl": "https://github.com/YMGenesis-Team/Genesis-GENIUS/releases/latest/download/genius.gaddon",
+      "homepage": "https://github.com/YMGenesis-Team/Genesis-GENIUS",
+      "permissions": [
+        "lyrics.provider",
+        "ui.slots",
+        "network",
+        "storage",
+        "system.openUrl",
+        "player.read"
+      ],
+      "networkDomains": ["api.genius.com", "genius.com"]
+    }
+  ]
 }

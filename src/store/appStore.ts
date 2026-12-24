@@ -520,28 +520,8 @@ function normalizeAutoDownloadQuality(raw: unknown): AutoDownloadQuality {
   if (raw === "same" || raw === "low" || raw === "high" || raw === "lossless") return raw;
   return "same";
 }
-export type LyricsProviderId = "better_lyrics" | "lrcmux" | "lrclib" | "yandex" | "genius";
+export type LyricsProviderId = "better_lyrics" | "lrcmux" | "lrclib" | "yandex";
 export type SleepTimerMode = "off" | "end_of_track" | "countdown";
-
-export interface GeniusTrackBinding {
-  songId: number;
-  url: string;
-  title: string;
-  artist: string;
-  updatedAt: number;
-}
-
-export type GeniusModalTarget =
-  | { kind: "artist"; name: string; geniusId?: number }
-  | { kind: "album"; title: string; artist: string; geniusId?: number }
-  | {
-      kind: "track";
-      trackId?: string;
-      title: string;
-      artist: string;
-      album?: string;
-      geniusId?: number;
-    };
 
 export interface LyricsProviderConfig {
   id: LyricsProviderId;
@@ -553,28 +533,7 @@ export const DEFAULT_LYRICS_PROVIDERS: LyricsProviderConfig[] = [
   { id: "lrcmux", enabled: true },
   { id: "lrclib", enabled: true },
   { id: "yandex", enabled: true },
-  { id: "genius", enabled: false },
 ];
-
-function normalizeLyricsProviders(raw: unknown): LyricsProviderConfig[] {
-  if (!Array.isArray(raw) || raw.length === 0) return DEFAULT_LYRICS_PROVIDERS;
-  const valid = new Set<LyricsProviderId>(["better_lyrics", "lrcmux", "lrclib", "yandex", "genius"]);
-  const out: LyricsProviderConfig[] = [];
-  const seen = new Set<LyricsProviderId>();
-  for (const item of raw) {
-    if (!item || typeof item !== "object") continue;
-    const id = (item as { id?: string }).id as LyricsProviderId;
-    if (!valid.has(id) || seen.has(id)) continue;
-    seen.add(id);
-    out.push({ id, enabled: Boolean((item as { enabled?: boolean }).enabled) });
-  }
-  for (const def of DEFAULT_LYRICS_PROVIDERS) {
-    if (!seen.has(def.id)) {
-      out.push({ id: def.id, enabled: def.enabled });
-    }
-  }
-  return out.length > 0 ? out : DEFAULT_LYRICS_PROVIDERS;
-}
 
 export type QuickAccessItem =
   | {
@@ -963,8 +922,6 @@ interface PersistedSettings {
   lyricsTranslateEnabled: boolean;
   lyricsTranslateProvider: TranslateProviderId;
   lyricsTranslateTargetLang: string;
-  geniusApiToken: string;
-  geniusTrackBindings: Record<string, GeniusTrackBinding>;
   trackLyricsOverrides: Record<string, TrackLyricsOverride>;
   nowPlayingLyricsOpen: boolean;
   globalHotkeys: GlobalHotkeyBinding[];
@@ -1383,8 +1340,6 @@ function loadSettings(): PersistedSettings {
     lyricsTranslateEnabled: false,
     lyricsTranslateProvider: "yandex",
     lyricsTranslateTargetLang: "auto",
-    geniusApiToken: "",
-    geniusTrackBindings: {},
     trackLyricsOverrides: {},
     nowPlayingLyricsOpen: false,
     globalHotkeys: [],
@@ -1845,9 +1800,6 @@ interface AppStore {
   lyricsTranslateEnabled: boolean;
   lyricsTranslateProvider: TranslateProviderId;
   lyricsTranslateTargetLang: string;
-  geniusApiToken: string;
-  geniusTrackBindings: Record<string, GeniusTrackBinding>;
-  geniusModal: GeniusModalTarget | null;
   lyricsQuoteModalOpen: boolean;
   trackLyricsOverrides: Record<string, TrackLyricsOverride>;
   globalHotkeys: GlobalHotkeyBinding[];
@@ -2110,14 +2062,6 @@ interface AppStore {
   setLyricsTranslateEnabled: (enabled: boolean) => void;
   setLyricsTranslateProvider: (provider: TranslateProviderId) => void;
   setLyricsTranslateTargetLang: (lang: string) => void;
-  setGeniusApiToken: (token: string) => void;
-  setGeniusTrackBinding: (
-    trackId: string,
-    binding: Omit<GeniusTrackBinding, "updatedAt">,
-  ) => void;
-  clearGeniusTrackBinding: (trackId: string) => void;
-  openGeniusModal: (target: GeniusModalTarget) => void;
-  closeGeniusModal: () => void;
   setLyricsQuoteModalOpen: (open: boolean) => void;
   setTrackLyricsOverride: (
     track: {
@@ -4103,8 +4047,6 @@ export const useAppStore = create<AppStore>((set, get) => {
       lyricsTranslateEnabled: s.lyricsTranslateEnabled,
       lyricsTranslateProvider: s.lyricsTranslateProvider,
       lyricsTranslateTargetLang: s.lyricsTranslateTargetLang,
-      geniusApiToken: s.geniusApiToken,
-      geniusTrackBindings: s.geniusTrackBindings,
       trackLyricsOverrides: s.trackLyricsOverrides,
       nowPlayingLyricsOpen: s.nowPlayingSideMode === "lyrics",
       globalHotkeys: s.globalHotkeys,
@@ -4627,7 +4569,7 @@ export const useAppStore = create<AppStore>((set, get) => {
       lyricsProviders:
         Array.isArray(saved.lyricsProviders) &&
         saved.lyricsProviders.length > 0
-          ? normalizeLyricsProviders(saved.lyricsProviders)
+          ? saved.lyricsProviders
           : cur.lyricsProviders,
       preferWordSync:
         typeof saved.preferWordSync === "boolean"
@@ -4653,15 +4595,6 @@ export const useAppStore = create<AppStore>((set, get) => {
         typeof saved.lyricsTranslateTargetLang === "string"
           ? normalizeTranslateTargetLang(saved.lyricsTranslateTargetLang)
           : cur.lyricsTranslateTargetLang,
-      geniusApiToken:
-        typeof saved.geniusApiToken === "string"
-          ? saved.geniusApiToken
-          : cur.geniusApiToken,
-      geniusTrackBindings:
-        saved.geniusTrackBindings &&
-        typeof saved.geniusTrackBindings === "object"
-          ? (saved.geniusTrackBindings as Record<string, GeniusTrackBinding>)
-          : cur.geniusTrackBindings,
       trackLyricsOverrides:
         saved.trackLyricsOverrides !== undefined
           ? sanitizeTrackLyricsOverrides(saved.trackLyricsOverrides)
@@ -5813,7 +5746,11 @@ export const useAppStore = create<AppStore>((set, get) => {
       initialSettings.autoDownloadQuality,
     ),
     winTaskbarCoverPreview: initialSettings.winTaskbarCoverPreview ?? false,
-    lyricsProviders: normalizeLyricsProviders(initialSettings.lyricsProviders),
+    lyricsProviders:
+      Array.isArray(initialSettings.lyricsProviders) &&
+      initialSettings.lyricsProviders.length > 0
+        ? initialSettings.lyricsProviders
+        : DEFAULT_LYRICS_PROVIDERS,
     preferWordSync: initialSettings.preferWordSync ?? true,
     simulateWordSync: initialSettings.simulateWordSync ?? false,
     lyricsOffsetSec: initialSettings.lyricsOffsetSec ?? 0,
@@ -5824,16 +5761,6 @@ export const useAppStore = create<AppStore>((set, get) => {
     lyricsTranslateTargetLang: normalizeTranslateTargetLang(
       initialSettings.lyricsTranslateTargetLang,
     ),
-    geniusApiToken:
-      typeof initialSettings.geniusApiToken === "string"
-        ? initialSettings.geniusApiToken
-        : "",
-    geniusTrackBindings:
-      initialSettings.geniusTrackBindings &&
-      typeof initialSettings.geniusTrackBindings === "object"
-        ? initialSettings.geniusTrackBindings
-        : {},
-    geniusModal: null,
     lyricsQuoteModalOpen: false,
     trackLyricsOverrides: initialSettings.trackLyricsOverrides ?? {},
     globalHotkeys: Array.isArray(initialSettings.globalHotkeys)
@@ -6832,50 +6759,6 @@ export const useAppStore = create<AppStore>((set, get) => {
     setLyricsTranslateTargetLang: (lang) => {
       set({ lyricsTranslateTargetLang: normalizeTranslateTargetLang(lang) });
       persistCurrentSettings();
-    },
-
-    setGeniusApiToken: (token) => {
-      set({ geniusApiToken: token.trim() });
-      persistCurrentSettings();
-    },
-
-    setGeniusTrackBinding: (trackId, binding) => {
-      if (!trackId || trackId === "idle") return;
-      set((state) => {
-        const next: Record<string, GeniusTrackBinding> = {
-          ...state.geniusTrackBindings,
-          [trackId]: { ...binding, updatedAt: Date.now() },
-        };
-        const keys = Object.keys(next);
-        if (keys.length > 500) {
-          keys
-            .sort((a, b) => (next[a]?.updatedAt ?? 0) - (next[b]?.updatedAt ?? 0))
-            .slice(0, keys.length - 500)
-            .forEach((k) => {
-              delete next[k];
-            });
-        }
-        return { geniusTrackBindings: next };
-      });
-      persistCurrentSettings();
-    },
-
-    clearGeniusTrackBinding: (trackId) => {
-      set((state) => {
-        if (!state.geniusTrackBindings[trackId]) return state;
-        const next = { ...state.geniusTrackBindings };
-        delete next[trackId];
-        return { geniusTrackBindings: next };
-      });
-      persistCurrentSettings();
-    },
-
-    openGeniusModal: (target) => {
-      set({ geniusModal: target });
-    },
-
-    closeGeniusModal: () => {
-      set({ geniusModal: null });
     },
 
     setLyricsQuoteModalOpen: (open) => {

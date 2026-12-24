@@ -37,7 +37,6 @@ import {
   PlaylistPickerModal,
   SwipeableBottomSheet,
 } from "./TrackContextMenuModals";
-import { GeniusBadge } from "../genius/GeniusBadge";
 
 type ActiveModalState =
   | { kind: "playlists"; track: TrackItem }
@@ -78,7 +77,6 @@ export function TrackContextMenu() {
     setNowPlayingOpen,
     openSettingsModal,
     openNpLayoutEditor,
-    openGeniusModal,
     nowPlayingOpen,
     nowPlayingSideMode,
     jamStatus,
@@ -116,7 +114,6 @@ export function TrackContextMenu() {
       setNowPlayingOpen: s.setNowPlayingOpen,
       openSettingsModal: s.openSettingsModal,
       openNpLayoutEditor: s.openNpLayoutEditor,
-      openGeniusModal: s.openGeniusModal,
       nowPlayingOpen: s.nowPlayingOpen,
       nowPlayingSideMode: s.nowPlayingSideMode,
       jamStatus: s.jamStatus,
@@ -499,35 +496,6 @@ export function TrackContextMenu() {
           </button>
         )}
       </div>
-
-      <button
-        type="button"
-        onClick={() => {
-          closeTrackMenu();
-          openGeniusModal({
-            kind: "track",
-            trackId: track.id,
-            title: track.title,
-            artist: track.artist,
-            album: track.album,
-          });
-        }}
-        className={`flex w-full items-center justify-between gap-3 rounded-2xl bg-surface/75 text-left ring-1 ring-[#F5E663]/25 transition-colors hover:bg-[#F5E663]/10 ${
-          isMobile ? "px-3 py-2.5" : "px-2.5 py-2"
-        }`}
-      >
-        <span className="flex items-center gap-2.5 min-w-0">
-          <GeniusBadge compact />
-          <span
-            className={`truncate font-semibold text-fg ${
-              isMobile ? "text-sm" : "text-xs"
-            }`}
-          >
-            {t("genius.track_info", { defaultValue: "Информация Genius" })}
-          </span>
-        </span>
-        <CaretRight size={15} weight="bold" className="shrink-0 text-subtle" />
-      </button>
 
       {/* Block 2: Quick actions horizontal grid */}
       <div className="grid grid-cols-4 gap-1.5">

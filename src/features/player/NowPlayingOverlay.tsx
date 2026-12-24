@@ -36,7 +36,7 @@ import { AddonIcon } from "../../addons/icons";
 import { audioEngine } from "../../audio/audioEngine";
 import { LyricsIcon } from "../../components/GenesisIcons";
 import { MarqueeText } from "../../components/MarqueeText";
-import { GeniusBadge } from "../genius/GeniusBadge";
+import { AddonTrackBadges } from "../../addons/components/AddonTrackBadges";
 import {
   resolveEffectiveVisualColors,
   useAppStore,
@@ -347,8 +347,6 @@ export function NowPlayingOverlay() {
     markTrackLiked,
     dislikeTrack,
     openTrackMenu,
-    geniusTrackBindings,
-    openGeniusModal,
     navigate,
     jamStatus,
     jamSettings,
@@ -414,8 +412,6 @@ export function NowPlayingOverlay() {
       markTrackLiked: s.markTrackLiked,
       dislikeTrack: s.dislikeTrack,
       openTrackMenu: s.openTrackMenu,
-      geniusTrackBindings: s.geniusTrackBindings,
-      openGeniusModal: s.openGeniusModal,
       navigate: s.navigate,
       jamStatus: s.jamStatus,
       jamSettings: s.jamSettings,
@@ -1567,25 +1563,6 @@ export function NowPlayingOverlay() {
         : align === "right"
           ? "justify-end"
           : "justify-center";
-    const binding =
-      currentTrack.id !== "idle" ? geniusTrackBindings[currentTrack.id] : undefined;
-    const badge = binding ? (
-      <GeniusBadge
-        compact
-        onClick={() =>
-          openGeniusModal({
-            kind: "track",
-            trackId: currentTrack.id,
-            title: currentTrack.title,
-            artist: currentTrack.artist,
-            album: currentTrack.album,
-            geniusId: binding.songId,
-          })
-        }
-        title={t("genius.track_info", { defaultValue: "Информация Genius" })}
-        className="shrink-0"
-      />
-    ) : null;
     if (currentAlbumId) {
       return (
         <div className={`flex w-full max-w-full items-center gap-2 ${justifyCls}`}>
@@ -1595,7 +1572,7 @@ export function NowPlayingOverlay() {
           >
             <MarqueeText center={align === "center"}>{currentTrack.title}</MarqueeText>
           </button>
-          {badge}
+          <AddonTrackBadges trackId={currentTrack.id} compact />
         </div>
       );
     }
@@ -1604,7 +1581,7 @@ export function NowPlayingOverlay() {
         <h1 className={`font-display min-w-0 text-xl font-bold tracking-tight text-fg ${alignText}`}>
           <MarqueeText center={align === "center"}>{currentTrack.title}</MarqueeText>
         </h1>
-        {badge}
+        <AddonTrackBadges trackId={currentTrack.id} compact />
       </div>
     );
   };

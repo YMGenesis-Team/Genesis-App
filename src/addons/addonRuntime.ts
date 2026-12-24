@@ -1045,6 +1045,31 @@ class AddonRuntimeManager {
           .unregisterEntityMenuItem(inst.id, entity, String(params.id ?? ""));
         return true;
       }
+      case "ui.setTrackBadge": {
+        this.requirePerm(inst, "ui.slots");
+        const trackId = String(params.trackId ?? "").trim();
+        const label = String(params.label ?? "").trim();
+        if (!trackId || !label) {
+          throw new Error("setTrackBadge requires trackId and label");
+        }
+        useAddonStore.getState().setTrackBadge({
+          addonId: inst.id,
+          trackId,
+          label,
+          icon: typeof params.icon === "string" ? params.icon : undefined,
+          tooltip: typeof params.tooltip === "string" ? params.tooltip : undefined,
+        });
+        return true;
+      }
+      case "ui.clearTrackBadge": {
+        this.requirePerm(inst, "ui.slots");
+        const trackId =
+          typeof params.trackId === "string" && params.trackId.trim()
+            ? params.trackId.trim()
+            : undefined;
+        useAddonStore.getState().clearTrackBadge(inst.id, trackId);
+        return true;
+      }
       case "ui.registerStatusBadge": {
         this.requirePerm(inst, "ui.slots");
         const id = String(params.id ?? "").trim();
@@ -2488,7 +2513,8 @@ class AddonRuntimeManager {
         | "albumContextMenu"
         | "artistContextMenu"
         | "playlistContextMenu"
-        | "statusBadge";
+        | "statusBadge"
+        | "trackBadge";
       id: string;
       track?: TrackItem;
       item?: unknown;
@@ -2497,6 +2523,20 @@ class AddonRuntimeManager {
     const inst = this.running.get(addonId);
     if (!inst || !inst.bundle.approvedPermissions.includes("ui.slots")) return;
     this.broadcastToAddon(inst, "ui:action", payload);
+  }
+
+  dispatchDeepLink(
+    addonId: string,
+    payload: {
+      url: string;
+      path: string;
+      params: Record<string, string>;
+    },
+  ): boolean {
+    const inst = this.running.get(addonId);
+    if (!inst) return false;
+    this.broadcastToAddon(inst, "deepLink", payload);
+    return true;
   }
 
   dispatchHotkey(addonId: string, id: string) {
