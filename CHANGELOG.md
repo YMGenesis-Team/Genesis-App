@@ -1,38 +1,13 @@
-# v1.21.0-alpha.3
-## 2026-12-24 — Аудит и рефакторинг после выноса Genius, исправление вкладки «Тексты песен», WebGL и Addon SDK
+# v1.21.0
+## 2026-12-24 — Официальный аддон Genius, новые возможности Addon SDK и исправления стабильности
 
-### Изменено
-- Обновлена запись официального аддона `genius` в `docs/addons-registry.json` до `v1.0.4` (добавлены разрешение `lyrics.read` и домен `lrclib.net` для резервной загрузки текста).
-- Доработан интерфейс слотов аддонов, текстов и аннотаций: очистка `mobileAddonLyricsTab` и поддержка кнопки «Назад» в `NowPlayingOverlay`, защита от переполнения узкого заголовка drawer в `DesktopShell`, сброс устаревших `activeAnnotations` / `selectedAddonSource` и доступность аннотированных строк в `LyricsView`, проверка `http(s)` URL и браузерный fallback + ARIA-атрибуты в `LyricAnnotationModal`.
+### Добавлено
+- **Официальный аддон Genius и новые возможности Addon SDK**: поддержка официального внешнего аддона [`Genius`](https://github.com/YMGenesis-Team/Genesis-GENIUS) в каталоге аддонов (тексты с аннотациями, информация об исполнителях, альбомах и треках, привязка аккаунта через Genius OAuth); добавлены слот вкладок в панели текстов (переключатель «Тексты / Genius» на ПК и отдельная кнопка с шторкой на мобильных), нативные бейджи на треках, модальное окно аннотаций и маршрутизация deep-link ссылок `ymgenesis://addon/...`.
 
 ### Исправлено
-- Исправлено пересоздание iframe вкладок аддонов (`AddonIframeView`) на каждый тик прогресса в `DesktopShell` и `NowPlayingOverlay`: убран нестабильный inline-проп `data={{ track: currentTrack }}`, вызывавший обрыв загрузки текста и спам `max 20 storage/settings writes per second`.
-- Исправлен белый экран с иконкой сбоя WebGL в WebView2/Chromium: убран `renderer.forceContextLoss()` при очистке эффектов в `AudioBackdrop3D`, `WaveStage3D` и `WaveVisualStage`, добавлены обработчик `webglcontextlost` (`e.preventDefault()`), `key` на `<canvas>` и восстановление через `webglcontextrestored` (с паузой цикла рендеринга при потере контекста).
-- Исправлен поиск в Яндекс Музыке из аддонов (`ui.navigate({ view: "search", query })` в `addonRuntime.ts` теперь вызывает `app.runSearch(query)`).
-- Исправлен чёрный экран при открытии вкладки «Тексты песен» в настройках (`SettingsView` / `ModularSettingsModal`): добавлена нормализация `lyricsProviders` (`src/utils/lyricsProviders.ts`) во всех путях загрузки/восстановления настроек `appStore` (удаление устаревшего провайдера `"genius"`, дедупликация и сохранение минимум одного активного источника) и защита рендера в `LyricsSettingsModule`.
-- Исправлена маршрутизация и доставка deep-link событий аддонов (`ymgenesis://addon/...`): выделен парсер `parseAddonDeepLink`, холодный старт Android (`consumePendingUrl`) переведён на `handleExternalUrl`, в `sdkBootstrap` и `addonRuntime` добавлены сигнал `ready` после инициализации скрипта аддона и ограниченная очередь `pendingDeepLinks` до готовности фонового iframe.
-- Устранена утечка промисов модальных окон и улучшена валидация в `addonRuntime`: `ui.navigate` корректно закрывает активное модальное окно и `NowPlayingOverlay`, проверяет параметры `album`/`artist`/`addon`, а `stopAddon`, `clearTrackBadge` и `unregisterLyricsTab` нормализуют идентификаторы.
-- Добавлены модульные тесты для `normalizeLyricsProviders`, `parseAddonDeepLink` и `matchAnnotationsToLines`.
-
-# v1.21.0-alpha.2
-## 2026-12-24 — Вынос Genius в официальный аддон, вкладки текстов и нативные бейджи Addon SDK
-
-### Добавлено
-- В Addon SDK добавлены маршрутизация deep link `ymgenesis://addon/<id>/<path>?...` (событие `deepLink`), нативные бейджи треков (`ui.setTrackBadge` / `ui.clearTrackBadge` + компонент `AddonTrackBadges` строго в стиле темы приложения), быстрые кнопки аддон-провайдеров текста в пустом состоянии `LyricsView` и поддержка аннотаций провайдера (`TrackLyrics.annotations` + нативное модальное окно `LyricAnnotationModal`).
-- В Addon SDK добавлен слот вкладок панели текстов (`ui.registerLyricsTab` / `ui.unregisterLyricsTab`): на ПК в верхней части правой панели текстов (`DesktopShell`) появляется нативный переключатель «Тексты / Genius», а на мобильной версии (`NowPlayingOverlay`) — отдельная кнопка Genius, открывающая `BottomSheet` с текстом и аннотациями; при `ui.navigate({ view: "search" })` модалка аддона и оверлей «Сейчас играет» автоматически закрываются.
-- На `Genesis-site` добавлена страница OAuth-коллбэка `/auth/genius/callback` для привязки аккаунта Genius через `ymgenesis://addon/genius/oauth`.
-
-### Изменено
-- Интеграция Genius вынесена из ядра приложения в официальный внешний аддон [`YMGenesis-Team/Genesis-GENIUS`](https://github.com/YMGenesis-Team/Genesis-GENIUS) (зарегистрирован в `docs/addons-registry.json`, по умолчанию не установлен).
-- Из разрешений `genius` в `docs/addons-registry.json` убрано `lyrics.provider` (Genius больше не выбирается как обычный провайдер лирики).
-
-# v1.21.0-alpha.1
-## 2026-12-24 — Полная интеграция Genius (тексты, аннотации, исполнители и альбомы)
-
-### Добавлено
-- Добавлена полная интеграция Genius: Rust-клиент `src-tauri/src/genius.rs` с dual-mode запросами (`api.genius.com` с опциональным Bearer-токеном и fallback на публичный `genius.com/api/*`), парсером текстов из HTML, локальным SQLite-кэшем, 7 Tauri-командами и провайдером `genius` в `crates/ym-api/src/lyrics.rs` (по умолчанию выключен в приоритете источников).
-- Добавлены модальные окна/шторки `GeniusEntityModal` и `GeniusAnnotationModal`, бейдж `GeniusBadge`, кнопки «Genius» в шапках страниц Исполнителя (`ArtistView`) и Альбома/Сингла (`AlbumView`), пункт «Информация Genius» в контекстном меню трека (`TrackContextMenu`), компактные бейджи на привязанных треках в `PlayerBar` и `NowPlayingOverlay`, а также поле опционального Genius API Token в настройках текстов (`LyricsSettingsModule`).
-- В `LyricsView` добавлены загрузка текста и метаданных с Genius по кнопке (в футере и в пустом состоянии), кнопка «О треке», ссылка «Открыть на Genius» и интерактивные аннотации прямо по строкам текста с пометкой Verified Artist.
+- **Настройки текстов песен**: исправлен чёрный экран при открытии вкладки «Тексты песен» из-за устаревших настроек источников.
+- **Рендер и WebGL**: устранён белый экран при пересоздании 3D-фона и сцены «Моей волны» в Windows/WebView2, добавлено корректное восстановление WebGL-контекста.
+- **Аддоны и поиск**: исправлен переход к поиску в Яндекс Музыке из аддонов, устранено лишнее пересоздание iframe вкладок аддонов во время воспроизведения, исправлена доставка deep-link при холодном старте на Android и закрытие модальных окон при навигации.
 
 # v1.20.1
 ## 2026-12-24 — Jam-комнаты 2.0, конструктор «Сейчас играет», перевод текстов, векторный прогресс-бар и исправления Android
