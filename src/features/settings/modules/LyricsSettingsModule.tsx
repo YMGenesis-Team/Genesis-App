@@ -12,9 +12,23 @@ import {
   SettingsGroup,
   SettingsPickerRow,
   SettingsRow,
+  SettingsSelect,
   SettingsSliderRow,
   SettingsSwitch,
 } from "../SettingsPrimitives";
+
+const TRANSLATE_LANG_OPTIONS = [
+  { id: "auto", label: "" },
+  { id: "ru", label: "Русский" },
+  { id: "en", label: "English" },
+  { id: "uk", label: "Українська" },
+  { id: "kk", label: "Қазақша" },
+  { id: "de", label: "Deutsch" },
+  { id: "fr", label: "Français" },
+  { id: "es", label: "Español" },
+  { id: "ja", label: "日本語" },
+  { id: "ko", label: "한국어" },
+] as const;
 
 function getProviderMeta(
   t: TFunction,
@@ -67,6 +81,8 @@ export function LyricsSettingsModule({
     simulateWordSync,
     lyricsOffsetSec,
     lyricsTranslateEnabled,
+    lyricsTranslateProvider,
+    lyricsTranslateTargetLang,
     npFocusLyricsScale,
     npStandardCleanLyrics,
     npModernLyricsAlign,
@@ -77,6 +93,8 @@ export function LyricsSettingsModule({
     setSimulateWordSync,
     setLyricsOffsetSec,
     setLyricsTranslateEnabled,
+    setLyricsTranslateProvider,
+    setLyricsTranslateTargetLang,
     setNpFocusLyricsScale,
     setNpStandardCleanLyrics,
     setNpModernLyricsAlign,
@@ -87,6 +105,8 @@ export function LyricsSettingsModule({
       simulateWordSync: s.simulateWordSync,
       lyricsOffsetSec: s.lyricsOffsetSec,
       lyricsTranslateEnabled: s.lyricsTranslateEnabled,
+      lyricsTranslateProvider: s.lyricsTranslateProvider,
+      lyricsTranslateTargetLang: s.lyricsTranslateTargetLang,
       npFocusLyricsScale: s.npFocusLyricsScale,
       npStandardCleanLyrics: s.npStandardCleanLyrics,
       npModernLyricsAlign: s.npModernLyricsAlign,
@@ -97,15 +117,32 @@ export function LyricsSettingsModule({
       setSimulateWordSync: s.setSimulateWordSync,
       setLyricsOffsetSec: s.setLyricsOffsetSec,
       setLyricsTranslateEnabled: s.setLyricsTranslateEnabled,
+      setLyricsTranslateProvider: s.setLyricsTranslateProvider,
+      setLyricsTranslateTargetLang: s.setLyricsTranslateTargetLang,
       setNpFocusLyricsScale: s.setNpFocusLyricsScale,
       setNpStandardCleanLyrics: s.setNpStandardCleanLyrics,
       setNpModernLyricsAlign: s.setNpModernLyricsAlign,
     })),
   );
 
+  const translateLangOptions = useMemo(
+    () =>
+      TRANSLATE_LANG_OPTIONS.map((opt) =>
+        opt.id === "auto"
+          ? {
+              id: opt.id,
+              label: t("settings.kak_v_interfeyse", {
+                defaultValue: "Как в интерфейсе",
+              }),
+            }
+          : opt,
+      ),
+    [t],
+  );
+
   return (
     <div className="space-y-6">
-      <SettingsGroup>
+      <SettingsGroup title={t("lyrics.perevod", { defaultValue: "Перевод" })}>
         <SettingsRow
           id={domId("setting-lyrics-translate")}
           highlighted={!inModal && highlightedId === "setting-lyrics-translate"}
@@ -115,6 +152,38 @@ export function LyricsSettingsModule({
               checked={lyricsTranslateEnabled}
               label={t("lyrics.perevod", { defaultValue: "Перевод" })}
               onChange={setLyricsTranslateEnabled}
+            />
+          }
+        />
+        <SettingsPickerRow
+          title={t("settings.provayder_perevoda", {
+            defaultValue: "Провайдер перевода",
+          })}
+          description={t("settings.provayder_perevoda_desc", {
+            defaultValue:
+              "При ошибке или лимите автоматически используется другой провайдер",
+          })}
+          columns={3}
+          value={lyricsTranslateProvider}
+          onChange={setLyricsTranslateProvider}
+          options={[
+            { id: "yandex", label: t("lyrics.yandeks", { defaultValue: "Яндекс" }) },
+            { id: "google", label: "Google" },
+            { id: "bing", label: "Bing" },
+          ]}
+        />
+        <SettingsRow
+          title={t("settings.yazyk_perevoda", {
+            defaultValue: "Язык перевода",
+          })}
+          control={
+            <SettingsSelect
+              ariaLabel={t("settings.yazyk_perevoda", {
+                defaultValue: "Язык перевода",
+              })}
+              value={lyricsTranslateTargetLang}
+              onChange={setLyricsTranslateTargetLang}
+              options={translateLangOptions}
             />
           }
         />

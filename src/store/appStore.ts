@@ -128,12 +128,48 @@ import {
   type SyncedLyricsEntry,
   type SyncPreferences,
   type TrackItem,
+  type TranslateProviderId,
   type UpdateChannel,
   type UpdateState,
   type WaveSettingsInput,
   type YnisonPlayerState,
   type YnisonSnapshot,
 } from "../api/tauriApi";
+
+const VALID_TRANSLATE_PROVIDERS = new Set<TranslateProviderId>([
+  "yandex",
+  "google",
+  "bing",
+]);
+
+function normalizeTranslateProvider(raw: unknown): TranslateProviderId {
+  if (typeof raw === "string") {
+    const lower = raw.trim().toLowerCase() as TranslateProviderId;
+    if (VALID_TRANSLATE_PROVIDERS.has(lower)) return lower;
+  }
+  return "yandex";
+}
+
+const VALID_TRANSLATE_LANGS = new Set<string>([
+  "auto",
+  "ru",
+  "en",
+  "uk",
+  "kk",
+  "de",
+  "fr",
+  "es",
+  "ja",
+  "ko",
+]);
+
+function normalizeTranslateTargetLang(raw: unknown): string {
+  if (typeof raw === "string") {
+    const lower = raw.trim().toLowerCase();
+    if (VALID_TRANSLATE_LANGS.has(lower)) return lower;
+  }
+  return "auto";
+}
 
 export type AppRoute =
   | { view: "wave" }
@@ -840,6 +876,8 @@ interface PersistedSettings {
   simulateWordSync: boolean;
   lyricsOffsetSec: number;
   lyricsTranslateEnabled: boolean;
+  lyricsTranslateProvider: TranslateProviderId;
+  lyricsTranslateTargetLang: string;
   trackLyricsOverrides: Record<string, TrackLyricsOverride>;
   nowPlayingLyricsOpen: boolean;
   globalHotkeys: GlobalHotkeyBinding[];
@@ -1249,6 +1287,8 @@ function loadSettings(): PersistedSettings {
     simulateWordSync: false,
     lyricsOffsetSec: 0,
     lyricsTranslateEnabled: false,
+    lyricsTranslateProvider: "yandex",
+    lyricsTranslateTargetLang: "auto",
     trackLyricsOverrides: {},
     nowPlayingLyricsOpen: false,
     globalHotkeys: [],
@@ -1463,6 +1503,8 @@ function loadSettings(): PersistedSettings {
       ),
       lyricsOffsetSec: roundLyricsOffset(Number(parsed.lyricsOffsetSec ?? 0)),
       lyricsTranslateEnabled: Boolean(parsed.lyricsTranslateEnabled),
+      lyricsTranslateProvider: normalizeTranslateProvider(parsed.lyricsTranslateProvider),
+      lyricsTranslateTargetLang: normalizeTranslateTargetLang(parsed.lyricsTranslateTargetLang),
       trackLyricsOverrides: sanitizeTrackLyricsOverrides(
         parsed.trackLyricsOverrides,
       ),
@@ -1691,6 +1733,8 @@ interface AppStore {
   simulateWordSync: boolean;
   lyricsOffsetSec: number;
   lyricsTranslateEnabled: boolean;
+  lyricsTranslateProvider: TranslateProviderId;
+  lyricsTranslateTargetLang: string;
   lyricsQuoteModalOpen: boolean;
   trackLyricsOverrides: Record<string, TrackLyricsOverride>;
   globalHotkeys: GlobalHotkeyBinding[];
@@ -1944,6 +1988,8 @@ interface AppStore {
   setSimulateWordSync: (simulate: boolean) => void;
   setLyricsOffsetSec: (offsetSec: number) => void;
   setLyricsTranslateEnabled: (enabled: boolean) => void;
+  setLyricsTranslateProvider: (provider: TranslateProviderId) => void;
+  setLyricsTranslateTargetLang: (lang: string) => void;
   setLyricsQuoteModalOpen: (open: boolean) => void;
   setTrackLyricsOverride: (
     track: {
@@ -3912,6 +3958,8 @@ export const useAppStore = create<AppStore>((set, get) => {
       simulateWordSync: s.simulateWordSync,
       lyricsOffsetSec: s.lyricsOffsetSec,
       lyricsTranslateEnabled: s.lyricsTranslateEnabled,
+      lyricsTranslateProvider: s.lyricsTranslateProvider,
+      lyricsTranslateTargetLang: s.lyricsTranslateTargetLang,
       trackLyricsOverrides: s.trackLyricsOverrides,
       nowPlayingLyricsOpen: s.nowPlayingSideMode === "lyrics",
       globalHotkeys: s.globalHotkeys,
@@ -4419,6 +4467,14 @@ export const useAppStore = create<AppStore>((set, get) => {
         typeof saved.lyricsTranslateEnabled === "boolean"
           ? saved.lyricsTranslateEnabled
           : cur.lyricsTranslateEnabled,
+      lyricsTranslateProvider:
+        typeof saved.lyricsTranslateProvider === "string"
+          ? normalizeTranslateProvider(saved.lyricsTranslateProvider)
+          : cur.lyricsTranslateProvider,
+      lyricsTranslateTargetLang:
+        typeof saved.lyricsTranslateTargetLang === "string"
+          ? normalizeTranslateTargetLang(saved.lyricsTranslateTargetLang)
+          : cur.lyricsTranslateTargetLang,
       trackLyricsOverrides:
         saved.trackLyricsOverrides !== undefined
           ? sanitizeTrackLyricsOverrides(saved.trackLyricsOverrides)
@@ -5565,6 +5621,12 @@ export const useAppStore = create<AppStore>((set, get) => {
     simulateWordSync: initialSettings.simulateWordSync ?? false,
     lyricsOffsetSec: initialSettings.lyricsOffsetSec ?? 0,
     lyricsTranslateEnabled: initialSettings.lyricsTranslateEnabled ?? false,
+    lyricsTranslateProvider: normalizeTranslateProvider(
+      initialSettings.lyricsTranslateProvider,
+    ),
+    lyricsTranslateTargetLang: normalizeTranslateTargetLang(
+      initialSettings.lyricsTranslateTargetLang,
+    ),
     lyricsQuoteModalOpen: false,
     trackLyricsOverrides: initialSettings.trackLyricsOverrides ?? {},
     globalHotkeys: Array.isArray(initialSettings.globalHotkeys)
@@ -6515,6 +6577,16 @@ export const useAppStore = create<AppStore>((set, get) => {
 
     setLyricsTranslateEnabled: (enabled) => {
       set({ lyricsTranslateEnabled: enabled });
+      persistCurrentSettings();
+    },
+
+    setLyricsTranslateProvider: (provider) => {
+      set({ lyricsTranslateProvider: normalizeTranslateProvider(provider) });
+      persistCurrentSettings();
+    },
+
+    setLyricsTranslateTargetLang: (lang) => {
+      set({ lyricsTranslateTargetLang: normalizeTranslateTargetLang(lang) });
       persistCurrentSettings();
     },
 

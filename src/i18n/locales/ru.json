@@ -511,7 +511,9 @@
     "yandeks": "Яндекс",
     "tsitata": "Цитата",
     "perevod": "Перевод",
-    "tekst_uzhe_na_yazyke": "Текст уже на языке интерфейса",
+    "perevod_provayder": "Перевод: {{provider}}",
+    "rezerv": "резерв",
+    "tekst_uzhe_na_yazyke": "Текст уже на выбранном языке",
     "oshibka_perevoda": "Не удалось перевести текст"
   },
   "player": {
@@ -693,6 +695,10 @@
     "cherez_skolko_sekund_bezdeystviya_skryvat": "Скрывать интерфейс при бездействии (0 — выкл)",
     "cherez_skolko_sekund_bezdeystviya_skryvat_b9996": "Через сколько секунд бездействия скрывать кнопки и включать фокус",
     "chistyy_tekst": "Чистый текст",
+    "provayder_perevoda": "Провайдер перевода",
+    "provayder_perevoda_desc": "При ошибке или лимите автоматически используется другой провайдер",
+    "yazyk_perevoda": "Язык перевода",
+    "kak_v_interfeyse": "Как в интерфейсе",
     "chto_novogo": "Что нового",
     "chtoby_primenit_parametry_dvizhka_webview2": "Чтобы применить параметры движка WebView2 против усыпления в фоне, перезапустите приложение",
     "deystvie_binda": "Действие бинда",
