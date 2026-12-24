@@ -1,3 +1,19 @@
+# v1.21.0-alpha.3
+## 2026-12-24 — Аудит и рефакторинг после выноса Genius, исправление вкладки «Тексты песен», WebGL и Addon SDK
+
+### Изменено
+- Обновлена запись официального аддона `genius` в `docs/addons-registry.json` до `v1.0.4` (добавлены разрешение `lyrics.read` и домен `lrclib.net` для резервной загрузки текста).
+- Доработан интерфейс слотов аддонов, текстов и аннотаций: очистка `mobileAddonLyricsTab` и поддержка кнопки «Назад» в `NowPlayingOverlay`, защита от переполнения узкого заголовка drawer в `DesktopShell`, сброс устаревших `activeAnnotations` / `selectedAddonSource` и доступность аннотированных строк в `LyricsView`, проверка `http(s)` URL и браузерный fallback + ARIA-атрибуты в `LyricAnnotationModal`.
+
+### Исправлено
+- Исправлено пересоздание iframe вкладок аддонов (`AddonIframeView`) на каждый тик прогресса в `DesktopShell` и `NowPlayingOverlay`: убран нестабильный inline-проп `data={{ track: currentTrack }}`, вызывавший обрыв загрузки текста и спам `max 20 storage/settings writes per second`.
+- Исправлен белый экран с иконкой сбоя WebGL в WebView2/Chromium: убран `renderer.forceContextLoss()` при очистке эффектов в `AudioBackdrop3D`, `WaveStage3D` и `WaveVisualStage`, добавлены обработчик `webglcontextlost` (`e.preventDefault()`), `key` на `<canvas>` и восстановление через `webglcontextrestored` (с паузой цикла рендеринга при потере контекста).
+- Исправлен поиск в Яндекс Музыке из аддонов (`ui.navigate({ view: "search", query })` в `addonRuntime.ts` теперь вызывает `app.runSearch(query)`).
+- Исправлен чёрный экран при открытии вкладки «Тексты песен» в настройках (`SettingsView` / `ModularSettingsModal`): добавлена нормализация `lyricsProviders` (`src/utils/lyricsProviders.ts`) во всех путях загрузки/восстановления настроек `appStore` (удаление устаревшего провайдера `"genius"`, дедупликация и сохранение минимум одного активного источника) и защита рендера в `LyricsSettingsModule`.
+- Исправлена маршрутизация и доставка deep-link событий аддонов (`ymgenesis://addon/...`): выделен парсер `parseAddonDeepLink`, холодный старт Android (`consumePendingUrl`) переведён на `handleExternalUrl`, в `sdkBootstrap` и `addonRuntime` добавлены сигнал `ready` после инициализации скрипта аддона и ограниченная очередь `pendingDeepLinks` до готовности фонового iframe.
+- Устранена утечка промисов модальных окон и улучшена валидация в `addonRuntime`: `ui.navigate` корректно закрывает активное модальное окно и `NowPlayingOverlay`, проверяет параметры `album`/`artist`/`addon`, а `stopAddon`, `clearTrackBadge` и `unregisterLyricsTab` нормализуют идентификаторы.
+- Добавлены модульные тесты для `normalizeLyricsProviders`, `parseAddonDeepLink` и `matchAnnotationsToLines`.
+
 # v1.21.0-alpha.2
 ## 2026-12-24 — Вынос Genius в официальный аддон, вкладки текстов и нативные бейджи Addon SDK
 
