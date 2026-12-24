@@ -23,6 +23,7 @@ export function DesktopSystemSettings({
     titlebarShowPlaybackInfo,
     titlebarShowVersion,
     rememberWindowState,
+    winTaskbarCoverPreview,
     discordRpcEnabled,
     discordClientId,
     discordShowButton,
@@ -32,6 +33,7 @@ export function DesktopSystemSettings({
     setTitlebarShowPlaybackInfo,
     setTitlebarShowVersion,
     setRememberWindowState,
+    setWinTaskbarCoverPreview,
     setDiscordRpcEnabled,
     setDiscordClientId,
     setDiscordShowButton,
@@ -164,6 +166,27 @@ export function DesktopSystemSettings({
               checked={closeToTray}
               label={t("settings.svorachivat_v_trey_pri_zakrytii")}
               onChange={setCloseToTray}
+            />
+          }
+        />
+
+        <SettingsRow
+          id="setting-win-taskbar-cover-preview"
+          highlighted={highlightedId === "setting-win-taskbar-cover-preview"}
+          title={t("settings.oblozhka_v_predprosmotre_okna", {
+            defaultValue: "Обложка в предпросмотре окна",
+          })}
+          description={t("settings.oblozhka_v_predprosmotre_okna_desc", {
+            defaultValue:
+              "Показывать обложку трека вместо экрана приложения при наведении на панель задач",
+          })}
+          control={
+            <SettingsSwitch
+              checked={winTaskbarCoverPreview}
+              label={t("settings.oblozhka_v_predprosmotre_okna", {
+                defaultValue: "Обложка в предпросмотре окна",
+              })}
+              onChange={setWinTaskbarCoverPreview}
             />
           }
         />

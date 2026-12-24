@@ -127,6 +127,7 @@ import {
   type StatsSyncStatus,
   type SyncedLyricsEntry,
   type SyncPreferences,
+  type AudioQuality,
   type TrackItem,
   type TranslateProviderId,
   type UpdateChannel,
@@ -481,7 +482,44 @@ export type BackdropStyle =
   | "off";
 export type BackdropScope = "everywhere" | "wave_and_np" | "np_only";
 export type WaveVisualStyle = "orb" | "original" | "rings" | "none";
-export type QualityMode = "auto" | "lossless" | "high";
+export type QualityMode = AudioQuality;
+export type AutoDownloadQuality = "same" | AudioQuality;
+
+const AUTO_DL_META_KEY = "genesis_auto_dl_meta_v1";
+
+interface AutoDownloadedTrackMeta {
+  downloadedAtMs: number;
+  lastPlayedAtMs: number;
+}
+
+function loadAutoDlMeta(): Record<string, AutoDownloadedTrackMeta> {
+  try {
+    const raw = localStorage.getItem(AUTO_DL_META_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveAutoDlMeta(meta: Record<string, AutoDownloadedTrackMeta>): void {
+  try {
+    localStorage.setItem(AUTO_DL_META_KEY, JSON.stringify(meta));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function normalizeAudioQuality(raw: unknown, fallback: AudioQuality = "lossless"): AudioQuality {
+  if (raw === "low" || raw === "high" || raw === "lossless") return raw;
+  return fallback;
+}
+
+function normalizeAutoDownloadQuality(raw: unknown): AutoDownloadQuality {
+  if (raw === "same" || raw === "low" || raw === "high" || raw === "lossless") return raw;
+  return "same";
+}
 export type LyricsProviderId = "better_lyrics" | "lrcmux" | "lrclib" | "yandex";
 export type SleepTimerMode = "off" | "end_of_track" | "countdown";
 
@@ -871,6 +909,12 @@ interface PersistedSettings {
   waveNoRepeat: boolean;
   uiScale: UiScaleSettings;
   autoDownloadLiked: boolean;
+  autoDownloadMaxSizeMb: number;
+  autoDownloadMaxTracks: number;
+  autoDownloadMaxDurationMin: number;
+  autoDownloadStaleDays: number;
+  autoDownloadQuality: AutoDownloadQuality;
+  winTaskbarCoverPreview: boolean;
   lyricsProviders: LyricsProviderConfig[];
   preferWordSync: boolean;
   simulateWordSync: boolean;
@@ -892,6 +936,7 @@ interface PersistedSettings {
   ynisonStartupMode: YnisonStartupMode;
   hiddenYnisonDeviceIds: string[];
   qualityMode: QualityMode;
+  mobileQualityMode: AudioQuality;
   preferLossless: boolean;
   volume: number;
   eqEnabled: boolean;
@@ -1282,6 +1327,12 @@ function loadSettings(): PersistedSettings {
     waveNoRepeat: false,
     uiScale: DEFAULT_UI_SCALE,
     autoDownloadLiked: false,
+    autoDownloadMaxSizeMb: 0,
+    autoDownloadMaxTracks: 0,
+    autoDownloadMaxDurationMin: 0,
+    autoDownloadStaleDays: 0,
+    autoDownloadQuality: "same",
+    winTaskbarCoverPreview: false,
     lyricsProviders: DEFAULT_LYRICS_PROVIDERS,
     preferWordSync: true,
     simulateWordSync: false,
@@ -1302,7 +1353,8 @@ function loadSettings(): PersistedSettings {
     startupMode: "paused",
     ynisonStartupMode: "off",
     hiddenYnisonDeviceIds: [],
-    qualityMode: mobile ? "auto" : "lossless",
+    qualityMode: "lossless",
+    mobileQualityMode: "high",
     preferLossless: true,
     volume: 0.78,
     eqEnabled: true,
@@ -1320,13 +1372,19 @@ function loadSettings(): PersistedSettings {
     if (!raw) return defaults;
     const parsed = JSON.parse(raw) as Partial<PersistedSettings>;
     const qualityMode: QualityMode =
-      parsed.qualityMode === "auto" ||
-      parsed.qualityMode === "lossless" ||
-      parsed.qualityMode === "high"
+      parsed.qualityMode === "low" ||
+      parsed.qualityMode === "high" ||
+      parsed.qualityMode === "lossless"
         ? parsed.qualityMode
-        : parsed.preferLossless === false
-          ? "high"
-          : defaults.qualityMode;
+        : parsed.qualityMode === "auto"
+          ? "lossless"
+          : parsed.preferLossless === false
+            ? "high"
+            : defaults.qualityMode;
+    const mobileQualityMode: AudioQuality = normalizeAudioQuality(
+      parsed.mobileQualityMode,
+      defaults.mobileQualityMode,
+    );
     return {
       ...defaults,
       ...parsed,
@@ -1335,6 +1393,7 @@ function loadSettings(): PersistedSettings {
           ? parsed.language.trim()
           : defaults.language,
       qualityMode,
+      mobileQualityMode,
       accentColorSource: normalizeAccentColorSource(parsed.accentColorSource),
       timelineAccentColor:
         parsed.timelineAccentColor !== undefined
@@ -1728,6 +1787,12 @@ interface AppStore {
   waveNoRepeat: boolean;
   uiScale: UiScaleSettings;
   autoDownloadLiked: boolean;
+  autoDownloadMaxSizeMb: number;
+  autoDownloadMaxTracks: number;
+  autoDownloadMaxDurationMin: number;
+  autoDownloadStaleDays: number;
+  autoDownloadQuality: AutoDownloadQuality;
+  winTaskbarCoverPreview: boolean;
   lyricsProviders: LyricsProviderConfig[];
   preferWordSync: boolean;
   simulateWordSync: boolean;
@@ -1760,6 +1825,7 @@ interface AppStore {
   isBuffering: boolean;
   playbackError: string | null;
   qualityMode: QualityMode;
+  mobileQualityMode: AudioQuality;
   preferLossless: boolean;
   positionSec: number;
   volume: number;
@@ -1982,6 +2048,12 @@ interface AppStore {
   setUiScale: (patch: Partial<UiScaleSettings>) => void;
   resetUiScale: () => void;
   setAutoDownloadLiked: (enabled: boolean) => void;
+  setAutoDownloadMaxSizeMb: (mb: number) => void;
+  setAutoDownloadMaxTracks: (count: number) => void;
+  setAutoDownloadMaxDurationMin: (min: number) => void;
+  setAutoDownloadStaleDays: (days: number) => void;
+  setAutoDownloadQuality: (quality: AutoDownloadQuality) => void;
+  setWinTaskbarCoverPreview: (enabled: boolean) => void;
   moveLyricsProvider: (id: LyricsProviderId, dir: -1 | 1) => void;
   toggleLyricsProvider: (id: LyricsProviderId) => void;
   setPreferWordSync: (prefer: boolean) => void;
@@ -2055,6 +2127,7 @@ interface AppStore {
 
   // Actions — Audio
   setQualityMode: (mode: QualityMode) => void;
+  setMobileQualityMode: (mode: AudioQuality) => void;
   setPreferLossless: (prefer: boolean) => void;
   toggleShuffle: () => void;
   setRepeatMode: (mode: RepeatMode) => void;
@@ -2223,7 +2296,11 @@ interface AppStore {
   setLikedPlaylists: (playlists: PlaylistItem[]) => void;
   setLikedAlbums: (albums: AlbumSummary[]) => void;
   setOfflineTracks: (tracks: TrackItem[]) => void;
-  downloadTrackOffline: (track: TrackItem) => Promise<void>;
+  downloadTrackOffline: (
+    track: TrackItem,
+    opts?: { auto?: boolean },
+  ) => Promise<void>;
+  pruneAutoDownloadedTracks: () => Promise<void>;
   toggleBatchDownload: (key: string, tracks: TrackItem[]) => void;
   stopBatchDownload: () => void;
   removeOfflineTrack: (trackId: string) => Promise<void>;
@@ -2617,20 +2694,21 @@ let offlineHandledSeq = 0;
 let playbackStartedSeq = 0;
 let lastRequestedStartSec = 0;
 
-function resolvePreferLossless(
+function resolveEffectiveQuality(
   mode: QualityMode,
-  fallbackPreferLossless: boolean,
-): boolean {
-  if (mode === "lossless") return true;
-  if (mode === "high") return false;
-  if (typeof window !== "undefined" && window.AndroidNetwork?.isWifi) {
+  mobileMode: AudioQuality,
+  _fallbackPreferLossless?: boolean,
+): AudioQuality {
+  if (isMobilePlatform() && typeof window !== "undefined" && window.AndroidNetwork?.isWifi) {
     try {
-      return window.AndroidNetwork.isWifi();
+      return window.AndroidNetwork.isWifi()
+        ? normalizeAudioQuality(mode, "lossless")
+        : normalizeAudioQuality(mobileMode, "high");
     } catch {
-      return fallbackPreferLossless;
+      return normalizeAudioQuality(mode, "lossless");
     }
   }
-  return fallbackPreferLossless;
+  return normalizeAudioQuality(mode, "lossless");
 }
 
 const prefetchedLyricsKeys = new Set<string>();
@@ -3828,8 +3906,11 @@ export const useAppStore = create<AppStore>((set, get) => {
       });
       if (nextToPrefetch && isTauriRuntime()) {
         lastJamPrefetchedTrackId = nextToPrefetch.id;
-        const nextLossless = resolvePreferLossless(s.qualityMode, s.preferLossless);
-        void tauriApi.prepareTrackStream(nextToPrefetch.id, nextLossless).catch(() => {});
+        const nextQuality = resolveEffectiveQuality(
+          s.qualityMode,
+          s.mobileQualityMode,
+        );
+        void tauriApi.prepareTrackStream(nextToPrefetch.id, nextQuality).catch(() => {});
       }
     }, 500);
   }
@@ -3953,6 +4034,12 @@ export const useAppStore = create<AppStore>((set, get) => {
       waveNoRepeat: s.waveNoRepeat,
       uiScale: s.uiScale,
       autoDownloadLiked: s.autoDownloadLiked,
+      autoDownloadMaxSizeMb: s.autoDownloadMaxSizeMb,
+      autoDownloadMaxTracks: s.autoDownloadMaxTracks,
+      autoDownloadMaxDurationMin: s.autoDownloadMaxDurationMin,
+      autoDownloadStaleDays: s.autoDownloadStaleDays,
+      autoDownloadQuality: s.autoDownloadQuality,
+      winTaskbarCoverPreview: s.winTaskbarCoverPreview,
       lyricsProviders: s.lyricsProviders,
       preferWordSync: s.preferWordSync,
       simulateWordSync: s.simulateWordSync,
@@ -3974,6 +4061,7 @@ export const useAppStore = create<AppStore>((set, get) => {
       ynisonStartupMode: s.ynisonStartupMode,
       hiddenYnisonDeviceIds: s.hiddenYnisonDeviceIds,
       qualityMode: s.qualityMode,
+      mobileQualityMode: s.mobileQualityMode,
       preferLossless: s.preferLossless,
       volume: s.volume,
       eqEnabled: s.eqEnabled,
@@ -4446,6 +4534,38 @@ export const useAppStore = create<AppStore>((set, get) => {
         typeof saved.autoDownloadLiked === "boolean"
           ? saved.autoDownloadLiked
           : cur.autoDownloadLiked,
+      autoDownloadMaxSizeMb:
+        typeof saved.autoDownloadMaxSizeMb === "number" &&
+        Number.isFinite(saved.autoDownloadMaxSizeMb) &&
+        saved.autoDownloadMaxSizeMb >= 0
+          ? Math.round(saved.autoDownloadMaxSizeMb)
+          : cur.autoDownloadMaxSizeMb,
+      autoDownloadMaxTracks:
+        typeof saved.autoDownloadMaxTracks === "number" &&
+        Number.isFinite(saved.autoDownloadMaxTracks) &&
+        saved.autoDownloadMaxTracks >= 0
+          ? Math.round(saved.autoDownloadMaxTracks)
+          : cur.autoDownloadMaxTracks,
+      autoDownloadMaxDurationMin:
+        typeof saved.autoDownloadMaxDurationMin === "number" &&
+        Number.isFinite(saved.autoDownloadMaxDurationMin) &&
+        saved.autoDownloadMaxDurationMin >= 0
+          ? Math.round(saved.autoDownloadMaxDurationMin)
+          : cur.autoDownloadMaxDurationMin,
+      autoDownloadStaleDays:
+        typeof saved.autoDownloadStaleDays === "number" &&
+        Number.isFinite(saved.autoDownloadStaleDays) &&
+        saved.autoDownloadStaleDays >= 0
+          ? Math.round(saved.autoDownloadStaleDays)
+          : cur.autoDownloadStaleDays,
+      autoDownloadQuality:
+        saved.autoDownloadQuality !== undefined
+          ? normalizeAutoDownloadQuality(saved.autoDownloadQuality)
+          : cur.autoDownloadQuality,
+      winTaskbarCoverPreview:
+        typeof saved.winTaskbarCoverPreview === "boolean"
+          ? saved.winTaskbarCoverPreview
+          : cur.winTaskbarCoverPreview,
       lyricsProviders:
         Array.isArray(saved.lyricsProviders) &&
         saved.lyricsProviders.length > 0
@@ -4526,15 +4646,21 @@ export const useAppStore = create<AppStore>((set, get) => {
           ? normalizeHiddenDeviceIds(saved.hiddenYnisonDeviceIds)
           : cur.hiddenYnisonDeviceIds,
       qualityMode:
-        saved.qualityMode === "auto" ||
-        saved.qualityMode === "lossless" ||
-        saved.qualityMode === "high"
+        saved.qualityMode === "low" ||
+        saved.qualityMode === "high" ||
+        saved.qualityMode === "lossless"
           ? saved.qualityMode
-          : typeof saved.preferLossless === "boolean"
-            ? saved.preferLossless
-              ? "lossless"
-              : "high"
-            : cur.qualityMode,
+          : saved.qualityMode === "auto"
+            ? "lossless"
+            : typeof saved.preferLossless === "boolean"
+              ? saved.preferLossless
+                ? "lossless"
+                : "high"
+              : cur.qualityMode,
+      mobileQualityMode:
+        saved.mobileQualityMode !== undefined
+          ? normalizeAudioQuality(saved.mobileQualityMode, cur.mobileQualityMode)
+          : cur.mobileQualityMode,
       preferLossless:
         typeof saved.preferLossless === "boolean"
           ? saved.preferLossless
@@ -5284,7 +5410,7 @@ export const useAppStore = create<AppStore>((set, get) => {
           state.likedIds.has(state.currentTrackRaw.id) &&
           !state.offlineIds.has(state.currentTrackRaw.id)
         ) {
-          void get().downloadTrackOffline(state.currentTrackRaw);
+          void get().downloadTrackOffline(state.currentTrackRaw, { auto: true });
         }
         void tauriApi.reportPlayAudio({
           trackId: state.currentTrack.id,
@@ -5612,6 +5738,14 @@ export const useAppStore = create<AppStore>((set, get) => {
     waveNoRepeat: initialSettings.waveNoRepeat,
     uiScale: initialSettings.uiScale,
     autoDownloadLiked: initialSettings.autoDownloadLiked,
+    autoDownloadMaxSizeMb: initialSettings.autoDownloadMaxSizeMb ?? 0,
+    autoDownloadMaxTracks: initialSettings.autoDownloadMaxTracks ?? 0,
+    autoDownloadMaxDurationMin: initialSettings.autoDownloadMaxDurationMin ?? 0,
+    autoDownloadStaleDays: initialSettings.autoDownloadStaleDays ?? 0,
+    autoDownloadQuality: normalizeAutoDownloadQuality(
+      initialSettings.autoDownloadQuality,
+    ),
+    winTaskbarCoverPreview: initialSettings.winTaskbarCoverPreview ?? false,
     lyricsProviders:
       Array.isArray(initialSettings.lyricsProviders) &&
       initialSettings.lyricsProviders.length > 0
@@ -5653,7 +5787,11 @@ export const useAppStore = create<AppStore>((set, get) => {
     isBuffering: false,
     playbackError: null,
     qualityMode: initialSettings.qualityMode,
-    preferLossless: initialSettings.preferLossless,
+    mobileQualityMode: normalizeAudioQuality(
+      initialSettings.mobileQualityMode,
+      "high",
+    ),
+    preferLossless: initialSettings.qualityMode === "lossless",
     positionSec: 0,
     volume: initialSettings.volume,
     hotkeyHudVisible: false,
@@ -6534,6 +6672,39 @@ export const useAppStore = create<AppStore>((set, get) => {
       persistCurrentSettings();
     },
 
+    setAutoDownloadMaxSizeMb: (mb) => {
+      set({ autoDownloadMaxSizeMb: Math.max(0, Math.round(mb)) });
+      persistCurrentSettings();
+      void get().pruneAutoDownloadedTracks();
+    },
+
+    setAutoDownloadMaxTracks: (count) => {
+      set({ autoDownloadMaxTracks: Math.max(0, Math.round(count)) });
+      persistCurrentSettings();
+      void get().pruneAutoDownloadedTracks();
+    },
+
+    setAutoDownloadMaxDurationMin: (min) => {
+      set({ autoDownloadMaxDurationMin: Math.max(0, Math.round(min)) });
+      persistCurrentSettings();
+    },
+
+    setAutoDownloadStaleDays: (days) => {
+      set({ autoDownloadStaleDays: Math.max(0, Math.round(days)) });
+      persistCurrentSettings();
+      void get().pruneAutoDownloadedTracks();
+    },
+
+    setAutoDownloadQuality: (quality) => {
+      set({ autoDownloadQuality: normalizeAutoDownloadQuality(quality) });
+      persistCurrentSettings();
+    },
+
+    setWinTaskbarCoverPreview: (winTaskbarCoverPreview) => {
+      set({ winTaskbarCoverPreview });
+      persistCurrentSettings();
+    },
+
     moveLyricsProvider: (id, dir) => {
       set((state) => {
         const list = [...state.lyricsProviders];
@@ -7317,19 +7488,20 @@ export const useAppStore = create<AppStore>((set, get) => {
 
     setQualityMode: (qualityMode) => {
       const prev = get();
-      const nextPreferLossless = qualityMode !== "high";
+      const nextMode = normalizeAudioQuality(qualityMode, "lossless");
+      const nextPreferLossless = nextMode === "lossless";
       if (
-        prev.qualityMode === qualityMode &&
+        prev.qualityMode === nextMode &&
         prev.preferLossless === nextPreferLossless
       ) {
         return;
       }
-      set({ qualityMode, preferLossless: nextPreferLossless });
+      set({ qualityMode: nextMode, preferLossless: nextPreferLossless });
       persistCurrentSettings();
 
-      const effectiveLossless = resolvePreferLossless(
-        qualityMode,
-        nextPreferLossless,
+      const effectiveQuality = resolveEffectiveQuality(
+        nextMode,
+        prev.mobileQualityMode,
       );
       // Immediately reload the active track stream with the newly selected quality
       if (isTauriRuntime() && prev.hasPlayedTrack && prev.currentTrackRaw) {
@@ -7338,7 +7510,60 @@ export const useAppStore = create<AppStore>((set, get) => {
         const wasPlaying = prev.isPlaying;
         set({ isBuffering: true, playbackError: null });
         void tauriApi
-          .prepareTrackStream(track.id, effectiveLossless)
+          .prepareTrackStream(track.id, effectiveQuality)
+          .then(async (prepared) => {
+            if (get().currentTrack.id !== track.id) return;
+            const durSec = Math.max(1, Math.round(track.durationMs / 1000));
+            set((state) => ({
+              currentTrack: {
+                ...state.currentTrack,
+                qualityLabel: prepared.qualityBadge,
+              },
+              isBuffering: false,
+            }));
+            await audioEngine.loadSource(
+              prepared.streamUrl,
+              resumeAt,
+              wasPlaying,
+              {
+                title: track.title,
+                artist: track.artist,
+                album: track.album,
+                coverUrl: track.coverUrl,
+                durationSec: durSec,
+              },
+            );
+          })
+          .catch((err) => {
+            set({
+              isBuffering: false,
+              playbackError: i18n.t("store.ne_udalos_pereklyuchit_kachestvo_arg0", { arg0: String(err) }),
+            });
+          });
+      }
+    },
+
+    setMobileQualityMode: (mobileQualityMode) => {
+      const prev = get();
+      const nextMobile = normalizeAudioQuality(mobileQualityMode, "high");
+      if (prev.mobileQualityMode === nextMobile) return;
+      set({ mobileQualityMode: nextMobile });
+      persistCurrentSettings();
+      if (
+        isMobilePlatform() &&
+        isTauriRuntime() &&
+        prev.hasPlayedTrack &&
+        prev.currentTrackRaw &&
+        typeof window !== "undefined" &&
+        window.AndroidNetwork?.isWifi &&
+        !window.AndroidNetwork.isWifi()
+      ) {
+        const track = prev.currentTrackRaw;
+        const resumeAt = audioEngine.currentTime() || prev.positionSec;
+        const wasPlaying = prev.isPlaying;
+        set({ isBuffering: true, playbackError: null });
+        void tauriApi
+          .prepareTrackStream(track.id, nextMobile)
           .then(async (prepared) => {
             if (get().currentTrack.id !== track.id) return;
             const durSec = Math.max(1, Math.round(track.durationMs / 1000));
@@ -8393,9 +8618,9 @@ export const useAppStore = create<AppStore>((set, get) => {
       const nextQueue = list && list.length > 0 ? list : prevState.queue;
       const idx = nextQueue.findIndex((t) => t.id === track.id);
 
-      const effectiveLossless = resolvePreferLossless(
+      const effectiveQuality = resolveEffectiveQuality(
         prevState.qualityMode,
-        prevState.preferLossless,
+        prevState.mobileQualityMode,
       );
       const summary: GenesisTrackSummary = {
         id: track.id,
@@ -8403,8 +8628,19 @@ export const useAppStore = create<AppStore>((set, get) => {
         artist: track.artist,
         album: track.album,
         durationSec: Math.max(1, Math.round(track.durationMs / 1000)),
-        qualityLabel: effectiveLossless ? "FLAC" : "MP3",
+        qualityLabel:
+          effectiveQuality === "lossless"
+            ? "FLAC"
+            : effectiveQuality === "low"
+              ? "LQ"
+              : "MP3",
       };
+
+      const autoDlMeta = loadAutoDlMeta();
+      if (autoDlMeta[track.id]) {
+        autoDlMeta[track.id].lastPlayedAtMs = Date.now();
+        saveAutoDlMeta(autoDlMeta);
+      }
 
       if (!isSameTrackReload) {
         playSessionTracker.startSession(
@@ -8655,13 +8891,13 @@ export const useAppStore = create<AppStore>((set, get) => {
 
       try {
         const curState = get();
-        const wantLossless = resolvePreferLossless(
+        const wantQuality = resolveEffectiveQuality(
           curState.qualityMode,
-          curState.preferLossless,
+          curState.mobileQualityMode,
         );
         const prepared = await tauriApi.prepareTrackStream(
           track.id,
-          wantLossless,
+          wantQuality,
         );
         if (reqSeq !== playTrackSeq) return;
         set((state) => ({
@@ -8722,7 +8958,7 @@ export const useAppStore = create<AppStore>((set, get) => {
             cur.likedIds.has(track.id) &&
             !cur.offlineIds.has(track.id)
           ) {
-            void cur.downloadTrackOffline(track);
+            void cur.downloadTrackOffline(track, { auto: true });
           }
         }
 
@@ -8773,11 +9009,11 @@ export const useAppStore = create<AppStore>((set, get) => {
           );
           const nextTrack = nextPlayableIdx >= 0 ? q[nextPlayableIdx] : null;
           if (nextTrack && !curAfter.offlineIds.has(nextTrack.id)) {
-            const nextLossless = resolvePreferLossless(
+            const nextQuality = resolveEffectiveQuality(
               curAfter.qualityMode,
-              curAfter.preferLossless,
+              curAfter.mobileQualityMode,
             );
-            void tauriApi.prepareTrackStream(nextTrack.id, nextLossless);
+            void tauriApi.prepareTrackStream(nextTrack.id, nextQuality);
           }
         }
       } catch (err) {
@@ -11292,7 +11528,7 @@ export const useAppStore = create<AppStore>((set, get) => {
           !curTrack.id.startsWith("local:") &&
           !before.offlineIds.has(trackId)
         ) {
-          void get().downloadTrackOffline(curTrack);
+          void get().downloadTrackOffline(curTrack, { auto: true });
         }
       }
     },
@@ -11362,26 +11598,144 @@ export const useAppStore = create<AppStore>((set, get) => {
     setLikedPlaylists: (likedPlaylists) => set({ likedPlaylists }),
     setLikedAlbums: (likedAlbums) => set({ likedAlbums }),
 
-    setOfflineTracks: (offlineTracks) =>
+    setOfflineTracks: (offlineTracks) => {
       set({
         offlineTracks,
         offlineIds: new Set(offlineTracks.map((t) => t.id)),
-      }),
+      });
+      if (isTauriRuntime()) {
+        void get().pruneAutoDownloadedTracks();
+      }
+    },
 
-    downloadTrackOffline: async (track) => {
+    pruneAutoDownloadedTracks: async () => {
       if (!isTauriRuntime()) return;
       const state = get();
+      const maxSizeMb = state.autoDownloadMaxSizeMb ?? 0;
+      const maxTracks = state.autoDownloadMaxTracks ?? 0;
+      const staleDays = state.autoDownloadStaleDays ?? 0;
+      if (maxSizeMb <= 0 && maxTracks <= 0 && staleDays <= 0) return;
+
+      const metaMap = loadAutoDlMeta();
+      const activeId = state.currentTrack.id;
+      const now = Date.now();
+      const staleMs = staleDays > 0 ? staleDays * 86_400_000 : 0;
+
+      // Only consider offline tracks that were auto-downloaded (never manual downloads)
+      const candidates = state.offlineTracks.filter((t) => Boolean(metaMap[t.id]));
+      if (candidates.length === 0) return;
+
+      const toRemove = new Set<string>();
+
+      // A. Stale cleanup
+      if (staleMs > 0) {
+        for (const t of candidates) {
+          if (t.id === activeId) continue;
+          const m = metaMap[t.id];
+          const lastUsed = Math.max(m?.lastPlayedAtMs ?? 0, m?.downloadedAtMs ?? 0);
+          if (lastUsed > 0 && now - lastUsed > staleMs) {
+            toRemove.add(t.id);
+          }
+        }
+      }
+
+      // Sort remaining by oldest played first
+      let remaining = candidates
+        .filter((t) => !toRemove.has(t.id))
+        .sort((a, b) => {
+          const ma = metaMap[a.id];
+          const mb = metaMap[b.id];
+          const ta = Math.max(ma?.lastPlayedAtMs ?? 0, ma?.downloadedAtMs ?? 0);
+          const tb = Math.max(mb?.lastPlayedAtMs ?? 0, mb?.downloadedAtMs ?? 0);
+          return ta - tb;
+        });
+
+      // B. Track count limit
+      if (maxTracks > 0 && remaining.length > maxTracks) {
+        const nextRemaining: TrackItem[] = [];
+        let excess = remaining.length - maxTracks;
+        for (const t of remaining) {
+          if (excess > 0 && t.id !== activeId) {
+            toRemove.add(t.id);
+            excess -= 1;
+          } else {
+            nextRemaining.push(t);
+          }
+        }
+        remaining = nextRemaining;
+      }
+
+      // C. Total size limit (MB)
+      if (maxSizeMb > 0 && remaining.length > 0) {
+        const maxBytes = maxSizeMb * 1024 * 1024;
+        let sizes: Record<string, number> = {};
+        try {
+          sizes = await tauriApi.getOfflineTrackSizes();
+        } catch {
+          sizes = {};
+        }
+        let totalBytes = remaining.reduce((sum, t) => sum + (sizes[t.id] ?? 0), 0);
+        if (totalBytes > maxBytes) {
+          for (const t of remaining) {
+            if (totalBytes <= maxBytes) break;
+            if (t.id === activeId) continue;
+            toRemove.add(t.id);
+            totalBytes -= sizes[t.id] ?? 0;
+          }
+        }
+      }
+
+      if (toRemove.size === 0) return;
+
+      for (const id of toRemove) {
+        try {
+          await tauriApi.removeOfflineTrack(id);
+          delete metaMap[id];
+        } catch {
+          // ignore single remove failure
+        }
+      }
+      saveAutoDlMeta(metaMap);
+      set((s) => {
+        const off = s.offlineTracks.filter((t) => !toRemove.has(t.id));
+        return {
+          offlineTracks: off,
+          offlineIds: new Set(off.map((t) => t.id)),
+        };
+      });
+    },
+
+    downloadTrackOffline: async (track, opts) => {
+      if (!isTauriRuntime()) return;
+      const state = get();
+      const isAuto = Boolean(opts?.auto);
       if (state.downloadingIds.has(track.id) || state.offlineIds.has(track.id)) {
         return;
       }
+      if (isAuto && state.autoDownloadMaxDurationMin > 0) {
+        const durSec = Math.max(0, track.durationMs / 1000);
+        if (durSec > state.autoDownloadMaxDurationMin * 60) {
+          return;
+        }
+      }
+      const effectiveQuality =
+        state.autoDownloadQuality === "same"
+          ? resolveEffectiveQuality(state.qualityMode, state.mobileQualityMode)
+          : normalizeAudioQuality(state.autoDownloadQuality, "lossless");
       const nextDl = new Set(state.downloadingIds);
       nextDl.add(track.id);
       set({ downloadingIds: nextDl });
       try {
-        await tauriApi.downloadTrackOffline(
-          track,
-          resolvePreferLossless(state.qualityMode, state.preferLossless),
-        );
+        await tauriApi.downloadTrackOffline(track, effectiveQuality);
+        const metaMap = loadAutoDlMeta();
+        if (isAuto) {
+          const now = Date.now();
+          metaMap[track.id] = { downloadedAtMs: now, lastPlayedAtMs: now };
+        } else {
+          // Manual download promotes/protects track from auto-cleanup
+          delete metaMap[track.id];
+        }
+        saveAutoDlMeta(metaMap);
         set((s) => {
           const off = [track, ...s.offlineTracks.filter((t) => t.id !== track.id)];
           const dl = new Set(s.downloadingIds);
@@ -11392,6 +11746,9 @@ export const useAppStore = create<AppStore>((set, get) => {
             downloadingIds: dl,
           };
         });
+        if (isAuto) {
+          void get().pruneAutoDownloadedTracks();
+        }
       } catch (err) {
         set((s) => {
           const dl = new Set(s.downloadingIds);

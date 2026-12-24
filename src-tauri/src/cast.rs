@@ -1309,7 +1309,7 @@ impl CastManager {
                 .map_err(|e| format!("Ошибка подготовки локального трека: {e}"))?
         } else {
             stream_proxy
-                .prepare_track(track_id, false)
+                .prepare_track(track_id, "high")
                 .await
                 .map_err(|e| format!("Ошибка подготовки потока: {e}"))?
         };

@@ -2149,26 +2149,53 @@ impl YmClient {
         })
     }
 
-    /// Resolves the best available audio stream for `track_id`.
-    /// Tries `/get-file-info` (Lossless FLAC / AAC, raw then encraw) first,
-    /// then falls back to `/tracks/{id}/download-info` (classic MP3/AAC).
+    /// Resolves the best available audio stream for `track_id` and requested `quality`
+    /// (`"low"` / `"lq"`, `"high"` / `"nq"`, or `"lossless"`).
+    /// Tries `/get-file-info` first, then falls back to `/tracks/{id}/download-info`.
     pub async fn resolve_audio_stream(
         &self,
         track_id: &str,
-        prefer_lossless: bool,
+        quality: &str,
     ) -> Result<ResolvedAudioStream, YmApiError> {
-        if prefer_lossless {
-            if let Ok(stream) = self.fetch_file_info(track_id, "lossless", "raw").await {
-                return Ok(stream);
+        let q = quality.trim().to_ascii_lowercase();
+        match q.as_str() {
+            "low" | "lq" => {
+                if let Ok(stream) = self.fetch_file_info(track_id, "lq", "raw").await {
+                    return Ok(stream);
+                }
+                if let Ok(stream) = self.fetch_file_info(track_id, "lq", "encraw").await {
+                    return Ok(stream);
+                }
+                if let Ok(stream) = self.fetch_legacy_download_stream(track_id, true).await {
+                    return Ok(stream);
+                }
+                if let Ok(stream) = self.fetch_file_info(track_id, "nq", "raw").await {
+                    return Ok(stream);
+                }
+                self.fetch_legacy_download_stream(track_id, false).await
             }
-            if let Ok(stream) = self.fetch_file_info(track_id, "lossless", "encraw").await {
-                return Ok(stream);
+            "high" | "nq" => {
+                if let Ok(stream) = self.fetch_file_info(track_id, "nq", "raw").await {
+                    return Ok(stream);
+                }
+                if let Ok(stream) = self.fetch_file_info(track_id, "nq", "encraw").await {
+                    return Ok(stream);
+                }
+                self.fetch_legacy_download_stream(track_id, false).await
+            }
+            _ => {
+                if let Ok(stream) = self.fetch_file_info(track_id, "lossless", "raw").await {
+                    return Ok(stream);
+                }
+                if let Ok(stream) = self.fetch_file_info(track_id, "lossless", "encraw").await {
+                    return Ok(stream);
+                }
+                if let Ok(stream) = self.fetch_file_info(track_id, "nq", "raw").await {
+                    return Ok(stream);
+                }
+                self.fetch_legacy_download_stream(track_id, false).await
             }
         }
-        if let Ok(stream) = self.fetch_file_info(track_id, "nq", "raw").await {
-            return Ok(stream);
-        }
-        self.fetch_legacy_download_stream(track_id).await
     }
 
     async fn fetch_file_info(
@@ -2223,15 +2250,18 @@ impl YmClient {
     async fn fetch_legacy_download_stream(
         &self,
         track_id: &str,
+        prefer_low: bool,
     ) -> Result<ResolvedAudioStream, YmApiError> {
         let items: Vec<LegacyDownloadInfoItem> = self
             .get_json(&format!("/tracks/{track_id}/download-info"))
             .await?;
 
-        let best = items
-            .into_iter()
-            .max_by_key(|i| i.bitrate_in_kbps)
-            .ok_or(YmApiError::EmptyResult)?;
+        let best = if prefer_low {
+            items.into_iter().min_by_key(|i| i.bitrate_in_kbps)
+        } else {
+            items.into_iter().max_by_key(|i| i.bitrate_in_kbps)
+        }
+        .ok_or(YmApiError::EmptyResult)?;
 
         let xml_resp = self
             .http
@@ -2258,7 +2288,7 @@ impl YmClient {
             url: direct_url,
             codec: best.codec,
             bitrate: best.bitrate_in_kbps,
-            quality: "nq".to_string(),
+            quality: if prefer_low { "lq" } else { "nq" }.to_string(),
             transport: "raw".to_string(),
             decryption_key_hex: None,
         })

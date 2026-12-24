@@ -109,16 +109,18 @@ export function EqPopoverButton({ direction = "up" }: EqPopoverButtonProps) {
 
       <button
         onClick={() => {
-          setQualityMode("auto");
+          setQualityMode("low");
           if (isMobile) setOpen(false);
         }}
         className="flex w-full items-center justify-between rounded-xl px-2.5 py-2.5 text-left transition-colors hover:bg-hover"
       >
         <div>
-          <div className="text-xs font-semibold text-fg">{t("player.avto_wi_fi_lossless")}</div>
-          <div className="text-xs text-muted">{t("player.flac_po_wi_fi_aac")}</div>
+          <div className="text-xs font-semibold text-fg">
+            {t("settings.ekonomnoe_kachestvo", { defaultValue: "Экономное" })}
+          </div>
+          <div className="text-xs text-muted">AAC / MP3 · ~64–128 kbps</div>
         </div>
-        {qualityMode === "auto" && (
+        {qualityMode === "low" && (
           <Check size={15} weight="bold" className="text-accent" />
         )}
       </button>

@@ -2258,14 +2258,39 @@ async fn get_offline_tracks(state: tauri::State<'_, AppState>) -> Result<Vec<Tra
 }
 
 #[tauri::command]
+async fn get_offline_track_sizes(
+    state: tauri::State<'_, AppState>,
+) -> Result<std::collections::HashMap<String, u64>, String> {
+    Ok(state.stream_proxy.get_offline_track_sizes().await)
+}
+
+fn resolve_requested_quality(quality: Option<String>, prefer_lossless: Option<bool>) -> String {
+    if let Some(q) = quality {
+        match q.trim().to_ascii_lowercase().as_str() {
+            "low" | "lq" => return "low".to_string(),
+            "high" | "nq" => return "high".to_string(),
+            "lossless" => return "lossless".to_string(),
+            _ => {}
+        }
+    }
+    if prefer_lossless == Some(false) {
+        "high".to_string()
+    } else {
+        "lossless".to_string()
+    }
+}
+
+#[tauri::command]
 async fn download_track_offline(
     state: tauri::State<'_, AppState>,
     track: TrackSummary,
+    quality: Option<String>,
     prefer_lossless: Option<bool>,
 ) -> Result<PreparedTrackStream, String> {
+    let req_quality = resolve_requested_quality(quality, prefer_lossless);
     let prepared = state
         .stream_proxy
-        .download_track_offline(&track.id, prefer_lossless.unwrap_or(true))
+        .download_track_offline(&track.id, &req_quality)
         .await
         .map_err(|e| e.to_string())?;
 
@@ -3067,6 +3092,7 @@ async fn get_playlist_by_owner_kind(
 async fn prepare_track_stream(
     state: tauri::State<'_, AppState>,
     track_id: String,
+    quality: Option<String>,
     prefer_lossless: Option<bool>,
 ) -> Result<PreparedTrackStream, String> {
     if track_id.starts_with("local:") {
@@ -3076,9 +3102,10 @@ async fn prepare_track_stream(
             .await
             .map_err(|e| e.to_string());
     }
+    let req_quality = resolve_requested_quality(quality, prefer_lossless);
     state
         .stream_proxy
-        .prepare_track(&track_id, prefer_lossless.unwrap_or(true))
+        .prepare_track(&track_id, &req_quality)
         .await
         .map_err(|e| e.to_string())
 }
@@ -3568,6 +3595,7 @@ pub fn run() {
             translate_lyrics,
             genesis_pro_auth_yandex,
             get_offline_tracks,
+            get_offline_track_sizes,
             download_track_offline,
             remove_offline_track,
             save_app_settings,
