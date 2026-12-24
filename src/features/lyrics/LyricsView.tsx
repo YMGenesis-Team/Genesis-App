@@ -12,16 +12,11 @@ import { LyricsIcon } from "../../components/GenesisIcons";
 import {
   isTauriRuntime,
   tauriApi,
-  type GeniusReferent,
-  type GeniusSongDetails,
+  type LyricAnnotation,
   type LyricWord,
   type TrackLyrics,
   type TranslateProviderId,
 } from "../../api/tauriApi";
-import { openUrl } from "@tauri-apps/plugin-opener";
-import { GeniusBadge } from "../genius/GeniusBadge";
-import { GeniusAnnotationModal } from "../genius/GeniusAnnotationModal";
-import { matchReferentsToLines } from "../../utils/geniusUtils";
 import { audioEngine } from "../../audio/audioEngine";
 import {
   useAppStore,
@@ -34,6 +29,9 @@ import i18n from "../../i18n";
 import { addonRuntime } from "../../addons/addonRuntime";
 import { useAddonStore } from "../../addons/addonStore";
 import { LyricsQuoteModal } from "./LyricsQuoteModal";
+import { LyricAnnotationModal } from "./LyricAnnotationModal";
+import { AddonTrackBadges } from "../../addons/components/AddonTrackBadges";
+import { matchAnnotationsToLines } from "../../utils/lyricAnnotations";
 
 export type LyricsAvailability = "loading" | "found" | "empty";
 
@@ -104,8 +102,6 @@ export function LyricsView({
     lyricsTranslateEnabled,
     lyricsTranslateProvider,
     lyricsTranslateTargetLang,
-    geniusApiToken,
-    geniusTrackBindings,
     lyricsQuoteModalOpen,
     nowPlayingOpen,
     trackLyricsOverrides,
@@ -116,8 +112,6 @@ export function LyricsView({
     setLyricsTranslateEnabled,
     setLyricsTranslateProvider,
     setLyricsQuoteModalOpen,
-    setGeniusTrackBinding,
-    openGeniusModal,
   } = useAppStore(
     useShallow((s) => ({
       currentTrack: s.currentTrack,
@@ -135,8 +129,6 @@ export function LyricsView({
       lyricsTranslateEnabled: s.lyricsTranslateEnabled,
       lyricsTranslateProvider: s.lyricsTranslateProvider,
       lyricsTranslateTargetLang: s.lyricsTranslateTargetLang,
-      geniusApiToken: s.geniusApiToken,
-      geniusTrackBindings: s.geniusTrackBindings,
       lyricsQuoteModalOpen: s.lyricsQuoteModalOpen,
       nowPlayingOpen: s.nowPlayingOpen,
       trackLyricsOverrides: s.trackLyricsOverrides,
@@ -147,8 +139,6 @@ export function LyricsView({
       setLyricsTranslateEnabled: s.setLyricsTranslateEnabled,
       setLyricsTranslateProvider: s.setLyricsTranslateProvider,
       setLyricsQuoteModalOpen: s.setLyricsQuoteModalOpen,
-      setGeniusTrackBinding: s.setGeniusTrackBinding,
-      openGeniusModal: s.openGeniusModal,
     })),
   );
 
@@ -171,89 +161,7 @@ export function LyricsView({
   const [translateError, setTranslateError] = useState(false);
   const [translateActualProvider, setTranslateActualProvider] =
     useState<TranslateProviderId | null>(null);
-  const [geniusSong, setGeniusSong] = useState<GeniusSongDetails | null>(null);
-  const [geniusLoading, setGeniusLoading] = useState(false);
-  const [geniusError, setGeniusError] = useState<string | null>(null);
-  const [activeReferents, setActiveReferents] = useState<GeniusReferent[]>([]);
-
-  const geniusBinding =
-    currentTrack.id !== "idle" ? geniusTrackBindings[currentTrack.id] : undefined;
-
-  useEffect(() => {
-    setGeniusSong(null);
-    setGeniusError(null);
-    setActiveReferents([]);
-  }, [currentTrack.id]);
-
-  const loadFromGenius = useCallback(async () => {
-    if (!isTauriRuntime() || currentTrack.id === "idle") return;
-    setGeniusLoading(true);
-    setGeniusError(null);
-    try {
-      const token = geniusApiToken || null;
-      const binding = geniusTrackBindings[currentTrack.id];
-      const song = binding
-        ? await tauriApi.geniusGetSong({
-            songId: binding.songId,
-            includeLyrics: true,
-            apiToken: token,
-          })
-        : await tauriApi.geniusResolveTrack({
-            title: currentTrack.title,
-            artist: currentTrack.artist,
-            album: currentTrack.album,
-            includeLyrics: true,
-            apiToken: token,
-          });
-      setGeniusSong(song);
-      setGeniusTrackBinding(currentTrack.id, {
-        songId: song.id,
-        url: song.url,
-        title: song.title,
-        artist: song.artist,
-      });
-      if (song.lyrics && song.lyrics.trim()) {
-        const plain = song.lyrics.trim();
-        const lines = plain.split(/\r?\n/).map((text) => ({
-          timeSec: 0,
-          text,
-          words: [],
-        }));
-        setLyrics({
-          trackId: currentTrack.id,
-          hasSync: false,
-          hasWordSync: false,
-          lines,
-          plainText: plain,
-          writers: song.writers,
-          source: "genius",
-          providerId: "genius",
-        });
-        setNotFound(false);
-        setSettledTrackId(currentTrack.id);
-      } else {
-        setGeniusError(
-          song.lyricsError ||
-            t("genius.lyrics_unavailable", {
-              defaultValue: "Текст недоступен — откройте страницу трека на Genius",
-            }),
-        );
-      }
-    } catch (err) {
-      setGeniusError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setGeniusLoading(false);
-    }
-  }, [
-    currentTrack.id,
-    currentTrack.title,
-    currentTrack.artist,
-    currentTrack.album,
-    geniusApiToken,
-    geniusTrackBindings,
-    setGeniusTrackBinding,
-    t,
-  ]);
+  const [activeAnnotations, setActiveAnnotations] = useState<LyricAnnotation[]>([]);
   // High-frequency 60fps playback clock for buttery smooth word-by-word karaoke fill
   const [liveSec, setLiveSec] = useState(positionSec);
 
@@ -680,12 +588,12 @@ export function LyricsView({
     return lyrics.plainText ? lyrics.plainText.split(/\r?\n/) : [];
   }, [lyrics, resolvedLines]);
 
-  const referentsByLine = useMemo(() => {
-    if (!geniusSong?.referents?.length || !rawLinesForTranslation.length) {
-      return new Map<number, GeniusReferent[]>();
+  const annotationsByLine = useMemo(() => {
+    if (!lyrics?.annotations?.length || !rawLinesForTranslation.length) {
+      return new Map<number, LyricAnnotation[]>();
     }
-    return matchReferentsToLines(rawLinesForTranslation, geniusSong.referents);
-  }, [geniusSong, rawLinesForTranslation]);
+    return matchAnnotationsToLines(rawLinesForTranslation, lyrics.annotations);
+  }, [lyrics?.annotations, rawLinesForTranslation]);
 
   const targetLangCode =
     lyricsTranslateTargetLang && lyricsTranslateTargetLang !== "auto"
@@ -747,24 +655,7 @@ export function LyricsView({
         <span className="inline-flex flex-wrap items-center gap-1.5">
           {lyrics?.source ? (
             <>
-              {t("lyrics.istochnik")}{" "}
-              {lyrics.source === "genius" ? (
-                <GeniusBadge
-                  compact
-                  onClick={() =>
-                    openGeniusModal({
-                      kind: "track",
-                      trackId: currentTrack.id,
-                      title: currentTrack.title,
-                      artist: currentTrack.artist,
-                      album: currentTrack.album,
-                      geniusId: geniusSong?.id ?? geniusBinding?.songId,
-                    })
-                  }
-                />
-              ) : (
-                <span className="text-muted">{lyrics.source}</span>
-              )}
+              {t("lyrics.istochnik")}{" "}<span className="text-muted">{lyrics.source}</span>
               {forceLineMode
                 ? t("lyrics.postrochno_trek")
                 : lyrics.hasWordSync
@@ -778,64 +669,9 @@ export function LyricsView({
           ) : (
             t("lyrics.istochnik_ne_vybran")
           )}
-          {geniusBinding && lyrics?.source !== "genius" && (
-            <GeniusBadge
-              compact
-              onClick={() =>
-                openGeniusModal({
-                  kind: "track",
-                  trackId: currentTrack.id,
-                  title: currentTrack.title,
-                  artist: currentTrack.artist,
-                  album: currentTrack.album,
-                  geniusId: geniusBinding.songId,
-                })
-              }
-              title={t("genius.track_info", { defaultValue: "Информация Genius" })}
-            />
-          )}
+          <AddonTrackBadges trackId={currentTrack.id} compact />
         </span>
-        <div className="flex flex-wrap items-center gap-1.5">
-          {currentTrack.id !== "idle" && (
-            <GeniusBadge
-              compact
-              label={
-                geniusLoading
-                  ? "..."
-                  : lyrics?.source === "genius"
-                    ? t("genius.about_track", { defaultValue: "О треке" })
-                    : "Genius"
-              }
-              title={t("genius.load_lyrics_tooltip", {
-                defaultValue: "Загрузить текст и аннотации с Genius",
-              })}
-              onClick={() => {
-                if (geniusLoading) return;
-                if (lyrics?.source === "genius" && (geniusSong || geniusBinding)) {
-                  openGeniusModal({
-                    kind: "track",
-                    trackId: currentTrack.id,
-                    title: currentTrack.title,
-                    artist: currentTrack.artist,
-                    album: currentTrack.album,
-                    geniusId: geniusSong?.id ?? geniusBinding?.songId,
-                  });
-                } else {
-                  void loadFromGenius();
-                }
-              }}
-            />
-          )}
-          {(geniusSong?.url || geniusBinding?.url) && (
-            <button
-              type="button"
-              onClick={() => void openUrl(geniusSong?.url || geniusBinding!.url)}
-              className="rounded-full px-2 py-1 text-[11px] text-[#F5E663]/90 hover:bg-[#F5E663]/10 transition-colors"
-              title={t("genius.open_on_genius", { defaultValue: "Открыть на Genius" })}
-            >
-              ↗
-            </button>
-          )}
+        <div className="flex items-center gap-1.5">
           {!clean && addonLyricsProviders.length > 0 && (
             <select
               value={selectedAddonSource}
@@ -1144,41 +980,25 @@ export function LyricsView({
             ? t("lyrics.tekst_pesni_ne_nayden")
             : t("lyrics.tekst_ne_nayden_v_vybrannom")}
         </div>
-        {!clean && currentTrack.id !== "idle" && (
+        {!clean && addonLyricsProviders.length > 0 && (
           <div className="flex flex-wrap items-center justify-center gap-2">
-            <GeniusBadge
-              label={
-                geniusLoading
-                  ? t("genius.loading", { defaultValue: "Загрузка..." })
-                  : t("genius.load_from_genius", { defaultValue: "Загрузить с Genius" })
-              }
-              onClick={() => {
-                if (!geniusLoading) void loadFromGenius();
-              }}
-              className="px-3 py-1.5 text-xs"
-            />
-            {geniusBinding && (
-              <button
-                type="button"
-                onClick={() =>
-                  openGeniusModal({
-                    kind: "track",
-                    trackId: currentTrack.id,
-                    title: currentTrack.title,
-                    artist: currentTrack.artist,
-                    album: currentTrack.album,
-                    geniusId: geniusBinding.songId,
-                  })
-                }
-                className="rounded-full border border-white/15 bg-white/5 px-3 py-1.5 text-xs text-fg/85 hover:bg-white/10"
-              >
-                {t("genius.about_track", { defaultValue: "О треке" })}
-              </button>
-            )}
+            {addonLyricsProviders.map((p) => {
+              const key = `addon:${p.addonId}:${p.id}`;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => {
+                    setSelectedAddonSource(key);
+                    setRefreshTick((t) => t + 1);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-surface/85 px-3 py-1.5 text-xs font-semibold text-muted ring-1 ring-border/50 transition-colors hover:bg-surface-2 hover:text-fg"
+                >
+                  {p.name}
+                </button>
+              );
+            })}
           </div>
-        )}
-        {geniusError && (
-          <div className="max-w-sm text-xs text-red-300/90">{geniusError}</div>
         )}
         {!clean && <div className="w-full max-w-sm">{providerFooter}</div>}
       </div>
@@ -1227,39 +1047,33 @@ export function LyricsView({
               compact ? "text-sm" : "text-lg font-medium"
             }`}
           >
-            {referentsByLine.size > 0 ? (
+            {annotationsByLine.size > 0 ? (
               <div className="space-y-1.5">
                 {rawLinesForTranslation.map((orig, i) => {
-                  const refs = referentsByLine.get(i);
+                  const anns = annotationsByLine.get(i);
                   const tr =
                     lyricsTranslateEnabled && translatedLines && !translateSameLang
                       ? translatedLines[i]?.trim()
                       : null;
                   if (!orig.trim()) return <div key={i} className="h-2.5" />;
-                  const hasVerified = refs?.some((r) => r.verified);
+                  const hasVerified = anns?.some((a) => a.verified);
                   return (
                     <div
                       key={i}
                       onClick={() => {
-                        if (refs && refs.length > 0) setActiveReferents(refs);
+                        if (anns && anns.length > 0) setActiveAnnotations(anns);
                       }}
-                      className={`rounded-lg px-1.5 py-0.5 transition-colors ${
-                        refs && refs.length > 0
-                          ? "cursor-pointer bg-[#F5E663]/[0.09] hover:bg-[#F5E663]/[0.18] ring-1 ring-[#F5E663]/20"
+                      className={`rounded-lg px-2 py-0.5 transition-colors ${
+                        anns && anns.length > 0
+                          ? "cursor-pointer bg-surface/65 ring-1 ring-border/50 hover:bg-surface-2"
                           : ""
                       }`}
                     >
                       <div className="flex items-start gap-2">
                         <span className="flex-1">{insertSoftHyphens(orig)}</span>
-                        {refs && refs.length > 0 && (
-                          <span
-                            className={`mt-1 shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none ${
-                              hasVerified
-                                ? "bg-emerald-500/25 text-emerald-300"
-                                : "bg-[#F5E663]/20 text-[#F5E663]"
-                            }`}
-                          >
-                            {hasVerified ? "✓" : refs.length}
+                        {anns && anns.length > 0 && (
+                          <span className="mt-1 shrink-0 rounded-full bg-surface-2 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-accent ring-1 ring-border/50">
+                            {hasVerified ? "✓" : anns.length}
                           </span>
                         )}
                       </div>
@@ -1293,11 +1107,6 @@ export function LyricsView({
               insertSoftHyphens(lyrics.plainText)
             )}
           </div>
-          {geniusError && (
-            <div className="mt-3 rounded-xl border border-red-500/25 bg-red-500/10 px-3 py-2 text-xs text-red-200">
-              {geniusError}
-            </div>
-          )}
           {footerNode}
         </div>
         {shouldRenderQuoteModal && (
@@ -1311,10 +1120,11 @@ export function LyricsView({
             coverUrl={currentCoverUrl}
           />
         )}
-        <GeniusAnnotationModal
-          open={activeReferents.length > 0}
-          referents={activeReferents}
-          onClose={() => setActiveReferents([])}
+        <LyricAnnotationModal
+          open={activeAnnotations.length > 0}
+          annotations={activeAnnotations}
+          sourceLabel={lyrics.source}
+          onClose={() => setActiveAnnotations([])}
         />
       </div>
     );
@@ -1450,11 +1260,6 @@ export function LyricsView({
           coverUrl={currentCoverUrl}
         />
       )}
-      <GeniusAnnotationModal
-        open={activeReferents.length > 0}
-        referents={activeReferents}
-        onClose={() => setActiveReferents([])}
-      />
     </div>
   );
 }

@@ -1,3 +1,15 @@
+# v1.21.0-alpha.2
+## 2026-12-24 — Вынос Genius в официальный аддон, вкладки текстов и нативные бейджи Addon SDK
+
+### Добавлено
+- В Addon SDK добавлены маршрутизация deep link `ymgenesis://addon/<id>/<path>?...` (событие `deepLink`), нативные бейджи треков (`ui.setTrackBadge` / `ui.clearTrackBadge` + компонент `AddonTrackBadges` строго в стиле темы приложения), быстрые кнопки аддон-провайдеров текста в пустом состоянии `LyricsView` и поддержка аннотаций провайдера (`TrackLyrics.annotations` + нативное модальное окно `LyricAnnotationModal`).
+- В Addon SDK добавлен слот вкладок панели текстов (`ui.registerLyricsTab` / `ui.unregisterLyricsTab`): на ПК в верхней части правой панели текстов (`DesktopShell`) появляется нативный переключатель «Тексты / Genius», а на мобильной версии (`NowPlayingOverlay`) — отдельная кнопка Genius, открывающая `BottomSheet` с текстом и аннотациями; при `ui.navigate({ view: "search" })` модалка аддона и оверлей «Сейчас играет» автоматически закрываются.
+- На `Genesis-site` добавлена страница OAuth-коллбэка `/auth/genius/callback` для привязки аккаунта Genius через `ymgenesis://addon/genius/oauth`.
+
+### Изменено
+- Интеграция Genius вынесена из ядра приложения в официальный внешний аддон [`YMGenesis-Team/Genesis-GENIUS`](https://github.com/YMGenesis-Team/Genesis-GENIUS) (зарегистрирован в `docs/addons-registry.json`, по умолчанию не установлен).
+- Из разрешений `genius` в `docs/addons-registry.json` убрано `lyrics.provider` (Genius больше не выбирается как обычный провайдер лирики).
+
 # v1.21.0-alpha.1
 ## 2026-12-24 — Полная интеграция Genius (тексты, аннотации, исполнители и альбомы)
 

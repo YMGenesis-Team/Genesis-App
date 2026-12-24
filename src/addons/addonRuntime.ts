@@ -1045,6 +1045,55 @@ class AddonRuntimeManager {
           .unregisterEntityMenuItem(inst.id, entity, String(params.id ?? ""));
         return true;
       }
+      case "ui.setTrackBadge": {
+        this.requirePerm(inst, "ui.slots");
+        const trackId = String(params.trackId ?? "").trim();
+        const label = String(params.label ?? "").trim();
+        if (!trackId || !label) {
+          throw new Error("setTrackBadge requires trackId and label");
+        }
+        useAddonStore.getState().setTrackBadge({
+          addonId: inst.id,
+          trackId,
+          label,
+          icon: typeof params.icon === "string" ? params.icon : undefined,
+          tooltip: typeof params.tooltip === "string" ? params.tooltip : undefined,
+        });
+        return true;
+      }
+      case "ui.clearTrackBadge": {
+        this.requirePerm(inst, "ui.slots");
+        const trackId =
+          typeof params.trackId === "string" && params.trackId.trim()
+            ? params.trackId.trim()
+            : undefined;
+        useAddonStore.getState().clearTrackBadge(inst.id, trackId);
+        return true;
+      }
+      case "ui.registerLyricsTab": {
+        this.requirePerm(inst, "ui.slots");
+        const id = String(params.id ?? "").trim();
+        const label = String(params.label ?? "").trim();
+        const file = String(params.file ?? "").trim();
+        if (!id || !label || !file) {
+          throw new Error("registerLyricsTab requires id, label, and file");
+        }
+        useAddonStore.getState().registerLyricsTab({
+          addonId: inst.id,
+          id,
+          label,
+          icon: typeof params.icon === "string" ? params.icon : undefined,
+          file,
+        });
+        return true;
+      }
+      case "ui.unregisterLyricsTab": {
+        this.requirePerm(inst, "ui.slots");
+        useAddonStore
+          .getState()
+          .unregisterLyricsTab(inst.id, String(params.id ?? ""));
+        return true;
+      }
       case "ui.registerStatusBadge": {
         this.requirePerm(inst, "ui.slots");
         const id = String(params.id ?? "").trim();
@@ -1186,6 +1235,8 @@ class AddonRuntimeManager {
             app.navigate({ view });
             break;
           case "search":
+            useAddonStore.getState().setActiveModal(null);
+            app.setNowPlayingOpen(false);
             app.navigate({
               view: "search",
               query: typeof route.query === "string" ? route.query : undefined,
@@ -2488,7 +2539,8 @@ class AddonRuntimeManager {
         | "albumContextMenu"
         | "artistContextMenu"
         | "playlistContextMenu"
-        | "statusBadge";
+        | "statusBadge"
+        | "trackBadge";
       id: string;
       track?: TrackItem;
       item?: unknown;
@@ -2497,6 +2549,20 @@ class AddonRuntimeManager {
     const inst = this.running.get(addonId);
     if (!inst || !inst.bundle.approvedPermissions.includes("ui.slots")) return;
     this.broadcastToAddon(inst, "ui:action", payload);
+  }
+
+  dispatchDeepLink(
+    addonId: string,
+    payload: {
+      url: string;
+      path: string;
+      params: Record<string, string>;
+    },
+  ): boolean {
+    const inst = this.running.get(addonId);
+    if (!inst) return false;
+    this.broadcastToAddon(inst, "deepLink", payload);
+    return true;
   }
 
   dispatchHotkey(addonId: string, id: string) {

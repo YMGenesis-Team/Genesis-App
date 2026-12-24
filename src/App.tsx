@@ -17,7 +17,6 @@ import { MobileShell } from "./app/MobileShell";
 import { audioEngine } from "./audio/audioEngine";
 import { HotkeyHud } from "./features/player/HotkeyHud";
 import { ModularSettingsModal } from "./features/settings/ModularSettingsModal";
-import { GeniusEntityModal } from "./features/genius/GeniusEntityModal";
 import { AddonModalHost } from "./addons/components/AddonModalHost";
 import { AddonToastHost } from "./addons/components/AddonToastHost";
 import { addonRuntime } from "./addons/addonRuntime";
@@ -296,6 +295,29 @@ export function App() {
     window.addEventListener("genesis:foreground-reconcile", runForegroundReconcile);
     window.__genesisForegroundReconcile = runForegroundReconcile;
     const handleExternalUrl = (url: string) => {
+      const trimmed = url.trim();
+      if (/^ymgenesis:\/\/addon\//i.test(trimmed)) {
+        try {
+          const rest = trimmed.replace(/^ymgenesis:\/\/addon\//i, "");
+          const [pathPart, queryPart = ""] = rest.split("?", 2);
+          const segments = pathPart.split("/").filter(Boolean);
+          const addonId = decodeURIComponent(segments[0] ?? "").trim();
+          const path = "/" + segments.slice(1).join("/");
+          const params: Record<string, string> = {};
+          if (queryPart) {
+            const sp = new URLSearchParams(queryPart);
+            sp.forEach((v, k) => {
+              params[k] = v;
+            });
+          }
+          if (addonId) {
+            addonRuntime.dispatchDeepLink(addonId, { url: trimmed, path, params });
+          }
+          return;
+        } catch {
+          return;
+        }
+      }
       if (useAppStore.getState().handleJamInviteDeepLink(url)) {
         return;
       }
@@ -912,7 +934,6 @@ export function App() {
       {isMobile ? <MobileShell /> : <DesktopShell />}
       <HotkeyHud />
       <ModularSettingsModal />
-      <GeniusEntityModal />
       <AddonToastHost />
       <AddonModalHost />
     </>

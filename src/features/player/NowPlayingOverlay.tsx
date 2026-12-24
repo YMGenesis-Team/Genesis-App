@@ -32,11 +32,12 @@ import {
 import { tauriApi, type YnisonDevice } from "../../api/tauriApi";
 import { useAddonStore } from "../../addons/addonStore";
 import { AddonIframeView } from "../../addons/components/AddonIframeView";
+import { BottomSheet } from "../../components/BottomSheet";
 import { AddonIcon } from "../../addons/icons";
 import { audioEngine } from "../../audio/audioEngine";
 import { LyricsIcon } from "../../components/GenesisIcons";
 import { MarqueeText } from "../../components/MarqueeText";
-import { GeniusBadge } from "../genius/GeniusBadge";
+import { AddonTrackBadges } from "../../addons/components/AddonTrackBadges";
 import {
   resolveEffectiveVisualColors,
   useAppStore,
@@ -347,8 +348,6 @@ export function NowPlayingOverlay() {
     markTrackLiked,
     dislikeTrack,
     openTrackMenu,
-    geniusTrackBindings,
-    openGeniusModal,
     navigate,
     jamStatus,
     jamSettings,
@@ -414,8 +413,6 @@ export function NowPlayingOverlay() {
       markTrackLiked: s.markTrackLiked,
       dislikeTrack: s.dislikeTrack,
       openTrackMenu: s.openTrackMenu,
-      geniusTrackBindings: s.geniusTrackBindings,
-      openGeniusModal: s.openGeniusModal,
       navigate: s.navigate,
       jamStatus: s.jamStatus,
       jamSettings: s.jamSettings,
@@ -428,6 +425,8 @@ export function NowPlayingOverlay() {
   const sideMode: SideMode = nowPlayingSideMode;
   const setSideMode = setNowPlayingSideMode;
   const nowPlayingWidgets = useAddonStore((s) => s.nowPlayingWidgets);
+  const lyricsTabs = useAddonStore((s) => s.lyricsTabs);
+  const [mobileAddonLyricsTab, setMobileAddonLyricsTab] = useState<string | null>(null);
   const [activeAddonWidgetKey, setActiveAddonWidgetKey] = useState<string | null>(null);
   const activeAddonWidget =
     nowPlayingWidgets.find((w) => `${w.addonId}:${w.id}` === activeAddonWidgetKey) ?? null;
@@ -1567,25 +1566,6 @@ export function NowPlayingOverlay() {
         : align === "right"
           ? "justify-end"
           : "justify-center";
-    const binding =
-      currentTrack.id !== "idle" ? geniusTrackBindings[currentTrack.id] : undefined;
-    const badge = binding ? (
-      <GeniusBadge
-        compact
-        onClick={() =>
-          openGeniusModal({
-            kind: "track",
-            trackId: currentTrack.id,
-            title: currentTrack.title,
-            artist: currentTrack.artist,
-            album: currentTrack.album,
-            geniusId: binding.songId,
-          })
-        }
-        title={t("genius.track_info", { defaultValue: "Информация Genius" })}
-        className="shrink-0"
-      />
-    ) : null;
     if (currentAlbumId) {
       return (
         <div className={`flex w-full max-w-full items-center gap-2 ${justifyCls}`}>
@@ -1595,7 +1575,7 @@ export function NowPlayingOverlay() {
           >
             <MarqueeText center={align === "center"}>{currentTrack.title}</MarqueeText>
           </button>
-          {badge}
+          <AddonTrackBadges trackId={currentTrack.id} compact />
         </div>
       );
     }
@@ -1604,7 +1584,7 @@ export function NowPlayingOverlay() {
         <h1 className={`font-display min-w-0 text-xl font-bold tracking-tight text-fg ${alignText}`}>
           <MarqueeText center={align === "center"}>{currentTrack.title}</MarqueeText>
         </h1>
-        {badge}
+        <AddonTrackBadges trackId={currentTrack.id} compact />
       </div>
     );
   };
@@ -2125,6 +2105,26 @@ export function NowPlayingOverlay() {
                         {currentTrack.artist}
                       </MarqueeText>
                     </div>
+                    {isMobile && lyricsTabs.length > 0 && (
+                      <div className="flex shrink-0 items-center gap-1">
+                        {lyricsTabs.map((tab) => {
+                          const key = `${tab.addonId}:${tab.id}`;
+                          return (
+                            <button
+                              key={key}
+                              type="button"
+                              onClick={() => setMobileAddonLyricsTab(key)}
+                              className="inline-flex items-center gap-1 rounded-full bg-surface/85 px-2.5 py-1 text-[11px] font-semibold text-muted ring-1 ring-border/50 transition-colors hover:bg-surface-2 hover:text-fg"
+                            >
+                              {tab.icon && (
+                                <AddonIcon addonId={tab.addonId} name={tab.icon} size={12} />
+                              )}
+                              <span>{tab.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                 </div>
                 <LyricsView
@@ -2447,9 +2447,27 @@ export function NowPlayingOverlay() {
                 )}
 
                 {/* Bottom Icon Capsule */}
-                {npButtonLayout.capsule.length > 0 && (
+                {(npButtonLayout.capsule.length > 0 || lyricsTabs.length > 0) && (
                   <div className="mx-auto flex w-fit flex-wrap items-center justify-center gap-1 rounded-full bg-surface/55 px-2.5 py-1 backdrop-blur-md ring-1 ring-border/40">
                     {npButtonLayout.capsule.map((id) => renderNpButton(id, "capsule"))}
+                    {lyricsTabs.map((tab) => {
+                      const key = `${tab.addonId}:${tab.id}`;
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          aria-label={tab.label}
+                          title={tab.label}
+                          onClick={() => setMobileAddonLyricsTab(key)}
+                          className="flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-full px-3 text-xs font-semibold text-muted transition-colors hover:bg-hover hover:text-fg"
+                        >
+                          {tab.icon && (
+                            <AddonIcon addonId={tab.addonId} name={tab.icon} size={17} />
+                          )}
+                          <span>{tab.label}</span>
+                        </button>
+                      );
+                    })}
                   </div>
                 )}
                   </div>
@@ -2924,6 +2942,47 @@ export function NowPlayingOverlay() {
           </button>
         )}
       </div>
+      {isMobile &&
+        mobileAddonLyricsTab &&
+        (() => {
+          const tab = lyricsTabs.find(
+            (t) => `${t.addonId}:${t.id}` === mobileAddonLyricsTab,
+          );
+          if (!tab) return null;
+          return (
+            <BottomSheet
+              open={true}
+              onClose={() => setMobileAddonLyricsTab(null)}
+            >
+              <div className="flex items-center justify-between gap-2 px-4 pb-2 pt-1">
+                <div className="flex min-w-0 items-center gap-2">
+                  {tab.icon && (
+                    <AddonIcon addonId={tab.addonId} name={tab.icon} size={15} />
+                  )}
+                  <h3 className="truncate text-sm font-bold text-fg">
+                    {tab.label} · {currentTrack.title}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMobileAddonLyricsTab(null)}
+                  className="flex h-8 w-8 items-center justify-center rounded-xl text-muted hover:bg-hover hover:text-fg"
+                >
+                  <X size={16} weight="bold" />
+                </button>
+              </div>
+              <div className="h-[75vh] w-full overflow-hidden">
+                <AddonIframeView
+                  addonId={tab.addonId}
+                  file={tab.file}
+                  viewId={`mobileLyricsTab:${tab.id}`}
+                  data={{ track: currentTrack }}
+                  style={{ width: "100%", height: "100%" }}
+                />
+              </div>
+            </BottomSheet>
+          );
+        })()}
     </>
   );
 }

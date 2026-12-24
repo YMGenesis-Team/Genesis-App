@@ -423,3 +423,19 @@ export interface AddonHudUpdatePatch {
   srcdoc?: string;
   token?: string;
 }
+
+export interface AddonTrackBadgeItem {
+  addonId: string;
+  trackId: string;
+  label: string;
+  icon?: string;
+  tooltip?: string;
+}
+
+export interface AddonLyricsTabRegistration {
+  addonId: string;
+  id: string;
+  label: string;
+  icon?: string;
+  file: string;
+}

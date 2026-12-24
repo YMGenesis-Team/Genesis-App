@@ -1,7 +1,6 @@
 mod addons;
 mod cast;
 mod discord_rpc;
-mod genius;
 mod glagol;
 mod hotkey_hud;
 mod hotkeys;
@@ -1768,154 +1767,6 @@ async fn get_track_lyrics(
         .await
         .map_err(|e| e.to_string())?;
     let _ = state.db.set_json(&cache_key, &dto);
-    Ok(dto)
-}
-
-#[tauri::command]
-async fn genius_search(
-    query: String,
-    api_token: Option<String>,
-) -> Result<genius::GeniusSearchResult, String> {
-    genius::search_multi(&query, api_token.as_deref()).await
-}
-
-#[tauri::command]
-async fn genius_get_song(
-    state: tauri::State<'_, AppState>,
-    song_id: u64,
-    force_refresh: Option<bool>,
-    include_lyrics: Option<bool>,
-    api_token: Option<String>,
-) -> Result<genius::GeniusSongDetails, String> {
-    let want_lyrics = include_lyrics.unwrap_or(false);
-    let cache_key = format!("genius_song_v1:{song_id}:{want_lyrics}");
-    if !force_refresh.unwrap_or(false) {
-        if let Ok(Some(cached)) = state.db.get_json::<genius::GeniusSongDetails>(&cache_key) {
-            if !want_lyrics || cached.lyrics.is_some() {
-                return Ok(cached);
-            }
-        }
-    }
-    let dto = genius::get_song_details(song_id, want_lyrics, api_token.as_deref()).await?;
-    let _ = state.db.set_json(&cache_key, &dto);
-    if want_lyrics && dto.lyrics.is_some() {
-        let meta_key = format!("genius_song_v1:{song_id}:false");
-        let _ = state.db.set_json(&meta_key, &dto);
-    }
-    Ok(dto)
-}
-
-#[tauri::command]
-async fn genius_resolve_track(
-    state: tauri::State<'_, AppState>,
-    title: String,
-    artist: String,
-    album: Option<String>,
-    force_refresh: Option<bool>,
-    include_lyrics: Option<bool>,
-    api_token: Option<String>,
-) -> Result<genius::GeniusSongDetails, String> {
-    let _ = album;
-    let want_lyrics = include_lyrics.unwrap_or(false);
-    let norm = format!(
-        "{}::{}",
-        genius::normalize_for_match(&artist),
-        genius::normalize_for_match(&title)
-    );
-    let cache_key = format!("genius_resolve_track_v1:{norm}:{want_lyrics}");
-    if !force_refresh.unwrap_or(false) {
-        if let Ok(Some(cached)) = state.db.get_json::<genius::GeniusSongDetails>(&cache_key) {
-            if !want_lyrics || cached.lyrics.is_some() {
-                return Ok(cached);
-            }
-        }
-    }
-    let dto = genius::resolve_track(&title, &artist, want_lyrics, api_token.as_deref()).await?;
-    let _ = state.db.set_json(&cache_key, &dto);
-    let song_key = format!("genius_song_v1:{}:{want_lyrics}", dto.id);
-    let _ = state.db.set_json(&song_key, &dto);
-    Ok(dto)
-}
-
-#[tauri::command]
-async fn genius_get_artist(
-    state: tauri::State<'_, AppState>,
-    artist_id: u64,
-    force_refresh: Option<bool>,
-    api_token: Option<String>,
-) -> Result<genius::GeniusArtistDetails, String> {
-    let cache_key = format!("genius_artist_v1:{artist_id}");
-    if !force_refresh.unwrap_or(false) {
-        if let Ok(Some(cached)) = state.db.get_json::<genius::GeniusArtistDetails>(&cache_key) {
-            return Ok(cached);
-        }
-    }
-    let dto = genius::get_artist_details(artist_id, api_token.as_deref()).await?;
-    let _ = state.db.set_json(&cache_key, &dto);
-    Ok(dto)
-}
-
-#[tauri::command]
-async fn genius_resolve_artist(
-    state: tauri::State<'_, AppState>,
-    name: String,
-    force_refresh: Option<bool>,
-    api_token: Option<String>,
-) -> Result<genius::GeniusArtistDetails, String> {
-    let norm = genius::normalize_for_match(&name);
-    let cache_key = format!("genius_resolve_artist_v1:{norm}");
-    if !force_refresh.unwrap_or(false) {
-        if let Ok(Some(cached)) = state.db.get_json::<genius::GeniusArtistDetails>(&cache_key) {
-            return Ok(cached);
-        }
-    }
-    let dto = genius::resolve_artist(&name, api_token.as_deref()).await?;
-    let _ = state.db.set_json(&cache_key, &dto);
-    let id_key = format!("genius_artist_v1:{}", dto.id);
-    let _ = state.db.set_json(&id_key, &dto);
-    Ok(dto)
-}
-
-#[tauri::command]
-async fn genius_get_album(
-    state: tauri::State<'_, AppState>,
-    album_id: u64,
-    force_refresh: Option<bool>,
-) -> Result<genius::GeniusAlbumDetails, String> {
-    let cache_key = format!("genius_album_v1:{album_id}");
-    if !force_refresh.unwrap_or(false) {
-        if let Ok(Some(cached)) = state.db.get_json::<genius::GeniusAlbumDetails>(&cache_key) {
-            return Ok(cached);
-        }
-    }
-    let dto = genius::get_album_details(album_id).await?;
-    let _ = state.db.set_json(&cache_key, &dto);
-    Ok(dto)
-}
-
-#[tauri::command]
-async fn genius_resolve_album(
-    state: tauri::State<'_, AppState>,
-    title: String,
-    artist: String,
-    force_refresh: Option<bool>,
-    api_token: Option<String>,
-) -> Result<genius::GeniusAlbumDetails, String> {
-    let norm = format!(
-        "{}::{}",
-        genius::normalize_for_match(&artist),
-        genius::normalize_for_match(&title)
-    );
-    let cache_key = format!("genius_resolve_album_v1:{norm}");
-    if !force_refresh.unwrap_or(false) {
-        if let Ok(Some(cached)) = state.db.get_json::<genius::GeniusAlbumDetails>(&cache_key) {
-            return Ok(cached);
-        }
-    }
-    let dto = genius::resolve_album(&title, &artist, api_token.as_deref()).await?;
-    let _ = state.db.set_json(&cache_key, &dto);
-    let id_key = format!("genius_album_v1:{}", dto.id);
-    let _ = state.db.set_json(&id_key, &dto);
     Ok(dto)
 }
 
@@ -3741,13 +3592,6 @@ pub fn run() {
             get_artist_albums,
             get_similar_artists,
             get_track_lyrics,
-            genius_search,
-            genius_get_song,
-            genius_resolve_track,
-            genius_get_artist,
-            genius_resolve_artist,
-            genius_get_album,
-            genius_resolve_album,
             translate_lyrics,
             genesis_pro_auth_yandex,
             get_offline_tracks,

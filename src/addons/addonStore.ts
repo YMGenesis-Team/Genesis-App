@@ -8,6 +8,7 @@ import type {
   AddonHotkeyRegistration,
   AddonLogEntry,
   AddonLyricsProviderRegistration,
+  AddonLyricsTabRegistration,
   AddonModalRequest,
   AddonNowPlayingWidget,
   AddonPageRegistration,
@@ -17,6 +18,7 @@ import type {
   AddonServerInfo,
   AddonStatusBadge,
   AddonToastItem,
+  AddonTrackBadgeItem,
   AddonUpdateInfo,
   InstalledAddon,
 } from "./types";
@@ -48,9 +50,11 @@ interface AddonStoreState {
   entityMenuItems: AddonEntityMenuItem[];
   nowPlayingWidgets: AddonNowPlayingWidget[];
   statusBadges: AddonStatusBadge[];
+  trackBadges: Record<string, AddonTrackBadgeItem[]>;
   homeSections: AddonHomeSection[];
   hotkeys: AddonHotkeyRegistration[];
   lyricsProviders: AddonLyricsProviderRegistration[];
+  lyricsTabs: AddonLyricsTabRegistration[];
   toasts: AddonToastItem[];
   activeModal: AddonModalRequest | null;
 
@@ -106,12 +110,16 @@ interface AddonStoreState {
     patch: Partial<Pick<AddonStatusBadge, "text" | "icon" | "tooltip" | "clickable">>,
   ) => void;
   unregisterStatusBadge: (addonId: string, id: string) => void;
+  setTrackBadge: (badge: AddonTrackBadgeItem) => void;
+  clearTrackBadge: (addonId: string, trackId?: string) => void;
   registerHomeSection: (section: AddonHomeSection) => void;
   unregisterHomeSection: (addonId: string, id: string) => void;
   registerHotkey: (hotkey: AddonHotkeyRegistration) => void;
   unregisterHotkey: (addonId: string, id: string) => void;
   registerLyricsProvider: (provider: AddonLyricsProviderRegistration) => void;
   unregisterLyricsProvider: (addonId: string, id: string) => void;
+  registerLyricsTab: (tab: AddonLyricsTabRegistration) => void;
+  unregisterLyricsTab: (addonId: string, id: string) => void;
   clearAddonSlots: (addonId: string) => void;
 
   pushToast: (toast: Omit<AddonToastItem, "id" | "createdAt">) => string;
@@ -145,9 +153,11 @@ export const useAddonStore = create<AddonStoreState>((set) => ({
   entityMenuItems: [],
   nowPlayingWidgets: [],
   statusBadges: [],
+  trackBadges: {},
   homeSections: [],
   hotkeys: [],
   lyricsProviders: [],
+  lyricsTabs: [],
   toasts: [],
   activeModal: null,
 
@@ -323,6 +333,40 @@ export const useAddonStore = create<AddonStoreState>((set) => ({
       ),
     })),
 
+  setTrackBadge: (badge) =>
+    set((s) => {
+      const cur = s.trackBadges[badge.trackId] ?? [];
+      const nextList = [
+        ...cur.filter((b) => b.addonId !== badge.addonId),
+        badge,
+      ];
+      return {
+        trackBadges: {
+          ...s.trackBadges,
+          [badge.trackId]: nextList,
+        },
+      };
+    }),
+
+  clearTrackBadge: (addonId, trackId) =>
+    set((s) => {
+      if (trackId) {
+        const cur = s.trackBadges[trackId];
+        if (!cur) return s;
+        const filtered = cur.filter((b) => b.addonId !== addonId);
+        const next = { ...s.trackBadges };
+        if (filtered.length > 0) next[trackId] = filtered;
+        else delete next[trackId];
+        return { trackBadges: next };
+      }
+      const next: Record<string, AddonTrackBadgeItem[]> = {};
+      for (const [tid, list] of Object.entries(s.trackBadges)) {
+        const filtered = list.filter((b) => b.addonId !== addonId);
+        if (filtered.length > 0) next[tid] = filtered;
+      }
+      return { trackBadges: next };
+    }),
+
   registerHomeSection: (section) =>
     set((s) => ({
       homeSections: [
@@ -374,6 +418,23 @@ export const useAddonStore = create<AddonStoreState>((set) => ({
       ),
     })),
 
+  registerLyricsTab: (tab) =>
+    set((s) => ({
+      lyricsTabs: [
+        ...s.lyricsTabs.filter(
+          (t) => !(t.addonId === tab.addonId && t.id === tab.id),
+        ),
+        tab,
+      ],
+    })),
+
+  unregisterLyricsTab: (addonId, id) =>
+    set((s) => ({
+      lyricsTabs: s.lyricsTabs.filter(
+        (t) => !(t.addonId === addonId && t.id === id),
+      ),
+    })),
+
   clearAddonSlots: (addonId) =>
     set((s) => {
       const nextServers = { ...s.servers };
@@ -386,9 +447,15 @@ export const useAddonStore = create<AddonStoreState>((set) => ({
         entityMenuItems: s.entityMenuItems.filter((c) => c.addonId !== addonId),
         nowPlayingWidgets: s.nowPlayingWidgets.filter((w) => w.addonId !== addonId),
         statusBadges: s.statusBadges.filter((b) => b.addonId !== addonId),
+        trackBadges: Object.fromEntries(
+          Object.entries(s.trackBadges)
+            .map(([tid, list]) => [tid, list.filter((b) => b.addonId !== addonId)] as const)
+            .filter(([, list]) => list.length > 0),
+        ),
         homeSections: s.homeSections.filter((h) => h.addonId !== addonId),
         hotkeys: s.hotkeys.filter((h) => h.addonId !== addonId),
         lyricsProviders: s.lyricsProviders.filter((p) => p.addonId !== addonId),
+        lyricsTabs: s.lyricsTabs.filter((t) => t.addonId !== addonId),
         activeModal:
           s.activeModal && s.activeModal.addonId === addonId ? null : s.activeModal,
       };
