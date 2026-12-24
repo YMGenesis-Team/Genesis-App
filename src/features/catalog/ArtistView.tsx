@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AddonEntityActions } from "../../addons/components/AddonEntityActions";
+import { GeniusBadge } from "../genius/GeniusBadge";
 import { useShallow } from "zustand/react/shallow";
 import {
   BellSimple,
@@ -83,6 +84,7 @@ export function ArtistView({ artistId, scrollContainerRef }: ArtistViewProps) {
     toggleArtistReaction,
     togglePinItem,
     pushRecentItem,
+    openGeniusModal,
   } = useAppStore(
     useShallow((s) => ({
       playList: s.playList,
@@ -96,6 +98,7 @@ export function ArtistView({ artistId, scrollContainerRef }: ArtistViewProps) {
       toggleArtistReaction: s.toggleArtistReaction,
       togglePinItem: s.togglePinItem,
       pushRecentItem: s.pushRecentItem,
+      openGeniusModal: s.openGeniusModal,
     })),
   );
   const containerMax = wideLayout ? "max-w-none" : "max-w-6xl";
@@ -451,6 +454,16 @@ export function ArtistView({ artistId, scrollContainerRef }: ArtistViewProps) {
                 );
               })()}
               <AddonEntityActions entity="artist" item={profile} />
+              <GeniusBadge
+                onClick={() =>
+                  openGeniusModal({
+                    kind: "artist",
+                    name: profile.name,
+                  })
+                }
+                title={t("genius.open_artist_info", { defaultValue: "Информация об исполнителе на Genius" })}
+                className="h-10 px-4 text-xs"
+              />
               {hasAndroidWidgets() && (
                 <button
                   type="button"

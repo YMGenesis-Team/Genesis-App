@@ -36,6 +36,7 @@ import { AddonIcon } from "../../addons/icons";
 import { audioEngine } from "../../audio/audioEngine";
 import { LyricsIcon } from "../../components/GenesisIcons";
 import { MarqueeText } from "../../components/MarqueeText";
+import { GeniusBadge } from "../genius/GeniusBadge";
 import {
   resolveEffectiveVisualColors,
   useAppStore,
@@ -346,6 +347,8 @@ export function NowPlayingOverlay() {
     markTrackLiked,
     dislikeTrack,
     openTrackMenu,
+    geniusTrackBindings,
+    openGeniusModal,
     navigate,
     jamStatus,
     jamSettings,
@@ -411,6 +414,8 @@ export function NowPlayingOverlay() {
       markTrackLiked: s.markTrackLiked,
       dislikeTrack: s.dislikeTrack,
       openTrackMenu: s.openTrackMenu,
+      geniusTrackBindings: s.geniusTrackBindings,
+      openGeniusModal: s.openGeniusModal,
       navigate: s.navigate,
       jamStatus: s.jamStatus,
       jamSettings: s.jamSettings,
@@ -1556,20 +1561,51 @@ export function NowPlayingOverlay() {
   const renderTitleBlock = (align: "left" | "center" | "right") => {
     const alignText =
       align === "left" ? "text-left" : align === "right" ? "text-right" : "text-center";
+    const justifyCls =
+      align === "left"
+        ? "justify-start"
+        : align === "right"
+          ? "justify-end"
+          : "justify-center";
+    const binding =
+      currentTrack.id !== "idle" ? geniusTrackBindings[currentTrack.id] : undefined;
+    const badge = binding ? (
+      <GeniusBadge
+        compact
+        onClick={() =>
+          openGeniusModal({
+            kind: "track",
+            trackId: currentTrack.id,
+            title: currentTrack.title,
+            artist: currentTrack.artist,
+            album: currentTrack.album,
+            geniusId: binding.songId,
+          })
+        }
+        title={t("genius.track_info", { defaultValue: "Информация Genius" })}
+        className="shrink-0"
+      />
+    ) : null;
     if (currentAlbumId) {
       return (
-        <button
-          onClick={openAlbum}
-          className={`font-display block w-full max-w-full text-xl font-bold tracking-tight text-fg transition-colors hover:text-accent hover:underline ${alignText}`}
-        >
-          <MarqueeText center={align === "center"}>{currentTrack.title}</MarqueeText>
-        </button>
+        <div className={`flex w-full max-w-full items-center gap-2 ${justifyCls}`}>
+          <button
+            onClick={openAlbum}
+            className={`font-display block min-w-0 max-w-full text-xl font-bold tracking-tight text-fg transition-colors hover:text-accent hover:underline ${alignText}`}
+          >
+            <MarqueeText center={align === "center"}>{currentTrack.title}</MarqueeText>
+          </button>
+          {badge}
+        </div>
       );
     }
     return (
-      <h1 className={`font-display w-full text-xl font-bold tracking-tight text-fg ${alignText}`}>
-        <MarqueeText center={align === "center"}>{currentTrack.title}</MarqueeText>
-      </h1>
+      <div className={`flex w-full items-center gap-2 ${justifyCls}`}>
+        <h1 className={`font-display min-w-0 text-xl font-bold tracking-tight text-fg ${alignText}`}>
+          <MarqueeText center={align === "center"}>{currentTrack.title}</MarqueeText>
+        </h1>
+        {badge}
+      </div>
     );
   };
 

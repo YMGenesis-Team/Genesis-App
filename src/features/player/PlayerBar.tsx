@@ -25,6 +25,7 @@ import {
 import { tauriApi, type YnisonDevice } from "../../api/tauriApi";
 import { LyricsIcon } from "../../components/GenesisIcons";
 import { MarqueeText } from "../../components/MarqueeText";
+import { GeniusBadge } from "../genius/GeniusBadge";
 import { useAppStore } from "../../store/appStore";
 import { resolveDeviceCategory } from "../../utils/deviceSync";
 import { DevicesPopoverButton } from "../devices/DevicesPopoverButton";
@@ -106,6 +107,8 @@ export function PlayerBar() {
     navigate,
     openTrackMenu,
     openSettingsModal,
+    geniusTrackBindings,
+    openGeniusModal,
   } = useAppStore();
 
   const isLiked = hasPlayedTrack && likedIds.has(currentTrack.id);
@@ -311,22 +314,62 @@ export function PlayerBar() {
 
         <div className="min-w-0 flex-1">
           {hasPlayedTrack && currentAlbumId ? (
-            <button
-              onClick={() =>
-                navigate({
-                  view: "album",
-                  albumId: currentAlbumId,
-                  highlightTrackId: currentTrack.id,
-                })
-              }
-              className="block w-full max-w-full text-left text-sm font-semibold text-fg transition-colors hover:text-accent hover:underline"
-            >
-              <MarqueeText>{currentTrack.title}</MarqueeText>
-            </button>
+            <div className="flex items-center gap-1.5 min-w-0">
+              <button
+                onClick={() =>
+                  navigate({
+                    view: "album",
+                    albumId: currentAlbumId,
+                    highlightTrackId: currentTrack.id,
+                  })
+                }
+                className="block min-w-0 flex-1 text-left text-sm font-semibold text-fg transition-colors hover:text-accent hover:underline"
+              >
+                <MarqueeText>{currentTrack.title}</MarqueeText>
+              </button>
+              {geniusTrackBindings[currentTrack.id] && (
+                <GeniusBadge
+                  compact
+                  onClick={() =>
+                    openGeniusModal({
+                      kind: "track",
+                      trackId: currentTrack.id,
+                      title: currentTrack.title,
+                      artist: currentTrack.artist,
+                      album: currentTrack.album,
+                      geniusId: geniusTrackBindings[currentTrack.id]?.songId,
+                    })
+                  }
+                  title={t("genius.track_info", { defaultValue: "Информация Genius" })}
+                  className="shrink-0"
+                />
+              )}
+            </div>
           ) : (
-            <MarqueeText className="text-sm font-semibold text-fg">
-              {currentTrack.title}
-            </MarqueeText>
+            <div className="flex items-center gap-1.5 min-w-0">
+              <MarqueeText className="min-w-0 flex-1 text-sm font-semibold text-fg">
+                {currentTrack.title}
+              </MarqueeText>
+              {hasPlayedTrack &&
+                currentTrack.id !== "idle" &&
+                geniusTrackBindings[currentTrack.id] && (
+                  <GeniusBadge
+                    compact
+                    onClick={() =>
+                      openGeniusModal({
+                        kind: "track",
+                        trackId: currentTrack.id,
+                        title: currentTrack.title,
+                        artist: currentTrack.artist,
+                        album: currentTrack.album,
+                        geniusId: geniusTrackBindings[currentTrack.id]?.songId,
+                      })
+                    }
+                    title={t("genius.track_info", { defaultValue: "Информация Genius" })}
+                    className="shrink-0"
+                  />
+                )}
+            </div>
           )}
 
           <MarqueeText className="text-xs text-muted">

@@ -17,6 +17,7 @@ import { MobileShell } from "./app/MobileShell";
 import { audioEngine } from "./audio/audioEngine";
 import { HotkeyHud } from "./features/player/HotkeyHud";
 import { ModularSettingsModal } from "./features/settings/ModularSettingsModal";
+import { GeniusEntityModal } from "./features/genius/GeniusEntityModal";
 import { AddonModalHost } from "./addons/components/AddonModalHost";
 import { AddonToastHost } from "./addons/components/AddonToastHost";
 import { addonRuntime } from "./addons/addonRuntime";
@@ -911,6 +912,7 @@ export function App() {
       {isMobile ? <MobileShell /> : <DesktopShell />}
       <HotkeyHud />
       <ModularSettingsModal />
+      <GeniusEntityModal />
       <AddonToastHost />
       <AddonModalHost />
     </>

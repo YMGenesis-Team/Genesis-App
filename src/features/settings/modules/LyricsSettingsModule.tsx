@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { useShallow } from "zustand/react/shallow";
 import { ArrowDown, ArrowUp } from "../../../icons";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import i18n from "../../../i18n";
 import {
   useAppStore,
@@ -50,6 +51,12 @@ function getProviderMeta(
       name: t("settings.yandeks_muzyka"),
       desc: t("settings.ofitsialnye_teksty_yandeks_muzyki"),
     },
+    genius: {
+      name: "Genius",
+      desc: t("genius.provider_desc", {
+        defaultValue: "Несинхронные тексты, аннотации и информация о треках с Genius",
+      }),
+    },
   };
 }
 
@@ -83,6 +90,7 @@ export function LyricsSettingsModule({
     lyricsTranslateEnabled,
     lyricsTranslateProvider,
     lyricsTranslateTargetLang,
+    geniusApiToken,
     npFocusLyricsScale,
     npStandardCleanLyrics,
     npModernLyricsAlign,
@@ -95,6 +103,7 @@ export function LyricsSettingsModule({
     setLyricsTranslateEnabled,
     setLyricsTranslateProvider,
     setLyricsTranslateTargetLang,
+    setGeniusApiToken,
     setNpFocusLyricsScale,
     setNpStandardCleanLyrics,
     setNpModernLyricsAlign,
@@ -107,6 +116,7 @@ export function LyricsSettingsModule({
       lyricsTranslateEnabled: s.lyricsTranslateEnabled,
       lyricsTranslateProvider: s.lyricsTranslateProvider,
       lyricsTranslateTargetLang: s.lyricsTranslateTargetLang,
+      geniusApiToken: s.geniusApiToken,
       npFocusLyricsScale: s.npFocusLyricsScale,
       npStandardCleanLyrics: s.npStandardCleanLyrics,
       npModernLyricsAlign: s.npModernLyricsAlign,
@@ -119,6 +129,7 @@ export function LyricsSettingsModule({
       setLyricsTranslateEnabled: s.setLyricsTranslateEnabled,
       setLyricsTranslateProvider: s.setLyricsTranslateProvider,
       setLyricsTranslateTargetLang: s.setLyricsTranslateTargetLang,
+      setGeniusApiToken: s.setGeniusApiToken,
       setNpFocusLyricsScale: s.setNpFocusLyricsScale,
       setNpStandardCleanLyrics: s.setNpStandardCleanLyrics,
       setNpModernLyricsAlign: s.setNpModernLyricsAlign,
@@ -385,6 +396,53 @@ export function LyricsSettingsModule({
           })}
         </SettingsGroup>
       </div>
+
+      <SettingsGroup title="Genius">
+        <div className="space-y-3 px-4 py-3.5 sm:px-5">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-sm font-semibold text-fg">
+                {t("genius.api_token_label", {
+                  defaultValue: "Genius API Token (необязательно)",
+                })}
+              </div>
+              <div className="mt-0.5 text-xs text-fg/65 [text-wrap:pretty]">
+                {t("genius.api_token_desc", {
+                  defaultValue:
+                    "По умолчанию Genius работает без токена. Токен повышает стабильность загрузки метаданных и аннотаций.",
+                })}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => void openUrl("https://genius.com/api-clients")}
+              className="shrink-0 text-xs font-medium text-[#F5E663] hover:underline cursor-pointer"
+            >
+              {t("genius.get_token", { defaultValue: "Получить" })} ↗
+            </button>
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              type="password"
+              value={geniusApiToken}
+              onChange={(e) => setGeniusApiToken(e.target.value)}
+              placeholder={t("genius.token_placeholder", {
+                defaultValue: "Client Access Token",
+              })}
+              className="flex-1 rounded-xl border border-line bg-surface-2 px-3 py-2 text-sm text-fg placeholder:text-subtle outline-none focus:border-[#F5E663]/60"
+            />
+            {geniusApiToken && (
+              <button
+                type="button"
+                onClick={() => setGeniusApiToken("")}
+                className="rounded-xl border border-line bg-surface px-3 py-2 text-xs font-medium text-muted hover:text-fg transition-colors cursor-pointer"
+              >
+                {t("common.ochistit", { defaultValue: "Очистить" })}
+              </button>
+            )}
+          </div>
+        </div>
+      </SettingsGroup>
     </div>
   );
 }
