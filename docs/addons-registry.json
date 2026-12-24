@@ -29,11 +29,11 @@
     {
       "id": "betterify",
       "name": "Betterify",
-      "version": "1.3.1",
+      "version": "1.4.0",
       "platform": "windows",
       "minAppVersion": "1.21.0",
       "author": "YMGenesis Team",
-      "description": "Официальный аддон стилизации для ПК: макет «Островки», сайдбар, нижний плеер (включая авто-скрытие), «Сейчас играет» и тексты, режим «Нуар», ночной тёплый фильтр, быстрое копирование трека и многое другое. Всё выключено по умолчанию.",
+      "description": "Официальный аддон стилизации для ПК: интерактивный Bento-макет (перетаскивание островков, ресайз, раздельный сайдбар, плеер как островок), аватарка профиля в сайдбаре, «Сейчас играет» и тексты, режим «Нуар», ночной фильтр, копирование трека. Всё выключено по умолчанию.",
       "tags": ["theme", "ui", "customization", "official"],
       "iconUrl": "https://raw.githubusercontent.com/YMGenesis-Team/Genesis-Betterify/main/icon.svg",
       "downloadUrl": "https://github.com/YMGenesis-Team/Genesis-Betterify/releases/latest/download/betterify.gaddon",

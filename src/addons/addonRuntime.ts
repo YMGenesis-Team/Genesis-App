@@ -1190,6 +1190,30 @@ class AddonRuntimeManager {
           .unregisterSettingsTab(inst.id, String(params.id ?? "").trim());
         return true;
       }
+      case "ui.setShellConfig": {
+        this.requirePerm(inst, "ui.slots");
+        const raw = params.config;
+        if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+          useAddonStore.getState().setShellConfig(null);
+          return true;
+        }
+        const cfg = raw as Record<string, unknown>;
+        const clampNum = (v: unknown, min: number, max: number, fallback: number) => {
+          const n = Number(v);
+          if (!Number.isFinite(n)) return fallback;
+          return Math.round(Math.min(max, Math.max(min, n)));
+        };
+        useAddonStore.getState().setShellConfig({
+          addonId: inst.id,
+          bentoEnabled: Boolean(cfg.bentoEnabled),
+          bentoGap: clampNum(cfg.bentoGap, 6, 16, 10),
+          bentoRadius: clampNum(cfg.bentoRadius, 12, 24, 16),
+          bentoSplitSidebar: Boolean(cfg.bentoSplitSidebar),
+          bentoEditMode: Boolean(cfg.bentoEditMode),
+          sidebarProfileButton: Boolean(cfg.sidebarProfileButton),
+        });
+        return true;
+      }
       case "ui.setCss": {
         this.requirePerm(inst, "ui.css");
         const raw = typeof params.css === "string" ? params.css : "";

@@ -304,6 +304,7 @@ function buildSdkBootstrapScript(opts: SandboxDocOptions): string {
       unregisterLyricsTab: function(id) { return rpc("ui.unregisterLyricsTab", { id: id }); },
       registerSettingsTab: function(opts) { return rpc("ui.registerSettingsTab", opts || {}); },
       unregisterSettingsTab: function(id) { return rpc("ui.unregisterSettingsTab", { id: id }); },
+      setShellConfig: function(cfg) { return rpc("ui.setShellConfig", { config: cfg }); },
       setCss: function(css) { return rpc("ui.setCss", { css: css }); },
       registerHomeSection: function(opts) { return rpc("ui.registerHomeSection", opts || {}); },
       unregisterHomeSection: function(id) { return rpc("ui.unregisterHomeSection", { id: id }); },

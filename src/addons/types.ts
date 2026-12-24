@@ -311,6 +311,16 @@ export interface AddonSettingsTabRegistration {
   file?: string;
 }
 
+export interface AddonShellConfig {
+  addonId: string;
+  bentoEnabled?: boolean;
+  bentoGap?: number;
+  bentoRadius?: number;
+  bentoSplitSidebar?: boolean;
+  bentoEditMode?: boolean;
+  sidebarProfileButton?: boolean;
+}
+
 export interface AddonToastItem {
   id: string;
   addonId: string;
