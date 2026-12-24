@@ -360,6 +360,22 @@ function buildSdkBootstrapScript(opts: SandboxDocOptions): string {
       startDragging: function() { return rpc("hud.startDragging"); }
     })
   });
+
+  function notifyReady() {
+    try {
+      window.parent.postMessage({
+        __genesis: true,
+        token: TOKEN,
+        type: "ready"
+      }, "*");
+    } catch (_) {}
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", notifyReady, { once: true });
+  } else {
+    notifyReady();
+  }
 })();
 `;
 }

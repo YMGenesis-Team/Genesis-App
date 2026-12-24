@@ -436,6 +436,17 @@ export function NowPlayingOverlay() {
       setActiveAddonWidgetKey(null);
     }
   }, [activeAddonWidgetKey, activeAddonWidget]);
+
+  useEffect(() => {
+    if (!mobileAddonLyricsTab) return;
+    if (
+      !nowPlayingOpen ||
+      !isMobile ||
+      !lyricsTabs.some((t) => `${t.addonId}:${t.id}` === mobileAddonLyricsTab)
+    ) {
+      setMobileAddonLyricsTab(null);
+    }
+  }, [mobileAddonLyricsTab, lyricsTabs, nowPlayingOpen, isMobile]);
   const [lyricsStatus, setLyricsStatus] = useState<LyricsAvailability>("loading");
   const [queueTab, setQueueTab] = useState<"next" | "history">("next");
   const [idle, setIdle] = useState(false);
@@ -508,9 +519,13 @@ export function NowPlayingOverlay() {
     setLyricsStatus("loading");
   }, [currentTrack.id]);
 
-  // Expose sideMode unwind for Android hardware Back (only closes Queue, not Lyrics)
+  // Expose sideMode / mobile addon sheet unwind for Android hardware Back
   useEffect(() => {
     window.__genesisCloseNowPlayingLayer = () => {
+      if (nowPlayingOpen && mobileAddonLyricsTab) {
+        setMobileAddonLyricsTab(null);
+        return true;
+      }
       if (nowPlayingOpen && sideMode === "queue") {
         setSideMode("none");
         return true;
@@ -520,7 +535,7 @@ export function NowPlayingOverlay() {
     return () => {
       delete window.__genesisCloseNowPlayingLayer;
     };
-  }, [nowPlayingOpen, sideMode, setSideMode]);
+  }, [nowPlayingOpen, mobileAddonLyricsTab, sideMode, setSideMode]);
 
   // Mount/unmount lifecycle with smooth slide-up / slide-down revealing underlying tab
   useEffect(() => {
@@ -2953,6 +2968,7 @@ export function NowPlayingOverlay() {
             <BottomSheet
               open={true}
               onClose={() => setMobileAddonLyricsTab(null)}
+              ariaLabel={`${tab.label} · ${currentTrack.title}`}
             >
               <div className="flex items-center justify-between gap-2 px-4 pb-2 pt-1">
                 <div className="flex min-w-0 items-center gap-2">
@@ -2966,12 +2982,13 @@ export function NowPlayingOverlay() {
                 <button
                   type="button"
                   onClick={() => setMobileAddonLyricsTab(null)}
-                  className="flex h-8 w-8 items-center justify-center rounded-xl text-muted hover:bg-hover hover:text-fg"
+                  aria-label={t("common.zakryt", { defaultValue: "Закрыть" })}
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-muted hover:bg-hover hover:text-fg"
                 >
                   <X size={16} weight="bold" />
                 </button>
               </div>
-              <div className="h-[75vh] w-full overflow-hidden">
+              <div className="h-[min(72dvh,calc(85dvh-5rem))] w-full overflow-hidden">
                 <AddonIframeView
                   addonId={tab.addonId}
                   file={tab.file}

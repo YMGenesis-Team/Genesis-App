@@ -184,7 +184,9 @@ export function AudioBackdrop3D({
 
     scene.add(new THREE.Mesh(geo, mat));
 
+    let contextLost = false;
     const updateSize = () => {
+      if (contextLost) return;
       const w = Math.max(1, container.clientWidth);
       const h = Math.max(1, container.clientHeight);
       renderer.setSize(w, h, false);
@@ -221,7 +223,7 @@ export function AudioBackdrop3D({
     };
 
     const tick = () => {
-      if (document.hidden || pausedRef.current) {
+      if (document.hidden || pausedRef.current || contextLost) {
         syncLoop();
         return;
       }
@@ -274,6 +276,7 @@ export function AudioBackdrop3D({
       const shouldRun =
         !document.hidden &&
         !pausedRef.current &&
+        !contextLost &&
         (playingRef.current ||
           (dimOnPauseRef.current && uniforms.uOpacity.value >= 0.002) ||
           needsStaticSettle());
@@ -293,9 +296,20 @@ export function AudioBackdrop3D({
     };
     const onContextLost = (e: Event) => {
       e.preventDefault();
+      contextLost = true;
+      syncLoop();
+    };
+    const onContextRestored = () => {
+      contextLost = false;
+      updateSize();
+      if (pausedRef.current || (!playingRef.current && !dimOnPauseRef.current)) {
+        renderer.render(scene, camera);
+      }
+      syncLoop();
     };
     document.addEventListener("visibilitychange", onVis);
     canvas.addEventListener("webglcontextlost", onContextLost);
+    canvas.addEventListener("webglcontextrestored", onContextRestored);
     syncLoop();
 
     return () => {
@@ -304,6 +318,7 @@ export function AudioBackdrop3D({
       ro.disconnect();
       document.removeEventListener("visibilitychange", onVis);
       canvas.removeEventListener("webglcontextlost", onContextLost);
+      canvas.removeEventListener("webglcontextrestored", onContextRestored);
       geo.dispose();
       mat.dispose();
       renderer.dispose();

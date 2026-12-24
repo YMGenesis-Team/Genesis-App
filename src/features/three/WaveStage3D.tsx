@@ -208,7 +208,9 @@ export function WaveStage3D({ active, coverRgb }: WaveStage3DProps) {
     const orbMesh = new THREE.Mesh(orbGeo, orbMat);
     scene.add(orbMesh);
 
+    let contextLost = false;
     const updateSize = () => {
+      if (contextLost) return;
       const w = Math.max(1, container.clientWidth);
       const h = Math.max(1, container.clientHeight);
       renderer.setSize(w, h, false);
@@ -242,7 +244,7 @@ export function WaveStage3D({ active, coverRgb }: WaveStage3DProps) {
     let loopRunning = false;
 
     const tick = () => {
-      if (document.hidden || pausedRef.current) {
+      if (document.hidden || pausedRef.current || contextLost) {
         syncLoop();
         return;
       }
@@ -294,7 +296,8 @@ export function WaveStage3D({ active, coverRgb }: WaveStage3DProps) {
     };
 
     const syncLoop = () => {
-      const shouldRun = !reducedMotion && !document.hidden && !pausedRef.current;
+      const shouldRun =
+        !reducedMotion && !document.hidden && !pausedRef.current && !contextLost;
       if (shouldRun && !loopRunning) {
         loopRunning = true;
         clock.getDelta();
@@ -311,9 +314,20 @@ export function WaveStage3D({ active, coverRgb }: WaveStage3DProps) {
     };
     const onContextLost = (e: Event) => {
       e.preventDefault();
+      contextLost = true;
+      syncLoop();
+    };
+    const onContextRestored = () => {
+      contextLost = false;
+      updateSize();
+      if (reducedMotion || pausedRef.current) {
+        renderer.render(scene, camera);
+      }
+      syncLoop();
     };
     document.addEventListener("visibilitychange", onVis);
     canvas.addEventListener("webglcontextlost", onContextLost);
+    canvas.addEventListener("webglcontextrestored", onContextRestored);
 
     if (reducedMotion) {
       renderer.render(scene, camera);
@@ -328,6 +342,7 @@ export function WaveStage3D({ active, coverRgb }: WaveStage3DProps) {
       window.removeEventListener("pointermove", onPointerMove);
       document.removeEventListener("visibilitychange", onVis);
       canvas.removeEventListener("webglcontextlost", onContextLost);
+      canvas.removeEventListener("webglcontextrestored", onContextRestored);
       orbGeo.dispose();
       orbMat.dispose();
       renderer.dispose();

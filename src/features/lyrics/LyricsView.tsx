@@ -86,6 +86,16 @@ export function LyricsView({
   const { t } = useTranslation();
   const addonLyricsProviders = useAddonStore((s) => s.lyricsProviders);
   const [selectedAddonSource, setSelectedAddonSource] = useState<string>("auto");
+
+  useEffect(() => {
+    if (!selectedAddonSource.startsWith("addon:")) return;
+    const exists = addonLyricsProviders.some(
+      (p) => `addon:${p.addonId}:${p.id}` === selectedAddonSource,
+    );
+    if (!exists) {
+      setSelectedAddonSource("auto");
+    }
+  }, [selectedAddonSource, addonLyricsProviders]);
   const {
     currentTrack,
     currentCoverUrl,
@@ -293,6 +303,7 @@ export function LyricsView({
           trackReq,
           4000,
         );
+        if (cancelled) return null;
         if (res && (res.hasSync || res.plainText)) return res;
       } else if (selectedAddonSource === "auto" && sortedAddons.length > 0) {
         for (const p of sortedAddons.filter((x) => x.priority > 0)) {
@@ -528,13 +539,14 @@ export function LyricsView({
     };
   }, []);
 
-  // Reset scroll position & manual mode when switching tracks or loading new lyrics
+  // Reset scroll position, manual mode, and open annotations when switching tracks or loading new lyrics
   useEffect(() => {
     if (manualTimerRef.current !== null) {
       window.clearTimeout(manualTimerRef.current);
       manualTimerRef.current = null;
     }
     setIsManualScroll(false);
+    setActiveAnnotations([]);
     autoScrollUntilRef.current = performance.now() + 150;
     if (scrollContainerRef.current) {
       scrollContainerRef.current.scrollTop = 0;
@@ -1056,22 +1068,13 @@ export function LyricsView({
                       ? translatedLines[i]?.trim()
                       : null;
                   if (!orig.trim()) return <div key={i} className="h-2.5" />;
+                  const hasAnns = Boolean(anns && anns.length > 0);
                   const hasVerified = anns?.some((a) => a.verified);
-                  return (
-                    <div
-                      key={i}
-                      onClick={() => {
-                        if (anns && anns.length > 0) setActiveAnnotations(anns);
-                      }}
-                      className={`rounded-lg px-2 py-0.5 transition-colors ${
-                        anns && anns.length > 0
-                          ? "cursor-pointer bg-surface/65 ring-1 ring-border/50 hover:bg-surface-2"
-                          : ""
-                      }`}
-                    >
+                  const lineContent = (
+                    <>
                       <div className="flex items-start gap-2">
                         <span className="flex-1">{insertSoftHyphens(orig)}</span>
-                        {anns && anns.length > 0 && (
+                        {hasAnns && anns && (
                           <span className="mt-1 shrink-0 rounded-full bg-surface-2 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-accent ring-1 ring-border/50">
                             {hasVerified ? "✓" : anns.length}
                           </span>
@@ -1082,6 +1085,23 @@ export function LyricsView({
                           {insertSoftHyphens(tr)}
                         </div>
                       )}
+                    </>
+                  );
+                  if (hasAnns && anns) {
+                    return (
+                      <button
+                        key={i}
+                        type="button"
+                        onClick={() => setActiveAnnotations(anns)}
+                        className={`block w-full rounded-lg bg-surface/65 px-2 py-0.5 ring-1 ring-border/50 transition-colors hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${alignTextCls}`}
+                      >
+                        {lineContent}
+                      </button>
+                    );
+                  }
+                  return (
+                    <div key={i} className="rounded-lg px-2 py-0.5">
+                      {lineContent}
                     </div>
                   );
                 })}
