@@ -1234,14 +1234,20 @@ class AddonRuntimeManager {
           case "stats":
             app.navigate({ view });
             break;
-          case "search":
+          case "search": {
+            const q =
+              typeof route.query === "string" ? route.query.trim() : "";
             useAddonStore.getState().setActiveModal(null);
             app.setNowPlayingOpen(false);
             app.navigate({
               view: "search",
-              query: typeof route.query === "string" ? route.query : undefined,
+              query: q || undefined,
             });
+            if (q) {
+              void app.runSearch(q);
+            }
             break;
+          }
           case "album":
             app.navigate({ view: "album", albumId: Number(route.albumId) });
             break;
