@@ -109,6 +109,19 @@ import {
   type SyncRole,
 } from "../utils/deviceSync";
 import {
+  DEFAULT_LYRICS_PROVIDERS,
+  VALID_LYRICS_PROVIDERS,
+  normalizeLyricsProviders,
+  type LyricsProviderConfig,
+  type LyricsProviderId,
+} from "../utils/lyricsProviders";
+export {
+  DEFAULT_LYRICS_PROVIDERS,
+  normalizeLyricsProviders,
+  type LyricsProviderConfig,
+  type LyricsProviderId,
+};
+import {
   isTauriRuntime,
   tauriApi,
   type AccountStatus,
@@ -520,20 +533,7 @@ function normalizeAutoDownloadQuality(raw: unknown): AutoDownloadQuality {
   if (raw === "same" || raw === "low" || raw === "high" || raw === "lossless") return raw;
   return "same";
 }
-export type LyricsProviderId = "better_lyrics" | "lrcmux" | "lrclib" | "yandex";
 export type SleepTimerMode = "off" | "end_of_track" | "countdown";
-
-export interface LyricsProviderConfig {
-  id: LyricsProviderId;
-  enabled: boolean;
-}
-
-export const DEFAULT_LYRICS_PROVIDERS: LyricsProviderConfig[] = [
-  { id: "better_lyrics", enabled: true },
-  { id: "lrcmux", enabled: true },
-  { id: "lrclib", enabled: true },
-  { id: "yandex", enabled: true },
-];
 
 export type QuickAccessItem =
   | {
@@ -802,11 +802,9 @@ function sanitizeTrackLyricsOverrideEntry(
   const syncMode: TrackLyricsSyncMode =
     o.syncMode === "word" || o.syncMode === "line" ? o.syncMode : "default";
   const providerId: LyricsProviderId | null =
-    o.providerId === "better_lyrics" ||
-    o.providerId === "lrcmux" ||
-    o.providerId === "lrclib" ||
-    o.providerId === "yandex"
-      ? o.providerId
+    typeof o.providerId === "string" &&
+    VALID_LYRICS_PROVIDERS.has(o.providerId as LyricsProviderId)
+      ? (o.providerId as LyricsProviderId)
       : null;
   if (offsetSec === 0 && syncMode === "default" && providerId === null) {
     return null;
@@ -1009,13 +1007,6 @@ function resolveSkipDislikedSet(
 ): ReadonlySet<string> {
   return skipDislikedTracks ? dislikedIds : EMPTY_ID_SET;
 }
-
-const VALID_LYRICS_PROVIDERS = new Set<LyricsProviderId>([
-  "better_lyrics",
-  "lrcmux",
-  "lrclib",
-  "yandex",
-]);
 
 function sanitizeTrackLyricsOverrides(
   raw: unknown,
@@ -1333,7 +1324,7 @@ function loadSettings(): PersistedSettings {
     autoDownloadStaleDays: 0,
     autoDownloadQuality: "same",
     winTaskbarCoverPreview: false,
-    lyricsProviders: DEFAULT_LYRICS_PROVIDERS,
+    lyricsProviders: normalizeLyricsProviders(undefined),
     preferWordSync: true,
     simulateWordSync: false,
     lyricsOffsetSec: 0,
@@ -1560,6 +1551,7 @@ function loadSettings(): PersistedSettings {
       waveTitleInvertStrength: clampWaveTitleInvertStrength(
         parsed.waveTitleInvertStrength,
       ),
+      lyricsProviders: normalizeLyricsProviders(parsed.lyricsProviders),
       lyricsOffsetSec: roundLyricsOffset(Number(parsed.lyricsOffsetSec ?? 0)),
       lyricsTranslateEnabled: Boolean(parsed.lyricsTranslateEnabled),
       lyricsTranslateProvider: normalizeTranslateProvider(parsed.lyricsTranslateProvider),
@@ -4569,8 +4561,8 @@ export const useAppStore = create<AppStore>((set, get) => {
       lyricsProviders:
         Array.isArray(saved.lyricsProviders) &&
         saved.lyricsProviders.length > 0
-          ? saved.lyricsProviders
-          : cur.lyricsProviders,
+          ? normalizeLyricsProviders(saved.lyricsProviders)
+          : normalizeLyricsProviders(cur.lyricsProviders),
       preferWordSync:
         typeof saved.preferWordSync === "boolean"
           ? saved.preferWordSync
@@ -5746,11 +5738,7 @@ export const useAppStore = create<AppStore>((set, get) => {
       initialSettings.autoDownloadQuality,
     ),
     winTaskbarCoverPreview: initialSettings.winTaskbarCoverPreview ?? false,
-    lyricsProviders:
-      Array.isArray(initialSettings.lyricsProviders) &&
-      initialSettings.lyricsProviders.length > 0
-        ? initialSettings.lyricsProviders
-        : DEFAULT_LYRICS_PROVIDERS,
+    lyricsProviders: normalizeLyricsProviders(initialSettings.lyricsProviders),
     preferWordSync: initialSettings.preferWordSync ?? true,
     simulateWordSync: initialSettings.simulateWordSync ?? false,
     lyricsOffsetSec: initialSettings.lyricsOffsetSec ?? 0,

@@ -95,7 +95,22 @@ interface RunningAddon {
   views: Map<string, ViewRegistration>;
   hudViews: Map<string, HudRegistration>;
   visualizerSubscribed: boolean;
+  bgReady: boolean;
 }
+
+interface DeepLinkPayload {
+  url: string;
+  path: string;
+  params: Record<string, string>;
+}
+
+interface PendingDeepLinkEntry {
+  payload: DeepLinkPayload;
+  queuedAt: number;
+}
+
+const MAX_PENDING_DEEP_LINKS_PER_ADDON = 16;
+const PENDING_DEEP_LINK_TTL_MS = 60_000;
 
 const THEME_CSS_VAR_KEYS = [
   "--bg",
@@ -167,6 +182,47 @@ class AddonRuntimeManager {
   private bootHealthyTimer: number | null = null;
   private pendingLyricsRequests = new Map<string, PendingLyricsRequest>();
   private nextLyricsReqId = 1;
+  private pendingDeepLinks = new Map<string, PendingDeepLinkEntry[]>();
+
+  private dismissActiveModal(): void {
+    const active = useAddonStore.getState().activeModal;
+    if (!active) return;
+    if (active.kind === "confirm") {
+      active.resolve(false);
+    } else {
+      active.resolve();
+    }
+    if (useAddonStore.getState().activeModal === active) {
+      useAddonStore.getState().setActiveModal(null);
+    }
+  }
+
+  private prunePendingDeepLinks(
+    addonId: string,
+    now = Date.now(),
+  ): PendingDeepLinkEntry[] {
+    const list = this.pendingDeepLinks.get(addonId);
+    if (!list || list.length === 0) return [];
+    const fresh = list.filter(
+      (entry) => now - entry.queuedAt < PENDING_DEEP_LINK_TTL_MS,
+    );
+    if (fresh.length === 0) {
+      this.pendingDeepLinks.delete(addonId);
+      return [];
+    }
+    if (fresh.length !== list.length) {
+      this.pendingDeepLinks.set(addonId, fresh);
+    }
+    return fresh;
+  }
+
+  private flushPendingDeepLinks(inst: RunningAddon): void {
+    const queued = this.prunePendingDeepLinks(inst.id);
+    this.pendingDeepLinks.delete(inst.id);
+    for (const entry of queued) {
+      this.broadcastToAddon(inst, "deepLink", entry.payload);
+    }
+  }
 
   private ensureHostContainer(): HTMLDivElement {
     if (this.hostContainer && document.body.contains(this.hostContainer)) {
@@ -212,6 +268,14 @@ class AddonRuntimeManager {
     }
 
     if (!matchedAddon || !sourceIframe) return;
+
+    if (msg.type === "ready") {
+      if (!viewId && !matchedAddon.bgReady) {
+        matchedAddon.bgReady = true;
+        this.flushPendingDeepLinks(matchedAddon);
+      }
+      return;
+    }
 
     if (msg.type === "log") {
       const lvl =
@@ -1045,6 +1109,56 @@ class AddonRuntimeManager {
           .unregisterEntityMenuItem(inst.id, entity, String(params.id ?? ""));
         return true;
       }
+      case "ui.setTrackBadge": {
+        this.requirePerm(inst, "ui.slots");
+        const trackId = String(params.trackId ?? "").trim();
+        const label = String(params.label ?? "").trim();
+        if (!trackId || !label) {
+          throw new Error("setTrackBadge requires trackId and label");
+        }
+        useAddonStore.getState().setTrackBadge({
+          addonId: inst.id,
+          trackId,
+          label,
+          icon: typeof params.icon === "string" ? params.icon : undefined,
+          tooltip: typeof params.tooltip === "string" ? params.tooltip : undefined,
+        });
+        return true;
+      }
+      case "ui.clearTrackBadge": {
+        this.requirePerm(inst, "ui.slots");
+        const rawTrackId =
+          params.trackId !== undefined && params.trackId !== null
+            ? String(params.trackId).trim()
+            : "";
+        const trackId = rawTrackId || undefined;
+        useAddonStore.getState().clearTrackBadge(inst.id, trackId);
+        return true;
+      }
+      case "ui.registerLyricsTab": {
+        this.requirePerm(inst, "ui.slots");
+        const id = String(params.id ?? "").trim();
+        const label = String(params.label ?? "").trim();
+        const file = String(params.file ?? "").trim();
+        if (!id || !label || !file) {
+          throw new Error("registerLyricsTab requires id, label, and file");
+        }
+        useAddonStore.getState().registerLyricsTab({
+          addonId: inst.id,
+          id,
+          label,
+          icon: typeof params.icon === "string" ? params.icon : undefined,
+          file,
+        });
+        return true;
+      }
+      case "ui.unregisterLyricsTab": {
+        this.requirePerm(inst, "ui.slots");
+        useAddonStore
+          .getState()
+          .unregisterLyricsTab(inst.id, String(params.id ?? "").trim());
+        return true;
+      }
       case "ui.registerStatusBadge": {
         this.requirePerm(inst, "ui.slots");
         const id = String(params.id ?? "").trim();
@@ -1183,27 +1297,62 @@ class AddonRuntimeManager {
           case "likes":
           case "playlists":
           case "stats":
+            this.dismissActiveModal();
+            app.setNowPlayingOpen(false);
             app.navigate({ view });
             break;
-          case "search":
+          case "search": {
+            const q =
+              typeof route.query === "string" ? route.query.trim() : "";
+            this.dismissActiveModal();
+            app.setNowPlayingOpen(false);
             app.navigate({
               view: "search",
-              query: typeof route.query === "string" ? route.query : undefined,
+              query: q || undefined,
             });
+            if (q) {
+              void app.runSearch(q);
+            }
             break;
-          case "album":
-            app.navigate({ view: "album", albumId: Number(route.albumId) });
+          }
+          case "album": {
+            const albumId = Number(route.albumId);
+            if (!Number.isFinite(albumId) || albumId <= 0) {
+              throw new Error("album navigation requires a positive albumId");
+            }
+            this.dismissActiveModal();
+            app.setNowPlayingOpen(false);
+            app.navigate({ view: "album", albumId });
             break;
-          case "artist":
-            app.navigate({ view: "artist", artistId: String(route.artistId ?? "") });
+          }
+          case "artist": {
+            const artistId = String(route.artistId ?? "").trim();
+            if (!artistId) {
+              throw new Error("artist navigation requires artistId");
+            }
+            this.dismissActiveModal();
+            app.setNowPlayingOpen(false);
+            app.navigate({ view: "artist", artistId });
             break;
-          case "addon":
+          }
+          case "addon": {
+            const addonId =
+              typeof route.addonId === "string" && route.addonId.trim()
+                ? route.addonId.trim()
+                : inst.id;
+            const pageId = String(route.pageId ?? "").trim();
+            if (!pageId) {
+              throw new Error("addon navigation requires pageId");
+            }
+            this.dismissActiveModal();
+            app.setNowPlayingOpen(false);
             app.navigate({
               view: "addon",
-              addonId: String(route.addonId ?? inst.id),
-              pageId: String(route.pageId ?? ""),
+              addonId,
+              pageId,
             });
             break;
+          }
           default:
             throw new Error(`Unsupported navigation view '${view}'`);
         }
@@ -2172,7 +2321,9 @@ class AddonRuntimeManager {
 
     try {
       const bundle = await tauriApi.addonGetBundle(addonId);
+      if (this.authPaused) return;
       const rawStorage = await tauriApi.addonStorageGet(addonId);
+      if (this.authPaused) return;
       let storageData: Record<string, unknown> = {};
       try {
         const parsed = JSON.parse(rawStorage);
@@ -2222,8 +2373,6 @@ class AddonRuntimeManager {
       });
 
       const container = this.ensureHostContainer();
-      container.appendChild(iframe);
-
       this.running.set(addonId, {
         id: addonId,
         bundle,
@@ -2234,7 +2383,9 @@ class AddonRuntimeManager {
         views: new Map(),
         hudViews: new Map(),
         visualizerSubscribed: false,
+        bgReady: false,
       });
+      container.appendChild(iframe);
 
       useAddonStore.getState().setAddonStatus(addonId, "running");
       useAddonStore
@@ -2273,6 +2424,11 @@ class AddonRuntimeManager {
       void tauriApi.addonServerStopAll(addonId).catch(() => {});
       void tauriApi.addonHudCloseAll(addonId).catch(() => {});
       void tauriApi.addonWsCloseAll(addonId).catch(() => {});
+    }
+    const activeModal = useAddonStore.getState().activeModal;
+    if (activeModal && activeModal.addonId === addonId) {
+      if (activeModal.kind === "confirm") activeModal.resolve(false);
+      else activeModal.resolve();
     }
     useAddonStore.getState().clearAddonSlots(addonId);
     useAddonStore.getState().setAddonStatus(addonId, "stopped");
@@ -2414,6 +2570,7 @@ class AddonRuntimeManager {
   }
 
   async uninstallAddon(addonId: string): Promise<void> {
+    this.pendingDeepLinks.delete(addonId);
     this.stopAddon(addonId);
     await tauriApi.addonUninstall(addonId);
     await this.refresh();
@@ -2488,7 +2645,8 @@ class AddonRuntimeManager {
         | "albumContextMenu"
         | "artistContextMenu"
         | "playlistContextMenu"
-        | "statusBadge";
+        | "statusBadge"
+        | "trackBadge";
       id: string;
       track?: TrackItem;
       item?: unknown;
@@ -2497,6 +2655,30 @@ class AddonRuntimeManager {
     const inst = this.running.get(addonId);
     if (!inst || !inst.bundle.approvedPermissions.includes("ui.slots")) return;
     this.broadcastToAddon(inst, "ui:action", payload);
+  }
+
+  dispatchDeepLink(
+    addonId: string,
+    payload: DeepLinkPayload,
+  ): boolean {
+    const inst = this.running.get(addonId);
+    if (inst && inst.bgReady) {
+      this.broadcastToAddon(inst, "deepLink", payload);
+      return true;
+    }
+    const now = Date.now();
+    if (this.pendingDeepLinks.size > 32) {
+      for (const id of Array.from(this.pendingDeepLinks.keys())) {
+        this.prunePendingDeepLinks(id, now);
+      }
+    }
+    const queue = this.prunePendingDeepLinks(addonId, now);
+    queue.push({ payload, queuedAt: now });
+    while (queue.length > MAX_PENDING_DEEP_LINKS_PER_ADDON) {
+      queue.shift();
+    }
+    this.pendingDeepLinks.set(addonId, queue);
+    return true;
   }
 
   dispatchHotkey(addonId: string, id: string) {

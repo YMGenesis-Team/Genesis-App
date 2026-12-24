@@ -25,6 +25,7 @@ import {
 import { tauriApi, type YnisonDevice } from "../../api/tauriApi";
 import { LyricsIcon } from "../../components/GenesisIcons";
 import { MarqueeText } from "../../components/MarqueeText";
+import { AddonTrackBadges } from "../../addons/components/AddonTrackBadges";
 import { useAppStore } from "../../store/appStore";
 import { resolveDeviceCategory } from "../../utils/deviceSync";
 import { DevicesPopoverButton } from "../devices/DevicesPopoverButton";
@@ -311,22 +312,28 @@ export function PlayerBar() {
 
         <div className="min-w-0 flex-1">
           {hasPlayedTrack && currentAlbumId ? (
-            <button
-              onClick={() =>
-                navigate({
-                  view: "album",
-                  albumId: currentAlbumId,
-                  highlightTrackId: currentTrack.id,
-                })
-              }
-              className="block w-full max-w-full text-left text-sm font-semibold text-fg transition-colors hover:text-accent hover:underline"
-            >
-              <MarqueeText>{currentTrack.title}</MarqueeText>
-            </button>
+            <div className="flex min-w-0 items-center gap-1.5">
+              <button
+                onClick={() =>
+                  navigate({
+                    view: "album",
+                    albumId: currentAlbumId,
+                    highlightTrackId: currentTrack.id,
+                  })
+                }
+                className="block min-w-0 flex-1 text-left text-sm font-semibold text-fg transition-colors hover:text-accent hover:underline"
+              >
+                <MarqueeText>{currentTrack.title}</MarqueeText>
+              </button>
+              <AddonTrackBadges trackId={currentTrack.id} compact />
+            </div>
           ) : (
-            <MarqueeText className="text-sm font-semibold text-fg">
-              {currentTrack.title}
-            </MarqueeText>
+            <div className="flex min-w-0 items-center gap-1.5">
+              <MarqueeText className="min-w-0 flex-1 text-sm font-semibold text-fg">
+                {currentTrack.title}
+              </MarqueeText>
+              {hasPlayedTrack && <AddonTrackBadges trackId={currentTrack.id} compact />}
+            </div>
           )}
 
           <MarqueeText className="text-xs text-muted">

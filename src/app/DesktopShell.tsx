@@ -26,6 +26,9 @@ import {
 } from "../api/tauriApi";
 import { AuthModal } from "../features/auth/AuthModal";
 import { MarqueeText } from "../components/MarqueeText";
+import { useAddonStore } from "../addons/addonStore";
+import { AddonIframeView } from "../addons/components/AddonIframeView";
+import { AddonIcon } from "../addons/icons";
 import { AlbumView } from "../features/catalog/AlbumView";
 import {
   ArtistAlbumsView,
@@ -257,6 +260,17 @@ export function DesktopShell() {
 
   const activeDrawerTab: ResizableDrawerTab | null =
     drawer === "closed" ? null : drawer;
+  const lyricsTabs = useAddonStore((s) => s.lyricsTabs);
+  const [activeLyricsTabKey, setActiveLyricsTabKey] = useState<string>("lyrics");
+
+  useEffect(() => {
+    if (
+      activeLyricsTabKey !== "lyrics" &&
+      !lyricsTabs.some((t) => `${t.addonId}:${t.id}` === activeLyricsTabKey)
+    ) {
+      setActiveLyricsTabKey("lyrics");
+    }
+  }, [activeLyricsTabKey, lyricsTabs]);
   const activeDrawerMin = activeDrawerTab
     ? MIN_DRAWER_WIDTHS[activeDrawerTab]
     : MIN_DRAWER_WIDTHS.queue;
@@ -1243,9 +1257,47 @@ export function DesktopShell() {
               <JamDrawerContent onClose={() => useAppStore.getState().toggleDrawer("jam")} />
             ) : (
               <>
-                <h2 className="mb-3 text-xs font-bold text-muted">
-                  {drawer === "queue" ? t("app.ochered") : t("app.teksty")}
-                </h2>
+                <div className="mb-3 flex items-center justify-between gap-2">
+                  <h2 className="shrink-0 text-xs font-bold text-muted">
+                    {drawer === "queue" ? t("app.ochered") : t("app.teksty")}
+                  </h2>
+                  {drawer === "lyrics" && lyricsTabs.length > 0 && (
+                    <div className="inline-flex min-w-0 max-w-full items-center gap-0.5 overflow-x-auto rounded-full bg-surface/85 p-0.5 ring-1 ring-border/50 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                      <button
+                        type="button"
+                        onClick={() => setActiveLyricsTabKey("lyrics")}
+                        className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                          activeLyricsTabKey === "lyrics"
+                            ? "bg-active text-fg"
+                            : "text-muted hover:text-fg"
+                        }`}
+                      >
+                        {t("app.teksty")}
+                      </button>
+                      {lyricsTabs.map((tab) => {
+                        const key = `${tab.addonId}:${tab.id}`;
+                        const active = activeLyricsTabKey === key;
+                        return (
+                          <button
+                            key={key}
+                            type="button"
+                            onClick={() => setActiveLyricsTabKey(key)}
+                            className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                              active
+                                ? "bg-active text-fg"
+                                : "text-muted hover:text-fg"
+                            }`}
+                          >
+                            {tab.icon && (
+                              <AddonIcon addonId={tab.addonId} name={tab.icon} size={12} />
+                            )}
+                            <span>{tab.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
 
                 {drawer === "queue" ? (
                   queue.length > 0 || playHistory.length > 0 ? (
@@ -1264,8 +1316,27 @@ export function DesktopShell() {
                       {t("app.ochered_pusta")}
                     </div>
                   )
-                ) : (
+                ) : activeLyricsTabKey === "lyrics" ? (
                   <LyricsView compact paused={nowPlayingOpen || carModeOpen} />
+                ) : (
+                  (() => {
+                    const selected = lyricsTabs.find(
+                      (tab) => `${tab.addonId}:${tab.id}` === activeLyricsTabKey,
+                    );
+                    if (!selected) {
+                      return <LyricsView compact paused={nowPlayingOpen || carModeOpen} />;
+                    }
+                    return (
+                      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl bg-surface/50 ring-1 ring-border/40">
+                        <AddonIframeView
+                          addonId={selected.addonId}
+                          file={selected.file}
+                          viewId={`lyricsTab:${selected.id}`}
+                          style={{ width: "100%", height: "100%", flex: 1 }}
+                        />
+                      </div>
+                    );
+                  })()
                 )}
               </>
             )}

@@ -12,6 +12,7 @@ import { LyricsIcon } from "../../components/GenesisIcons";
 import {
   isTauriRuntime,
   tauriApi,
+  type LyricAnnotation,
   type LyricWord,
   type TrackLyrics,
   type TranslateProviderId,
@@ -28,6 +29,9 @@ import i18n from "../../i18n";
 import { addonRuntime } from "../../addons/addonRuntime";
 import { useAddonStore } from "../../addons/addonStore";
 import { LyricsQuoteModal } from "./LyricsQuoteModal";
+import { LyricAnnotationModal } from "./LyricAnnotationModal";
+import { AddonTrackBadges } from "../../addons/components/AddonTrackBadges";
+import { matchAnnotationsToLines } from "../../utils/lyricAnnotations";
 
 export type LyricsAvailability = "loading" | "found" | "empty";
 
@@ -82,6 +86,16 @@ export function LyricsView({
   const { t } = useTranslation();
   const addonLyricsProviders = useAddonStore((s) => s.lyricsProviders);
   const [selectedAddonSource, setSelectedAddonSource] = useState<string>("auto");
+
+  useEffect(() => {
+    if (!selectedAddonSource.startsWith("addon:")) return;
+    const exists = addonLyricsProviders.some(
+      (p) => `addon:${p.addonId}:${p.id}` === selectedAddonSource,
+    );
+    if (!exists) {
+      setSelectedAddonSource("auto");
+    }
+  }, [selectedAddonSource, addonLyricsProviders]);
   const {
     currentTrack,
     currentCoverUrl,
@@ -157,6 +171,7 @@ export function LyricsView({
   const [translateError, setTranslateError] = useState(false);
   const [translateActualProvider, setTranslateActualProvider] =
     useState<TranslateProviderId | null>(null);
+  const [activeAnnotations, setActiveAnnotations] = useState<LyricAnnotation[]>([]);
   // High-frequency 60fps playback clock for buttery smooth word-by-word karaoke fill
   const [liveSec, setLiveSec] = useState(positionSec);
 
@@ -288,6 +303,7 @@ export function LyricsView({
           trackReq,
           4000,
         );
+        if (cancelled) return null;
         if (res && (res.hasSync || res.plainText)) return res;
       } else if (selectedAddonSource === "auto" && sortedAddons.length > 0) {
         for (const p of sortedAddons.filter((x) => x.priority > 0)) {
@@ -523,13 +539,14 @@ export function LyricsView({
     };
   }, []);
 
-  // Reset scroll position & manual mode when switching tracks or loading new lyrics
+  // Reset scroll position, manual mode, and open annotations when switching tracks or loading new lyrics
   useEffect(() => {
     if (manualTimerRef.current !== null) {
       window.clearTimeout(manualTimerRef.current);
       manualTimerRef.current = null;
     }
     setIsManualScroll(false);
+    setActiveAnnotations([]);
     autoScrollUntilRef.current = performance.now() + 150;
     if (scrollContainerRef.current) {
       scrollContainerRef.current.scrollTop = 0;
@@ -582,6 +599,13 @@ export function LyricsView({
     }
     return lyrics.plainText ? lyrics.plainText.split(/\r?\n/) : [];
   }, [lyrics, resolvedLines]);
+
+  const annotationsByLine = useMemo(() => {
+    if (!lyrics?.annotations?.length || !rawLinesForTranslation.length) {
+      return new Map<number, LyricAnnotation[]>();
+    }
+    return matchAnnotationsToLines(rawLinesForTranslation, lyrics.annotations);
+  }, [lyrics?.annotations, rawLinesForTranslation]);
 
   const targetLangCode =
     lyricsTranslateTargetLang && lyricsTranslateTargetLang !== "auto"
@@ -640,7 +664,7 @@ export function LyricsView({
   const providerFooter = (
     <div className="mt-10 space-y-3 border-t border-border/50 pt-4 text-xs text-subtle">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span>
+        <span className="inline-flex flex-wrap items-center gap-1.5">
           {lyrics?.source ? (
             <>
               {t("lyrics.istochnik")}{" "}<span className="text-muted">{lyrics.source}</span>
@@ -657,6 +681,7 @@ export function LyricsView({
           ) : (
             t("lyrics.istochnik_ne_vybran")
           )}
+          <AddonTrackBadges trackId={currentTrack.id} compact />
         </span>
         <div className="flex items-center gap-1.5">
           {!clean && addonLyricsProviders.length > 0 && (
@@ -967,6 +992,26 @@ export function LyricsView({
             ? t("lyrics.tekst_pesni_ne_nayden")
             : t("lyrics.tekst_ne_nayden_v_vybrannom")}
         </div>
+        {!clean && addonLyricsProviders.length > 0 && (
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            {addonLyricsProviders.map((p) => {
+              const key = `addon:${p.addonId}:${p.id}`;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => {
+                    setSelectedAddonSource(key);
+                    setRefreshTick((t) => t + 1);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-surface/85 px-3 py-1.5 text-xs font-semibold text-muted ring-1 ring-border/50 transition-colors hover:bg-surface-2 hover:text-fg"
+                >
+                  {p.name}
+                </button>
+              );
+            })}
+          </div>
+        )}
         {!clean && <div className="w-full max-w-sm">{providerFooter}</div>}
       </div>
     );
@@ -1014,7 +1059,54 @@ export function LyricsView({
               compact ? "text-sm" : "text-lg font-medium"
             }`}
           >
-            {lyricsTranslateEnabled && translatedLines && !translateSameLang ? (
+            {annotationsByLine.size > 0 ? (
+              <div className="space-y-1.5">
+                {rawLinesForTranslation.map((orig, i) => {
+                  const anns = annotationsByLine.get(i);
+                  const tr =
+                    lyricsTranslateEnabled && translatedLines && !translateSameLang
+                      ? translatedLines[i]?.trim()
+                      : null;
+                  if (!orig.trim()) return <div key={i} className="h-2.5" />;
+                  const hasAnns = Boolean(anns && anns.length > 0);
+                  const hasVerified = anns?.some((a) => a.verified);
+                  const lineContent = (
+                    <>
+                      <div className="flex items-start gap-2">
+                        <span className="flex-1">{insertSoftHyphens(orig)}</span>
+                        {hasAnns && anns && (
+                          <span className="mt-1 shrink-0 rounded-full bg-surface-2 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-accent ring-1 ring-border/50">
+                            {hasVerified ? "✓" : anns.length}
+                          </span>
+                        )}
+                      </div>
+                      {tr && tr.toLowerCase() !== orig.trim().toLowerCase() && (
+                        <div className="mt-0.5 text-[0.82em] font-normal leading-snug text-fg/50">
+                          {insertSoftHyphens(tr)}
+                        </div>
+                      )}
+                    </>
+                  );
+                  if (hasAnns && anns) {
+                    return (
+                      <button
+                        key={i}
+                        type="button"
+                        onClick={() => setActiveAnnotations(anns)}
+                        className={`block w-full rounded-lg bg-surface/65 px-2 py-0.5 ring-1 ring-border/50 transition-colors hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${alignTextCls}`}
+                      >
+                        {lineContent}
+                      </button>
+                    );
+                  }
+                  return (
+                    <div key={i} className="rounded-lg px-2 py-0.5">
+                      {lineContent}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : lyricsTranslateEnabled && translatedLines && !translateSameLang ? (
               <div className="space-y-2.5">
                 {rawLinesForTranslation.map((orig, i) => {
                   const tr = translatedLines[i]?.trim();
@@ -1048,6 +1140,12 @@ export function LyricsView({
             coverUrl={currentCoverUrl}
           />
         )}
+        <LyricAnnotationModal
+          open={activeAnnotations.length > 0}
+          annotations={activeAnnotations}
+          sourceLabel={lyrics.source}
+          onClose={() => setActiveAnnotations([])}
+        />
       </div>
     );
   }

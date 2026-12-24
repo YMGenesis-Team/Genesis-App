@@ -326,63 +326,66 @@ export function LyricsSettingsModule({
 
       <div id={domId("setting-lyrics-providers")} className="scroll-mt-20">
         <SettingsGroup title={t("settings.prioritet_istochnikov_sverkhu_vniz")}>
-          {lyricsProviders.map((prov, idx) => {
-            const meta = PROVIDER_META[prov.id];
-            return (
-              <div
-                key={prov.id}
-                className={`flex items-center justify-between gap-3 px-4 py-3 transition-colors first:rounded-t-2xl last:rounded-b-2xl sm:px-5 ${
-                  !inModal && highlightedId === "setting-lyrics-providers"
-                    ? "bg-accent/[0.09]"
-                    : ""
-                }`}
-              >
-                <div className="flex min-w-0 items-center gap-3">
-                  <span className="w-4 shrink-0 text-center font-mono text-xs font-bold tabular-nums text-subtle">
-                    {idx + 1}
-                  </span>
-                  <div className="flex flex-col gap-1">
-                    <button
-                      type="button"
-                      aria-label={t("settings.podnyat_arg0", { arg0: meta.name })}
-                      disabled={idx === 0}
-                      onClick={() => moveLyricsProvider(prov.id, -1)}
-                      className="flex h-7 w-7 items-center justify-center rounded text-fg/70 transition-colors hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-25 sm:h-6 sm:w-6"
-                    >
-                      <ArrowUp size={13} weight="bold" />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={t("settings.opustit_arg0", { arg0: meta.name })}
-                      disabled={idx === lyricsProviders.length - 1}
-                      onClick={() => moveLyricsProvider(prov.id, 1)}
-                      className="flex h-7 w-7 items-center justify-center rounded text-fg/70 transition-colors hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-25 sm:h-6 sm:w-6"
-                    >
-                      <ArrowDown size={13} weight="bold" />
-                    </button>
-                  </div>
-                  <div className="min-w-0">
-                    <div
-                      className={`text-sm font-semibold ${
-                        prov.enabled ? "text-fg" : "text-subtle"
-                      }`}
-                    >
-                      {meta.name}
+          {lyricsProviders
+            .filter((prov) => Boolean(PROVIDER_META[prov.id]))
+            .map((prov, idx, list) => {
+              const meta = PROVIDER_META[prov.id];
+              if (!meta) return null;
+              return (
+                <div
+                  key={prov.id}
+                  className={`flex items-center justify-between gap-3 px-4 py-3 transition-colors first:rounded-t-2xl last:rounded-b-2xl sm:px-5 ${
+                    !inModal && highlightedId === "setting-lyrics-providers"
+                      ? "bg-accent/[0.09]"
+                      : ""
+                  }`}
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span className="w-4 shrink-0 text-center font-mono text-xs font-bold tabular-nums text-subtle">
+                      {idx + 1}
+                    </span>
+                    <div className="flex flex-col gap-1">
+                      <button
+                        type="button"
+                        aria-label={t("settings.podnyat_arg0", { arg0: meta.name })}
+                        disabled={idx === 0}
+                        onClick={() => moveLyricsProvider(prov.id, -1)}
+                        className="flex h-7 w-7 items-center justify-center rounded text-fg/70 transition-colors hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-25 sm:h-6 sm:w-6"
+                      >
+                        <ArrowUp size={13} weight="bold" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={t("settings.opustit_arg0", { arg0: meta.name })}
+                        disabled={idx === list.length - 1}
+                        onClick={() => moveLyricsProvider(prov.id, 1)}
+                        className="flex h-7 w-7 items-center justify-center rounded text-fg/70 transition-colors hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-25 sm:h-6 sm:w-6"
+                      >
+                        <ArrowDown size={13} weight="bold" />
+                      </button>
                     </div>
-                    <div className="text-xs text-fg/65 [text-wrap:pretty]">
-                      {meta.desc}
+                    <div className="min-w-0">
+                      <div
+                        className={`text-sm font-semibold ${
+                          prov.enabled ? "text-fg" : "text-subtle"
+                        }`}
+                      >
+                        {meta.name}
+                      </div>
+                      <div className="text-xs text-fg/65 [text-wrap:pretty]">
+                        {meta.desc}
+                      </div>
                     </div>
                   </div>
-                </div>
 
-                <SettingsSwitch
-                  checked={prov.enabled}
-                  label={t("settings.vklyuchit_arg0", { arg0: meta.name })}
-                  onChange={() => toggleLyricsProvider(prov.id)}
-                />
-              </div>
-            );
-          })}
+                  <SettingsSwitch
+                    checked={prov.enabled}
+                    label={t("settings.vklyuchit_arg0", { arg0: meta.name })}
+                    onChange={() => toggleLyricsProvider(prov.id)}
+                  />
+                </div>
+              );
+            })}
         </SettingsGroup>
       </div>
     </div>

@@ -24,6 +24,7 @@ import { useAddonStore } from "./addons/addonStore";
 import { useAppStore } from "./store/appStore";
 import { computePlaybackPositionSec, monotonicNowMs } from "./utils/deviceSync";
 import { openYandexMusicUrl } from "./utils/yandexLinks";
+import { parseAddonDeepLink } from "./utils/addonDeepLink";
 import { parseAndroidPowerStateJson, readDevicePowerState } from "./utils/powerSaving";
 import {
   consumePendingWidgetCommand,
@@ -295,10 +296,24 @@ export function App() {
     window.addEventListener("genesis:foreground-reconcile", runForegroundReconcile);
     window.__genesisForegroundReconcile = runForegroundReconcile;
     const handleExternalUrl = (url: string) => {
-      if (useAppStore.getState().handleJamInviteDeepLink(url)) {
+      const trimmed = url.trim();
+      if (!trimmed) return;
+      const addonDeepLink = parseAddonDeepLink(trimmed);
+      if (addonDeepLink) {
+        addonRuntime.dispatchDeepLink(addonDeepLink.addonId, {
+          url: addonDeepLink.url,
+          path: addonDeepLink.path,
+          params: addonDeepLink.params,
+        });
         return;
       }
-      void openYandexMusicUrl(url);
+      if (/^ymgenesis:\/\/addon(?:\/|$)/i.test(trimmed)) {
+        return;
+      }
+      if (useAppStore.getState().handleJamInviteDeepLink(trimmed)) {
+        return;
+      }
+      void openYandexMusicUrl(trimmed);
     };
     window.__genesisOpenExternalUrl = handleExternalUrl;
     window.__genesisWidgetCommand = (rawJson: string) => {
@@ -410,7 +425,7 @@ export function App() {
         void useAppStore.getState().refreshStatsSyncStatus();
         const pendingUrl = window.AndroidLinks?.consumePendingUrl?.();
         if (pendingUrl) {
-          void openYandexMusicUrl(pendingUrl);
+          handleExternalUrl(pendingUrl);
         }
       })
       .catch((err) => console.error("Bootstrap error:", err));

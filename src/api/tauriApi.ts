@@ -149,6 +149,23 @@ export interface LyricLine {
   words: LyricWord[];
 }
 
+export interface LyricAnnotationAuthor {
+  name: string;
+  iq?: number | null;
+  isVerifiedArtist?: boolean;
+  avatarUrl?: string | null;
+}
+
+export interface LyricAnnotation {
+  id: string | number;
+  fragment: string;
+  body: string;
+  url?: string | null;
+  verified?: boolean;
+  votesTotal?: number;
+  authors?: LyricAnnotationAuthor[];
+}
+
 export interface TrackLyrics {
   trackId: string;
   hasSync: boolean;
@@ -158,6 +175,7 @@ export interface TrackLyrics {
   writers: string[];
   source: string | null;
   providerId: string;
+  annotations?: LyricAnnotation[];
 }
 
 export type AudioQuality = "low" | "high" | "lossless";
