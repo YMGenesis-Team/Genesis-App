@@ -2311,7 +2311,7 @@ class AddonRuntimeManager {
           void tauriApi.addonMarkBootHealthy().catch(() => {});
         }, 5000);
       }
-      void this.checkUpdates(false).catch(() => {});
+      void this.checkUpdates(true).catch(() => {});
     })();
 
     return this.initPromise;
@@ -2556,6 +2556,7 @@ class AddonRuntimeManager {
   async installZip(base64Data: string): Promise<InstalledAddon> {
     const installed = await tauriApi.addonInstallZip(base64Data);
     useAddonStore.getState().removeUpdate(installed.id);
+    this.stopAddon(installed.id);
     await this.refresh();
     return installed;
   }
@@ -2571,6 +2572,7 @@ class AddonRuntimeManager {
       registryUrl,
     );
     useAddonStore.getState().removeUpdate(installed.id);
+    this.stopAddon(installed.id);
     await this.refresh();
     return installed;
   }

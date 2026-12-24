@@ -293,6 +293,9 @@ export function SettingsView() {
   const addonsCount = useAddonStore((s) =>
     Object.values(s.runtimeStatus).filter((st) => st === "running").length,
   );
+  const addonUpdatesCount = useAddonStore(
+    (s) => Object.keys(s.updates).length,
+  );
   const updateAvailable =
     updateState?.status === "available" || updateState?.status === "ready";
 
@@ -662,6 +665,13 @@ export function SettingsView() {
                         <span className="rounded-full bg-surface-2 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-fg/55 ring-1 ring-border/45">
                           {t("settings.soon", { defaultValue: "Скоро" })}
                         </span>
+                      ) : item.id === "addons" && addonUpdatesCount > 0 ? (
+                        <span
+                          className="rounded-full bg-accent/20 px-1.5 py-0.5 text-[10px] font-bold text-accent ring-1 ring-accent/35"
+                          aria-label={`Доступно обновлений: ${addonUpdatesCount}`}
+                        >
+                          +{addonUpdatesCount}
+                        </span>
                       ) : undefined
                     }
                     onClick={() => openSection(item.id)}
@@ -794,6 +804,13 @@ export function SettingsView() {
               {item.disabled ? (
                 <span className="shrink-0 rounded-full bg-surface-2 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-fg/55 ring-1 ring-border/45">
                   {t("settings.soon", { defaultValue: "Скоро" })}
+                </span>
+              ) : item.id === "addons" && addonUpdatesCount > 0 ? (
+                <span
+                  className="shrink-0 rounded-full bg-accent/20 px-1.5 py-0.5 text-[10px] font-bold text-accent ring-1 ring-accent/35"
+                  aria-label={`Доступно обновлений: ${addonUpdatesCount}`}
+                >
+                  +{addonUpdatesCount}
                 </span>
               ) : (
                 item.id === "app" &&

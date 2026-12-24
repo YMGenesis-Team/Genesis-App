@@ -52,6 +52,40 @@ import {
   type NpCustomLayoutPreset,
 } from "../features/player/npCustomLayout";
 import type { AnimationFpsMode, RenderQuality } from "../utils/animationPerf";
+
+const CACHED_ACCOUNT_KEY = "genesis_cached_account_v1";
+
+function loadCachedAccount(): AccountStatus | null {
+  if (typeof localStorage === "undefined") return null;
+  try {
+    const raw = localStorage.getItem(CACHED_ACCOUNT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as AccountStatus;
+    if (
+      parsed &&
+      parsed.account &&
+      typeof parsed.account.uid === "number"
+    ) {
+      return parsed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function saveCachedAccount(account: AccountStatus | null): void {
+  if (typeof localStorage === "undefined") return;
+  try {
+    if (account) {
+      localStorage.setItem(CACHED_ACCOUNT_KEY, JSON.stringify(account));
+    } else {
+      localStorage.removeItem(CACHED_ACCOUNT_KEY);
+    }
+  } catch {
+    // ignore quota / storage errors
+  }
+}
 import {
   DEFAULT_POWER_DEVICE_STATE,
   computeEffectivePowerSaving,
@@ -1896,6 +1930,7 @@ interface AppStore {
   // Catalog & user data
   bootstrap: BootstrapInfo | null;
   account: AccountStatus | null;
+  authChecking: boolean;
   ynisonState: YnisonSnapshot | null;
   ynisonControlTargetId: string | null;
   syncRole: SyncRole;
@@ -2272,6 +2307,7 @@ interface AppStore {
   runSearch: (q: string) => Promise<void>;
   setBootstrap: (info: BootstrapInfo) => void;
   setAccount: (account: AccountStatus | null) => void;
+  setAuthChecking: (checking: boolean) => void;
   setLikedTracks: (tracks: TrackItem[]) => void;
   setLikedLoading: (loading: boolean) => void;
   setPlaylists: (playlists: PlaylistItem[]) => void;
@@ -5853,7 +5889,8 @@ export const useAppStore = create<AppStore>((set, get) => {
     waveFetching: false,
 
     bootstrap: null,
-    account: null,
+    account: loadCachedAccount(),
+    authChecking: isTauriRuntime(),
     ynisonState: null,
     ynisonControlTargetId: null,
     syncRole: "solo",
@@ -11380,6 +11417,7 @@ export const useAppStore = create<AppStore>((set, get) => {
 
     setBootstrap: (bootstrap) => set({ bootstrap }),
     setAccount: (account) => {
+      saveCachedAccount(account);
       if (!account) {
         clearSyncTimers();
         startupPullPromise = null;
@@ -11401,6 +11439,8 @@ export const useAppStore = create<AppStore>((set, get) => {
       }
       set({ account });
     },
+    setAuthChecking: (authChecking) => set({ authChecking }),
+
     setLikedTracks: (likedTracks) =>
       set({
         likedTracks,

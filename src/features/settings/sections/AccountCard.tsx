@@ -17,6 +17,7 @@ export function AccountCard({
 
   const {
     account,
+    authChecking,
     setAuthModalOpen,
     setAccount,
     setLikedTracks,
@@ -26,6 +27,7 @@ export function AccountCard({
   } = useAppStore(
     useShallow((s) => ({
       account: s.account,
+      authChecking: s.authChecking,
       setAuthModalOpen: s.setAuthModalOpen,
       setAccount: s.setAccount,
       setLikedTracks: s.setLikedTracks,
@@ -99,6 +101,13 @@ export function AccountCard({
               <SignOut size={15} weight="bold" />
             </button>
           </div>
+        ) : authChecking ? (
+          <div className="flex items-center gap-2.5 py-1 text-xs text-fg/60">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-surface-2 text-fg/50">
+              <User size={16} weight="duotone" />
+            </div>
+            <span className="truncate">Проверка аккаунта…</span>
+          </div>
         ) : (
           <button
             type="button"
@@ -159,6 +168,20 @@ export function AccountCard({
             <SignOut size={15} weight="bold" />
             <span>{t("settings.vyyti")}</span>
           </button>
+        </div>
+      ) : authChecking ? (
+        <div className="flex items-center gap-3 py-1">
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-surface-2 text-fg/50">
+            <User size={22} weight="duotone" />
+          </div>
+          <div className="min-w-0">
+            <div className="text-sm font-semibold text-fg/80">
+              Проверка аккаунта…
+            </div>
+            <div className="text-xs text-fg/55">
+              Подключение к Яндекс ID
+            </div>
+          </div>
         </div>
       ) : (
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
