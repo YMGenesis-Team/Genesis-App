@@ -357,7 +357,6 @@ export function NowPlayingCoverArt({
 
   return (
     <div
-      data-genesis-np-cover=""
       ref={containerRef}
       onMouseMove={
         isPulse && !effectiveReduced && !gyroTiltRunning
@@ -398,6 +397,8 @@ export function NowPlayingCoverArt({
       {/* Main Artwork Frame */}
       <div
         ref={artLayerRef}
+        data-genesis-np-cover=""
+        data-dissolve={isDissolve ? "true" : "false"}
         className={`relative h-full w-full ${
           isDissolve
             ? "overflow-visible"
