@@ -291,7 +291,11 @@ export function AudioBackdrop3D({
     const onVis = () => {
       syncLoop();
     };
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+    };
     document.addEventListener("visibilitychange", onVis);
+    canvas.addEventListener("webglcontextlost", onContextLost);
     syncLoop();
 
     return () => {
@@ -299,14 +303,10 @@ export function AudioBackdrop3D({
       renderer.setAnimationLoop(null);
       ro.disconnect();
       document.removeEventListener("visibilitychange", onVis);
+      canvas.removeEventListener("webglcontextlost", onContextLost);
       geo.dispose();
       mat.dispose();
       renderer.dispose();
-      try {
-        renderer.forceContextLoss();
-      } catch {
-        // ignore if context already lost
-      }
     };
   }, [style, renderQuality, reducedMotion]);
 
@@ -365,7 +365,11 @@ export function AudioBackdrop3D({
       aria-hidden="true"
       className="pointer-events-none absolute inset-0 z-0 overflow-hidden"
     >
-      <canvas ref={canvasRef} className="block h-full w-full" />
+      <canvas
+        key={`${style}-${renderQuality}-${reducedMotion}`}
+        ref={canvasRef}
+        className="block h-full w-full"
+      />
     </div>
   );
 }

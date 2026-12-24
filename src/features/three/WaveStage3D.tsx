@@ -309,7 +309,11 @@ export function WaveStage3D({ active, coverRgb }: WaveStage3DProps) {
     const onVis = () => {
       syncLoop();
     };
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+    };
     document.addEventListener("visibilitychange", onVis);
+    canvas.addEventListener("webglcontextlost", onContextLost);
 
     if (reducedMotion) {
       renderer.render(scene, camera);
@@ -323,14 +327,10 @@ export function WaveStage3D({ active, coverRgb }: WaveStage3DProps) {
       ro.disconnect();
       window.removeEventListener("pointermove", onPointerMove);
       document.removeEventListener("visibilitychange", onVis);
+      canvas.removeEventListener("webglcontextlost", onContextLost);
       orbGeo.dispose();
       orbMat.dispose();
       renderer.dispose();
-      try {
-        renderer.forceContextLoss();
-      } catch {
-        // ignore if context already lost
-      }
     };
   }, [renderQuality, reducedMotion]);
 
@@ -340,7 +340,11 @@ export function WaveStage3D({ active, coverRgb }: WaveStage3DProps) {
       aria-hidden="true"
       className="pointer-events-none absolute inset-0 overflow-hidden"
     >
-      <canvas ref={canvasRef} className="block h-full w-full" />
+      <canvas
+        key={`${renderQuality}-${reducedMotion}`}
+        ref={canvasRef}
+        className="block h-full w-full"
+      />
     </div>
   );
 }

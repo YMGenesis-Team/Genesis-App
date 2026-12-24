@@ -249,7 +249,11 @@ function YmOriginalWaveGL({
     const onVis = () => {
       syncLoop();
     };
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+    };
     document.addEventListener("visibilitychange", onVis);
+    canvas.addEventListener("webglcontextlost", onContextLost);
 
     if (reducedMotion) {
       renderer.render(scene, camera);
@@ -262,20 +266,20 @@ function YmOriginalWaveGL({
       renderer.setAnimationLoop(null);
       ro.disconnect();
       document.removeEventListener("visibilitychange", onVis);
+      canvas.removeEventListener("webglcontextlost", onContextLost);
       geo.dispose();
       mat.dispose();
       renderer.dispose();
-      try {
-        renderer.forceContextLoss();
-      } catch {
-        // ignore if context already lost
-      }
     };
   }, [renderQuality, reducedMotion]);
 
   return (
     <div ref={containerRef} className="h-full w-full">
-      <canvas ref={canvasRef} className="block h-full w-full" />
+      <canvas
+        key={`${renderQuality}-${reducedMotion}`}
+        ref={canvasRef}
+        className="block h-full w-full"
+      />
     </div>
   );
 }

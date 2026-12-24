@@ -1,2 +1,3 @@
 - Исправлено пересоздание iframe вкладок аддонов (`AddonIframeView`) на каждый тик прогресса в `DesktopShell` и `NowPlayingOverlay`: убран нестабильный inline-проп `data={{ track: currentTrack }}`, вызывавший обрыв загрузки текста и спам `max 20 storage/settings writes per second`.
 - Обновлена запись официального аддона `genius` в `docs/addons-registry.json` до `v1.0.3` (`*.genius.com`, `*.rapgenius.com` для загрузки обложек и аватарок, иконка `iconUrl`).
+- Исправлен белый экран с иконкой сбоя WebGL в WebView2/Chromium: убран `renderer.forceContextLoss()` при очистке эффектов в `AudioBackdrop3D`, `WaveStage3D` и `WaveVisualStage`, добавлены обработчик `webglcontextlost` (`e.preventDefault()`) и `key` на `<canvas>`.
