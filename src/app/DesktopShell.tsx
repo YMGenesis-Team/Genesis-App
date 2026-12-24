@@ -261,7 +261,6 @@ export function DesktopShell() {
   const activeDrawerTab: ResizableDrawerTab | null =
     drawer === "closed" ? null : drawer;
   const lyricsTabs = useAddonStore((s) => s.lyricsTabs);
-  const currentTrack = useAppStore((s) => s.currentTrack);
   const [activeLyricsTabKey, setActiveLyricsTabKey] = useState<string>("lyrics");
 
   useEffect(() => {
@@ -1259,15 +1258,15 @@ export function DesktopShell() {
             ) : (
               <>
                 <div className="mb-3 flex items-center justify-between gap-2">
-                  <h2 className="text-xs font-bold text-muted">
+                  <h2 className="shrink-0 text-xs font-bold text-muted">
                     {drawer === "queue" ? t("app.ochered") : t("app.teksty")}
                   </h2>
                   {drawer === "lyrics" && lyricsTabs.length > 0 && (
-                    <div className="inline-flex items-center gap-0.5 rounded-full bg-surface/85 p-0.5 ring-1 ring-border/50">
+                    <div className="inline-flex min-w-0 max-w-full items-center gap-0.5 overflow-x-auto rounded-full bg-surface/85 p-0.5 ring-1 ring-border/50 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                       <button
                         type="button"
                         onClick={() => setActiveLyricsTabKey("lyrics")}
-                        className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                        className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors ${
                           activeLyricsTabKey === "lyrics"
                             ? "bg-active text-fg"
                             : "text-muted hover:text-fg"
@@ -1283,7 +1282,7 @@ export function DesktopShell() {
                             key={key}
                             type="button"
                             onClick={() => setActiveLyricsTabKey(key)}
-                            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                            className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors ${
                               active
                                 ? "bg-active text-fg"
                                 : "text-muted hover:text-fg"
@@ -1333,7 +1332,6 @@ export function DesktopShell() {
                           addonId={selected.addonId}
                           file={selected.file}
                           viewId={`lyricsTab:${selected.id}`}
-                          data={{ track: currentTrack }}
                           style={{ width: "100%", height: "100%", flex: 1 }}
                         />
                       </div>

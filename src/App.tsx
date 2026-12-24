@@ -24,6 +24,7 @@ import { useAddonStore } from "./addons/addonStore";
 import { useAppStore } from "./store/appStore";
 import { computePlaybackPositionSec, monotonicNowMs } from "./utils/deviceSync";
 import { openYandexMusicUrl } from "./utils/yandexLinks";
+import { parseAddonDeepLink } from "./utils/addonDeepLink";
 import { parseAndroidPowerStateJson, readDevicePowerState } from "./utils/powerSaving";
 import {
   consumePendingWidgetCommand,
@@ -296,32 +297,23 @@ export function App() {
     window.__genesisForegroundReconcile = runForegroundReconcile;
     const handleExternalUrl = (url: string) => {
       const trimmed = url.trim();
-      if (/^ymgenesis:\/\/addon\//i.test(trimmed)) {
-        try {
-          const rest = trimmed.replace(/^ymgenesis:\/\/addon\//i, "");
-          const [pathPart, queryPart = ""] = rest.split("?", 2);
-          const segments = pathPart.split("/").filter(Boolean);
-          const addonId = decodeURIComponent(segments[0] ?? "").trim();
-          const path = "/" + segments.slice(1).join("/");
-          const params: Record<string, string> = {};
-          if (queryPart) {
-            const sp = new URLSearchParams(queryPart);
-            sp.forEach((v, k) => {
-              params[k] = v;
-            });
-          }
-          if (addonId) {
-            addonRuntime.dispatchDeepLink(addonId, { url: trimmed, path, params });
-          }
-          return;
-        } catch {
-          return;
-        }
-      }
-      if (useAppStore.getState().handleJamInviteDeepLink(url)) {
+      if (!trimmed) return;
+      const addonDeepLink = parseAddonDeepLink(trimmed);
+      if (addonDeepLink) {
+        addonRuntime.dispatchDeepLink(addonDeepLink.addonId, {
+          url: addonDeepLink.url,
+          path: addonDeepLink.path,
+          params: addonDeepLink.params,
+        });
         return;
       }
-      void openYandexMusicUrl(url);
+      if (/^ymgenesis:\/\/addon(?:\/|$)/i.test(trimmed)) {
+        return;
+      }
+      if (useAppStore.getState().handleJamInviteDeepLink(trimmed)) {
+        return;
+      }
+      void openYandexMusicUrl(trimmed);
     };
     window.__genesisOpenExternalUrl = handleExternalUrl;
     window.__genesisWidgetCommand = (rawJson: string) => {
@@ -433,7 +425,7 @@ export function App() {
         void useAppStore.getState().refreshStatsSyncStatus();
         const pendingUrl = window.AndroidLinks?.consumePendingUrl?.();
         if (pendingUrl) {
-          void openYandexMusicUrl(pendingUrl);
+          handleExternalUrl(pendingUrl);
         }
       })
       .catch((err) => console.error("Bootstrap error:", err));

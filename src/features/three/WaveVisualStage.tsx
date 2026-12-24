@@ -193,7 +193,9 @@ function YmOriginalWaveGL({
     });
     scene.add(new THREE.Mesh(geo, mat));
 
+    let contextLost = false;
     const updateSize = () => {
+      if (contextLost) return;
       renderer.setSize(
         Math.max(1, container.clientWidth),
         Math.max(1, container.clientHeight),
@@ -209,7 +211,7 @@ function YmOriginalWaveGL({
     let loopRunning = false;
 
     const tick = () => {
-      if (document.hidden || pausedRef.current) {
+      if (document.hidden || pausedRef.current || contextLost) {
         syncLoop();
         return;
       }
@@ -234,7 +236,8 @@ function YmOriginalWaveGL({
     };
 
     const syncLoop = () => {
-      const shouldRun = !reducedMotion && !document.hidden && !pausedRef.current;
+      const shouldRun =
+        !reducedMotion && !document.hidden && !pausedRef.current && !contextLost;
       if (shouldRun && !loopRunning) {
         loopRunning = true;
         clock.getDelta();
@@ -249,7 +252,22 @@ function YmOriginalWaveGL({
     const onVis = () => {
       syncLoop();
     };
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+      contextLost = true;
+      syncLoop();
+    };
+    const onContextRestored = () => {
+      contextLost = false;
+      updateSize();
+      if (reducedMotion || pausedRef.current) {
+        renderer.render(scene, camera);
+      }
+      syncLoop();
+    };
     document.addEventListener("visibilitychange", onVis);
+    canvas.addEventListener("webglcontextlost", onContextLost);
+    canvas.addEventListener("webglcontextrestored", onContextRestored);
 
     if (reducedMotion) {
       renderer.render(scene, camera);
@@ -262,20 +280,21 @@ function YmOriginalWaveGL({
       renderer.setAnimationLoop(null);
       ro.disconnect();
       document.removeEventListener("visibilitychange", onVis);
+      canvas.removeEventListener("webglcontextlost", onContextLost);
+      canvas.removeEventListener("webglcontextrestored", onContextRestored);
       geo.dispose();
       mat.dispose();
       renderer.dispose();
-      try {
-        renderer.forceContextLoss();
-      } catch {
-        // ignore if context already lost
-      }
     };
   }, [renderQuality, reducedMotion]);
 
   return (
     <div ref={containerRef} className="h-full w-full">
-      <canvas ref={canvasRef} className="block h-full w-full" />
+      <canvas
+        key={`${renderQuality}-${reducedMotion}`}
+        ref={canvasRef}
+        className="block h-full w-full"
+      />
     </div>
   );
 }
