@@ -261,7 +261,6 @@ export function DesktopShell() {
   const activeDrawerTab: ResizableDrawerTab | null =
     drawer === "closed" ? null : drawer;
   const lyricsTabs = useAddonStore((s) => s.lyricsTabs);
-  const currentTrack = useAppStore((s) => s.currentTrack);
   const [activeLyricsTabKey, setActiveLyricsTabKey] = useState<string>("lyrics");
 
   useEffect(() => {
@@ -1333,7 +1332,6 @@ export function DesktopShell() {
                           addonId={selected.addonId}
                           file={selected.file}
                           viewId={`lyricsTab:${selected.id}`}
-                          data={{ track: currentTrack }}
                           style={{ width: "100%", height: "100%", flex: 1 }}
                         />
                       </div>

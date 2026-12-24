@@ -2976,7 +2976,6 @@ export function NowPlayingOverlay() {
                   addonId={tab.addonId}
                   file={tab.file}
                   viewId={`mobileLyricsTab:${tab.id}`}
-                  data={{ track: currentTrack }}
                   style={{ width: "100%", height: "100%" }}
                 />
               </div>

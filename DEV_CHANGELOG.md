@@ -1,0 +1,2 @@
+- Исправлено пересоздание iframe вкладок аддонов (`AddonIframeView`) на каждый тик прогресса в `DesktopShell` и `NowPlayingOverlay`: убран нестабильный inline-проп `data={{ track: currentTrack }}`, вызывавший обрыв загрузки текста и спам `max 20 storage/settings writes per second`.
+- Обновлена запись официального аддона `genius` в `docs/addons-registry.json` до `v1.0.3` (`*.genius.com`, `*.rapgenius.com` для загрузки обложек и аватарок, иконка `iconUrl`).
