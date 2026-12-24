@@ -25,6 +25,21 @@
         "lyrics.read"
       ],
       "networkDomains": ["*.genius.com", "genius.com", "*.rapgenius.com", "lrclib.net"]
+    },
+    {
+      "id": "betterify",
+      "name": "Betterify",
+      "version": "1.0.0",
+      "platform": "windows",
+      "minAppVersion": "1.21.0",
+      "author": "YMGenesis Team",
+      "description": "Официальный аддон стилизации для ПК: настраиваемые визуальные улучшения клиента, не вошедшие в стабильную сборку, с собственной вкладкой в настройках.",
+      "tags": ["theme", "ui", "customization", "official"],
+      "iconUrl": "https://raw.githubusercontent.com/YMGenesis-Team/Genesis-Betterify/main/icon.svg",
+      "downloadUrl": "https://github.com/YMGenesis-Team/Genesis-Betterify/releases/latest/download/betterify.gaddon",
+      "homepage": "https://github.com/YMGenesis-Team/Genesis-Betterify",
+      "permissions": ["ui.slots", "ui.css", "ui.settings"],
+      "networkDomains": []
     }
   ]
 }

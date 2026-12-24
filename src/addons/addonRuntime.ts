@@ -91,6 +91,7 @@ interface RunningAddon {
   token: string;
   iframe: HTMLIFrameElement;
   styleEl: HTMLStyleElement | null;
+  dynamicStyleEl: HTMLStyleElement | null;
   storageData: Record<string, unknown>;
   views: Map<string, ViewRegistration>;
   hudViews: Map<string, HudRegistration>;
@@ -1157,6 +1158,58 @@ class AddonRuntimeManager {
         useAddonStore
           .getState()
           .unregisterLyricsTab(inst.id, String(params.id ?? "").trim());
+        return true;
+      }
+      case "ui.registerSettingsTab": {
+        this.requirePerm(inst, "ui.slots");
+        const id = String(params.id ?? "").trim();
+        const label = String(params.label ?? "").trim();
+        if (!id || !label) {
+          throw new Error("registerSettingsTab requires id and label");
+        }
+        useAddonStore.getState().registerSettingsTab({
+          addonId: inst.id,
+          id,
+          label,
+          subtitle:
+            typeof params.subtitle === "string"
+              ? params.subtitle.trim() || undefined
+              : undefined,
+          icon: typeof params.icon === "string" ? params.icon : undefined,
+          file:
+            typeof params.file === "string"
+              ? params.file.trim() || undefined
+              : undefined,
+        });
+        return true;
+      }
+      case "ui.unregisterSettingsTab": {
+        this.requirePerm(inst, "ui.slots");
+        useAddonStore
+          .getState()
+          .unregisterSettingsTab(inst.id, String(params.id ?? "").trim());
+        return true;
+      }
+      case "ui.setCss": {
+        this.requirePerm(inst, "ui.css");
+        const raw = typeof params.css === "string" ? params.css : "";
+        const sanitized = sanitizeAddonCss(
+          raw,
+          inst.bundle.approvedPermissions,
+          inst.bundle.approvedNetworkDomains,
+        );
+        if (!sanitized.trim()) {
+          inst.dynamicStyleEl?.remove();
+          inst.dynamicStyleEl = null;
+          return true;
+        }
+        if (!inst.dynamicStyleEl || !document.head.contains(inst.dynamicStyleEl)) {
+          const el = document.createElement("style");
+          el.setAttribute("data-genesis-addon-dynamic-css", inst.id);
+          document.head.appendChild(el);
+          inst.dynamicStyleEl = el;
+        }
+        inst.dynamicStyleEl.textContent = sanitized;
         return true;
       }
       case "ui.registerStatusBadge": {
@@ -2379,6 +2432,7 @@ class AddonRuntimeManager {
         token,
         iframe,
         styleEl,
+        dynamicStyleEl: null,
         storageData,
         views: new Map(),
         hudViews: new Map(),
@@ -2408,6 +2462,7 @@ class AddonRuntimeManager {
     if (inst) {
       inst.iframe.remove();
       inst.styleEl?.remove();
+      inst.dynamicStyleEl?.remove();
       inst.views.clear();
       inst.hudViews.clear();
       this.running.delete(addonId);

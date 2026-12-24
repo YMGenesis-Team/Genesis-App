@@ -300,6 +300,15 @@ export interface AddonLyricsProviderRegistration {
   supportsTranslation?: boolean;
 }
 
+export interface AddonSettingsTabRegistration {
+  addonId: string;
+  id: string;
+  label: string;
+  subtitle?: string;
+  icon?: string;
+  file?: string;
+}
+
 export interface AddonToastItem {
   id: string;
   addonId: string;

@@ -16,6 +16,7 @@ import type {
   AddonRuntimeStatus,
   AddonSafeModeReason,
   AddonServerInfo,
+  AddonSettingsTabRegistration,
   AddonStatusBadge,
   AddonToastItem,
   AddonTrackBadgeItem,
@@ -55,6 +56,7 @@ interface AddonStoreState {
   hotkeys: AddonHotkeyRegistration[];
   lyricsProviders: AddonLyricsProviderRegistration[];
   lyricsTabs: AddonLyricsTabRegistration[];
+  settingsTabs: AddonSettingsTabRegistration[];
   toasts: AddonToastItem[];
   activeModal: AddonModalRequest | null;
 
@@ -120,6 +122,8 @@ interface AddonStoreState {
   unregisterLyricsProvider: (addonId: string, id: string) => void;
   registerLyricsTab: (tab: AddonLyricsTabRegistration) => void;
   unregisterLyricsTab: (addonId: string, id: string) => void;
+  registerSettingsTab: (tab: AddonSettingsTabRegistration) => void;
+  unregisterSettingsTab: (addonId: string, id: string) => void;
   clearAddonSlots: (addonId: string) => void;
 
   pushToast: (toast: Omit<AddonToastItem, "id" | "createdAt">) => string;
@@ -158,6 +162,7 @@ export const useAddonStore = create<AddonStoreState>((set) => ({
   hotkeys: [],
   lyricsProviders: [],
   lyricsTabs: [],
+  settingsTabs: [],
   toasts: [],
   activeModal: null,
 
@@ -435,6 +440,23 @@ export const useAddonStore = create<AddonStoreState>((set) => ({
       ),
     })),
 
+  registerSettingsTab: (tab) =>
+    set((s) => ({
+      settingsTabs: [
+        ...s.settingsTabs.filter(
+          (t) => !(t.addonId === tab.addonId && t.id === tab.id),
+        ),
+        tab,
+      ],
+    })),
+
+  unregisterSettingsTab: (addonId, id) =>
+    set((s) => ({
+      settingsTabs: s.settingsTabs.filter(
+        (t) => !(t.addonId === addonId && t.id === id),
+      ),
+    })),
+
   clearAddonSlots: (addonId) =>
     set((s) => {
       const nextServers = { ...s.servers };
@@ -456,6 +478,7 @@ export const useAddonStore = create<AddonStoreState>((set) => ({
         hotkeys: s.hotkeys.filter((h) => h.addonId !== addonId),
         lyricsProviders: s.lyricsProviders.filter((p) => p.addonId !== addonId),
         lyricsTabs: s.lyricsTabs.filter((t) => t.addonId !== addonId),
+        settingsTabs: s.settingsTabs.filter((t) => t.addonId !== addonId),
         activeModal:
           s.activeModal && s.activeModal.addonId === addonId ? null : s.activeModal,
       };

@@ -2,7 +2,14 @@ import { useEffect, useState } from "react";
 import { ArrowCounterClockwise, X } from "../../icons";
 import { useTranslation } from "react-i18next";
 import { addonRuntime } from "../addonRuntime";
-import { SettingsSwitch } from "../../features/settings/SettingsPrimitives";
+import {
+  SettingsGroup,
+  SettingsRow,
+  SettingsSectionHeader,
+  SettingsSelect,
+  SettingsSliderRow,
+  SettingsSwitch,
+} from "../../features/settings/SettingsPrimitives";
 import type { InstalledAddon, SettingsSchemaField } from "../types";
 import { AddonIframeView } from "./AddonIframeView";
 
@@ -390,6 +397,272 @@ export function AddonSettingsModal({
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+export function AddonSettingsSectionView({
+  addon,
+  title,
+  subtitle,
+}: {
+  addon: InstalledAddon;
+  title?: string;
+  subtitle?: string;
+}) {
+  const { t } = useTranslation();
+  const manifest = addon.manifest;
+  const [values, setValues] = useState<Record<string, unknown>>({});
+  const [loaded, setLoaded] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    setLoaded(false);
+    addonRuntime
+      .getAddonSettings(addon.id)
+      .then((res) => {
+        if (active) {
+          setValues(res);
+          setLoaded(true);
+        }
+      })
+      .catch(() => {
+        if (active) setLoaded(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [addon.id]);
+
+  if (!manifest) return null;
+
+  const updateKey = (key: string, val: unknown) => {
+    setValues((prev) => ({ ...prev, [key]: val }));
+    void addonRuntime.updateAddonSettings(addon.id, { [key]: val });
+  };
+
+  const handleResetDefaults = () => {
+    void addonRuntime.resetAddonSettings(addon.id).then((effective) => {
+      setValues(effective);
+    });
+  };
+
+  const visibleFields = manifest.settingsSchema.filter((field) =>
+    isFieldVisible(field, values, manifest.settingsSchema),
+  );
+
+  // Split flat schema into native SettingsGroup cards by `section` headers.
+  const groups: { title?: string; fields: SettingsSchemaField[] }[] = [];
+  for (const field of visibleFields) {
+    if (field.type === "section") {
+      groups.push({ title: field.label, fields: [] });
+      continue;
+    }
+    if (groups.length === 0) {
+      groups.push({ fields: [] });
+    }
+    groups[groups.length - 1].fields.push(field);
+  }
+
+  return (
+    <div className="space-y-6">
+      <SettingsSectionHeader
+        title={title || manifest.name}
+        description={subtitle || manifest.description}
+        action={
+          !manifest.settingsPage && manifest.settingsSchema.length > 0 ? (
+            <button
+              type="button"
+              onClick={handleResetDefaults}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-surface/80 px-3 py-1.5 text-xs font-medium text-fg/75 ring-1 ring-border/55 transition-colors hover:bg-hover hover:text-fg"
+            >
+              <ArrowCounterClockwise size={13} weight="bold" />
+              <span>
+                {t("addons.reset_defaults", {
+                  defaultValue: "Reset to defaults",
+                })}
+              </span>
+            </button>
+          ) : undefined
+        }
+      />
+
+      {manifest.settingsPage ? (
+        <AddonIframeView
+          addonId={addon.id}
+          file={manifest.settingsPage}
+          viewId={`settings-tab:${addon.id}`}
+          className="h-[520px] w-full rounded-2xl"
+        />
+      ) : !loaded ? (
+        <div className="rounded-2xl bg-surface/55 py-10 text-center text-xs text-muted ring-1 ring-border/45">
+          ...
+        </div>
+      ) : groups.length === 0 ? (
+        <div className="rounded-2xl bg-surface/55 py-10 text-center text-xs text-muted ring-1 ring-border/45">
+          {t("addons.no_settings", { defaultValue: "No settings available" })}
+        </div>
+      ) : (
+        <div className="space-y-5">
+          {groups.map((group, gIdx) => (
+            <SettingsGroup key={group.title ?? `group-${gIdx}`} title={group.title}>
+              {group.fields.map((field) => {
+                const val = fieldInitialValue(field, values);
+                if (field.type === "toggle" || field.type === "boolean") {
+                  return (
+                    <SettingsRow
+                      key={field.key}
+                      title={field.label}
+                      description={field.description}
+                      control={
+                        <SettingsSwitch
+                          checked={Boolean(val)}
+                          label={field.label}
+                          onChange={(next) => updateKey(field.key, next)}
+                        />
+                      }
+                    />
+                  );
+                }
+                if (field.type === "range") {
+                  const min = field.min ?? 0;
+                  const max = field.max ?? 100;
+                  const step = field.step ?? 1;
+                  const numVal = Number.isFinite(Number(val)) ? Number(val) : min;
+                  const unit = field.unit ?? "";
+                  return (
+                    <SettingsSliderRow
+                      key={field.key}
+                      title={field.label}
+                      description={field.description}
+                      valueLabel={`${numVal}${unit}`}
+                      min={min}
+                      max={max}
+                      step={step}
+                      value={numVal}
+                      onChange={(next) => updateKey(field.key, next)}
+                    />
+                  );
+                }
+                if (field.type === "select" && field.options) {
+                  return (
+                    <SettingsRow
+                      key={field.key}
+                      title={field.label}
+                      description={field.description}
+                      control={
+                        <SettingsSelect
+                          options={field.options.map((o) => ({
+                            id: o.value,
+                            label: o.label,
+                          }))}
+                          value={String(val ?? "")}
+                          ariaLabel={field.label}
+                          onChange={(next) => updateKey(field.key, next)}
+                        />
+                      }
+                    />
+                  );
+                }
+                if (field.type === "color") {
+                  return (
+                    <SettingsRow
+                      key={field.key}
+                      title={field.label}
+                      description={field.description}
+                      control={
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-xs text-fg/65">
+                            {String(val || "#9fb3c4")}
+                          </span>
+                          <input
+                            type="color"
+                            aria-label={field.label}
+                            value={String(val || "#9fb3c4")}
+                            onChange={(e) => updateKey(field.key, e.target.value)}
+                            className="h-8 w-10 cursor-pointer overflow-hidden rounded-lg border-0 bg-surface-2 p-0.5 ring-1 ring-border/60"
+                          />
+                        </div>
+                      }
+                    />
+                  );
+                }
+                if (field.type === "button") {
+                  return (
+                    <SettingsRow
+                      key={field.key}
+                      title={field.label}
+                      description={field.description}
+                      control={
+                        <button
+                          type="button"
+                          onClick={() =>
+                            addonRuntime.dispatchSettingsAction(addon.id, field.key)
+                          }
+                          className="rounded-xl bg-surface-2 px-3.5 py-1.5 text-xs font-semibold text-fg ring-1 ring-border/60 transition-colors hover:bg-hover"
+                        >
+                          {field.buttonLabel || field.label}
+                        </button>
+                      }
+                    />
+                  );
+                }
+                if (field.type === "textarea") {
+                  return (
+                    <SettingsRow
+                      key={field.key}
+                      stacked
+                      title={field.label}
+                      description={field.description}
+                      control={
+                        <textarea
+                          rows={3}
+                          value={String(val ?? "")}
+                          placeholder={field.placeholder}
+                          onChange={(e) => updateKey(field.key, e.target.value)}
+                          className="w-full rounded-xl bg-bg/85 px-3 py-2 text-xs text-fg ring-1 ring-border/60 focus:outline-none focus:ring-accent"
+                        />
+                      }
+                    />
+                  );
+                }
+                return (
+                  <SettingsRow
+                    key={field.key}
+                    title={field.label}
+                    description={field.description}
+                    control={
+                      <input
+                        type={
+                          field.type === "password"
+                            ? "password"
+                            : field.type === "number"
+                              ? "number"
+                              : "text"
+                        }
+                        min={field.min}
+                        max={field.max}
+                        step={field.step}
+                        value={String(val ?? "")}
+                        placeholder={field.placeholder}
+                        onChange={(e) =>
+                          updateKey(
+                            field.key,
+                            field.type === "number"
+                              ? Number(e.target.value)
+                              : e.target.value,
+                          )
+                        }
+                        className="w-44 rounded-xl bg-bg/85 px-3 py-1.5 text-xs text-fg ring-1 ring-border/60 focus:outline-none focus:ring-accent"
+                      />
+                    }
+                  />
+                );
+              })}
+            </SettingsGroup>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

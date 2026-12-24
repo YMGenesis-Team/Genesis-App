@@ -1,0 +1,3 @@
+- В Addon SDK добавлены динамическое применение стилей (`ui.setCss` с санитизацией через `sanitizeAddonCss` и очисткой при остановке аддона) и регистрация нативных вкладок в настройках (`ui.registerSettingsTab` / `ui.unregisterSettingsTab` + компонент `AddonSettingsSectionView` в стиле оригинальных настроек `SettingsView`).
+- В `PlayerBar` добавлены семантические селекторы `data-genesis-player-bar` и `data-genesis-player-cover` для аддонов стилизации.
+- В каталог официальных аддонов (`docs/addons-registry.json`) добавлен ПК-аддон `betterify` (`v1.0.0`).
