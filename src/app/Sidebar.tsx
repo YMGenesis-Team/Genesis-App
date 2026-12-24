@@ -179,6 +179,7 @@ export function Sidebar() {
       }`}
     >
       <div
+        data-genesis-sidebar-brand=""
         className={`flex h-12 items-center px-4 ${
           sidebarCollapsed ? "justify-center" : "gap-2.5"
         }`}
