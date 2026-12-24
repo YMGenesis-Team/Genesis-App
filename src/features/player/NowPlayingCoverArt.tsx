@@ -357,6 +357,7 @@ export function NowPlayingCoverArt({
 
   return (
     <div
+      data-genesis-np-cover=""
       ref={containerRef}
       onMouseMove={
         isPulse && !effectiveReduced && !gyroTiltRunning

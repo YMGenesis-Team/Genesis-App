@@ -458,7 +458,10 @@ export function DesktopShell() {
 
   const mainAndDrawer = (
     <>
-      <div className="relative flex min-w-0 flex-1 overflow-hidden rounded-tl-2xl bg-bg/25">
+      <div
+        data-genesis-main=""
+        className="relative flex min-w-0 flex-1 overflow-hidden rounded-tl-2xl bg-bg/25"
+      >
           <main
             ref={mainScrollRef}
             className={`relative z-10 flex-1 ${
@@ -1231,6 +1234,7 @@ export function DesktopShell() {
         {/* Right Drawer */}
         {drawer !== "closed" && (
           <aside
+            data-genesis-drawer=""
             style={{ width: effectiveDrawerWidth }}
             className="relative z-20 flex shrink-0 flex-col bg-bg/65 p-4 pb-24 backdrop-blur-md"
           >
@@ -1406,7 +1410,10 @@ export function DesktopShell() {
           </div>
         )}
 
-      <div className="relative z-10 flex min-h-0 flex-1 overflow-hidden">
+      <div
+        data-genesis-shell-body=""
+        className="relative z-10 flex min-h-0 flex-1 overflow-hidden"
+      >
         <Sidebar />
 
         {playerBarInset ? (

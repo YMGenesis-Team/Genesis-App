@@ -173,6 +173,7 @@ export function Sidebar() {
 
   return (
     <aside
+      data-genesis-sidebar=""
       className={`relative z-10 flex shrink-0 flex-col bg-bg/40 backdrop-blur-md transition-colors duration-500 ${
         sidebarCollapsed ? "w-[72px]" : "w-60"
       }`}
@@ -210,6 +211,8 @@ export function Sidebar() {
               }`}
             >
               <button
+                data-genesis-nav-item=""
+                data-active={active ? "true" : "false"}
                 type="button"
                 title={sidebarCollapsed ? label : undefined}
                 onClick={() => navigate(itemRoute)}
@@ -335,6 +338,8 @@ export function Sidebar() {
                 return (
                   <button
                     key={sec}
+                    data-genesis-nav-item=""
+                    data-active={active ? "true" : "false"}
                     type="button"
                     title={sidebarCollapsed ? title : t("app.skryt_vkladku")}
                     onClick={() => navigate({ view: sec })}
@@ -375,6 +380,8 @@ export function Sidebar() {
               return (
                 <button
                   key={`${pg.addonId}:${pg.id}`}
+                  data-genesis-nav-item=""
+                  data-active={active ? "true" : "false"}
                   type="button"
                   title={sidebarCollapsed ? pg.title : undefined}
                   onClick={() =>
@@ -581,6 +588,8 @@ export function Sidebar() {
           </div>
         )}
         <button
+          data-genesis-nav-item=""
+          data-active={settingsActive ? "true" : "false"}
           title={sidebarCollapsed ? t("app.nastroyki") : undefined}
           onClick={() => navigate({ view: "settings" })}
           className={`flex w-full items-center rounded-xl px-2.5 py-2 text-sm font-medium transition-colors ${

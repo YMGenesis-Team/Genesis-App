@@ -318,7 +318,10 @@ export function TrackList({
                 </div>
 
                 <div className="flex min-w-0 items-center gap-3">
-                  <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded-md bg-surface-2">
+                  <div
+                    data-genesis-track-cover=""
+                    className="relative h-10 w-10 shrink-0 overflow-hidden rounded-md bg-surface-2"
+                  >
                     {track.coverUrl ? (
                       <img
                         src={track.coverUrl}
