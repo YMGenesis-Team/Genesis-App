@@ -225,6 +225,68 @@ export function Sidebar({
     ? { borderRadius: `${bentoRadius}px` }
     : undefined;
 
+  const orderedGroups = isSplitBento
+    ? sidebarGroupOrder
+    : DEFAULT_BENTO_SIDEBAR_GROUPS;
+  const visibleGroupIds = orderedGroups.filter(
+    (gid) => gid !== "sections" || hasSectionsBlock,
+  );
+
+  const moveSidebarGroup = (groupId: BentoSidebarGroupId, dir: -1 | 1) => {
+    const idx = visibleGroupIds.indexOf(groupId);
+    const targetIdx = idx + dir;
+    if (idx === -1 || targetIdx < 0 || targetIdx >= visibleGroupIds.length) return;
+    onReorderSidebarGroups?.(groupId, visibleGroupIds[targetIdx]);
+  };
+
+  const startGroupDrag = (
+    groupId: BentoSidebarGroupId,
+    e: React.PointerEvent<HTMLElement>,
+  ) => {
+    if (!isSplitBento || !bentoEditMode || e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("[data-bento-no-drag]")) return;
+    e.stopPropagation();
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    let active = false;
+    let overGroup: BentoSidebarGroupId | null = null;
+
+    const onMove = (ev: PointerEvent) => {
+      if (!active && Math.hypot(ev.clientX - startX, ev.clientY - startY) <= 5) {
+        return;
+      }
+      if (!active) {
+        active = true;
+        setDraggingGroup(groupId);
+      }
+      const stack = document.elementsFromPoint(ev.clientX, ev.clientY);
+      const hitEl = stack.find((el) => el.hasAttribute("data-genesis-sidebar-group"));
+      const nextOver =
+        (hitEl?.getAttribute("data-genesis-sidebar-group") as
+          | BentoSidebarGroupId
+          | null) ?? null;
+      overGroup = nextOver;
+      setDragOverGroup((prev) => (prev === nextOver ? prev : nextOver));
+    };
+
+    const finish = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", finish);
+      window.removeEventListener("pointercancel", finish);
+      setDraggingGroup(null);
+      setDragOverGroup(null);
+      if (active && overGroup && overGroup !== groupId && onReorderSidebarGroups) {
+        onReorderSidebarGroups(groupId, overGroup);
+      }
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", finish);
+    window.addEventListener("pointercancel", finish);
+  };
+
   const wrapGroup = (
     groupId: BentoSidebarGroupId,
     label: string,
@@ -236,50 +298,19 @@ export function Sidebar({
       dragOverGroup === groupId &&
       draggingGroup !== null &&
       draggingGroup !== groupId;
+    const groupIdx = visibleGroupIds.indexOf(groupId);
 
     return (
       <div
         key={groupId}
         data-genesis-sidebar-group={groupId}
         style={splitCardStyle}
-        draggable={isSplitBento && bentoEditMode}
-        onDragStart={(e) => {
-          if (!isSplitBento || !bentoEditMode) return;
-          e.stopPropagation();
-          setDraggingGroup(groupId);
-          e.dataTransfer.effectAllowed = "move";
-          e.dataTransfer.setData("text/genesis-sidebar-group", groupId);
-        }}
-        onDragOver={(e) => {
-          if (!isSplitBento || !bentoEditMode || !draggingGroup) return;
-          e.preventDefault();
-          e.stopPropagation();
-          e.dataTransfer.dropEffect = "move";
-          if (dragOverGroup !== groupId) setDragOverGroup(groupId);
-        }}
-        onDrop={(e) => {
-          if (!isSplitBento || !bentoEditMode) return;
-          e.preventDefault();
-          e.stopPropagation();
-          const from = (draggingGroup ||
-            e.dataTransfer.getData("text/genesis-sidebar-group")) as
-            | BentoSidebarGroupId
-            | "";
-          setDraggingGroup(null);
-          setDragOverGroup(null);
-          if (from && from !== groupId && onReorderSidebarGroups) {
-            onReorderSidebarGroups(from as BentoSidebarGroupId, groupId);
-          }
-        }}
-        onDragEnd={() => {
-          setDraggingGroup(null);
-          setDragOverGroup(null);
-        }}
+        onPointerDown={(e) => startGroupDrag(groupId, e)}
         className={`${
           isSplitBento
             ? `relative overflow-hidden border border-white/[0.065] bg-bg/45 shadow-[0_8px_24px_rgba(0,0,0,0.28)] backdrop-blur-md ${
                 bentoEditMode
-                  ? "cursor-grab ring-1 ring-dashed ring-accent/45 active:cursor-grabbing"
+                  ? "cursor-grab select-none touch-none ring-1 ring-dashed ring-accent/45 active:cursor-grabbing"
                   : ""
               } ${isDragged ? "opacity-55" : ""} ${
                 isTarget ? "ring-2 ring-accent" : ""
@@ -288,8 +319,30 @@ export function Sidebar({
         } ${extraClass}`}
       >
         {isSplitBento && bentoEditMode && !sidebarCollapsed && (
-          <div className="pointer-events-none absolute right-2 top-1.5 z-10 rounded bg-accent/20 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-accent">
-            {label}
+          <div className="pointer-events-auto absolute right-2 top-1.5 z-10 flex items-center gap-0.5 rounded-md bg-bg/85 px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-accent shadow-sm ring-1 ring-accent/35 backdrop-blur-md select-none touch-none">
+            <button
+              type="button"
+              data-bento-no-drag="true"
+              aria-label="Переместить выше"
+              disabled={groupIdx <= 0}
+              onClick={() => moveSidebarGroup(groupId, -1)}
+              className="rounded px-1 py-0.5 text-[10px] leading-none text-accent transition-colors hover:bg-accent/20 disabled:opacity-30 disabled:hover:bg-transparent"
+            >
+              ↑
+            </button>
+            <span className="cursor-grab px-0.5 active:cursor-grabbing">
+              {label}
+            </span>
+            <button
+              type="button"
+              data-bento-no-drag="true"
+              aria-label="Переместить ниже"
+              disabled={groupIdx === -1 || groupIdx >= visibleGroupIds.length - 1}
+              onClick={() => moveSidebarGroup(groupId, 1)}
+              className="rounded px-1 py-0.5 text-[10px] leading-none text-accent transition-colors hover:bg-accent/20 disabled:opacity-30 disabled:hover:bg-transparent"
+            >
+              ↓
+            </button>
           </div>
         )}
         {content}
@@ -745,17 +798,7 @@ export function Sidebar({
       >
         {showProfileAvatar && account ? (
           <>
-            <span
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full p-[2px]"
-              style={
-                account.plus.hasPlus
-                  ? {
-                      background:
-                        "linear-gradient(135deg, #ff5c5c 0%, #a855f7 50%, #3b82f6 100%)",
-                    }
-                  : { background: "rgba(255,255,255,0.18)" }
-              }
-            >
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent p-[2px]">
               <span className="flex h-full w-full items-center justify-center overflow-hidden rounded-full bg-bg">
                 {account.account.avatarUrl && !avatarLoadError ? (
                   <img
@@ -793,10 +836,6 @@ export function Sidebar({
       </button>
     </div>
   );
-
-  const orderedGroups = isSplitBento
-    ? sidebarGroupOrder
-    : DEFAULT_BENTO_SIDEBAR_GROUPS;
 
   return (
     <aside

@@ -1,4 +1,5 @@
-import { useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useShallow } from "zustand/react/shallow";
 import { DynamicSpeakerIcon } from "../../components/SpeakerIcon";
 import { useAppStore } from "../../store/appStore";
@@ -38,8 +39,43 @@ export function VolumeControl({
   const [open, setOpen] = useState(false);
   const [dragging, setDragging] = useState(false);
   const trackRef = useRef<HTMLDivElement>(null);
+  const anchorRef = useRef<HTMLDivElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
   const lastNonZeroRef = useRef(0.78);
   const closeTimerRef = useRef<number | null>(null);
+  const [pos, setPos] = useState<{
+    top?: number;
+    bottom?: number;
+    left: number;
+    openDown: boolean;
+  }>({
+    bottom: 80,
+    left: 0,
+    openDown: false,
+  });
+
+  const updatePos = useCallback(() => {
+    const rect = anchorRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const centerX = Math.min(
+      window.innerWidth - 90,
+      Math.max(90, rect.left + rect.width / 2),
+    );
+    const openDown = direction === "down" || rect.top < 80;
+    if (openDown) {
+      setPos({
+        top: rect.bottom,
+        left: centerX,
+        openDown: true,
+      });
+    } else {
+      setPos({
+        bottom: window.innerHeight - rect.top,
+        left: centerX,
+        openDown: false,
+      });
+    }
+  }, [direction]);
 
   const ourId = bootstrap?.deviceId;
   const isRemote = Boolean(
@@ -55,6 +91,13 @@ export function VolumeControl({
 
   const pct = Math.round(effectiveVolume * 100);
   const expanded = open || dragging;
+
+  useEffect(() => {
+    if (!expanded || variant !== "popover") return;
+    updatePos();
+    window.addEventListener("resize", updatePos);
+    return () => window.removeEventListener("resize", updatePos);
+  }, [expanded, variant, updatePos]);
 
   function clearCloseTimer() {
     if (closeTimerRef.current !== null) {
@@ -246,43 +289,54 @@ export function VolumeControl({
 
   return (
     <div
+      ref={anchorRef}
       className="relative flex items-center"
       onMouseEnter={handleEnter}
       onMouseLeave={handleLeave}
       onFocus={handleEnter}
       onBlur={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+        const next = e.relatedTarget as Node | null;
+        if (
+          !e.currentTarget.contains(next) &&
+          !popoverRef.current?.contains(next)
+        ) {
           setOpen(false);
         }
       }}
     >
       {triggerButton}
 
-      {/* Floating horizontal popover centered over the button so nothing shifts */}
-      <div
-        className={`absolute left-1/2 z-50 -translate-x-1/2 transition-[opacity,transform] duration-150 ease-out ${
-          direction === "up" ? "bottom-full pb-2" : "top-full pt-2"
-        } ${
-          expanded
-            ? "pointer-events-auto translate-y-0 opacity-100"
-            : `pointer-events-none opacity-0 ${
-                direction === "up" ? "translate-y-1.5" : "-translate-y-1.5"
-              }`
-        }`}
-      >
-        <div
-          onWheel={handleWheel}
-          className="flex items-center gap-2 rounded-full bg-bg/92 px-3 py-1.5 shadow-2xl ring-1 ring-border-strong backdrop-blur-xl"
-        >
-          <div className="px-1.5">{sliderElement}</div>
+      {expanded &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            ref={popoverRef}
+            onMouseEnter={handleEnter}
+            onMouseLeave={handleLeave}
+            style={{
+              top: pos.top,
+              bottom: pos.bottom,
+              left: pos.left,
+            }}
+            className={`fixed z-[110] -translate-x-1/2 ${
+              pos.openDown ? "pt-2" : "pb-2"
+            }`}
+          >
+            <div
+              onWheel={handleWheel}
+              className="flex items-center gap-2 rounded-full bg-bg/95 px-3 py-1.5 shadow-2xl ring-1 ring-border-strong backdrop-blur-xl"
+            >
+              <div className="px-1.5">{sliderElement}</div>
 
-          {showPercentBesideSlider && (
-            <span className="w-[32px] shrink-0 text-right font-mono text-[11px] font-semibold tabular-nums text-fg/85 select-none">
-              {pct}%
-            </span>
-          )}
-        </div>
-      </div>
+              {showPercentBesideSlider && (
+                <span className="w-[32px] shrink-0 text-right font-mono text-[11px] font-semibold tabular-nums text-fg/85 select-none">
+                  {pct}%
+                </span>
+              )}
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }
