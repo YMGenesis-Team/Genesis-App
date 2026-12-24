@@ -364,7 +364,7 @@ export function PlayerBar() {
 
       {/* Center: Transport (with Like & Dislike integrated!) + WaveTimeline */}
       <div className="relative z-10 flex max-w-xl flex-1 flex-col items-center gap-1">
-        <div className={`flex items-center gap-3.5 ${isFillBar ? "mt-2" : ""}`}>
+        <div data-genesis-player-transport="" className={`flex items-center gap-3.5 ${isFillBar ? "mt-2" : ""}`}>
           <button
             aria-label={t("player.peremeshat")}
             title={
@@ -475,6 +475,7 @@ export function PlayerBar() {
 
       {/* Right: Track Time (in fill mode), EQ, Drawers, Inline Hover Volume, Fullscreen */}
       <div
+        data-genesis-player-actions=""
         className={`relative z-10 flex items-center justify-end gap-1.5 ${
           playerBarInset ? "min-w-0 shrink-0 xl:min-w-72" : "min-w-72"
         }`}

@@ -379,6 +379,7 @@ export function Sidebar({
           return (
             <div
               key={itemRoute.view}
+              data-genesis-nav-wrap=""
               className={`group/col flex items-center rounded-xl transition-colors ${
                 active
                   ? "bg-fg/10 text-fg"
@@ -625,6 +626,7 @@ export function Sidebar({
           return (
             <div
               key={item.id}
+              data-genesis-sidebar-pin=""
               {...itemHandlers}
               className={`group flex items-center rounded-xl transition-all hover:bg-fg/6 ${
                 active ? "bg-fg/10" : ""
@@ -840,6 +842,7 @@ export function Sidebar({
   return (
     <aside
       data-genesis-sidebar=""
+      data-collapsed={sidebarCollapsed ? "true" : "false"}
       style={{
         ...(effectiveWidth ? { width: `${effectiveWidth}px` } : {}),
         ...(isSplitBento
