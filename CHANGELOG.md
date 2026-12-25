@@ -1,3 +1,25 @@
+# v1.22.0-alpha.1
+## 2026-12-25 — Нативный Bento-макет, Ed25519-подпись аддонов, редизайн вкладки «Аддоны» и расширение Addon SDK
+
+### Добавлено
+- В Addon SDK добавлены динамическое применение стилей (`ui.setCss` с санитизацией через `sanitizeAddonCss` и очисткой при остановке аддона), регистрация нативных вкладок в настройках (`ui.registerSettingsTab` / `ui.unregisterSettingsTab` + компонент `AddonSettingsSectionView` в стиле `SettingsView`) и `ui.setShellConfig` для нативного управления Bento-макетом (перенос `PlayerBar` в flex-поток без обрезки панелей, перетаскивание колонок `sidebar`/`main`/`drawer`, положение плеера снизу/сверху, изменение ширины сайдбара, раздельные островки сайдбара и аватарка профиля в стиле ЯМ без тега Плюс). Добавлены тесты `tests/bentoLayout.test.ts`.
+- Добавлена криптографическая проверка подлинности официальных аддонов (Ed25519): в `src-tauri/src/addons.rs` зашит публичный ключ `YMGenesis Team`, проверяется `signature.ed25519` по каноническим SHA-256 всех файлов на диске (`official: boolean`), в UI добавлен бейдж `OfficialAddonBadge`.
+- Добавлены семантические селекторы `data-genesis-player-bar`, `data-genesis-player-cover`, `data-genesis-player-bar-wrap`, `data-playing`, `data-genesis-track-row`, `data-genesis-track-cover`, `data-active`, `data-past`, `data-genesis-card`, `data-genesis-card-cover`, `data-genesis-shell-body`, `data-genesis-main`, `data-genesis-drawer`, `data-genesis-sidebar`, `data-genesis-sidebar-brand`, `data-genesis-nav-item`, `data-genesis-search-bar`, `data-genesis-lyric-line`, `data-genesis-np-cover`, а также `data-collapsed`, `data-genesis-nav-wrap`, `data-genesis-sidebar-pin`, `data-genesis-player-transport` и `data-genesis-player-actions` для полной стилизации приложения и 1:1 пропорций кнопок через аддоны.
+- В каталог официальных аддонов (`docs/addons-registry.json`) добавлен ПК-аддон `betterify` (обновлён до `v1.4.1`), а `genius` обновлён до подписанной версии `v1.0.5`.
+
+### Изменено
+- Полностью переработана вкладка «Аддоны» (`AddonsSection`, `AddonCatalogView`) и её модальные окна (`AddonPermissionModal`, `AddonSettingsModal`): 100% русская локализация, рендер модалок через `createPortal` (без обрезки), чистая иерархия карточек без лишнего визуального шума.
+- Автоматическая проверка обновлений аддонов теперь выполняется при каждом запуске приложения (без 6-часовой задержки и всплывающих тостов), с бейджем количества обновлений на пункте «Аддоны» в настройках.
+- Кольцо вокруг аватарки профиля в сайдбаре теперь использует акцентный цвет приложения вместо градиента Яндекс Плюс.
+
+### Исправлено
+- Исправлен Bento-режим при включённой настройке «Плеер справа от боковой панели» (`playerBarInset`): сайдбар теперь занимает всю высоту сбоку, а плеер размещается в правой колонке вместе с основным контентом и боковой панелью.
+- Исправлено перетаскивание островков в режиме редактирования Bento на Windows (Tauri WebView2): HTML5 drag-and-drop заменён на Pointer Events и добавлены кнопки быстрого перемещения (`←`/`→` для колонок, `↑`/`↓` для раздельных блоков сайдбара).
+- Исправлена обрезка всплывающих панелей плеера (`EqPopoverButton`, `VolumeControl`, `DevicesPopoverButton`): на ПК все панели теперь рендерятся поверх остальных блоков через `createPortal(..., document.body)` с `z-[110]` и автоматически раскрываются вверх или вниз в зависимости от позиции плеера.
+- Исправлен селектор `data-genesis-np-cover` в `NowPlayingCoverArt`: перенесён на внутренний фрейм обложки `artLayerRef` (с `data-dissolve`), чтобы обводка в точности повторяла скругление углов без артефактов.
+- При обновлении аддона (`installFromUrl` / `installZip`) старый экземпляр гарантированно останавливается перед `refresh()`, чтобы новая версия сразу запустилась и применилась.
+- Исправлен ложный запрос входа при запуске на ПК и Android: добавлено локальное кэширование профиля аккаунта (`genesis_cached_account_v1`), состояние `authChecking` в `AccountCard`, и при временной ошибке сети (когда токен сохранён) окно входа больше не открывается — выполняется тихое переподключение в фоне.
+
 # v1.21.0
 ## 2026-12-24 — Официальный аддон Genius, новые возможности Addon SDK и исправления стабильности
 
