@@ -388,6 +388,7 @@ export function Sidebar({
             >
               <button
                 data-genesis-nav-item=""
+                data-genesis-nav-section={iconSection}
                 data-active={active ? "true" : "false"}
                 type="button"
                 title={sidebarCollapsed ? label : undefined}
@@ -520,6 +521,7 @@ export function Sidebar({
                 <button
                   key={sec}
                   data-genesis-nav-item=""
+                  data-genesis-nav-section={sec}
                   data-active={active ? "true" : "false"}
                   type="button"
                   title={sidebarCollapsed ? title : t("app.skryt_vkladku")}

@@ -495,7 +495,10 @@ export function MobileCollectionView() {
           onClick={() => navigate({ view: "likes" })}
           className="flex w-full items-center gap-3.5 px-4 text-left active:opacity-80"
         >
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-surface-2 text-accent shadow">
+          <div
+            data-genesis-liked-cover="tile"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-surface-2 text-accent shadow"
+          >
             <SectionIcon section="likes" size={22} weight="duotone" />
           </div>
           <div className="min-w-0 flex-1">

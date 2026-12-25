@@ -1,0 +1,1 @@
+- [feat] Добавлены семантические атрибуты `data-genesis-icon`, `data-genesis-icon-weight`, `data-genesis-liked-cover`, `data-genesis-nav-section`, `data-genesis-mobile-nav` и `data-genesis-mobile-tab` для аддонов стилизации и замены иконок (включая OYD).

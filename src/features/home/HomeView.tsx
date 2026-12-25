@@ -445,7 +445,10 @@ export function HomeView() {
               title={t("home.mne_nravitsya_arg0_trekov", { arg0: likedTracks.length })}
               className="group flex w-20 shrink-0 flex-col items-center gap-2 text-center"
             >
-              <div className="flex h-[70px] w-[70px] items-center justify-center rounded-2xl bg-surface-2/85 text-fg/85 shadow-lg ring-1 ring-fg/10 transition-transform duration-200 group-hover:scale-105">
+              <div
+                data-genesis-liked-cover="dock"
+                className="flex h-[70px] w-[70px] items-center justify-center rounded-2xl bg-surface-2/85 text-fg/85 shadow-lg ring-1 ring-fg/10 transition-transform duration-200 group-hover:scale-105"
+              >
                 <SectionIcon section="likes" size={24} weight="duotone" />
               </div>
               <span className="w-full truncate text-xs font-medium text-fg/75 transition-colors group-hover:text-fg">
