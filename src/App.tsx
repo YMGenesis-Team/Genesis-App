@@ -91,6 +91,7 @@ export function App() {
     repeat,
     setBootstrap,
     setAccount,
+    setAuthChecking,
     setAuthModalOpen,
     hydrateSettingsFromDb,
   } = useAppStore(
@@ -129,6 +130,7 @@ export function App() {
       repeat: s.repeat,
       setBootstrap: s.setBootstrap,
       setAccount: s.setAccount,
+      setAuthChecking: s.setAuthChecking,
       setAuthModalOpen: s.setAuthModalOpen,
       hydrateSettingsFromDb: s.hydrateSettingsFromDb,
     })),
@@ -338,11 +340,69 @@ export function App() {
       };
     }
 
+    let disposed = false;
+    let authRecoveryTimer: number | null = null;
+    let onlineRecoveryListener: (() => void) | null = null;
+
+    const clearAuthRecovery = () => {
+      if (authRecoveryTimer !== null) {
+        window.clearTimeout(authRecoveryTimer);
+        authRecoveryTimer = null;
+      }
+      if (onlineRecoveryListener) {
+        window.removeEventListener("online", onlineRecoveryListener);
+        onlineRecoveryListener = null;
+      }
+    };
+
+    const isExplicitAuthError = (err: unknown): boolean => {
+      const msg = String(err).toLowerCase();
+      return (
+        msg.includes("unauthorized") ||
+        msg.includes("401") ||
+        msg.includes("expired") ||
+        msg.includes("invalid") ||
+        msg.includes("auth_required")
+      );
+    };
+
+    const scheduleAuthRecovery = () => {
+      clearAuthRecovery();
+      const attemptRecover = async () => {
+        if (disposed) return;
+        try {
+          const recovered = await tauriApi.getAccountStatus();
+          if (disposed) return;
+          clearAuthRecovery();
+          setAccount(recovered);
+          setAuthChecking(false);
+          setAuthModalOpen(false);
+          await useAppStore.getState().bootstrapYnisonAndSession();
+        } catch (err) {
+          if (disposed) return;
+          if (isExplicitAuthError(err)) {
+            clearAuthRecovery();
+            setAccount(null);
+            setAuthChecking(false);
+            setAuthModalOpen(true);
+          }
+        }
+      };
+      onlineRecoveryListener = () => {
+        void attemptRecover();
+      };
+      window.addEventListener("online", onlineRecoveryListener);
+      authRecoveryTimer = window.setTimeout(() => {
+        void attemptRecover();
+      }, 15_000);
+    };
+
     void hydrateSettingsFromDb();
 
     tauriApi
       .getBootstrapInfo()
       .then(async (info) => {
+        if (disposed) return;
         setBootstrap(info);
         if (info.platform !== "android" && info.windowHidden) {
           useAppStore.getState().setDesktopWindowHidden(true);
@@ -390,9 +450,11 @@ export function App() {
           .catch(() => {});
         if (info.authenticated) {
           let loadedAcc: AccountStatus | null = null;
+          let authRejected = false;
           let lastErr: unknown = null;
           const retryDelays = [0, 800, 1800];
           for (const delay of retryDelays) {
+            if (disposed) return;
             if (delay > 0) {
               await new Promise((r) => window.setTimeout(r, delay));
             }
@@ -401,25 +463,34 @@ export function App() {
               break;
             } catch (err) {
               lastErr = err;
-              const msg = String(err).toLowerCase();
-              if (
-                msg.includes("unauthorized") ||
-                msg.includes("401") ||
-                msg.includes("expired") ||
-                msg.includes("invalid")
-              ) {
+              if (isExplicitAuthError(err)) {
+                authRejected = true;
                 break;
               }
             }
           }
+          if (disposed) return;
           if (loadedAcc) {
             setAccount(loadedAcc);
+            setAuthChecking(false);
+            setAuthModalOpen(false);
             await useAppStore.getState().bootstrapYnisonAndSession();
-          } else {
-            console.warn("Auto-login failed:", lastErr);
+          } else if (authRejected) {
+            console.warn("Auto-login rejected by server:", lastErr);
+            setAccount(null);
+            setAuthChecking(false);
             setAuthModalOpen(true);
+          } else {
+            console.warn(
+              "Auto-login transient network error (keeping session, will retry):",
+              lastErr,
+            );
+            setAuthChecking(false);
+            scheduleAuthRecovery();
           }
         } else {
+          setAccount(null);
+          setAuthChecking(false);
           setAuthModalOpen(true);
         }
         void useAppStore.getState().refreshStatsSyncStatus();
@@ -431,7 +502,9 @@ export function App() {
       .catch((err) => console.error("Bootstrap error:", err));
 
     const unlistenPromise = listen<AccountStatus>("auth:success", (event) => {
+      clearAuthRecovery();
       setAccount(event.payload);
+      setAuthChecking(false);
       setAuthModalOpen(false);
       void useAppStore.getState().refreshYnisonState();
       void useAppStore.getState().refreshStatsSyncStatus();
@@ -554,6 +627,8 @@ export function App() {
     );
 
     return () => {
+      disposed = true;
+      clearAuthRecovery();
       window.removeEventListener("contextmenu", onContextMenu);
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("focus", onWindowFocus);
@@ -577,6 +652,7 @@ export function App() {
   }, [
     setBootstrap,
     setAccount,
+    setAuthChecking,
     setAuthModalOpen,
     hydrateSettingsFromDb,
   ]);

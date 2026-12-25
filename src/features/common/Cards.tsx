@@ -61,6 +61,7 @@ export function AlbumCard({
 
   return (
     <div
+      data-genesis-card="album"
       role="button"
       tabIndex={0}
       onClick={() => navigate({ view: "album", albumId: album.id })}
@@ -69,7 +70,10 @@ export function AlbumCard({
       }}
       className="group cursor-pointer space-y-2.5 text-left"
     >
-      <div className="relative aspect-square overflow-hidden rounded-xl bg-surface shadow-lg">
+      <div
+        data-genesis-card-cover=""
+        className="relative aspect-square overflow-hidden rounded-xl bg-surface shadow-lg"
+      >
         {album.coverUrl ? (
           <img
             src={album.coverUrl}
@@ -106,6 +110,7 @@ export function ArtistCard({ artist }: { artist: ArtistRef }) {
   const navigate = useAppStore((s) => s.navigate);
   return (
     <button
+      data-genesis-card="artist"
       onClick={() => navigate({ view: "artist", artistId: artist.id })}
       className="group flex flex-col items-center gap-2.5 text-center"
     >
@@ -182,6 +187,7 @@ export function PlaylistCard({
 
   return (
     <div
+      data-genesis-card="playlist"
       role="button"
       tabIndex={0}
       onClick={() => navigate({ view: "playlist", playlist })}
@@ -191,7 +197,10 @@ export function PlaylistCard({
       onContextMenu={onContextMenu}
       className="group cursor-pointer space-y-2.5 text-left"
     >
-      <div className="relative aspect-square overflow-hidden rounded-xl bg-surface shadow-lg">
+      <div
+        data-genesis-card-cover=""
+        className="relative aspect-square overflow-hidden rounded-xl bg-surface shadow-lg"
+      >
         {playlist.coverUrl ? (
           <img
             src={playlist.coverUrl}

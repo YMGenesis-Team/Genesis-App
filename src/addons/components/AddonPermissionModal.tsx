@@ -1,18 +1,33 @@
+import { createPortal } from "react-dom";
 import { ShieldCheck, ShieldWarning, WarningOctagon, Globe, X } from "../../icons";
 import { useTranslation } from "react-i18next";
 import { getHighestRisk, PERMISSION_META } from "../permissions";
 import type { InstalledAddon, PermissionRisk } from "../types";
+import { OfficialAddonBadge } from "./OfficialAddonBadge";
 
 function riskBadgeStyle(risk: PermissionRisk): string {
   switch (risk) {
     case "safe":
-      return "bg-emerald-500/12 text-emerald-300 ring-emerald-500/25";
+      return "bg-emerald-500/10 text-emerald-300/90 ring-emerald-500/20";
     case "standard":
-      return "bg-sky-500/12 text-sky-300 ring-sky-500/25";
+      return "bg-sky-500/10 text-sky-300/90 ring-sky-500/20";
     case "elevated":
-      return "bg-amber-500/15 text-amber-300 ring-amber-500/30";
+      return "bg-amber-500/12 text-amber-300/90 ring-amber-500/25";
     case "dangerous":
-      return "bg-danger/15 text-danger ring-danger/35";
+      return "bg-danger/12 text-danger ring-danger/30";
+  }
+}
+
+function riskLabel(risk: PermissionRisk): string {
+  switch (risk) {
+    case "safe":
+      return "Безопасно";
+    case "standard":
+      return "Стандарт";
+    case "elevated":
+      return "Повышенный";
+    case "dangerous":
+      return "Высокий риск";
   }
 }
 
@@ -50,20 +65,24 @@ export function AddonPermissionModal({
         ? ShieldWarning
         : ShieldCheck;
 
-  return (
-    <div className="fixed inset-0 z-[85] flex items-center justify-center p-4">
+  const modal = (
+    <div
+      className="fixed inset-0 z-[120] flex items-center justify-center p-4"
+      role="dialog"
+      aria-modal="true"
+    >
       <button
         type="button"
         onClick={onCancel}
-        aria-label="Close"
+        aria-label="Закрыть"
         className="absolute inset-0 bg-bg/75 backdrop-blur-sm"
       />
-      <div className="relative z-10 flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-bg/95 shadow-2xl ring-1 ring-border-strong backdrop-blur-xl">
-        <div className="flex items-start justify-between gap-3 border-b border-border/45 px-5 py-4">
+      <div className="relative z-10 flex max-h-[min(86vh,680px)] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-bg/95 shadow-2xl ring-1 ring-border-strong backdrop-blur-xl">
+        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-border/45 px-5 py-4">
           <div className="flex min-w-0 items-center gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-surface-2 ring-1 ring-border/45">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-surface-2 ring-1 ring-border/50">
               <RiskIcon
-                size={22}
+                size={20}
                 weight="duotone"
                 className={
                   highestRisk === "dangerous"
@@ -75,16 +94,13 @@ export function AddonPermissionModal({
               />
             </div>
             <div className="min-w-0">
-              <h3 className="truncate text-base font-bold text-fg">
-                {isInspect
-                  ? t("addons.perm_inspect_title", {
-                      defaultValue: "Addon permissions",
-                    })
-                  : t("addons.perm_modal_title", {
-                      defaultValue: "Approve addon permissions",
-                    })}
-              </h3>
-              <p className="truncate text-xs text-muted">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="truncate text-base font-bold text-fg">
+                  {isInspect ? "Разрешения аддона" : "Подтверждение разрешений"}
+                </h3>
+                {addon.official && <OfficialAddonBadge compact />}
+              </div>
+              <p className="mt-0.5 truncate text-xs text-muted">
                 {manifest.name} · v{manifest.version}
                 {manifest.author ? ` · ${manifest.author}` : ""}
               </p>
@@ -93,35 +109,30 @@ export function AddonPermissionModal({
           <button
             type="button"
             onClick={onCancel}
-            className="rounded-lg p-1.5 text-muted hover:bg-hover hover:text-fg"
+            aria-label="Закрыть"
+            className="rounded-lg p-1.5 text-muted transition-colors hover:bg-hover hover:text-fg"
           >
             <X size={16} weight="bold" />
           </button>
         </div>
 
-        <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
-          <div className="flex flex-wrap items-center gap-2">
+        <div className="flex-1 space-y-3 overflow-y-auto px-5 py-4">
+          <div className="flex flex-wrap items-center gap-2 rounded-xl bg-surface/55 px-3.5 py-2.5 ring-1 ring-border/40">
             <span
-              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 ${riskBadgeStyle(
+              className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold ring-1 ${riskBadgeStyle(
                 highestRisk,
               )}`}
             >
-              {t(`addons.risk_${highestRisk}`, {
-                defaultValue: `Risk: ${highestRisk}`,
-              })}
+              Риск: {riskLabel(highestRisk)}
             </span>
             <span className="text-[11px] text-muted">
-              {t("addons.token_isolated_note", {
-                defaultValue: "Account OAuth tokens are never accessible to addons.",
-              })}
+              OAuth-токены аккаунта никогда не передаются аддонам.
             </span>
           </div>
 
           {perms.length === 0 ? (
-            <div className="rounded-xl bg-surface/60 p-3 text-xs text-muted ring-1 ring-border/40">
-              {t("addons.no_permissions", {
-                defaultValue: "This addon does not request any special permissions.",
-              })}
+            <div className="rounded-xl bg-surface/60 p-3.5 text-xs text-muted ring-1 ring-border/40">
+              Этот аддон не запрашивает специальных разрешений.
             </div>
           ) : (
             <div className="space-y-2">
@@ -136,49 +147,43 @@ export function AddonPermissionModal({
                     className={`rounded-xl px-3.5 py-2.5 ring-1 ${
                       isNew
                         ? "bg-amber-500/8 ring-amber-500/35"
-                        : "bg-surface/60 ring-border/40"
+                        : "bg-surface/55 ring-border/40"
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex min-w-0 items-center gap-2">
-                        <span className="truncate text-xs font-semibold text-fg">
+                        <span className="truncate text-[13px] font-semibold text-fg">
                           {meta
                             ? t(meta.labelKey, { defaultValue: meta.defaultLabel })
                             : p}
                         </span>
                         {isNew && (
-                          <span className="shrink-0 rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-amber-300 ring-1 ring-amber-500/35">
-                            {t("addons.perm_new", { defaultValue: "New" })}
+                          <span className="shrink-0 rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-semibold text-amber-300 ring-1 ring-amber-500/30">
+                            Новое
                           </span>
                         )}
                         {isInspect && (
                           <span
                             className={`shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-semibold ring-1 ${
                               isApproved
-                                ? "bg-emerald-500/12 text-emerald-300 ring-emerald-500/25"
+                                ? "bg-emerald-500/10 text-emerald-300/90 ring-emerald-500/20"
                                 : "bg-bg/70 text-muted ring-border/45"
                             }`}
                           >
-                            {isApproved
-                              ? t("addons.perm_approved", {
-                                  defaultValue: "Approved",
-                                })
-                              : t("addons.perm_pending", {
-                                  defaultValue: "Not approved",
-                                })}
+                            {isApproved ? "Одобрено" : "Не одобрено"}
                           </span>
                         )}
                       </div>
                       <span
-                        className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ring-1 ${riskBadgeStyle(
+                        className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium ring-1 ${riskBadgeStyle(
                           risk,
                         )}`}
                       >
-                        {risk}
+                        {riskLabel(risk)}
                       </span>
                     </div>
                     {meta && (
-                      <p className="mt-0.5 text-[11px] text-muted">
+                      <p className="mt-1 text-[11px] leading-relaxed text-muted">
                         {t(meta.descKey, { defaultValue: meta.defaultDesc })}
                       </p>
                     )}
@@ -190,20 +195,16 @@ export function AddonPermissionModal({
           )}
 
           {domains.length > 0 && (
-            <div className="rounded-xl bg-surface/60 px-3.5 py-2.5 ring-1 ring-border/40">
+            <div className="rounded-xl bg-surface/55 px-3.5 py-3 ring-1 ring-border/40">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-fg">
-                <Globe size={14} weight="bold" className="text-amber-300" />
+                <Globe size={14} weight="bold" className="text-fg/70" />
                 <span>
                   {isInspect
-                    ? t("addons.allowed_domains_inspect", {
-                        defaultValue: "Network domains",
-                      })
-                    : t("addons.allowed_domains", {
-                        defaultValue: "Requested network domains",
-                      })}
+                    ? "Разрешённые домены"
+                    : "Запрашиваемые сетевые домены"}
                 </span>
               </div>
-              <div className="mt-1.5 flex flex-wrap gap-1.5">
+              <div className="mt-2 flex flex-wrap gap-1.5">
                 {domains.map((d) => {
                   const domApproved = approvedDomains.has(
                     d.trim().toLowerCase(),
@@ -221,15 +222,13 @@ export function AddonPermissionModal({
                     >
                       <span>{d}</span>
                       {domNew && (
-                        <span className="rounded bg-amber-500/25 px-1 text-[9px] font-sans font-bold uppercase text-amber-300">
-                          {t("addons.perm_new", { defaultValue: "New" })}
+                        <span className="rounded bg-amber-500/20 px-1 font-sans text-[9px] font-semibold text-amber-300">
+                          Новое
                         </span>
                       )}
                       {isInspect && !domApproved && (
-                        <span className="rounded bg-bg/80 px-1 text-[9px] font-sans text-muted">
-                          {t("addons.perm_pending", {
-                            defaultValue: "Not approved",
-                          })}
+                        <span className="rounded bg-bg/80 px-1 font-sans text-[9px] text-muted">
+                          Не одобрено
                         </span>
                       )}
                     </span>
@@ -240,24 +239,24 @@ export function AddonPermissionModal({
           )}
         </div>
 
-        <div className="flex items-center justify-end gap-2 border-t border-border/45 px-5 py-3.5">
+        <div className="flex shrink-0 items-center justify-end gap-2 border-t border-border/45 px-5 py-3.5">
           {isInspect ? (
             <>
               {addon.enabled && onDisable && (
                 <button
                   type="button"
                   onClick={onDisable}
-                  className="rounded-xl bg-danger/15 px-4 py-2 text-xs font-semibold text-danger ring-1 ring-danger/30 transition-colors hover:bg-danger/25"
+                  className="rounded-xl bg-danger/12 px-4 py-2 text-xs font-semibold text-danger ring-1 ring-danger/25 transition-colors hover:bg-danger/20"
                 >
-                  {t("addons.disable_addon", { defaultValue: "Disable" })}
+                  Отключить
                 </button>
               )}
               <button
                 type="button"
                 onClick={onCancel}
-                className="rounded-xl bg-surface px-4 py-2 text-xs font-semibold text-fg/85 ring-1 ring-border/50 transition-colors hover:bg-hover"
+                className="rounded-xl bg-surface-2 px-4 py-2 text-xs font-semibold text-fg ring-1 ring-border/55 transition-colors hover:bg-hover"
               >
-                {t("addons.close", { defaultValue: "Close" })}
+                Закрыть
               </button>
             </>
           ) : (
@@ -267,16 +266,14 @@ export function AddonPermissionModal({
                 onClick={onCancel}
                 className="rounded-xl bg-surface px-4 py-2 text-xs font-semibold text-fg/80 ring-1 ring-border/50 transition-colors hover:bg-hover"
               >
-                {t("addons.cancel", { defaultValue: "Cancel" })}
+                Отмена
               </button>
               <button
                 type="button"
                 onClick={onApprove}
                 className="rounded-xl bg-accent px-4 py-2 text-xs font-semibold text-accent-fg transition-opacity hover:opacity-90"
               >
-                {t("addons.approve_and_enable", {
-                  defaultValue: "Allow & Enable",
-                })}
+                Одобрить и включить
               </button>
             </>
           )}
@@ -284,4 +281,6 @@ export function AddonPermissionModal({
       </div>
     </div>
   );
+
+  return typeof document !== "undefined" ? createPortal(modal, document.body) : modal;
 }

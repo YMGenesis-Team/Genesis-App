@@ -117,6 +117,7 @@ export interface InstalledAddon {
   iconDataUrl?: string | null;
   sourceUrl?: string | null;
   registryUrl?: string | null;
+  official?: boolean;
 }
 
 export type AddonSafeModeReason = "cli" | "crash-guard";
@@ -156,6 +157,7 @@ export interface CatalogAddonEntry {
   registryUrl: string;
   compatible: boolean;
   incompatibleReason?: string | null;
+  official?: boolean;
 }
 
 export interface CatalogRegistryStatus {
@@ -298,6 +300,25 @@ export interface AddonLyricsProviderRegistration {
   name: string;
   priority: number;
   supportsTranslation?: boolean;
+}
+
+export interface AddonSettingsTabRegistration {
+  addonId: string;
+  id: string;
+  label: string;
+  subtitle?: string;
+  icon?: string;
+  file?: string;
+}
+
+export interface AddonShellConfig {
+  addonId: string;
+  bentoEnabled?: boolean;
+  bentoGap?: number;
+  bentoRadius?: number;
+  bentoSplitSidebar?: boolean;
+  bentoEditMode?: boolean;
+  sidebarProfileButton?: boolean;
 }
 
 export interface AddonToastItem {

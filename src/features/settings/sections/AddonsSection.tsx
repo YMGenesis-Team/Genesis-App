@@ -24,16 +24,15 @@ import { useAppStore } from "../../../store/appStore";
 import { useIsMobile } from "../../../utils/isMobile";
 import { addonRuntime } from "../../../addons/addonRuntime";
 import { useAddonStore } from "../../../addons/addonStore";
-import { getHighestRisk } from "../../../addons/permissions";
 import { AddonCatalogView } from "../../../addons/components/AddonCatalogView";
 import { AddonCreateModal } from "../../../addons/components/AddonCreateModal";
 import { AddonPermissionModal } from "../../../addons/components/AddonPermissionModal";
 import { AddonSettingsModal } from "../../../addons/components/AddonSettingsForm";
 import { AddonStorageModal } from "../../../addons/components/AddonStorageModal";
+import { OfficialAddonBadge } from "../../../addons/components/OfficialAddonBadge";
 import type {
   AddonPackResult,
   InstalledAddon,
-  PermissionRisk,
 } from "../../../addons/types";
 import {
   SettingsGroup,
@@ -50,19 +49,6 @@ function arrayBufferToBase64(buf: ArrayBuffer): string {
     binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
   }
   return btoa(binary);
-}
-
-function riskPillClass(risk: PermissionRisk): string {
-  switch (risk) {
-    case "safe":
-      return "bg-emerald-500/12 text-emerald-300 ring-emerald-500/25";
-    case "standard":
-      return "bg-sky-500/12 text-sky-300 ring-sky-500/25";
-    case "elevated":
-      return "bg-amber-500/15 text-amber-300 ring-amber-500/30";
-    case "dangerous":
-      return "bg-danger/15 text-danger ring-danger/35";
-  }
 }
 
 export function AddonsSection() {
@@ -270,7 +256,7 @@ export function AddonsSection() {
               : "bg-surface/70 text-fg/80 ring-border/55 hover:bg-hover"
           }`}
         >
-          <span>{t("addons.tab_installed", { defaultValue: "Installed" })}</span>
+          <span>Установленные</span>
           <span
             className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
               activeTab === "installed"
@@ -296,7 +282,7 @@ export function AddonsSection() {
           }`}
         >
           <Globe size={14} weight="bold" />
-          <span>{t("addons.tab_catalog", { defaultValue: "Catalog" })}</span>
+          <span>Каталог</span>
         </button>
       </div>
 
@@ -313,15 +299,11 @@ export function AddonsSection() {
 
       <SettingsGroup>
         <SettingsRow
-          title={t("addons.global_enable", {
-            defaultValue: "Enable addon runtime",
-          })}
+          title="Включить систему аддонов"
           control={
             <SettingsSwitch
               checked={globalEnabled}
-              label={t("addons.global_enable", {
-                defaultValue: "Enable addon runtime",
-              })}
+              label="Включить систему аддонов"
               onChange={(checked) => {
                 setActionError(null);
                 void addonRuntime.setGlobalEnabled(checked).catch((err) => {
@@ -335,51 +317,8 @@ export function AddonsSection() {
         />
 
         <SettingsRow
-          title={
-            <span className="inline-flex items-center gap-2">
-              <span>
-                {t("addons.dev_mode", { defaultValue: "Developer mode" })}
-              </span>
-              {devMode && !isAndroid && (
-                <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300 ring-1 ring-emerald-500/30">
-                  {t("addons.hot_reload_active", {
-                    defaultValue: "Hot-Reload active",
-                  })}
-                </span>
-              )}
-            </span>
-          }
-          description={t("addons.dev_mode_desc", {
-            defaultValue:
-              "Hot-Reload, .gaddon packaging, and starter generator",
-          })}
-          control={
-            <SettingsSwitch
-              checked={devMode}
-              label={t("addons.dev_mode", { defaultValue: "Developer mode" })}
-              onChange={(checked) => {
-                setActionError(null);
-                void addonRuntime.setDevMode(checked).catch((err) => {
-                  setActionError(
-                    err instanceof Error ? err.message : String(err),
-                  );
-                });
-              }}
-            />
-          }
-        />
-
-        <SettingsRow
           stacked={isMobile}
-          title={t("addons.manage_title", { defaultValue: "Manage & Install" })}
-          description={
-            addonsDir
-              ? t("addons.folder_path", {
-                  path: addonsDir,
-                  defaultValue: `Folder: ${addonsDir}`,
-                })
-              : undefined
-          }
+          title="Установка и управление"
           control={
             <div className="flex flex-wrap items-center justify-end gap-2">
               <button
@@ -389,11 +328,7 @@ export function AddonsSection() {
                 className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-3 py-1.5 text-xs font-semibold text-accent-fg transition-opacity hover:opacity-90 disabled:opacity-50"
               >
                 <UploadSimple size={14} weight="bold" />
-                <span>
-                  {t("addons.install_zip", {
-                    defaultValue: "Install .zip / .gaddon",
-                  })}
-                </span>
+                <span>Установить .gaddon</span>
               </button>
 
               <button
@@ -403,11 +338,7 @@ export function AddonsSection() {
                 className="inline-flex items-center gap-1.5 rounded-xl bg-surface px-3 py-1.5 text-xs font-medium text-fg/85 ring-1 ring-border/60 transition-colors hover:bg-hover disabled:opacity-50"
               >
                 <LinkSimple size={14} weight="bold" />
-                <span>
-                  {t("addons.install_url_btn", {
-                    defaultValue: "From URL / GitHub",
-                  })}
-                </span>
+                <span>По ссылке</span>
               </button>
 
               <button
@@ -428,45 +359,25 @@ export function AddonsSection() {
                   weight="bold"
                   className={checkingUpdates ? "animate-pulse" : ""}
                 />
-                <span>
-                  {t("addons.check_updates", {
-                    defaultValue: "Check updates",
-                  })}
-                </span>
+                <span>Обновления</span>
               </button>
-
-              {devMode && (
-                <button
-                  type="button"
-                  disabled={!isTauriRuntime()}
-                  onClick={() => setCreateModalOpen(true)}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-surface px-3 py-1.5 text-xs font-medium text-fg/85 ring-1 ring-border/60 transition-colors hover:bg-hover disabled:opacity-50"
-                >
-                  <Plus size={14} weight="bold" />
-                  <span>
-                    {t("addons.create_addon_btn", {
-                      defaultValue: "Create addon",
-                    })}
-                  </span>
-                </button>
-              )}
 
               {!isAndroid && !isMobile && (
                 <button
                   type="button"
+                  title={addonsDir || undefined}
                   disabled={!isTauriRuntime()}
                   onClick={() => void handleOpenFolder()}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-surface px-3 py-1.5 text-xs font-medium text-fg/85 ring-1 ring-border/60 transition-colors hover:bg-hover disabled:opacity-50"
                 >
                   <FolderOpen size={14} weight="bold" />
-                  <span>
-                    {t("addons.open_folder", { defaultValue: "Open folder" })}
-                  </span>
+                  <span>Папка</span>
                 </button>
               )}
 
               <button
                 type="button"
+                title="Перезагрузить все аддоны"
                 disabled={loading || !isTauriRuntime()}
                 onClick={() => void addonRuntime.reloadAll()}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-surface px-3 py-1.5 text-xs font-medium text-fg/85 ring-1 ring-border/60 transition-colors hover:bg-hover disabled:opacity-50"
@@ -476,10 +387,52 @@ export function AddonsSection() {
                   weight="bold"
                   className={loading ? "animate-spin" : ""}
                 />
-                <span>
-                  {t("addons.reload_all", { defaultValue: "Reload all" })}
-                </span>
               </button>
+            </div>
+          }
+        />
+
+        <SettingsRow
+          title={
+            <span className="inline-flex items-center gap-2">
+              <span>Режим разработчика</span>
+              {devMode && !isAndroid && (
+                <span className="rounded-full bg-emerald-500/12 px-2 py-0.5 text-[10px] font-semibold text-emerald-300 ring-1 ring-emerald-500/25">
+                  Hot-Reload
+                </span>
+              )}
+            </span>
+          }
+          description={
+            devMode && addonsDir
+              ? `Папка: ${addonsDir}`
+              : "Горячая перезагрузка, упаковка .gaddon и шаблон аддона"
+          }
+          control={
+            <div className="flex items-center gap-2.5">
+              {devMode && (
+                <button
+                  type="button"
+                  disabled={!isTauriRuntime()}
+                  onClick={() => setCreateModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-surface px-2.5 py-1 text-xs font-medium text-fg/85 ring-1 ring-border/60 transition-colors hover:bg-hover disabled:opacity-50"
+                >
+                  <Plus size={13} weight="bold" />
+                  <span>Создать</span>
+                </button>
+              )}
+              <SettingsSwitch
+                checked={devMode}
+                label="Режим разработчика"
+                onChange={(checked) => {
+                  setActionError(null);
+                  void addonRuntime.setDevMode(checked).catch((err) => {
+                    setActionError(
+                      err instanceof Error ? err.message : String(err),
+                    );
+                  });
+                }}
+              />
             </div>
           }
         />
@@ -588,7 +541,6 @@ export function AddonsSection() {
             const rtErr = runtimeErrors[addon.id];
             const addonLogs = logs[addon.id] ?? [];
             const addonServers = servers[addon.id] ?? [];
-            const highestRisk = m ? getHighestRisk(m.permissions) : "safe";
             const hasSettings = Boolean(
               m &&
                 (m.settingsSchema.length > 0 ||
@@ -608,16 +560,16 @@ export function AddonsSection() {
             return (
               <div
                 key={addon.id}
-                className="overflow-hidden rounded-2xl bg-surface/55 ring-1 ring-border/45"
+                className="overflow-hidden rounded-2xl bg-surface/60 ring-1 ring-border/50 transition-colors hover:bg-surface/75"
               >
-                <div className="flex flex-wrap items-start justify-between gap-3 px-4 py-3.5 sm:px-5">
-                  <div className="flex min-w-0 flex-1 items-start gap-3">
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-surface-2 text-accent ring-1 ring-border/45">
+                <div className="flex flex-wrap items-start justify-between gap-3 px-4 py-4 sm:px-5">
+                  <div className="flex min-w-0 flex-1 items-start gap-3.5">
+                    <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-surface-2 p-2 text-accent ring-1 ring-border/55">
                       {addon.iconDataUrl ? (
                         <img
                           src={addon.iconDataUrl}
                           alt=""
-                          className="h-full w-full object-cover"
+                          className="h-full w-full object-contain"
                         />
                       ) : (
                         <PuzzlePiece size={20} weight="duotone" />
@@ -630,88 +582,63 @@ export function AddonsSection() {
                           {m?.name ?? addon.folderName}
                         </span>
                         {m && (
-                          <span className="rounded-md bg-bg/70 px-1.5 py-0.5 font-mono text-[10px] text-muted">
+                          <span className="font-mono text-[11px] text-muted">
                             v{m.version}
                           </span>
                         )}
+                        {addon.official && <OfficialAddonBadge />}
                         {!addon.valid ? (
-                          <span className="rounded-full bg-danger/15 px-2 py-0.5 text-[10px] font-semibold text-danger ring-1 ring-danger/30">
-                            {t("addons.status_invalid", {
-                              defaultValue: "Invalid",
-                            })}
+                          <span className="rounded-full bg-danger/12 px-2 py-0.5 text-[10px] font-semibold text-danger ring-1 ring-danger/25">
+                            Недействителен
                           </span>
                         ) : !addon.compatible ? (
-                          <span className="rounded-full bg-danger/15 px-2 py-0.5 text-[10px] font-semibold text-danger ring-1 ring-danger/30">
-                            {t("addons.status_incompatible", {
-                              defaultValue: "Incompatible",
-                            })}
+                          <span className="rounded-full bg-danger/12 px-2 py-0.5 text-[10px] font-semibold text-danger ring-1 ring-danger/25">
+                            Несовместим
                           </span>
                         ) : addon.needsPermissionApproval ? (
-                          <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-300 ring-1 ring-amber-500/30">
-                            {t("addons.status_approval", {
-                              defaultValue: "Needs approval",
-                            })}
+                          <span className="rounded-full bg-amber-500/12 px-2 py-0.5 text-[10px] font-semibold text-amber-300 ring-1 ring-amber-500/25">
+                            Нужны права
                           </span>
                         ) : status === "running" ? (
-                          <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300 ring-1 ring-emerald-500/30">
-                            {t("addons.status_running", {
-                              defaultValue: "Running",
-                            })}
+                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/12 px-2 py-0.5 text-[10px] font-semibold text-emerald-300 ring-1 ring-emerald-500/25">
+                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                            <span>Работает</span>
                           </span>
                         ) : status === "error" ? (
-                          <span className="rounded-full bg-danger/15 px-2 py-0.5 text-[10px] font-semibold text-danger ring-1 ring-danger/30">
-                            {t("addons.status_error", {
-                              defaultValue: "Error",
-                            })}
+                          <span className="rounded-full bg-danger/12 px-2 py-0.5 text-[10px] font-semibold text-danger ring-1 ring-danger/25">
+                            Ошибка
                           </span>
                         ) : (
                           <span className="rounded-full bg-bg/70 px-2 py-0.5 text-[10px] font-semibold text-muted ring-1 ring-border/45">
-                            {t("addons.status_disabled", {
-                              defaultValue: "Disabled",
-                            })}
-                          </span>
-                        )}
-
-                        {m && (
-                          <span
-                            className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ring-1 ${riskPillClass(
-                              highestRisk,
-                            )}`}
-                          >
-                            {highestRisk}
-                          </span>
-                        )}
-
-                        {m && (
-                          <span className="rounded-full bg-bg/70 px-2 py-0.5 text-[10px] font-medium text-fg/75 ring-1 ring-border/45">
-                            {platformLabel}
+                            Отключён
                           </span>
                         )}
                       </div>
 
                       {m?.description && (
-                        <p className="mt-1 text-xs text-fg/75 [text-wrap:pretty]">
+                        <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-fg/75 [text-wrap:pretty]">
                           {m.description}
                         </p>
                       )}
 
-                      <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted">
-                        <span className="font-mono">{addon.id}</span>
-                        {m?.author && <span>by {m.author}</span>}
+                      <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted">
+                        {m?.author && <span>{m.author}</span>}
+                        {m && <span>·</span>}
+                        {m && <span>{platformLabel}</span>}
                         {m && m.permissions.length > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => setInspectPermissionsAddon(addon)}
-                            className="inline-flex items-center gap-1 rounded-md bg-bg/60 px-1.5 py-0.5 text-[11px] text-fg/80 ring-1 ring-border/45 transition-colors hover:bg-hover hover:text-fg"
-                          >
-                            <ShieldWarning size={11} weight="bold" />
-                            <span>
-                              {m.permissions.length}{" "}
-                              {t("addons.perms_count", {
-                                defaultValue: "permissions",
-                              })}
-                            </span>
-                          </button>
+                          <>
+                            <span>·</span>
+                            <button
+                              type="button"
+                              onClick={() => setInspectPermissionsAddon(addon)}
+                              className="inline-flex items-center gap-1 text-fg/75 underline-offset-2 transition-colors hover:text-fg hover:underline"
+                            >
+                              <ShieldWarning size={11} weight="bold" />
+                              <span>
+                                {m.permissions.length} разр.
+                              </span>
+                            </button>
+                          </>
                         )}
                       </div>
 

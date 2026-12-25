@@ -29,6 +29,17 @@ import { MarqueeText } from "../components/MarqueeText";
 import { useAddonStore } from "../addons/addonStore";
 import { AddonIframeView } from "../addons/components/AddonIframeView";
 import { AddonIcon } from "../addons/icons";
+import {
+  DEFAULT_BENTO_LAYOUT,
+  DEFAULT_BENTO_SIDEBAR_WIDTH,
+  clampBentoSidebarWidth,
+  loadBentoLayout,
+  reorderBentoList,
+  saveBentoLayout,
+  type BentoColumnId,
+  type BentoLayoutState,
+  type BentoSidebarGroupId,
+} from "../utils/bentoLayout";
 import { AlbumView } from "../features/catalog/AlbumView";
 import {
   ArtistAlbumsView,
@@ -222,6 +233,150 @@ export function DesktopShell() {
 
   const mainScrollRef = useRef<HTMLElement>(null);
   const uploadInputRef = useRef<HTMLInputElement>(null);
+  const shellConfig = useAddonStore((s) => s.shellConfig);
+  const setShellConfig = useAddonStore((s) => s.setShellConfig);
+  const sidebarCollapsed = useAppStore((s) => s.sidebarCollapsed);
+  const bentoActive = Boolean(shellConfig?.bentoEnabled);
+  const bentoGap = shellConfig?.bentoGap ?? 10;
+  const bentoRadius = shellConfig?.bentoRadius ?? 16;
+  const bentoSplitSidebar = Boolean(shellConfig?.bentoSplitSidebar);
+  const bentoEditMode = Boolean(bentoActive && shellConfig?.bentoEditMode);
+
+  const [bentoLayout, setBentoLayout] = useState<BentoLayoutState>(() =>
+    loadBentoLayout(),
+  );
+  const [draggingBentoCol, setDraggingBentoCol] =
+    useState<BentoColumnId | null>(null);
+  const [dragOverBentoCol, setDragOverBentoCol] =
+    useState<BentoColumnId | null>(null);
+  const [resizingSidebar, setResizingSidebar] = useState(false);
+
+  const updateBentoLayout = (
+    updater: (prev: BentoLayoutState) => BentoLayoutState,
+  ) => {
+    setBentoLayout((prev) => {
+      const next = updater(prev);
+      saveBentoLayout(next);
+      return next;
+    });
+  };
+
+  const handleReorderSidebarGroups = (
+    from: BentoSidebarGroupId,
+    to: BentoSidebarGroupId,
+  ) => {
+    updateBentoLayout((prev) => ({
+      ...prev,
+      sidebarGroupOrder: reorderBentoList(prev.sidebarGroupOrder, from, to),
+    }));
+  };
+
+  const visibleBentoColumns = bentoLayout.columnOrder.filter(
+    (colId) => colId !== "drawer" || drawer !== "closed",
+  );
+
+  const moveBentoCol = (colId: BentoColumnId, dir: -1 | 1) => {
+    const idx = visibleBentoColumns.indexOf(colId);
+    const targetIdx = idx + dir;
+    if (idx === -1 || targetIdx < 0 || targetIdx >= visibleBentoColumns.length) {
+      return;
+    }
+    const targetCol = visibleBentoColumns[targetIdx];
+    updateBentoLayout((prev) => ({
+      ...prev,
+      columnOrder: reorderBentoList(prev.columnOrder, colId, targetCol),
+    }));
+  };
+
+  const startBentoColDrag = (
+    colId: BentoColumnId,
+    e: React.PointerEvent<HTMLElement>,
+    fromBadge = false,
+  ) => {
+    if (!bentoEditMode || e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("[data-bento-no-drag], [role='separator']")) return;
+    if (
+      !fromBadge &&
+      bentoSplitSidebar &&
+      target?.closest("[data-genesis-sidebar-group]")
+    ) {
+      return;
+    }
+    if (fromBadge) {
+      e.stopPropagation();
+    }
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    let active = false;
+    let overCol: BentoColumnId | null = null;
+
+    const onMove = (ev: PointerEvent) => {
+      if (!active && Math.hypot(ev.clientX - startX, ev.clientY - startY) <= 5) {
+        return;
+      }
+      if (!active) {
+        active = true;
+        setDraggingBentoCol(colId);
+      }
+      const stack = document.elementsFromPoint(ev.clientX, ev.clientY);
+      const hitEl = stack.find((el) => el.hasAttribute("data-bento-col"));
+      const nextOver =
+        (hitEl?.getAttribute("data-bento-col") as BentoColumnId | null) ?? null;
+      overCol = nextOver;
+      setDragOverBentoCol((prev) => (prev === nextOver ? prev : nextOver));
+    };
+
+    const finish = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", finish);
+      window.removeEventListener("pointercancel", finish);
+      setDraggingBentoCol(null);
+      setDragOverBentoCol(null);
+      if (active && overCol && overCol !== colId) {
+        updateBentoLayout((prev) => ({
+          ...prev,
+          columnOrder: reorderBentoList(prev.columnOrder, colId, overCol!),
+        }));
+      }
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", finish);
+    window.addEventListener("pointercancel", finish);
+  };
+
+  const startBentoSidebarResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!bentoActive || sidebarCollapsed) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const startX = e.clientX;
+    const startWidth = bentoLayout.sidebarWidth;
+    const sidebarIdx = bentoLayout.columnOrder.indexOf("sidebar");
+    const mainIdx = bentoLayout.columnOrder.indexOf("main");
+    const invert = sidebarIdx > mainIdx;
+    setResizingSidebar(true);
+
+    const onMove = (ev: PointerEvent) => {
+      const delta = invert ? startX - ev.clientX : ev.clientX - startX;
+      const nextW = clampBentoSidebarWidth(startWidth + delta);
+      setBentoLayout((prev) => ({ ...prev, sidebarWidth: nextW }));
+    };
+    const onUp = () => {
+      setResizingSidebar(false);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      setBentoLayout((prev) => {
+        saveBentoLayout(prev);
+        return prev;
+      });
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  };
   const [playlistTracks, setPlaylistTracks] = useState<TrackItem[]>([]);
   const [playlistLoading, setPlaylistLoading] = useState(false);
   const [listFilter, setListFilter] = useState("");
@@ -456,13 +611,24 @@ export function DesktopShell() {
       customAccentRgb,
     );
 
-  const mainAndDrawer = (
-    <>
-      <div className="relative flex min-w-0 flex-1 overflow-hidden rounded-tl-2xl bg-bg/25">
+  const mainNode = (
+      <div
+        data-genesis-main=""
+        style={bentoActive ? { borderRadius: `${bentoRadius}px` } : undefined}
+        className={`relative flex min-h-0 min-w-0 flex-1 overflow-hidden ${
+          bentoActive
+            ? "border border-white/[0.065] bg-bg/35 shadow-[0_8px_24px_rgba(0,0,0,0.28)]"
+            : "rounded-tl-2xl bg-bg/25"
+        }`}
+      >
           <main
             ref={mainScrollRef}
             className={`relative z-10 flex-1 ${
-              route.view === "wave" ? "overflow-hidden" : "overflow-y-auto pb-24"
+              route.view === "wave"
+                ? "overflow-hidden"
+                : bentoActive
+                  ? "overflow-y-auto pb-8"
+                  : "overflow-y-auto pb-24"
             }`}
           >
             {playbackError && (
@@ -1227,12 +1393,20 @@ export function DesktopShell() {
             </div>
           </main>
         </div>
+  );
 
-        {/* Right Drawer */}
-        {drawer !== "closed" && (
+  const drawerNode = drawer !== "closed" ? (
           <aside
-            style={{ width: effectiveDrawerWidth }}
-            className="relative z-20 flex shrink-0 flex-col bg-bg/65 p-4 pb-24 backdrop-blur-md"
+            data-genesis-drawer=""
+            style={{
+              width: effectiveDrawerWidth,
+              ...(bentoActive ? { borderRadius: `${bentoRadius}px` } : {}),
+            }}
+            className={`relative z-20 flex min-h-0 shrink-0 flex-col bg-bg/65 p-4 backdrop-blur-md ${
+              bentoActive
+                ? "overflow-hidden border border-white/[0.065] pb-4 shadow-[0_8px_24px_rgba(0,0,0,0.28)]"
+                : "pb-24"
+            }`}
           >
             <div
               role="separator"
@@ -1341,7 +1515,12 @@ export function DesktopShell() {
               </>
             )}
           </aside>
-        )}
+  ) : null;
+
+  const mainAndDrawer = (
+    <>
+      {mainNode}
+      {drawerNode}
     </>
   );
 
@@ -1406,25 +1585,272 @@ export function DesktopShell() {
           </div>
         )}
 
-      <div className="relative z-10 flex min-h-0 flex-1 overflow-hidden">
-        <Sidebar />
+      {bentoActive ? (() => {
+        const bentoPlayerNode = (
+          <div
+            data-genesis-bento-player=""
+            style={{ borderRadius: `${bentoRadius}px` }}
+            className="relative z-30 shrink-0 overflow-hidden border border-white/[0.065] shadow-[0_12px_32px_rgba(0,0,0,0.4)]"
+          >
+            <PlayerBar />
+          </div>
+        );
 
-        {playerBarInset ? (
-          <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
-            {mainAndDrawer}
+        const renderBentoColumn = (colId: BentoColumnId) => {
+          if (colId === "drawer" && drawer === "closed") return null;
+          const isDragged = draggingBentoCol === colId;
+          const isTarget =
+            dragOverBentoCol === colId &&
+            draggingBentoCol !== null &&
+            draggingBentoCol !== colId;
+          const colLabel =
+            colId === "sidebar"
+              ? "Сайдбар"
+              : colId === "main"
+                ? "Контент"
+                : "Панель";
+          const colIdx = visibleBentoColumns.indexOf(colId);
+
+          const wrapCls = `relative flex min-h-0 ${
+            colId === "main" ? "min-w-0 flex-1" : "shrink-0"
+          } ${
+            bentoEditMode
+              ? "cursor-grab select-none touch-none rounded-2xl ring-1 ring-dashed ring-accent/45 active:cursor-grabbing"
+              : ""
+          } ${isDragged ? "opacity-55" : ""} ${
+            isTarget ? "ring-2 ring-accent" : ""
+          }`;
+
+          const badgeEl = bentoEditMode ? (
+            <div
+              onPointerDown={(e) => startBentoColDrag(colId, e, true)}
+              className="pointer-events-auto absolute left-2 top-2 z-40 flex cursor-grab items-center gap-0.5 rounded-md bg-bg/90 px-1 py-0.5 text-[10px] font-bold uppercase tracking-wider text-accent shadow-md ring-1 ring-accent/40 backdrop-blur-md select-none touch-none active:cursor-grabbing"
+            >
+              <button
+                type="button"
+                data-bento-no-drag="true"
+                aria-label="Переместить влево"
+                disabled={colIdx <= 0}
+                onClick={() => moveBentoCol(colId, -1)}
+                className="rounded px-1 py-0.5 leading-none text-accent transition-colors hover:bg-accent/20 disabled:opacity-30 disabled:hover:bg-transparent"
+              >
+                ←
+              </button>
+              <span className="px-1">{colLabel}</span>
+              <button
+                type="button"
+                data-bento-no-drag="true"
+                aria-label="Переместить вправо"
+                disabled={colIdx === -1 || colIdx >= visibleBentoColumns.length - 1}
+                onClick={() => moveBentoCol(colId, 1)}
+                className="rounded px-1 py-0.5 leading-none text-accent transition-colors hover:bg-accent/20 disabled:opacity-30 disabled:hover:bg-transparent"
+              >
+                →
+              </button>
+            </div>
+          ) : null;
+
+          if (colId === "sidebar") {
+            const sidebarIdx = bentoLayout.columnOrder.indexOf("sidebar");
+            const mainIdx = bentoLayout.columnOrder.indexOf("main");
+            const handleSide = sidebarIdx > mainIdx ? "left-0" : "right-0";
+            return (
+              <div
+                key="sidebar"
+                data-bento-col="sidebar"
+                onPointerDown={(e) => startBentoColDrag("sidebar", e)}
+                className={wrapCls}
+              >
+                {badgeEl}
+                <Sidebar
+                  bentoActive
+                  bentoGap={bentoGap}
+                  bentoRadius={bentoRadius}
+                  bentoSplit={bentoSplitSidebar}
+                  bentoEditMode={bentoEditMode}
+                  bentoWidth={bentoLayout.sidebarWidth}
+                  sidebarGroupOrder={bentoLayout.sidebarGroupOrder}
+                  onReorderSidebarGroups={handleReorderSidebarGroups}
+                />
+                {!sidebarCollapsed && (
+                  <div
+                    role="separator"
+                    aria-orientation="vertical"
+                    aria-label="Изменить ширину сайдбара"
+                    title="Изменить ширину сайдбара (двойной клик — сброс)"
+                    onPointerDown={startBentoSidebarResize}
+                    onDoubleClick={() =>
+                      updateBentoLayout((prev) => ({
+                        ...prev,
+                        sidebarWidth: DEFAULT_BENTO_SIDEBAR_WIDTH,
+                      }))
+                    }
+                    className={`group/sb-resize absolute inset-y-2 ${handleSide} z-30 flex w-2 cursor-col-resize select-none items-center justify-center touch-none`}
+                  >
+                    <span
+                      className={`h-full w-[2px] rounded-full transition-colors ${
+                        resizingSidebar
+                          ? "bg-accent"
+                          : "bg-transparent group-hover/sb-resize:bg-accent/60"
+                      }`}
+                    />
+                  </div>
+                )}
+              </div>
+            );
+          }
+
+          if (colId === "main") {
+            return (
+              <div
+                key="main"
+                data-bento-col="main"
+                onPointerDown={(e) => startBentoColDrag("main", e)}
+                className={wrapCls}
+              >
+                {badgeEl}
+                {mainNode}
+              </div>
+            );
+          }
+
+          return (
+            <div
+              key="drawer"
+              data-bento-col="drawer"
+              onPointerDown={(e) => startBentoColDrag("drawer", e)}
+              className={wrapCls}
+            >
+              {badgeEl}
+              {drawerNode}
+            </div>
+          );
+        };
+
+        const sidebarOnRight =
+          bentoLayout.columnOrder.indexOf("sidebar") >
+          bentoLayout.columnOrder.indexOf("main");
+
+        return (
+          <div
+            className={`relative z-10 flex min-h-0 flex-1 overflow-hidden ${
+              playerBarInset ? "flex-row" : "flex-col"
+            }`}
+            style={{ gap: `${bentoGap}px`, padding: `${bentoGap}px` }}
+          >
+            {bentoEditMode && (
+              <div className="pointer-events-auto fixed left-1/2 top-14 z-50 flex -translate-x-1/2 items-center gap-2 rounded-2xl bg-bg/95 px-3.5 py-2 text-xs font-medium text-fg shadow-2xl ring-1 ring-border-strong backdrop-blur-xl">
+                <span className="font-semibold text-accent">
+                  Редактирование Bento
+                </span>
+                <span className="text-fg/35">·</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateBentoLayout((prev) => ({
+                      ...prev,
+                      playerPosition:
+                        prev.playerPosition === "bottom" ? "top" : "bottom",
+                    }))
+                  }
+                  className="rounded-lg bg-surface-2 px-2.5 py-1 text-[11px] font-semibold text-fg/85 ring-1 ring-border/55 transition-colors hover:bg-hover"
+                >
+                  Плеер: {bentoLayout.playerPosition === "bottom" ? "Снизу" : "Сверху"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const reset = {
+                      columnOrder: [...DEFAULT_BENTO_LAYOUT.columnOrder],
+                      playerPosition: DEFAULT_BENTO_LAYOUT.playerPosition,
+                      sidebarWidth: DEFAULT_BENTO_SIDEBAR_WIDTH,
+                      sidebarGroupOrder: [
+                        ...DEFAULT_BENTO_LAYOUT.sidebarGroupOrder,
+                      ],
+                    };
+                    setBentoLayout(reset);
+                    saveBentoLayout(reset);
+                  }}
+                  className="rounded-lg bg-surface-2 px-2.5 py-1 text-[11px] font-semibold text-fg/75 ring-1 ring-border/55 transition-colors hover:bg-hover hover:text-fg"
+                >
+                  Сбросить
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (shellConfig) {
+                      setShellConfig({ ...shellConfig, bentoEditMode: false });
+                    }
+                  }}
+                  className="rounded-lg bg-accent px-3 py-1 text-[11px] font-bold text-accent-fg transition-opacity hover:opacity-90"
+                >
+                  Готово
+                </button>
+              </div>
+            )}
+
+            {playerBarInset ? (
+              <>
+                {!sidebarOnRight && renderBentoColumn("sidebar")}
+                <div
+                  className="relative z-10 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+                  style={{ gap: `${bentoGap}px` }}
+                >
+                  {bentoLayout.playerPosition === "top" && bentoPlayerNode}
+                  <div
+                    data-genesis-shell-body=""
+                    style={{ gap: `${bentoGap}px` }}
+                    className="relative z-10 flex min-h-0 flex-1 overflow-hidden"
+                  >
+                    {bentoLayout.columnOrder
+                      .filter((id) => id !== "sidebar")
+                      .map(renderBentoColumn)}
+                  </div>
+                  {bentoLayout.playerPosition === "bottom" && bentoPlayerNode}
+                </div>
+                {sidebarOnRight && renderBentoColumn("sidebar")}
+              </>
+            ) : (
+              <>
+                {bentoLayout.playerPosition === "top" && bentoPlayerNode}
+                <div
+                  data-genesis-shell-body=""
+                  style={{ gap: `${bentoGap}px` }}
+                  className="relative z-10 flex min-h-0 flex-1 overflow-hidden"
+                >
+                  {bentoLayout.columnOrder.map(renderBentoColumn)}
+                </div>
+                {bentoLayout.playerPosition === "bottom" && bentoPlayerNode}
+              </>
+            )}
+          </div>
+        );
+      })() : (
+        <>
+          <div
+            data-genesis-shell-body=""
+            className="relative z-10 flex min-h-0 flex-1 overflow-hidden"
+          >
+            <Sidebar />
+
+            {playerBarInset ? (
+              <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+                {mainAndDrawer}
+                <div className="pointer-events-auto absolute inset-x-0 bottom-0 z-30">
+                  <PlayerBar />
+                </div>
+              </div>
+            ) : (
+              mainAndDrawer
+            )}
+          </div>
+
+          {!playerBarInset && (
             <div className="pointer-events-auto absolute inset-x-0 bottom-0 z-30">
               <PlayerBar />
             </div>
-          </div>
-        ) : (
-          mainAndDrawer
-        )}
-      </div>
-
-      {!playerBarInset && (
-        <div className="pointer-events-auto absolute inset-x-0 bottom-0 z-30">
-          <PlayerBar />
-        </div>
+          )}
+        </>
       )}
     </div>
   );

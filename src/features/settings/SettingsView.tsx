@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
-import { ArrowLeft, CaretRight, MagnifyingGlass, X } from "../../icons";
+import { ArrowLeft, CaretRight, MagnifyingGlass, Sparkle, X } from "../../icons";
 import { useAppStore } from "../../store/appStore";
 import { triggerHaptic } from "../../utils/haptics";
 import { useIsMobile } from "../../utils/isMobile";
@@ -26,6 +26,8 @@ import { AccountCard } from "./sections/AccountCard";
 import { AddonsSection } from "./sections/AddonsSection";
 import { WidgetsSection } from "./sections/WidgetsSection";
 import { useAddonStore } from "../../addons/addonStore";
+import { AddonIframeView } from "../../addons/components/AddonIframeView";
+import { AddonSettingsSectionView } from "../../addons/components/AddonSettingsForm";
 import {
   AppPerformanceSection,
   DiagnosticsSubpage,
@@ -90,22 +92,43 @@ export function SettingsView() {
   );
 
   // Required by AGENTS.md: keep fallback version string synchronized here.
-  const appVersion = bootstrap?.version ?? "1.21.0";
+  const appVersion = bootstrap?.version ?? "1.22.0-alpha.1";
 
   const NAV_ITEMS = useMemo(() => getSettingsNavItems(t), [t]);
   const SETTINGS_SEARCH_INDEX = useMemo(() => getSettingsSearchIndex(t), [t]);
 
-  const [desktopSection, setDesktopSection] = useState<SettingsSectionId>(() =>
+  const settingsTabs = useAddonStore((s) => s.settingsTabs);
+  const installedAddons = useAddonStore((s) => s.addons);
+
+  type SettingsViewSection = SettingsSectionId | `addon-tab:${string}:${string}`;
+
+  const [desktopSection, setDesktopSection] = useState<SettingsViewSection>(() =>
     route.view === "settings" && route.tab
       ? normalizeLegacyTab(route.tab)
       : "playback",
   );
-  const [mobileSection, setMobileSection] = useState<SettingsSectionId | null>(
+  const [mobileSection, setMobileSection] = useState<SettingsViewSection | null>(
     () =>
       route.view === "settings" && route.tab && route.tab !== "all"
         ? normalizeLegacyTab(route.tab)
         : null,
   );
+
+  useEffect(() => {
+    if (
+      desktopSection.startsWith("addon-tab:") &&
+      !settingsTabs.some((t) => `addon-tab:${t.addonId}:${t.id}` === desktopSection)
+    ) {
+      setDesktopSection("addons");
+    }
+    if (
+      mobileSection &&
+      mobileSection.startsWith("addon-tab:") &&
+      !settingsTabs.some((t) => `addon-tab:${t.addonId}:${t.id}` === mobileSection)
+    ) {
+      setMobileSection(null);
+    }
+  }, [desktopSection, mobileSection, settingsTabs]);
   const [activeSubpage, setActiveSubpage] = useState<SettingsSubpageId | null>(
     null,
   );
@@ -216,8 +239,13 @@ export function SettingsView() {
     });
   }, [searchQuery, isMobile, SETTINGS_SEARCH_INDEX]);
 
-  function openSection(section: SettingsSectionId) {
-    if (NAV_ITEMS.find((i) => i.id === section)?.disabled) return;
+  function openSection(section: SettingsViewSection) {
+    if (
+      !section.startsWith("addon-tab:") &&
+      NAV_ITEMS.find((i) => i.id === section)?.disabled
+    ) {
+      return;
+    }
     if (isMobile) {
       triggerHaptic("light");
       setMobileSection(section);
@@ -264,6 +292,9 @@ export function SettingsView() {
 
   const addonsCount = useAddonStore((s) =>
     Object.values(s.runtimeStatus).filter((st) => st === "running").length,
+  );
+  const addonUpdatesCount = useAddonStore(
+    (s) => Object.keys(s.updates).length,
   );
   const updateAvailable =
     updateState?.status === "available" || updateState?.status === "ready";
@@ -352,7 +383,38 @@ export function SettingsView() {
   const isSearching = searchQuery.trim().length > 0;
   const activeSection = isMobile ? mobileSection : desktopSection;
 
-  function renderSectionOrSubpage(section: SettingsSectionId) {
+  function renderSectionOrSubpage(section: SettingsViewSection) {
+    if (section.startsWith("addon-tab:")) {
+      const tab = settingsTabs.find(
+        (item) => `addon-tab:${item.addonId}:${item.id}` === section,
+      );
+      if (!tab) return null;
+      const addon = installedAddons.find((a) => a.id === tab.addonId);
+      if (tab.file) {
+        return (
+          <div className="space-y-6">
+            <SettingsSectionHeader
+              title={tab.label}
+              description={tab.subtitle ?? addon?.manifest?.description}
+            />
+            <AddonIframeView
+              addonId={tab.addonId}
+              file={tab.file}
+              viewId={`settings-tab:${tab.addonId}:${tab.id}`}
+              className="h-[520px] w-full rounded-2xl"
+            />
+          </div>
+        );
+      }
+      if (!addon) return null;
+      return (
+        <AddonSettingsSectionView
+          addon={addon}
+          title={tab.label}
+          subtitle={tab.subtitle}
+        />
+      );
+    }
     if (activeSubpage === "smart-pause") {
       return (
         <SmartPauseSubpage
@@ -603,6 +665,13 @@ export function SettingsView() {
                         <span className="rounded-full bg-surface-2 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-fg/55 ring-1 ring-border/45">
                           {t("settings.soon", { defaultValue: "Скоро" })}
                         </span>
+                      ) : item.id === "addons" && addonUpdatesCount > 0 ? (
+                        <span
+                          className="rounded-full bg-accent/20 px-1.5 py-0.5 text-[10px] font-bold text-accent ring-1 ring-accent/35"
+                          aria-label={`Доступно обновлений: ${addonUpdatesCount}`}
+                        >
+                          +{addonUpdatesCount}
+                        </span>
                       ) : undefined
                     }
                     onClick={() => openSection(item.id)}
@@ -610,6 +679,39 @@ export function SettingsView() {
                 );
               })}
             </SettingsGroup>
+
+            {settingsTabs.length > 0 && (
+              <SettingsGroup
+                title={t("settings.nav_group_addons", {
+                  defaultValue: "Аддоны",
+                })}
+              >
+                {settingsTabs.map((tab) => {
+                  const tabKey: SettingsViewSection = `addon-tab:${tab.addonId}:${tab.id}`;
+                  const addon = installedAddons.find((a) => a.id === tab.addonId);
+                  return (
+                    <SettingsNavRow
+                      key={tabKey}
+                      icon={
+                        addon?.iconDataUrl ? (
+                          <img
+                            src={addon.iconDataUrl}
+                            alt=""
+                            className="h-4.5 w-4.5 rounded-sm object-contain"
+                          />
+                        ) : (
+                          <Sparkle size={18} weight="duotone" />
+                        )
+                      }
+                      title={tab.label}
+                      value={tab.subtitle}
+                      chevron
+                      onClick={() => openSection(tabKey)}
+                    />
+                  );
+                })}
+              </SettingsGroup>
+            )}
 
             <SettingsGroup>
               {appItems.map((item) => {
@@ -703,6 +805,13 @@ export function SettingsView() {
                 <span className="shrink-0 rounded-full bg-surface-2 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-fg/55 ring-1 ring-border/45">
                   {t("settings.soon", { defaultValue: "Скоро" })}
                 </span>
+              ) : item.id === "addons" && addonUpdatesCount > 0 ? (
+                <span
+                  className="shrink-0 rounded-full bg-accent/20 px-1.5 py-0.5 text-[10px] font-bold text-accent ring-1 ring-accent/35"
+                  aria-label={`Доступно обновлений: ${addonUpdatesCount}`}
+                >
+                  +{addonUpdatesCount}
+                </span>
               ) : (
                 item.id === "app" &&
                 updateAvailable && (
@@ -747,6 +856,60 @@ export function SettingsView() {
             {renderSidebarGroup(
               desktopItems,
               t("settings.nav_group_desktop", { defaultValue: "Компьютер" }),
+            )}
+            {settingsTabs.length > 0 && (
+              <div className="space-y-1">
+                <div className="px-3 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-fg/45">
+                  {t("settings.nav_group_addons", { defaultValue: "Аддоны" })}
+                </div>
+                {settingsTabs.map((tab) => {
+                  const tabKey: SettingsViewSection = `addon-tab:${tab.addonId}:${tab.id}`;
+                  const active = !isSearching && activeSection === tabKey;
+                  const addon = installedAddons.find((a) => a.id === tab.addonId);
+                  return (
+                    <button
+                      key={tabKey}
+                      type="button"
+                      aria-current={active ? "page" : undefined}
+                      onClick={() => openSection(tabKey)}
+                      className={`group flex min-h-[44px] w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
+                        active
+                          ? "bg-accent/14 text-fg ring-1 ring-accent/30"
+                          : "text-fg/75 hover:bg-surface/80 hover:text-fg"
+                      }`}
+                    >
+                      <span
+                        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                          active
+                            ? "bg-accent text-accent-fg"
+                            : "bg-accent/12 text-accent/70 ring-1 ring-accent/15 group-hover:bg-accent/20 group-hover:text-accent/90"
+                        }`}
+                        aria-hidden="true"
+                      >
+                        {addon?.iconDataUrl ? (
+                          <img
+                            src={addon.iconDataUrl}
+                            alt=""
+                            className="h-4 w-4 rounded-sm object-contain"
+                          />
+                        ) : (
+                          <Sparkle size={16} weight={active ? "fill" : "duotone"} />
+                        )}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[13px] font-semibold leading-tight">
+                          {tab.label}
+                        </span>
+                        {tab.subtitle && (
+                          <span className="mt-0.5 block truncate text-[11px] leading-tight text-fg/55">
+                            {tab.subtitle}
+                          </span>
+                        )}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             )}
             {renderSidebarGroup(appItems)}
           </nav>

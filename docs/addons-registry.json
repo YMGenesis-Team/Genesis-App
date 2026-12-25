@@ -6,7 +6,7 @@
     {
       "id": "genius",
       "name": "Genius",
-      "version": "1.0.4",
+      "version": "1.0.5",
       "platform": "both",
       "minAppVersion": "1.20.1",
       "author": "YMGenesis Team",
@@ -25,6 +25,21 @@
         "lyrics.read"
       ],
       "networkDomains": ["*.genius.com", "genius.com", "*.rapgenius.com", "lrclib.net"]
+    },
+    {
+      "id": "betterify",
+      "name": "Betterify",
+      "version": "1.4.1",
+      "platform": "windows",
+      "minAppVersion": "1.21.0",
+      "author": "YMGenesis Team",
+      "description": "Официальный аддон стилизации для ПК: интерактивный Bento-макет (перетаскивание островков, ресайз, раздельный сайдбар, плеер как островок), аватарка профиля в сайдбаре, «Сейчас играет» и тексты, режим «Нуар», ночной фильтр, копирование трека. Всё выключено по умолчанию.",
+      "tags": ["theme", "ui", "customization", "official"],
+      "iconUrl": "https://raw.githubusercontent.com/YMGenesis-Team/Genesis-Betterify/main/icon.svg",
+      "downloadUrl": "https://github.com/YMGenesis-Team/Genesis-Betterify/releases/latest/download/betterify.gaddon",
+      "homepage": "https://github.com/YMGenesis-Team/Genesis-Betterify",
+      "permissions": ["ui.slots", "ui.css", "ui.settings", "ui.toast", "player.read", "clipboard.write"],
+      "networkDomains": []
     }
   ]
 }
