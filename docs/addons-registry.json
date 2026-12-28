@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "name": "Genesis Official Addons",
-  "updatedAt": "2026-12-24T00:00:00Z",
+  "updatedAt": "2026-12-28T00:00:00Z",
   "addons": [
     {
       "id": "genius",
@@ -39,6 +39,21 @@
       "downloadUrl": "https://github.com/YMGenesis-Team/Genesis-Betterify/releases/latest/download/betterify.gaddon",
       "homepage": "https://github.com/YMGenesis-Team/Genesis-Betterify",
       "permissions": ["ui.slots", "ui.css", "ui.settings", "ui.toast", "player.read", "clipboard.write"],
+      "networkDomains": []
+    },
+    {
+      "id": "oyd",
+      "name": "OYD (Original Yandex Design)",
+      "version": "1.0.0",
+      "platform": "both",
+      "minAppVersion": "1.22.0",
+      "author": "YMGenesis Team",
+      "description": "Заменяет иконки, обложку «Мне нравится» и элементы интерфейса на оригинальные из приложения Яндекс Музыки. Работает на Windows и Android. Все опции выключены по умолчанию.",
+      "tags": ["theme", "icons", "ui", "official"],
+      "iconUrl": "https://raw.githubusercontent.com/YMGenesis-Team/Genesis-OYD/main/icon.svg",
+      "downloadUrl": "https://github.com/YMGenesis-Team/Genesis-OYD/releases/latest/download/oyd.gaddon",
+      "homepage": "https://github.com/YMGenesis-Team/Genesis-OYD",
+      "permissions": ["ui.css", "ui.settings"],
       "networkDomains": []
     }
   ]
