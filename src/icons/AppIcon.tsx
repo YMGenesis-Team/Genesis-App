@@ -32,7 +32,11 @@ function buildTransform(
 
 function renderResolvedIcon(
   spec: ResolvedIconSpec,
-  props: IconProps & { fallbackLabel?: string }
+  props: IconProps & {
+    fallbackLabel?: string;
+    iconName?: string;
+    iconWeight?: string;
+  }
 ) {
   const {
     size,
@@ -45,6 +49,8 @@ function renderResolvedIcon(
     id,
     role,
     fallbackLabel,
+    iconName,
+    iconWeight,
     "aria-hidden": ariaHiddenProp,
     "aria-label": ariaLabelProp,
     ...restAria
@@ -83,6 +89,8 @@ function renderResolvedIcon(
         title={title}
         aria-hidden={effectiveAriaHidden}
         aria-label={ariaLabelProp}
+        data-genesis-icon={iconName}
+        data-genesis-icon-weight={iconWeight}
         {...restAria}
         style={{
           ...dimensionStyle,
@@ -113,6 +121,8 @@ function renderResolvedIcon(
       draggable={false}
       aria-hidden={effectiveAriaHidden}
       aria-label={ariaLabelProp}
+      data-genesis-icon={iconName}
+      data-genesis-icon-weight={iconWeight}
       {...restAria}
       style={{
         ...dimensionStyle,
@@ -143,7 +153,7 @@ export function AppIcon({
   if (!spec) {
     return null;
   }
-  return renderResolvedIcon(spec, rest);
+  return renderResolvedIcon(spec, { ...rest, iconName: name, iconWeight: weight });
 }
 
 /**

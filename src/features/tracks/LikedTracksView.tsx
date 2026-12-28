@@ -591,6 +591,7 @@ export function LikedTracksView({ scrollContainerRef }: LikedTracksViewProps) {
         <div className="relative mx-auto flex max-w-6xl flex-col gap-6">
           <div className="flex flex-col gap-6 sm:flex-row sm:items-end">
             <div
+              data-genesis-liked-cover="hero"
               className="flex h-44 w-44 shrink-0 items-center justify-center rounded-2xl shadow-2xl"
               style={{
                 background:
