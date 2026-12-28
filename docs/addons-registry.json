@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "name": "Genesis Official Addons",
-  "updatedAt": "2026-12-28T00:00:00Z",
+  "updatedAt": "2026-12-29T00:00:00Z",
   "addons": [
     {
       "id": "genius",
@@ -44,7 +44,7 @@
     {
       "id": "oyd",
       "name": "OYD (Original Yandex Design)",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "platform": "both",
       "minAppVersion": "1.22.0",
       "author": "YMGenesis Team",
