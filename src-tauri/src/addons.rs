@@ -28,8 +28,10 @@ use url::Url;
 use crate::AppState;
 
 const ADDONS_REGISTRY_KEY: &str = "addons:registry";
-const OFFICIAL_ADDON_PUBKEY_HEX: &str =
-    "656961ccdedf95c2f7aeafb9d722f8b3ee61e0638b0f8c69ba79b1a9a8d40b0a";
+const OFFICIAL_ADDON_PUBKEYS_HEX: &[&str] = &[
+    "a0fc960f2c96ca462085ea49fa6f40eee78757fffe04a9b94326e9470d18cb25",
+    "656961ccdedf95c2f7aeafb9d722f8b3ee61e0638b0f8c69ba79b1a9a8d40b0a",
+];
 const OFFICIAL_GITHUB_PREFIX: &str = "https://github.com/YMGenesis-Team/";
 const ADDON_SIGNATURE_FILE: &str = "signature.ed25519";
 const ADDON_KV_PREFIX: &str = "addon_kv:";
@@ -616,7 +618,9 @@ fn verify_official_addon_signature_with_key(addon_dir: &Path, pubkey_hex: &str) 
 }
 
 fn verify_official_addon_signature(addon_dir: &Path) -> bool {
-    verify_official_addon_signature_with_key(addon_dir, OFFICIAL_ADDON_PUBKEY_HEX)
+    OFFICIAL_ADDON_PUBKEYS_HEX
+        .iter()
+        .any(|pubkey_hex| verify_official_addon_signature_with_key(addon_dir, pubkey_hex))
 }
 
 #[derive(Debug, Clone, Serialize)]
