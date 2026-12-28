@@ -1822,6 +1822,7 @@ export function MobileShell() {
 
       {/* 3-Tab Bottom Navigation: Для вас (left) | Волна (center) | Коллекция (right) */}
       <nav
+        data-genesis-mobile-nav=""
         style={{
           paddingBottom: "env(safe-area-inset-bottom)",
         }}
@@ -1841,6 +1842,7 @@ export function MobileShell() {
           return (
             <button
               key={tabRoute.view}
+              data-genesis-mobile-tab={tabRoute.view}
               aria-label={label}
               onClick={() => {
                 triggerHaptic("light");

@@ -484,7 +484,10 @@ export function DesktopCollectionView() {
                   onClick={() => navigate({ view: "likes" })}
                   className="group flex items-center gap-3.5 text-left"
                 >
-                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-surface-2 text-accent shadow">
+                  <div
+                    data-genesis-liked-cover="tile"
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-surface-2 text-accent shadow"
+                  >
                     <SectionIcon section="likes" size={22} weight="duotone" />
                   </div>
                   <div>
@@ -512,7 +515,10 @@ export function DesktopCollectionView() {
         ) : (
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3.5">
-              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl shadow bg-surface-2 text-accent">
+              <div
+                data-genesis-liked-cover="tile"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl shadow bg-surface-2 text-accent"
+              >
                 <SectionIcon section="likes" size={22} weight="duotone" />
               </div>
               <div>

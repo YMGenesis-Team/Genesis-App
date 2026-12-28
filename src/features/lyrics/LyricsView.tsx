@@ -1181,6 +1181,9 @@ export function LyricsView({
             return (
               <div
                 key={`${line.timeSec}-${i}`}
+                data-genesis-lyric-line=""
+                data-active={isCurrent ? "true" : "false"}
+                data-past={isPast ? "true" : "false"}
                 ref={isCurrent ? activeLineRef : undefined}
                 className={`min-w-0 max-w-full transition-[opacity,transform] duration-300 ${
                   isCurrent ? `${alignOriginCls} scale-[1.02]` : ""

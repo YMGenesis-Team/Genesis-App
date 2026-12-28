@@ -251,6 +251,9 @@ export function TrackList({
             return (
               <div
                 key={`${track.id}-${track.albumId ?? "0"}-${idx}`}
+                data-genesis-track-row=""
+                data-active={active ? "true" : "false"}
+                data-playing={active && isPlaying ? "true" : "false"}
                 draggable={Boolean(onReorderTrack)}
                 onDragStart={(e) => {
                   if (!onReorderTrack) return;
@@ -315,7 +318,10 @@ export function TrackList({
                 </div>
 
                 <div className="flex min-w-0 items-center gap-3">
-                  <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded-md bg-surface-2">
+                  <div
+                    data-genesis-track-cover=""
+                    className="relative h-10 w-10 shrink-0 overflow-hidden rounded-md bg-surface-2"
+                  >
                     {track.coverUrl ? (
                       <img
                         src={track.coverUrl}

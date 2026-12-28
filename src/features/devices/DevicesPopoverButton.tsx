@@ -34,7 +34,7 @@ export function DevicesPopoverButton() {
 
   const buttonRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState<{ bottom: number; right: number }>({
+  const [pos, setPos] = useState<{ bottom?: number; top?: number; right: number }>({
     bottom: 72,
     right: 16,
   });
@@ -42,10 +42,17 @@ export function DevicesPopoverButton() {
   const updatePos = useCallback(() => {
     const rect = buttonRef.current?.getBoundingClientRect();
     if (!rect) return;
-    setPos({
-      bottom: Math.max(8, window.innerHeight - rect.top + 10),
-      right: Math.max(8, window.innerWidth - rect.right),
-    });
+    if (rect.top < 320) {
+      setPos({
+        top: rect.bottom + 10,
+        right: Math.max(8, window.innerWidth - rect.right),
+      });
+    } else {
+      setPos({
+        bottom: Math.max(8, window.innerHeight - rect.top + 10),
+        right: Math.max(8, window.innerWidth - rect.right),
+      });
+    }
   }, []);
 
   const ourId = bootstrap?.deviceId;
@@ -165,11 +172,12 @@ export function DevicesPopoverButton() {
           <div
             ref={popoverRef}
             style={{
+              top: pos.top,
               bottom: pos.bottom,
               right: pos.right,
               backgroundColor: "color-mix(in oklch, var(--bg) 92%, var(--fg) 4%)",
             }}
-            className="animate-page-enter fixed z-[90] w-[296px] rounded-2xl p-2 shadow-2xl ring-1 ring-border-strong backdrop-blur-xl"
+            className="animate-page-enter fixed z-[110] w-[296px] rounded-2xl p-2 shadow-2xl ring-1 ring-border-strong backdrop-blur-xl"
           >
             <DevicesDrawer />
           </div>,

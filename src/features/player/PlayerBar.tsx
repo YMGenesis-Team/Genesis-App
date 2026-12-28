@@ -175,8 +175,10 @@ export function PlayerBar() {
   }
 
   return (
-    <div className="relative z-20 flex shrink-0 flex-col">
+    <div data-genesis-player-bar-wrap="" className="relative z-20 flex shrink-0 flex-col">
       <footer
+        data-genesis-player-bar=""
+        data-playing={isPlaying ? "true" : "false"}
         onContextMenu={(e) => {
           const target = e.target as HTMLElement | null;
           if (target?.closest("button, a, input, select, textarea, [role='slider']")) {
@@ -288,6 +290,8 @@ export function PlayerBar() {
         }`}
       >
         <button
+          data-genesis-player-cover=""
+          data-playing={isPlaying ? "true" : "false"}
           aria-label={t("player.razvernut_ekran_seychas_igraet")}
           onClick={() => hasPlayedTrack && setNowPlayingOpen(true)}
           className="group relative h-14 w-14 shrink-0 overflow-hidden rounded-lg bg-surface-2 shadow-lg"
@@ -360,7 +364,7 @@ export function PlayerBar() {
 
       {/* Center: Transport (with Like & Dislike integrated!) + WaveTimeline */}
       <div className="relative z-10 flex max-w-xl flex-1 flex-col items-center gap-1">
-        <div className={`flex items-center gap-3.5 ${isFillBar ? "mt-2" : ""}`}>
+        <div data-genesis-player-transport="" className={`flex items-center gap-3.5 ${isFillBar ? "mt-2" : ""}`}>
           <button
             aria-label={t("player.peremeshat")}
             title={
@@ -471,6 +475,7 @@ export function PlayerBar() {
 
       {/* Right: Track Time (in fill mode), EQ, Drawers, Inline Hover Volume, Fullscreen */}
       <div
+        data-genesis-player-actions=""
         className={`relative z-10 flex items-center justify-end gap-1.5 ${
           playerBarInset ? "min-w-0 shrink-0 xl:min-w-72" : "min-w-72"
         }`}

@@ -16,6 +16,8 @@ import type {
   AddonRuntimeStatus,
   AddonSafeModeReason,
   AddonServerInfo,
+  AddonSettingsTabRegistration,
+  AddonShellConfig,
   AddonStatusBadge,
   AddonToastItem,
   AddonTrackBadgeItem,
@@ -55,6 +57,8 @@ interface AddonStoreState {
   hotkeys: AddonHotkeyRegistration[];
   lyricsProviders: AddonLyricsProviderRegistration[];
   lyricsTabs: AddonLyricsTabRegistration[];
+  settingsTabs: AddonSettingsTabRegistration[];
+  shellConfig: AddonShellConfig | null;
   toasts: AddonToastItem[];
   activeModal: AddonModalRequest | null;
 
@@ -120,6 +124,9 @@ interface AddonStoreState {
   unregisterLyricsProvider: (addonId: string, id: string) => void;
   registerLyricsTab: (tab: AddonLyricsTabRegistration) => void;
   unregisterLyricsTab: (addonId: string, id: string) => void;
+  registerSettingsTab: (tab: AddonSettingsTabRegistration) => void;
+  unregisterSettingsTab: (addonId: string, id: string) => void;
+  setShellConfig: (config: AddonShellConfig | null) => void;
   clearAddonSlots: (addonId: string) => void;
 
   pushToast: (toast: Omit<AddonToastItem, "id" | "createdAt">) => string;
@@ -158,6 +165,8 @@ export const useAddonStore = create<AddonStoreState>((set) => ({
   hotkeys: [],
   lyricsProviders: [],
   lyricsTabs: [],
+  settingsTabs: [],
+  shellConfig: null,
   toasts: [],
   activeModal: null,
 
@@ -435,6 +444,25 @@ export const useAddonStore = create<AddonStoreState>((set) => ({
       ),
     })),
 
+  registerSettingsTab: (tab) =>
+    set((s) => ({
+      settingsTabs: [
+        ...s.settingsTabs.filter(
+          (t) => !(t.addonId === tab.addonId && t.id === tab.id),
+        ),
+        tab,
+      ],
+    })),
+
+  unregisterSettingsTab: (addonId, id) =>
+    set((s) => ({
+      settingsTabs: s.settingsTabs.filter(
+        (t) => !(t.addonId === addonId && t.id === id),
+      ),
+    })),
+
+  setShellConfig: (shellConfig) => set({ shellConfig }),
+
   clearAddonSlots: (addonId) =>
     set((s) => {
       const nextServers = { ...s.servers };
@@ -456,6 +484,11 @@ export const useAddonStore = create<AddonStoreState>((set) => ({
         hotkeys: s.hotkeys.filter((h) => h.addonId !== addonId),
         lyricsProviders: s.lyricsProviders.filter((p) => p.addonId !== addonId),
         lyricsTabs: s.lyricsTabs.filter((t) => t.addonId !== addonId),
+        settingsTabs: s.settingsTabs.filter((t) => t.addonId !== addonId),
+        shellConfig:
+          s.shellConfig && s.shellConfig.addonId === addonId
+            ? null
+            : s.shellConfig,
         activeModal:
           s.activeModal && s.activeModal.addonId === addonId ? null : s.activeModal,
       };

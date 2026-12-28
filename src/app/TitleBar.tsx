@@ -140,6 +140,7 @@ export function TitleBar() {
 
       {/* Center Search */}
       <form
+        data-genesis-search-bar=""
         onSubmit={handleSearchSubmit}
         className="mx-4 flex max-w-md flex-1 items-center gap-2 rounded-full bg-bg/45 px-3.5 py-1.5 ring-1 ring-border/50 transition-colors focus-within:bg-bg/70 focus-within:ring-accent/50"
       >

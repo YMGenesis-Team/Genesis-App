@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useShallow } from "zustand/react/shallow";
 import {
   Check,
@@ -69,23 +70,67 @@ export function EqPopoverButton({ direction = "up" }: EqPopoverButtonProps) {
   const [, setTick] = useState(0);
   const isMobile = useIsMobile();
   const containerRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+  const [posStyle, setPosStyle] = useState<{
+    top?: number;
+    bottom?: number;
+    right: number;
+    maxHeight: number;
+  }>({
+    bottom: 84,
+    right: 16,
+    maxHeight: 520,
+  });
+
+  const updatePos = useCallback(() => {
+    const rect = buttonRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const openDown = direction === "down" || rect.top < 360;
+    if (openDown) {
+      setPosStyle({
+        top: rect.bottom + 10,
+        right: Math.max(8, window.innerWidth - rect.right),
+        maxHeight: Math.max(200, window.innerHeight - rect.bottom - 20),
+      });
+    } else {
+      setPosStyle({
+        bottom: Math.max(8, window.innerHeight - rect.top + 10),
+        right: Math.max(8, window.innerWidth - rect.right),
+        maxHeight: Math.max(200, rect.top - 20),
+      });
+    }
+  }, [direction]);
 
   useEffect(() => {
     if (!open) return;
     if (!isMobile) {
+      updatePos();
       void audioEngine.listAudioOutputs().then(setOutputs);
     }
     const onDown = (e: MouseEvent) => {
+      const target = e.target as Node;
       if (
-        containerRef.current &&
-        !containerRef.current.contains(e.target as Node)
+        buttonRef.current?.contains(target) ||
+        popoverRef.current?.contains(target) ||
+        containerRef.current?.contains(target)
       ) {
-        setOpen(false);
+        return;
       }
+      setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
     };
     window.addEventListener("mousedown", onDown);
-    return () => window.removeEventListener("mousedown", onDown);
-  }, [open, isMobile]);
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("resize", updatePos);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("resize", updatePos);
+    };
+  }, [open, isMobile, updatePos]);
 
   useEffect(() => {
     if (!open || sleepTimerMode !== "countdown") return;
@@ -272,6 +317,7 @@ export function EqPopoverButton({ direction = "up" }: EqPopoverButtonProps) {
   return (
     <div ref={containerRef} className="relative flex items-center">
       <button
+        ref={buttonRef}
         aria-label={t("player.kachestvo_potoka_arg0", { arg0: qualityLabel })}
         title={t("player.zvuk_i_potok_arg0", { arg0: qualityLabel })}
         onClick={() => setOpen((v) => !v)}
@@ -295,14 +341,17 @@ export function EqPopoverButton({ direction = "up" }: EqPopoverButtonProps) {
           {panelBody}
         </BottomSheet>
       ) : (
-        open && (
+        open &&
+        typeof document !== "undefined" &&
+        createPortal(
           <div
-            className={`animate-overlay-enter absolute right-0 z-50 w-72 rounded-2xl bg-bg/92 p-2.5 shadow-2xl ring-1 ring-border-strong backdrop-blur-xl ${
-              direction === "up" ? "bottom-10" : "top-10"
-            }`}
+            ref={popoverRef}
+            style={posStyle}
+            className="animate-overlay-enter fixed z-[110] w-72 overflow-y-auto rounded-2xl bg-bg/95 p-2.5 shadow-2xl ring-1 ring-border-strong backdrop-blur-xl"
           >
             {panelBody}
-          </div>
+          </div>,
+          document.body,
         )
       )}
     </div>
