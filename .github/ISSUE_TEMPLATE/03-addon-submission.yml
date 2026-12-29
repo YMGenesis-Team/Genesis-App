@@ -1,0 +1,77 @@
+name: "Добавить аддон в официальный каталог"
+description: "Заявка на публикацию вашего аддона в каталоге Genesis"
+title: "[Каталог аддонов] "
+labels: ["аддоны", "на проверке"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Перед подачей заявки убедитесь, что аддон соответствует спецификации [ADDONS.md](https://github.com/YMGenesis-Team/Genesis-App/blob/main/docs/ADDONS.md).
+
+  - type: input
+    id: addon_name_id
+    attributes:
+      label: "Название и ID аддона"
+      description: "ID должен совпадать с полем `id` в `manifest.json`."
+      placeholder: "Например: My Cool Addon (`my-cool-addon`)"
+    validations:
+      required: true
+
+  - type: input
+    id: repo_url
+    attributes:
+      label: "Ссылка на GitHub-репозиторий"
+      placeholder: "https://github.com/username/my-genesis-addon"
+    validations:
+      required: true
+
+  - type: input
+    id: release_url
+    attributes:
+      label: "Ссылка на релиз с `.gaddon` / `.zip`"
+      placeholder: "https://github.com/username/my-genesis-addon/releases/latest"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: "Поддерживаемые платформы"
+      options:
+        - "both (Windows и Android)"
+        - "windows (Только ПК)"
+        - "android (Только Android)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: "Краткое описание на русском"
+      description: "Этот текст может использоваться в карточке каталога."
+      placeholder: "Что делает аддон и зачем он нужен пользователю?"
+    validations:
+      required: true
+
+  - type: textarea
+    id: permissions
+    attributes:
+      label: "Список `permissions` и `networkDomains`"
+      description: "Перечислите точные значения из `manifest.json`."
+      placeholder: |
+        permissions: ["ui.css", "ui.settings"]
+        networkDomains: []
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: "Чеклист соответствия"
+      options:
+        - label: "Аддон использует Addon API v1 (`apiVersion: 1`) и изолированный sandbox"
+          required: true
+        - label: "Аддон не запрашивает и не пытается получить OAuth-токен Яндекс Музыки"
+          required: true
+        - label: "Интерфейс корректно выглядит в тёмной и светлой теме"
+          required: true

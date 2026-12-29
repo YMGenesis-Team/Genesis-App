@@ -1,0 +1,38 @@
+name: "Ошибка перевода или опечатка"
+description: "Неточный перевод, обрезанный текст или опечатка в интерфейсе"
+title: "[Локализация] "
+labels: ["локализация", "на проверке"]
+body:
+  - type: dropdown
+    id: lang
+    attributes:
+      label: "Язык"
+      options:
+        - "Русский (ru)"
+        - "English (en)"
+        - "Другой"
+    validations:
+      required: true
+
+  - type: input
+    id: location
+    attributes:
+      label: "Экран или раздел"
+      placeholder: "Например: Настройки → Звук → Эквалайзер"
+    validations:
+      required: true
+
+  - type: textarea
+    id: current_vs_suggested
+    attributes:
+      label: "Текущий текст и предложенное исправление"
+      placeholder: |
+        Сейчас: ...
+        Лучше: ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: screenshot
+    attributes:
+      label: "Скриншот (если текст обрезается или накладывается)"
