@@ -293,6 +293,105 @@ mod win_autostart {
     }
 }
 
+#[cfg(target_os = "linux")]
+mod linux_autostart {
+    use super::AutostartStatusDto;
+    use std::path::PathBuf;
+
+    const DESKTOP_FILE_NAME: &str = "app.genesis.yandexmusic.desktop";
+
+    fn autostart_path() -> Option<PathBuf> {
+        let base = std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+        Some(base.join("autostart").join(DESKTOP_FILE_NAME))
+    }
+
+    fn resolve_exec_path() -> Result<String, String> {
+        if let Ok(appimage) = std::env::var("APPIMAGE") {
+            let trimmed = appimage.trim();
+            if !trimmed.is_empty() {
+                return Ok(trimmed.to_string());
+            }
+        }
+        let exe = std::env::current_exe()
+            .map_err(|e| format!("Не удалось определить путь к исполняемому файлу: {e}"))?;
+        Ok(exe.display().to_string())
+    }
+
+    pub fn get_status() -> AutostartStatusDto {
+        let Some(path) = autostart_path() else {
+            return AutostartStatusDto {
+                enabled: false,
+                minimized: false,
+            };
+        };
+        let Ok(content) = std::fs::read_to_string(&path) else {
+            return AutostartStatusDto {
+                enabled: false,
+                minimized: false,
+            };
+        };
+        let hidden = content.lines().any(|line| {
+            let t = line.trim();
+            t.eq_ignore_ascii_case("Hidden=true")
+        });
+        if hidden {
+            return AutostartStatusDto {
+                enabled: false,
+                minimized: false,
+            };
+        }
+        let exec_line = content
+            .lines()
+            .find(|line| line.trim_start().starts_with("Exec="))
+            .unwrap_or("");
+        AutostartStatusDto {
+            enabled: !exec_line.trim().is_empty(),
+            minimized: exec_line.contains("--minimized"),
+        }
+    }
+
+    pub fn set_status(enabled: bool, minimized: bool) -> Result<AutostartStatusDto, String> {
+        let path = autostart_path()
+            .ok_or_else(|| "Не удалось определить каталог автозапуска XDG".to_string())?;
+
+        if !enabled {
+            if let Err(err) = std::fs::remove_file(&path) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    return Err(format!("Не удалось удалить файл автозапуска: {err}"));
+                }
+            }
+            return Ok(AutostartStatusDto {
+                enabled: false,
+                minimized,
+            });
+        }
+
+        let exec_path = resolve_exec_path()?;
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("Не удалось создать каталог автозапуска: {e}"))?;
+        }
+        let exec_line = if minimized {
+            format!("\"{exec_path}\" --minimized")
+        } else {
+            format!("\"{exec_path}\"")
+        };
+        let content = format!(
+            "[Desktop Entry]\n\
+             Type=Application\n\
+             Name=Genesis\n\
+             Exec={exec_line}\n\
+             Terminal=false\n\
+             X-GNOME-Autostart-enabled=true\n"
+        );
+        std::fs::write(&path, content)
+            .map_err(|e| format!("Не удалось записать файл автозапуска: {e}"))?;
+        Ok(AutostartStatusDto { enabled, minimized })
+    }
+}
+
 #[tauri::command]
 pub async fn set_tray_behavior(
     state: tauri::State<'_, TrayState>,
@@ -308,7 +407,11 @@ pub async fn get_autostart_status() -> Result<AutostartStatusDto, String> {
     {
         Ok(win_autostart::get_status())
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "linux")]
+    {
+        Ok(linux_autostart::get_status())
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     {
         Ok(AutostartStatusDto {
             enabled: false,
@@ -326,7 +429,11 @@ pub async fn set_autostart_status(
     {
         win_autostart::set_status(enabled, minimized)
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "linux")]
+    {
+        linux_autostart::set_status(enabled, minimized)
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     {
         Ok(AutostartStatusDto { enabled, minimized })
     }

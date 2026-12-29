@@ -142,6 +142,36 @@ fn build_web_release(tag: String) -> GitHubRelease {
                 name: "yandex-music-genesis-signed.apk.sha256".to_string(),
                 browser_download_url: format!("{dl_base}/yandex-music-genesis-signed.apk.sha256"),
             },
+            GitHubAsset {
+                name: "yandex-music-genesis-linux-x86_64.AppImage".to_string(),
+                browser_download_url: format!("{dl_base}/yandex-music-genesis-linux-x86_64.AppImage"),
+            },
+            GitHubAsset {
+                name: "yandex-music-genesis-linux-x86_64.AppImage.sha256".to_string(),
+                browser_download_url: format!(
+                    "{dl_base}/yandex-music-genesis-linux-x86_64.AppImage.sha256"
+                ),
+            },
+            GitHubAsset {
+                name: "yandex-music-genesis-linux-amd64.deb".to_string(),
+                browser_download_url: format!("{dl_base}/yandex-music-genesis-linux-amd64.deb"),
+            },
+            GitHubAsset {
+                name: "yandex-music-genesis-linux-amd64.deb.sha256".to_string(),
+                browser_download_url: format!(
+                    "{dl_base}/yandex-music-genesis-linux-amd64.deb.sha256"
+                ),
+            },
+            GitHubAsset {
+                name: "yandex-music-genesis-linux-x86_64.rpm".to_string(),
+                browser_download_url: format!("{dl_base}/yandex-music-genesis-linux-x86_64.rpm"),
+            },
+            GitHubAsset {
+                name: "yandex-music-genesis-linux-x86_64.rpm.sha256".to_string(),
+                browser_download_url: format!(
+                    "{dl_base}/yandex-music-genesis-linux-x86_64.rpm.sha256"
+                ),
+            },
         ],
     }
 }
@@ -475,6 +505,60 @@ fn sanitize_path_segment(raw: &str) -> String {
     }
 }
 
+fn pick_linux_asset(
+    assets: &[GitHubAsset],
+    prefer_appimage: bool,
+    has_dpkg: bool,
+    has_rpm: bool,
+) -> Option<&GitHubAsset> {
+    let find_appimage = || {
+        assets
+            .iter()
+            .find(|a| a.name.eq_ignore_ascii_case("yandex-music-genesis-linux-x86_64.AppImage"))
+            .or_else(|| {
+                assets
+                    .iter()
+                    .find(|a| a.name.to_ascii_lowercase().ends_with(".appimage"))
+            })
+    };
+    let find_deb = || {
+        assets
+            .iter()
+            .find(|a| a.name.eq_ignore_ascii_case("yandex-music-genesis-linux-amd64.deb"))
+            .or_else(|| {
+                assets
+                    .iter()
+                    .find(|a| a.name.to_ascii_lowercase().ends_with(".deb"))
+            })
+    };
+    let find_rpm = || {
+        assets
+            .iter()
+            .find(|a| a.name.eq_ignore_ascii_case("yandex-music-genesis-linux-x86_64.rpm"))
+            .or_else(|| {
+                assets
+                    .iter()
+                    .find(|a| a.name.to_ascii_lowercase().ends_with(".rpm"))
+            })
+    };
+
+    if prefer_appimage {
+        if let Some(a) = find_appimage() {
+            return Some(a);
+        }
+    } else if has_dpkg {
+        if let Some(a) = find_deb() {
+            return Some(a);
+        }
+    } else if has_rpm {
+        if let Some(a) = find_rpm() {
+            return Some(a);
+        }
+    }
+
+    find_appimage().or_else(find_deb).or_else(find_rpm)
+}
+
 fn select_platform_asset(assets: &[GitHubAsset]) -> Option<(&GitHubAsset, Option<&GitHubAsset>)> {
     let primary = if cfg!(target_os = "windows") {
         assets
@@ -495,6 +579,14 @@ fn select_platform_asset(assets: &[GitHubAsset]) -> Option<(&GitHubAsset, Option
                     .iter()
                     .find(|a| a.name.to_ascii_lowercase().ends_with(".apk"))
             })?
+    } else if cfg!(target_os = "linux") {
+        let prefer_appimage = std::env::var("APPIMAGE")
+            .ok()
+            .map(|s| !s.trim().is_empty())
+            .unwrap_or(false);
+        let has_dpkg = Path::new("/usr/bin/dpkg").exists();
+        let has_rpm = Path::new("/usr/bin/rpm").exists();
+        pick_linux_asset(assets, prefer_appimage, has_dpkg, has_rpm)?
     } else {
         return None;
     };
@@ -1342,10 +1434,84 @@ impl UpdateManager {
             return Err("Ссылка на обновление недоступна".to_string());
         }
 
-        #[cfg(not(any(target_os = "windows", target_os = "android")))]
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            use tauri::Manager;
+            use tauri_plugin_opener::OpenerExt;
+
+            let downloaded = self.downloaded_file.read().await.clone().filter(|p| p.exists());
+            let appimage_target = std::env::var("APPIMAGE")
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+
+            if let (Some(new_path), Some(target_appimage)) = (downloaded.as_ref(), appimage_target) {
+                let is_appimage_file = new_path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|e| e.eq_ignore_ascii_case("appimage"))
+                    .unwrap_or(false);
+                if is_appimage_file {
+                    if let Ok(meta) = std::fs::metadata(new_path) {
+                        let mut perms = meta.permissions();
+                        perms.set_mode(0o755);
+                        let _ = std::fs::set_permissions(new_path, perms);
+                    }
+                    if self
+                        .pending_install_spawned
+                        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                        .is_err()
+                    {
+                        return Ok(());
+                    }
+                    if let Err(err) =
+                        spawn_linux_appimage_updater(new_path, Path::new(&target_appimage), relaunch)
+                    {
+                        self.pending_install_spawned.store(false, Ordering::SeqCst);
+                        return Err(err);
+                    }
+                    if relaunch {
+                        let tray_state = app.state::<crate::tray::TrayState>();
+                        tray_state.allow_exit.store(true, Ordering::SeqCst);
+                        app.state::<crate::discord_rpc::DiscordRpcState>()
+                            .shutdown();
+                        if let Some(hud_win) =
+                            app.get_webview_window(crate::hotkey_hud::HOTKEY_HUD_WINDOW_LABEL)
+                        {
+                            let _ = hud_win.destroy();
+                        }
+                        app.exit(0);
+                    }
+                    return Ok(());
+                }
+            }
+
+            if let Some(path) = downloaded {
+                let path_str = path.to_string_lossy().to_string();
+                if app.opener().open_path(&path_str, None::<&str>).is_ok() {
+                    return Ok(());
+                }
+            }
+            if let Some(url) = self.download_url.read().await.clone() {
+                app.opener()
+                    .open_url(&url, None::<&str>)
+                    .map_err(|e| format!("Не удалось открыть файл обновления: {e}"))?;
+                return Ok(());
+            }
+            if let Some(url) = self.state.read().await.release_url.clone() {
+                app.opener()
+                    .open_url(&url, None::<&str>)
+                    .map_err(|e| format!("Не удалось открыть страницу релиза: {e}"))?;
+                return Ok(());
+            }
+            return Err("Ссылка на обновление недоступна".to_string());
+        }
+
+        #[cfg(not(any(target_os = "windows", target_os = "android", target_os = "linux")))]
         {
             let _ = (app, relaunch);
-            Err("Автообновление поддерживается на Windows и Android".to_string())
+            Err("Автообновление поддерживается на Windows, Linux и Android".to_string())
         }
     }
 
@@ -1370,7 +1536,93 @@ impl UpdateManager {
             }
             let _ = spawn_windows_installer_script(&self.updates_dir, path, false);
         }
+
+        #[cfg(target_os = "linux")]
+        {
+            let Ok(appimage_target) = std::env::var("APPIMAGE") else {
+                return;
+            };
+            let target = appimage_target.trim();
+            if target.is_empty() {
+                return;
+            }
+            let Ok(guard) = self.downloaded_file.try_read() else {
+                return;
+            };
+            let Some(ref path) = *guard else {
+                return;
+            };
+            if !path.exists() {
+                return;
+            }
+            let is_appimage_file = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.eq_ignore_ascii_case("appimage"))
+                .unwrap_or(false);
+            if !is_appimage_file {
+                return;
+            }
+            if self
+                .pending_install_spawned
+                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                .is_err()
+            {
+                return;
+            }
+            let _ = spawn_linux_appimage_updater(path, Path::new(target), false);
+        }
     }
+}
+
+#[cfg(target_os = "linux")]
+fn spawn_linux_appimage_updater(
+    new_file: &Path,
+    target_appimage: &Path,
+    relaunch: bool,
+) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+
+    if let Ok(meta) = std::fs::metadata(new_file) {
+        let mut perms = meta.permissions();
+        perms.set_mode(0o755);
+        let _ = std::fs::set_permissions(new_file, perms);
+    }
+
+    let pid = std::process::id();
+    let relaunch_flag = if relaunch { "1" } else { "0" };
+    let script = r#"
+PID="$1"
+SRC="$2"
+DST="$3"
+RELAUNCH="$4"
+i=0
+while kill -0 "$PID" 2>/dev/null && [ "$i" -lt 60 ]; do
+  sleep 0.25
+  i=$((i + 1))
+done
+if mv -f "$SRC" "$DST" 2>/dev/null; then
+  chmod +x "$DST" 2>/dev/null || true
+elif cp -f "$SRC" "$DST" 2>/dev/null; then
+  chmod +x "$DST" 2>/dev/null || true
+  rm -f "$SRC" 2>/dev/null || true
+fi
+if [ "$RELAUNCH" = "1" ]; then
+  nohup "$DST" >/dev/null 2>&1 &
+fi
+"#;
+
+    std::process::Command::new("sh")
+        .arg("-c")
+        .arg(script)
+        .arg("genesis-updater")
+        .arg(pid.to_string())
+        .arg(new_file)
+        .arg(target_appimage)
+        .arg(relaunch_flag)
+        .spawn()
+        .map_err(|e| format!("Не удалось запустить обновление AppImage: {e}"))?;
+    Ok(())
 }
 
 #[cfg(target_os = "windows")]
@@ -1685,5 +1937,53 @@ mod tests {
         ];
         let picked = pick_best_release(candidates, "1.20.0", true).unwrap();
         assert_eq!(picked.tag_name, "v1.19.1-alpha.7");
+    }
+
+    fn mock_linux_assets() -> Vec<GitHubAsset> {
+        vec![
+            GitHubAsset {
+                name: "yandex-music-genesis-linux-x86_64.AppImage".to_string(),
+                browser_download_url: "https://example.com/app.AppImage".to_string(),
+            },
+            GitHubAsset {
+                name: "yandex-music-genesis-linux-amd64.deb".to_string(),
+                browser_download_url: "https://example.com/app.deb".to_string(),
+            },
+            GitHubAsset {
+                name: "yandex-music-genesis-linux-x86_64.rpm".to_string(),
+                browser_download_url: "https://example.com/app.rpm".to_string(),
+            },
+        ]
+    }
+
+    #[test]
+    fn pick_linux_asset_prefers_appimage_when_running_as_appimage() {
+        let assets = mock_linux_assets();
+        let picked = pick_linux_asset(&assets, true, true, true).unwrap();
+        assert_eq!(picked.name, "yandex-music-genesis-linux-x86_64.AppImage");
+    }
+
+    #[test]
+    fn pick_linux_asset_prefers_deb_when_dpkg_present() {
+        let assets = mock_linux_assets();
+        let picked = pick_linux_asset(&assets, false, true, false).unwrap();
+        assert_eq!(picked.name, "yandex-music-genesis-linux-amd64.deb");
+    }
+
+    #[test]
+    fn pick_linux_asset_prefers_rpm_when_rpm_present() {
+        let assets = mock_linux_assets();
+        let picked = pick_linux_asset(&assets, false, false, true).unwrap();
+        assert_eq!(picked.name, "yandex-music-genesis-linux-x86_64.rpm");
+    }
+
+    #[test]
+    fn pick_linux_asset_falls_back_to_available_format() {
+        let only_deb = vec![GitHubAsset {
+            name: "Genesis_1.22.0_amd64.deb".to_string(),
+            browser_download_url: "https://example.com/app.deb".to_string(),
+        }];
+        let picked = pick_linux_asset(&only_deb, true, false, false).unwrap();
+        assert_eq!(picked.name, "Genesis_1.22.0_amd64.deb");
     }
 }

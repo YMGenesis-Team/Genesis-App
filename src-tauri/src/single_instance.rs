@@ -179,7 +179,170 @@ mod imp {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+mod imp {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::{UnixListener, UnixStream};
+    use std::path::PathBuf;
+    use std::sync::{Mutex, OnceLock};
+    use std::time::Duration;
+
+    use tauri::Emitter;
+
+    const SOCKET_NAME: &str = "app.genesis.yandexmusic.sock";
+    const DESKTOP_FILE_NAME: &str = "app.genesis.yandexmusic.desktop";
+
+    static LISTENER: OnceLock<Mutex<Option<UnixListener>>> = OnceLock::new();
+    static INITIAL_DEEPLINK: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+
+    fn socket_path() -> PathBuf {
+        if let Some(runtime_dir) = std::env::var_os("XDG_RUNTIME_DIR") {
+            return PathBuf::from(runtime_dir).join(SOCKET_NAME);
+        }
+        std::env::temp_dir().join(SOCKET_NAME)
+    }
+
+    fn find_deeplink_arg() -> Option<String> {
+        std::env::args().skip(1).find(|arg| {
+            let low = arg.to_ascii_lowercase();
+            low.starts_with("ymgenesis://")
+                || low.starts_with("yandexmusic://")
+                || low.contains("genesis.ikuza.space/jam")
+        })
+    }
+
+    fn register_protocol_handler() {
+        let appimage_env = std::env::var("APPIMAGE")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+
+        let Some(data_dir) = std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
+        else {
+            return;
+        };
+
+        let apps_dir = data_dir.join("applications");
+        let desktop_path = apps_dir.join(DESKTOP_FILE_NAME);
+
+        // Only create/update handler when running from AppImage or when missing.
+        if appimage_env.is_none() && desktop_path.exists() {
+            return;
+        }
+
+        let exec_path = if let Some(appimage) = appimage_env {
+            appimage
+        } else if let Ok(exe) = std::env::current_exe() {
+            exe.to_string_lossy().into_owned()
+        } else {
+            return;
+        };
+
+        if std::fs::create_dir_all(&apps_dir).is_err() {
+            return;
+        }
+
+        let content = format!(
+            "[Desktop Entry]\n\
+             Type=Application\n\
+             Name=Genesis\n\
+             Exec=\"{exec_path}\" %u\n\
+             Terminal=false\n\
+             Categories=AudioVideo;Audio;Player;\n\
+             MimeType=x-scheme-handler/ymgenesis;\n\
+             StartupWMClass=Genesis\n"
+        );
+        if std::fs::write(&desktop_path, content).is_ok() {
+            let _ = std::process::Command::new("xdg-mime")
+                .args(["default", DESKTOP_FILE_NAME, "x-scheme-handler/ymgenesis"])
+                .status();
+        }
+    }
+
+    pub fn acquire_or_exit() {
+        let path = socket_path();
+        let deeplink = find_deeplink_arg();
+
+        if let Ok(mut stream) = UnixStream::connect(&path) {
+            let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+            let msg = match deeplink {
+                Some(url) => format!("LINK:{}\n", url.trim()),
+                None => "REVEAL\n".to_string(),
+            };
+            let _ = stream.write_all(msg.as_bytes());
+            let _ = stream.flush();
+            std::process::exit(0);
+        }
+
+        // Remove stale socket file if previous instance crashed.
+        if let Err(err) = std::fs::remove_file(&path) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                return;
+            }
+        }
+
+        if let Ok(listener) = UnixListener::bind(&path) {
+            let _ = LISTENER.set(Mutex::new(Some(listener)));
+        }
+        if let Some(url) = deeplink {
+            let _ = INITIAL_DEEPLINK.set(Mutex::new(Some(url)));
+        }
+
+        register_protocol_handler();
+    }
+
+    pub fn start_reveal_listener(app: tauri::AppHandle) {
+        if let Some(initial) = INITIAL_DEEPLINK
+            .get()
+            .and_then(|m| m.lock().ok())
+            .and_then(|mut g| g.take())
+        {
+            let handle = app.clone();
+            let _ = std::thread::Builder::new()
+                .name("initial-deeplink".to_string())
+                .spawn(move || {
+                    std::thread::sleep(Duration::from_millis(1200));
+                    let _ = handle.emit("genesis-deep-link", initial);
+                });
+        }
+
+        let listener_opt = LISTENER
+            .get()
+            .and_then(|m| m.lock().ok())
+            .and_then(|mut g| g.take());
+
+        let Some(listener) = listener_opt else {
+            return;
+        };
+
+        let _ = std::thread::Builder::new()
+            .name("single-instance-reveal".to_string())
+            .spawn(move || {
+                for stream in listener.incoming().flatten() {
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                    let mut reader = BufReader::new(stream);
+                    let mut line = String::new();
+                    let _ = reader.read_line(&mut line);
+                    crate::tray::reveal_main_window(&app);
+                    if let Some(raw_url) = line.trim().strip_prefix("LINK:") {
+                        let url = raw_url.trim();
+                        if !url.is_empty() {
+                            let _ = app.emit("genesis-deep-link", url.to_string());
+                        }
+                    }
+                }
+            });
+    }
+
+    pub fn release() {
+        let path = socket_path();
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 mod imp {
     pub fn acquire_or_exit() {}
     pub fn start_reveal_listener(_app: tauri::AppHandle) {}
