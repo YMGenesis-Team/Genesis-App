@@ -3185,6 +3185,7 @@ async fn send_wave_feedback(
 pub fn run() {
     single_instance::acquire_or_exit();
     let boot_priority_flags = priority::init_webview2_env_before_builder();
+    priority::init_linux_webkit_env_before_builder();
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .setup(move |app| {

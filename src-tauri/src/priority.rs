@@ -50,6 +50,21 @@ impl PriorityState {
     }
 }
 
+pub fn init_linux_webkit_env_before_builder() {
+    #[cfg(target_os = "linux")]
+    {
+        if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_some() {
+            return;
+        }
+        let has_wayland = std::env::var_os("WAYLAND_DISPLAY")
+            .map(|v| !v.is_empty())
+            .unwrap_or(false);
+        if has_wayland && Path::new("/dev/nvidia0").exists() {
+            std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+        }
+    }
+}
+
 pub fn init_webview2_env_before_builder() -> bool {
     #[cfg(target_os = "windows")]
     {
