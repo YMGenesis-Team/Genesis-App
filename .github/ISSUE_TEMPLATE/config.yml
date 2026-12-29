@@ -1,0 +1,17 @@
+blank_issues_enabled: false
+contact_links:
+  - name: "Документация и FAQ"
+    url: "https://genesis.ikuza.space/docs"
+    about: "Инструкции по установке, настройке и частые вопросы по Genesis."
+  - name: "Разработка аддонов (API v1)"
+    url: "https://github.com/YMGenesis-Team/Genesis-App/blob/main/docs/ADDONS.md"
+    about: "Спецификация Addon SDK и руководство по созданию своих расширений."
+  - name: "Проблемы с официальным аддоном Betterify"
+    url: "https://github.com/YMGenesis-Team/Genesis-Betterify/issues/new/choose"
+    about: "Баги и идеи по макету «Островки», сайдбару, нижнему плееру и режиму «Нуар»."
+  - name: "Проблемы с официальным аддоном Genius"
+    url: "https://github.com/YMGenesis-Team/Genesis-GENIUS/issues/new/choose"
+    about: "Ошибки авторизации Genius, текстов, аннотаций и поиска треков."
+  - name: "Проблемы с официальным аддоном OYD"
+    url: "https://github.com/YMGenesis-Team/Genesis-OYD/issues/new/choose"
+    about: "Ошибки подмены иконок и обложки «Мне нравится» из Яндекс Музыки."
