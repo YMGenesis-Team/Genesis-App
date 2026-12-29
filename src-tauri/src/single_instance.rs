@@ -1,3 +1,44 @@
+pub fn normalize_gaddon_arg(arg: &str) -> Option<String> {
+    let trimmed = arg.trim().trim_matches('"').trim();
+    if trimmed.is_empty() || trimmed.starts_with('-') {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("file://") {
+        let parsed = url::Url::parse(trimmed).ok()?;
+        let path = parsed.to_file_path().ok()?;
+        let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+        if ext == "gaddon" {
+            return Some(path.to_string_lossy().into_owned());
+        }
+        return None;
+    }
+    if lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("ymgenesis://")
+        || lower.starts_with("yandexmusic://")
+    {
+        return None;
+    }
+    if lower.ends_with(".gaddon") {
+        return Some(trimmed.to_string());
+    }
+    None
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+fn find_gaddon_args() -> Vec<String> {
+    let mut out = Vec::new();
+    for arg in std::env::args().skip(1) {
+        if let Some(p) = normalize_gaddon_arg(&arg) {
+            if !out.iter().any(|existing: &String| existing.eq_ignore_ascii_case(&p)) {
+                out.push(p);
+            }
+        }
+    }
+    out
+}
+
 #[cfg(windows)]
 mod imp {
     use std::ffi::OsStr;
@@ -5,12 +46,14 @@ mod imp {
     use std::path::PathBuf;
     use std::ptr::null;
     use std::sync::atomic::{AtomicIsize, Ordering};
+    use std::sync::{Mutex, OnceLock};
 
     use tauri::Emitter;
+    use windows::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_FLUSH};
     use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, WAIT_OBJECT_0};
     use windows_sys::Win32::System::Registry::{
-        RegCloseKey, RegCreateKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_WRITE,
-        REG_SZ,
+        RegCloseKey, RegCreateKeyExW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY,
+        HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_SZ,
     };
     use windows_sys::Win32::System::Threading::{
         CreateEventW, CreateMutexW, OpenEventW, ReleaseMutex, SetEvent, WaitForSingleObject,
@@ -21,6 +64,11 @@ mod imp {
     const EVENT_NAME: &str = "Local\\app.genesis.yandexmusic.reveal";
 
     static MUTEX_HANDLE: AtomicIsize = AtomicIsize::new(0);
+    static PENDING_GADDON_FILES: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
+
+    fn pending_gaddon_store() -> &'static Mutex<Vec<String>> {
+        PENDING_GADDON_FILES.get_or_init(|| Mutex::new(Vec::new()))
+    }
 
     fn to_wide(s: &str) -> Vec<u16> {
         OsStr::new(s).encode_wide().chain(Some(0)).collect()
@@ -28,6 +76,10 @@ mod imp {
 
     fn deeplink_file_path() -> PathBuf {
         std::env::temp_dir().join("genesis-deeplink.txt")
+    }
+
+    fn gaddon_file_path() -> PathBuf {
+        std::env::temp_dir().join("genesis-open-gaddon.txt")
     }
 
     fn find_deeplink_arg() -> Option<String> {
@@ -55,7 +107,93 @@ mod imp {
         }
     }
 
-    fn reg_set_default_str(subkey: &str, value_name: Option<&str>, data: &str) {
+    fn write_pending_gaddon_files(files: &[String]) {
+        if files.is_empty() {
+            return;
+        }
+        let path = gaddon_file_path();
+        let mut combined: Vec<String> = std::fs::read_to_string(&path)
+            .ok()
+            .map(|raw| {
+                raw.lines()
+                    .map(|l| l.trim().to_string())
+                    .filter(|l| !l.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
+        for f in files {
+            if !combined.iter().any(|existing| existing.eq_ignore_ascii_case(f)) {
+                combined.push(f.clone());
+            }
+        }
+        let _ = std::fs::write(&path, combined.join("\n"));
+    }
+
+    fn take_pending_gaddon_files_from_disk() -> Vec<String> {
+        let path = gaddon_file_path();
+        let Ok(raw) = std::fs::read_to_string(&path) else {
+            return Vec::new();
+        };
+        let _ = std::fs::remove_file(&path);
+        raw.lines()
+            .filter_map(super::normalize_gaddon_arg)
+            .collect()
+    }
+
+    fn reg_read_str(subkey: &str, value_name: Option<&str>) -> Option<String> {
+        unsafe {
+            let subkey_w = to_wide(subkey);
+            let mut hkey: HKEY = std::ptr::null_mut();
+            let status = RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                subkey_w.as_ptr(),
+                0,
+                KEY_READ,
+                &mut hkey,
+            );
+            if status != 0 || hkey.is_null() {
+                return None;
+            }
+            let name_w = value_name.map(to_wide);
+            let name_ptr = name_w.as_ref().map(|v| v.as_ptr()).unwrap_or(null());
+            let mut data_type: u32 = 0;
+            let mut byte_len: u32 = 0;
+            let probe = RegQueryValueExW(
+                hkey,
+                name_ptr,
+                std::ptr::null_mut(),
+                &mut data_type,
+                std::ptr::null_mut(),
+                &mut byte_len,
+            );
+            if probe != 0 || byte_len == 0 {
+                let _ = RegCloseKey(hkey);
+                return None;
+            }
+            let mut buf: Vec<u16> = vec![0u16; (byte_len as usize + 1) / 2];
+            let res = RegQueryValueExW(
+                hkey,
+                name_ptr,
+                std::ptr::null_mut(),
+                &mut data_type,
+                buf.as_mut_ptr() as *mut u8,
+                &mut byte_len,
+            );
+            let _ = RegCloseKey(hkey);
+            if res != 0 {
+                return None;
+            }
+            while buf.last() == Some(&0) {
+                buf.pop();
+            }
+            Some(String::from_utf16_lossy(&buf))
+        }
+    }
+
+    fn reg_set_default_str(subkey: &str, value_name: Option<&str>, data: &str) -> bool {
+        if reg_read_str(subkey, value_name).as_deref() == Some(data) {
+            return false;
+        }
         unsafe {
             let subkey_w = to_wide(subkey);
             let mut hkey: HKEY = std::ptr::null_mut();
@@ -71,7 +209,7 @@ mod imp {
                 std::ptr::null_mut(),
             );
             if status != 0 || hkey.is_null() {
-                return;
+                return false;
             }
             let name_w = value_name.map(to_wide);
             let name_ptr = name_w.as_ref().map(|v| v.as_ptr()).unwrap_or(null());
@@ -86,6 +224,7 @@ mod imp {
                 byte_len,
             );
             let _ = RegCloseKey(hkey);
+            true
         }
     }
 
@@ -104,12 +243,83 @@ mod imp {
         );
     }
 
+    pub fn register_gaddon_file_association() {
+        let Ok(exe) = std::env::current_exe() else {
+            return;
+        };
+        let exe_str = exe.to_string_lossy();
+        let command = format!("\"{exe_str}\" \"%1\"");
+        let icon_value = exe
+            .parent()
+            .and_then(|dir| {
+                let candidate1 = dir.join("icons").join("gaddon.ico");
+                if candidate1.is_file() {
+                    return Some(candidate1);
+                }
+                let candidate2 = dir.join("gaddon.ico");
+                if candidate2.is_file() {
+                    return Some(candidate2);
+                }
+                None
+            })
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_else(|| format!("\"{exe_str}\",0"));
+
+        let mut changed = false;
+        changed |= reg_set_default_str("Software\\Classes\\.gaddon", None, "Genesis.Addon");
+        changed |= reg_set_default_str(
+            "Software\\Classes\\.gaddon",
+            Some("Content Type"),
+            "application/x-genesis-addon",
+        );
+        changed |= reg_set_default_str(
+            "Software\\Classes\\.gaddon\\OpenWithProgids",
+            Some("Genesis.Addon"),
+            "",
+        );
+        changed |= reg_set_default_str(
+            "Software\\Classes\\Genesis.Addon",
+            None,
+            "Genesis Addon Package",
+        );
+        changed |= reg_set_default_str(
+            "Software\\Classes\\Genesis.Addon\\DefaultIcon",
+            None,
+            &icon_value,
+        );
+        changed |= reg_set_default_str(
+            "Software\\Classes\\Genesis.Addon\\shell",
+            None,
+            "open",
+        );
+        changed |= reg_set_default_str(
+            "Software\\Classes\\Genesis.Addon\\shell\\open",
+            None,
+            "Open with Genesis",
+        );
+        changed |= reg_set_default_str(
+            "Software\\Classes\\Genesis.Addon\\shell\\open\\command",
+            None,
+            &command,
+        );
+
+        if changed {
+            unsafe {
+                SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_FLUSH, None, None);
+            }
+        }
+    }
+
     pub fn acquire_or_exit() {
         let mutex_wide = to_wide(MUTEX_NAME);
         let event_wide = to_wide(EVENT_NAME);
 
         if let Some(url) = find_deeplink_arg() {
             write_pending_deeplink(&url);
+        }
+        let gaddon_files = super::find_gaddon_args();
+        if !gaddon_files.is_empty() {
+            write_pending_gaddon_files(&gaddon_files);
         }
 
         unsafe {
@@ -130,6 +340,7 @@ mod imp {
             }
         }
         register_protocol_handler();
+        register_gaddon_file_association();
     }
 
     pub fn start_reveal_listener(app: tauri::AppHandle) {
@@ -141,6 +352,17 @@ mod imp {
                     std::thread::sleep(std::time::Duration::from_millis(1200));
                     let _ = handle.emit("genesis-deep-link", url);
                 });
+        }
+
+        let initial_files = take_pending_gaddon_files_from_disk();
+        if !initial_files.is_empty() {
+            if let Ok(mut guard) = pending_gaddon_store().lock() {
+                for f in initial_files {
+                    if !guard.iter().any(|existing| existing.eq_ignore_ascii_case(&f)) {
+                        guard.push(f);
+                    }
+                }
+            }
         }
 
         let _ = std::thread::Builder::new()
@@ -159,6 +381,9 @@ mod imp {
                             if let Some(url) = take_pending_deeplink() {
                                 let _ = app.emit("genesis-deep-link", url);
                             }
+                            for file_path in take_pending_gaddon_files_from_disk() {
+                                let _ = app.emit("genesis-open-gaddon", file_path);
+                            }
                         } else {
                             break;
                         }
@@ -166,6 +391,19 @@ mod imp {
                     CloseHandle(ev);
                 }
             });
+    }
+
+    pub fn take_pending_gaddon_files() -> Vec<String> {
+        let mut out = Vec::new();
+        if let Ok(mut guard) = pending_gaddon_store().lock() {
+            out.extend(guard.drain(..));
+        }
+        for f in take_pending_gaddon_files_from_disk() {
+            if !out.iter().any(|existing| existing.eq_ignore_ascii_case(&f)) {
+                out.push(f);
+            }
+        }
+        out
     }
 
     pub fn release() {
@@ -191,9 +429,15 @@ mod imp {
 
     const SOCKET_NAME: &str = "app.genesis.yandexmusic.sock";
     const DESKTOP_FILE_NAME: &str = "app.genesis.yandexmusic.desktop";
+    const MIME_XML_NAME: &str = "app.genesis.yandexmusic-gaddon.xml";
 
     static LISTENER: OnceLock<Mutex<Option<UnixListener>>> = OnceLock::new();
     static INITIAL_DEEPLINK: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+    static PENDING_GADDON_FILES: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
+
+    fn pending_gaddon_store() -> &'static Mutex<Vec<String>> {
+        PENDING_GADDON_FILES.get_or_init(|| Mutex::new(Vec::new()))
+    }
 
     fn socket_path() -> PathBuf {
         if let Some(runtime_dir) = std::env::var_os("XDG_RUNTIME_DIR") {
@@ -224,11 +468,37 @@ mod imp {
             return;
         };
 
+        let mime_dir = data_dir.join("mime").join("packages");
+        let mime_xml_path = mime_dir.join(MIME_XML_NAME);
+        if std::fs::create_dir_all(&mime_dir).is_ok() {
+            let xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+                       <mime-info xmlns=\"http://www.freedesktop.org/standards/shared-mime-info\">\n\
+                         <mime-type type=\"application/x-genesis-addon\">\n\
+                           <comment>Genesis Addon Package</comment>\n\
+                           <glob pattern=\"*.gaddon\"/>\n\
+                         </mime-type>\n\
+                       </mime-info>\n";
+            let needs_mime_update = std::fs::read_to_string(&mime_xml_path).ok().as_deref() != Some(xml);
+            if needs_mime_update && std::fs::write(&mime_xml_path, xml).is_ok() {
+                let _ = std::process::Command::new("update-mime-database")
+                    .arg(data_dir.join("mime"))
+                    .status();
+            }
+        }
+
         let apps_dir = data_dir.join("applications");
         let desktop_path = apps_dir.join(DESKTOP_FILE_NAME);
 
-        // Only create/update handler when running from AppImage or when missing.
-        if appimage_env.is_none() && desktop_path.exists() {
+        // Only create/update handler when running from AppImage or when missing / missing gaddon mime.
+        let needs_desktop = if appimage_env.is_some() || !desktop_path.exists() {
+            true
+        } else {
+            std::fs::read_to_string(&desktop_path)
+                .ok()
+                .map(|c| !c.contains("application/x-genesis-addon"))
+                .unwrap_or(true)
+        };
+        if !needs_desktop {
             return;
         }
 
@@ -248,15 +518,18 @@ mod imp {
             "[Desktop Entry]\n\
              Type=Application\n\
              Name=Genesis\n\
-             Exec=\"{exec_path}\" %u\n\
+             Exec=\"{exec_path}\" %U\n\
              Terminal=false\n\
              Categories=AudioVideo;Audio;Player;\n\
-             MimeType=x-scheme-handler/ymgenesis;\n\
+             MimeType=x-scheme-handler/ymgenesis;application/x-genesis-addon;\n\
              StartupWMClass=Genesis\n"
         );
         if std::fs::write(&desktop_path, content).is_ok() {
             let _ = std::process::Command::new("xdg-mime")
                 .args(["default", DESKTOP_FILE_NAME, "x-scheme-handler/ymgenesis"])
+                .status();
+            let _ = std::process::Command::new("xdg-mime")
+                .args(["default", DESKTOP_FILE_NAME, "application/x-genesis-addon"])
                 .status();
         }
     }
@@ -264,14 +537,18 @@ mod imp {
     pub fn acquire_or_exit() {
         let path = socket_path();
         let deeplink = find_deeplink_arg();
+        let gaddon_files = super::find_gaddon_args();
 
         if let Ok(mut stream) = UnixStream::connect(&path) {
             let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
-            let msg = match deeplink {
-                Some(url) => format!("LINK:{}\n", url.trim()),
-                None => "REVEAL\n".to_string(),
-            };
-            let _ = stream.write_all(msg.as_bytes());
+            if let Some(url) = deeplink {
+                let _ = stream.write_all(format!("LINK:{}\n", url.trim()).as_bytes());
+            } else if gaddon_files.is_empty() {
+                let _ = stream.write_all(b"REVEAL\n");
+            }
+            for f in gaddon_files {
+                let _ = stream.write_all(format!("GADDON:{}\n", f.trim()).as_bytes());
+            }
             let _ = stream.flush();
             std::process::exit(0);
         }
@@ -288,6 +565,11 @@ mod imp {
         }
         if let Some(url) = deeplink {
             let _ = INITIAL_DEEPLINK.set(Mutex::new(Some(url)));
+        }
+        if !gaddon_files.is_empty() {
+            if let Ok(mut guard) = pending_gaddon_store().lock() {
+                guard.extend(gaddon_files);
+            }
         }
 
         register_protocol_handler();
@@ -322,18 +604,31 @@ mod imp {
             .spawn(move || {
                 for stream in listener.incoming().flatten() {
                     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-                    let mut reader = BufReader::new(stream);
-                    let mut line = String::new();
-                    let _ = reader.read_line(&mut line);
+                    let reader = BufReader::new(stream);
                     crate::tray::reveal_main_window(&app);
-                    if let Some(raw_url) = line.trim().strip_prefix("LINK:") {
-                        let url = raw_url.trim();
-                        if !url.is_empty() {
-                            let _ = app.emit("genesis-deep-link", url.to_string());
+                    for line in reader.lines().flatten() {
+                        let trimmed = line.trim();
+                        if let Some(raw_url) = trimmed.strip_prefix("LINK:") {
+                            let url = raw_url.trim();
+                            if !url.is_empty() {
+                                let _ = app.emit("genesis-deep-link", url.to_string());
+                            }
+                        } else if let Some(raw_path) = trimmed.strip_prefix("GADDON:") {
+                            if let Some(norm) = super::normalize_gaddon_arg(raw_path) {
+                                let _ = app.emit("genesis-open-gaddon", norm);
+                            }
                         }
                     }
                 }
             });
+    }
+
+    pub fn take_pending_gaddon_files() -> Vec<String> {
+        let mut out = Vec::new();
+        if let Ok(mut guard) = pending_gaddon_store().lock() {
+            out.extend(guard.drain(..));
+        }
+        out
     }
 
     pub fn release() {
@@ -346,7 +641,39 @@ mod imp {
 mod imp {
     pub fn acquire_or_exit() {}
     pub fn start_reveal_listener(_app: tauri::AppHandle) {}
+    pub fn take_pending_gaddon_files() -> Vec<String> {
+        Vec::new()
+    }
     pub fn release() {}
 }
 
-pub use imp::{acquire_or_exit, release, start_reveal_listener};
+pub use imp::{acquire_or_exit, release, start_reveal_listener, take_pending_gaddon_files};
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_gaddon_arg;
+
+    #[test]
+    fn normalizes_gaddon_cli_args() {
+        assert_eq!(
+            normalize_gaddon_arg(r#"C:\Users\me\Downloads\oyd.gaddon"#),
+            Some(r#"C:\Users\me\Downloads\oyd.gaddon"#.to_string())
+        );
+        assert_eq!(
+            normalize_gaddon_arg(r#""C:\My Addons\betterify.GADDON""#),
+            Some(r#"C:\My Addons\betterify.GADDON"#.to_string())
+        );
+        assert_eq!(normalize_gaddon_arg("--safe-mode"), None);
+        assert_eq!(normalize_gaddon_arg("ymgenesis://addon/genius/oauth"), None);
+        assert_eq!(normalize_gaddon_arg("https://example.com/a.gaddon"), None);
+        assert_eq!(normalize_gaddon_arg(r#"C:\Users\me\Downloads\archive.zip"#), None);
+        assert_eq!(normalize_gaddon_arg("   "), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn normalizes_file_url_gaddon_windows() {
+        let got = normalize_gaddon_arg("file:///C:/Users/me/Downloads/my%20addon.gaddon");
+        assert_eq!(got, Some(r#"C:\Users\me\Downloads\my addon.gaddon"#.to_string()));
+    }
+}

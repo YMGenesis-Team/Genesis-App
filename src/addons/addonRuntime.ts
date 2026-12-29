@@ -11,6 +11,7 @@ import { audioEngine, EQ_PRESETS } from "../audio/audioEngine";
 import i18n from "../i18n";
 import { useAppStore, type RepeatMode } from "../store/appStore";
 import { useAddonStore } from "./addonStore";
+import { isNewerAddonVersion } from "./addonVersion";
 import { sanitizeAddonCss } from "./cssSanitizer";
 import { AddonRateLimiter, type RateLimitCheckResult } from "./rateLimiter";
 import { buildSandboxedSrcdoc } from "./sdkBootstrap";
@@ -168,6 +169,13 @@ function trackItemFromCurrent(s: ReturnType<typeof useAppStore.getState>): Track
   };
 }
 
+export interface AddonUpdateCheckSummary {
+  checked: boolean;
+  foundCount: number;
+  autoUpdatedIds: string[];
+  pendingCount: number;
+}
+
 class AddonRuntimeManager {
   private hostContainer: HTMLDivElement | null = null;
   private running = new Map<string, RunningAddon>();
@@ -181,6 +189,9 @@ class AddonRuntimeManager {
   private authPaused = false;
   private rateLimiter = new AddonRateLimiter();
   private bootHealthyTimer: number | null = null;
+  private autoUpdateInterval: number | null = null;
+  private updateCheckInFlight: Promise<AddonUpdateCheckSummary> | null = null;
+  private installingFilesInFlight = new Set<string>();
   private pendingLyricsRequests = new Map<string, PendingLyricsRequest>();
   private nextLyricsReqId = 1;
   private pendingDeepLinks = new Map<string, PendingDeepLinkEntry[]>();
@@ -2335,7 +2346,12 @@ class AddonRuntimeManager {
           void tauriApi.addonMarkBootHealthy().catch(() => {});
         }, 5000);
       }
-      void this.checkUpdates(true).catch(() => {});
+      void this.checkUpdates(true, { silent: true }).catch(() => {});
+      if (this.autoUpdateInterval === null) {
+        this.autoUpdateInterval = window.setInterval(() => {
+          void this.checkUpdates(false, { silent: true }).catch(() => {});
+        }, 60 * 60 * 1000);
+      }
     })();
 
     return this.initPromise;
@@ -2540,6 +2556,14 @@ class AddonRuntimeManager {
     await this.refresh();
   }
 
+  async setAutoUpdate(enabled: boolean): Promise<void> {
+    await tauriApi.addonSetAutoUpdate(enabled);
+    await this.refresh();
+    if (enabled) {
+      void this.checkUpdates(true, { silent: true }).catch(() => {});
+    }
+  }
+
   async triggerEmergencySafeMode(): Promise<void> {
     if (this.bootHealthyTimer !== null) {
       window.clearTimeout(this.bootHealthyTimer);
@@ -2585,6 +2609,97 @@ class AddonRuntimeManager {
     return installed;
   }
 
+  private handleOpenedAddonResult(installed: InstalledAddon): void {
+    const addonTitle = i18n.t("addons.title", { defaultValue: "Аддоны" });
+    const name = installed.manifest?.name ?? installed.id;
+    const version = installed.manifest?.version ?? "";
+    if (installed.valid && installed.compatible && !installed.enabled) {
+      useAddonStore.getState().setPendingPermissionAddon(installed);
+      return;
+    }
+    if (installed.valid && installed.compatible && installed.enabled) {
+      const label = version ? `${name} v${version}` : name;
+      this.pushSystemToast(
+        addonTitle,
+        i18n.t("addons.file_updated_toast", {
+          name: label,
+          defaultValue: `Аддон обновлён: ${label}`,
+        }),
+        "success",
+        4500,
+      );
+      return;
+    }
+    const reason =
+      installed.incompatibleReason ??
+      installed.error ??
+      i18n.t("addons.file_install_error_toast", {
+        error: "Несовместимый или повреждённый пакет аддона",
+        defaultValue: "Не удалось установить аддон: несовместимый или повреждённый пакет",
+      });
+    this.pushSystemToast(addonTitle, reason, "warning", 5500);
+  }
+
+  async installFromFile(
+    filePath: string,
+    deleteAfterInstall = true,
+  ): Promise<InstalledAddon | null> {
+    if (!isTauriRuntime()) return null;
+    const normalizedKey = filePath.trim().replace(/^"+|"+$/g, "").toLowerCase();
+    if (!normalizedKey || this.installingFilesInFlight.has(normalizedKey)) {
+      return null;
+    }
+    this.installingFilesInFlight.add(normalizedKey);
+    try {
+      const installed = await tauriApi.addonInstallFromFile(
+        filePath,
+        deleteAfterInstall,
+      );
+      useAddonStore.getState().removeUpdate(installed.id);
+      this.stopAddon(installed.id);
+      await this.refresh();
+      this.handleOpenedAddonResult(installed);
+      return installed;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.pushSystemToast(
+        i18n.t("addons.title", { defaultValue: "Аддоны" }),
+        i18n.t("addons.file_install_error_toast", {
+          error: msg,
+          defaultValue: `Не удалось установить аддон: ${msg}`,
+        }),
+        "error",
+        5500,
+      );
+      return null;
+    } finally {
+      this.installingFilesInFlight.delete(normalizedKey);
+    }
+  }
+
+  async installFromBase64Package(
+    base64Data: string,
+  ): Promise<InstalledAddon | null> {
+    if (!isTauriRuntime() || !base64Data.trim()) return null;
+    try {
+      const installed = await this.installZip(base64Data);
+      this.handleOpenedAddonResult(installed);
+      return installed;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.pushSystemToast(
+        i18n.t("addons.title", { defaultValue: "Аддоны" }),
+        i18n.t("addons.file_install_error_toast", {
+          error: msg,
+          defaultValue: `Не удалось установить аддон: ${msg}`,
+        }),
+        "error",
+        5500,
+      );
+      return null;
+    }
+  }
+
   async installFromUrl(
     url: string,
     expectedSha256?: string | null,
@@ -2601,12 +2716,47 @@ class AddonRuntimeManager {
     return installed;
   }
 
-  async fetchCatalog(): Promise<void> {
+  async fetchCatalog(force = false): Promise<void> {
     if (!isTauriRuntime()) return;
     useAddonStore.getState().setCatalogLoading(true);
     try {
-      const catalog = await tauriApi.addonFetchCatalog();
+      const catalog = await tauriApi.addonFetchCatalog(force);
       useAddonStore.getState().setCatalog(catalog);
+
+      const { addons, updates, autoUpdate, safeMode } = useAddonStore.getState();
+      const installedById = new Map<string, InstalledAddon>();
+      for (const a of addons) installedById.set(a.id, a);
+
+      let hasOutdated = false;
+      const mergedUpdates = { ...updates };
+      for (const cat of catalog.addons) {
+        if (!cat.compatible) continue;
+        const inst = installedById.get(cat.id);
+        const curVer = inst?.manifest?.version;
+        if (!curVer) continue;
+        if (isNewerAddonVersion(curVer, cat.version)) {
+          hasOutdated = true;
+          const existing = mergedUpdates[cat.id];
+          if (!existing || isNewerAddonVersion(existing.latestVersion, cat.version)) {
+            mergedUpdates[cat.id] = {
+              addonId: cat.id,
+              currentVersion: curVer,
+              latestVersion: cat.version,
+              downloadUrl: cat.downloadUrl,
+              sha256: cat.sha256 ?? null,
+              registryUrl: cat.registryUrl,
+              notes: existing?.notes ?? null,
+              requiresPermissionApproval: existing?.requiresPermissionApproval,
+            };
+          }
+        }
+      }
+      if (hasOutdated) {
+        useAddonStore.getState().setUpdates(Object.values(mergedUpdates));
+        if (autoUpdate && !safeMode) {
+          void this.checkUpdates(force, { silent: true }).catch(() => {});
+        }
+      }
     } finally {
       useAddonStore.getState().setCatalogLoading(false);
     }
@@ -2615,38 +2765,196 @@ class AddonRuntimeManager {
   async addRegistry(url: string): Promise<void> {
     await tauriApi.addonAddRegistry(url);
     await this.refresh();
-    await this.fetchCatalog();
+    await this.fetchCatalog(true);
   }
 
   async removeRegistry(url: string): Promise<void> {
     await tauriApi.addonRemoveRegistry(url);
     await this.refresh();
-    await this.fetchCatalog();
+    await this.fetchCatalog(true);
   }
 
-  async checkUpdates(force = false): Promise<void> {
-    if (!isTauriRuntime()) return;
+  private pushSystemToast(
+    addonName: string,
+    message: string,
+    kind: "info" | "success" | "warning" | "error",
+    durationMs = 4500,
+  ): void {
+    const toastId = useAddonStore.getState().pushToast({
+      addonId: "__system__",
+      addonName,
+      message,
+      kind,
+    });
+    window.setTimeout(() => {
+      useAddonStore.getState().dismissToast(toastId);
+    }, durationMs);
+  }
+
+  async checkUpdates(
+    force = false,
+    opts?: { silent?: boolean },
+  ): Promise<AddonUpdateCheckSummary> {
+    if (!isTauriRuntime()) {
+      return { checked: false, foundCount: 0, autoUpdatedIds: [], pendingCount: 0 };
+    }
+
+    if (this.updateCheckInFlight) {
+      if (!force) {
+        return this.updateCheckInFlight;
+      }
+      await this.updateCheckInFlight.catch(() => {});
+    }
+
     const LAST_KEY = "genesis_addons_last_update_check";
-    const SIX_HOURS_MS = 6 * 60 * 60 * 1000;
+    const THIRTY_MIN_MS = 30 * 60 * 1000;
     if (!force) {
       try {
         const last = Number(localStorage.getItem(LAST_KEY) ?? "0");
-        if (last > 0 && Date.now() - last < SIX_HOURS_MS) return;
+        if (last > 0 && Date.now() - last < THIRTY_MIN_MS) {
+          const pendingCount = Object.keys(useAddonStore.getState().updates).length;
+          return {
+            checked: false,
+            foundCount: pendingCount,
+            autoUpdatedIds: [],
+            pendingCount,
+          };
+        }
       } catch {
         // ignore storage errors
       }
     }
-    useAddonStore.getState().setCheckingUpdates(true);
-    try {
-      const list = await tauriApi.addonCheckUpdates();
-      useAddonStore.getState().setUpdates(list);
+
+    const run = (async (): Promise<AddonUpdateCheckSummary> => {
+      useAddonStore.getState().setCheckingUpdates(true);
+      const autoUpdatedIds: string[] = [];
+      const autoUpdatedLabels: string[] = [];
       try {
-        localStorage.setItem(LAST_KEY, String(Date.now()));
-      } catch {
-        // ignore
+        const list = await tauriApi.addonCheckUpdates(force);
+        useAddonStore.getState().setUpdates(list);
+        try {
+          localStorage.setItem(LAST_KEY, String(Date.now()));
+        } catch {
+          // ignore
+        }
+
+        const { autoUpdate, safeMode, addons } = useAddonStore.getState();
+        const addonNameById = new Map<string, string>();
+        for (const a of addons) {
+          addonNameById.set(a.id, a.manifest?.name ?? a.id);
+        }
+
+        if (autoUpdate && !safeMode && list.length > 0) {
+          for (const upd of list) {
+            if (upd.requiresPermissionApproval) continue;
+            useAddonStore.getState().setAddonUpdating(upd.addonId, true);
+            try {
+              const res = await tauriApi.addonAutoInstallUpdate(
+                upd.addonId,
+                upd.downloadUrl,
+                upd.sha256,
+                upd.registryUrl,
+              );
+              if (res.status === "updated") {
+                useAddonStore.getState().removeUpdate(upd.addonId);
+                this.stopAddon(upd.addonId);
+                autoUpdatedIds.push(upd.addonId);
+                const label =
+                  res.addon?.manifest?.name ??
+                  addonNameById.get(upd.addonId) ??
+                  upd.addonId;
+                const ver = res.addon?.manifest?.version ?? upd.latestVersion;
+                autoUpdatedLabels.push(`${label} v${ver}`);
+              } else if (res.status === "needs_permission_approval") {
+                useAddonStore.getState().markUpdateRequiresApproval(upd.addonId);
+              } else if (
+                res.status === "incompatible" ||
+                res.status === "already_up_to_date" ||
+                res.status === "uninstalled"
+              ) {
+                useAddonStore.getState().removeUpdate(upd.addonId);
+              }
+            } catch (err) {
+              const msg = err instanceof Error ? err.message : String(err);
+              useAddonStore
+                .getState()
+                .pushLog(
+                  upd.addonId,
+                  "warn",
+                  "updater",
+                  `Auto-update failed: ${msg}`,
+                );
+            } finally {
+              useAddonStore.getState().setAddonUpdating(upd.addonId, false);
+            }
+          }
+
+          if (autoUpdatedIds.length > 0) {
+            await this.refresh();
+            if (useAddonStore.getState().catalog !== null) {
+              void this.fetchCatalog(false).catch(() => {});
+            }
+            const toastMsg =
+              autoUpdatedLabels.length === 1
+                ? i18n.t("addons.auto_updated_single_toast", {
+                    name: autoUpdatedLabels[0],
+                    defaultValue: `Обновлён аддон: ${autoUpdatedLabels[0]}`,
+                  })
+                : i18n.t("addons.auto_updated_many_toast", {
+                    count: autoUpdatedLabels.length,
+                    defaultValue: `Автоматически обновлено аддонов: ${autoUpdatedLabels.length}`,
+                  });
+            this.pushSystemToast(
+              i18n.t("addons.title", { defaultValue: "Аддоны" }),
+              toastMsg,
+              "success",
+              4500,
+            );
+          }
+        }
+
+        const pendingCount = Object.keys(useAddonStore.getState().updates).length;
+        if (!opts?.silent) {
+          if (list.length === 0 && autoUpdatedIds.length === 0) {
+            this.pushSystemToast(
+              i18n.t("addons.title", { defaultValue: "Аддоны" }),
+              i18n.t("addons.up_to_date_toast", {
+                defaultValue: "Все установленные аддоны актуальны",
+              }),
+              "info",
+              3500,
+            );
+          } else if (pendingCount > 0) {
+            this.pushSystemToast(
+              i18n.t("addons.title", { defaultValue: "Аддоны" }),
+              i18n.t("addons.updates_available_toast", {
+                count: pendingCount,
+                defaultValue: `Доступно обновлений аддонов: ${pendingCount}`,
+              }),
+              "info",
+              4500,
+            );
+          }
+        }
+
+        return {
+          checked: true,
+          foundCount: list.length,
+          autoUpdatedIds,
+          pendingCount,
+        };
+      } finally {
+        useAddonStore.getState().setCheckingUpdates(false);
       }
+    })();
+
+    this.updateCheckInFlight = run;
+    try {
+      return await run;
     } finally {
-      useAddonStore.getState().setCheckingUpdates(false);
+      if (this.updateCheckInFlight === run) {
+        this.updateCheckInFlight = null;
+      }
     }
   }
 

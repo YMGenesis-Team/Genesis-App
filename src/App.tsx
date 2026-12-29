@@ -43,11 +43,13 @@ declare global {
   interface Window {
     AndroidLinks?: {
       consumePendingUrl?: () => string | null;
+      consumePendingGaddonBase64?: () => string | null;
     };
     AndroidUpdater?: {
       installApk?: (apkPath: string) => boolean;
     };
     __genesisOpenExternalUrl?: (url: string) => void;
+    __genesisOpenGaddonBase64?: (base64Data: string) => void;
     __genesisRemoteVolumeStep?: (delta: number) => void;
     __genesisForegroundReconcile?: () => void;
     __genesisPowerStateChanged?: (json: string) => void;
@@ -161,7 +163,21 @@ export function App() {
 
   useEffect(() => {
     if (!bootstrap || !isTauriRuntime()) return;
-    void addonRuntime.init();
+    void addonRuntime.init().then(async () => {
+      try {
+        const pendingFiles = await tauriApi.addonTakePendingOpenFiles();
+        for (const filePath of pendingFiles) {
+          await addonRuntime.installFromFile(filePath, true);
+        }
+      } catch {
+        // ignore pending open files error on startup
+      }
+      const pendingGaddonB64 =
+        window.AndroidLinks?.consumePendingGaddonBase64?.();
+      if (pendingGaddonB64) {
+        await addonRuntime.installFromBase64Package(pendingGaddonB64);
+      }
+    });
   }, [bootstrap]);
 
   useEffect(() => {
@@ -318,6 +334,11 @@ export function App() {
       void openYandexMusicUrl(trimmed);
     };
     window.__genesisOpenExternalUrl = handleExternalUrl;
+    window.__genesisOpenGaddonBase64 = (base64Data: string) => {
+      if (typeof base64Data === "string" && base64Data.trim()) {
+        void addonRuntime.installFromBase64Package(base64Data);
+      }
+    };
     window.__genesisWidgetCommand = (rawJson: string) => {
       void handleWidgetCommand(rawJson);
     };
@@ -626,6 +647,15 @@ export function App() {
       },
     );
 
+    const unlistenOpenGaddonPromise = listen<string>(
+      "genesis-open-gaddon",
+      (event) => {
+        if (typeof event.payload === "string" && event.payload.trim()) {
+          void addonRuntime.installFromFile(event.payload, true);
+        }
+      },
+    );
+
     return () => {
       disposed = true;
       clearAuthRecovery();
@@ -636,6 +666,7 @@ export function App() {
       window.removeEventListener("genesis:foreground-reconcile", runForegroundReconcile);
       delete window.__genesisForegroundReconcile;
       delete window.__genesisOpenExternalUrl;
+      delete window.__genesisOpenGaddonBase64;
       delete window.__genesisWidgetCommand;
       delete window.__genesisSettingsBackupRestored;
       unlistenPromise.then((unlisten) => unlisten());
@@ -648,6 +679,7 @@ export function App() {
       unlistenTrayPromise.then((unlisten) => unlisten());
       unlistenWindowVisPromise.then((unlisten) => unlisten());
       unlistenDeepLinkPromise.then((unlisten) => unlisten());
+      unlistenOpenGaddonPromise.then((unlisten) => unlisten());
     };
   }, [
     setBootstrap,
