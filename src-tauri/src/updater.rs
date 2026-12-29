@@ -1872,6 +1872,18 @@ mod tests {
                     name: "yandex-music-genesis-signed.apk".to_string(),
                     browser_download_url: format!("https://example.com/{tag}.apk"),
                 },
+                GitHubAsset {
+                    name: "yandex-music-genesis-linux-x86_64.AppImage".to_string(),
+                    browser_download_url: format!("https://example.com/{tag}.AppImage"),
+                },
+                GitHubAsset {
+                    name: "yandex-music-genesis-linux-amd64.deb".to_string(),
+                    browser_download_url: format!("https://example.com/{tag}.deb"),
+                },
+                GitHubAsset {
+                    name: "yandex-music-genesis-linux-x86_64.rpm".to_string(),
+                    browser_download_url: format!("https://example.com/{tag}.rpm"),
+                },
             ]
         } else {
             Vec::new()
