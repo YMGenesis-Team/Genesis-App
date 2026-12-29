@@ -17,6 +17,8 @@ body:
       options:
         - "Windows 11"
         - "Windows 10"
+        - "Linux (Wayland)"
+        - "Linux (X11)"
         - "Android"
         - "Android Auto"
     validations:
@@ -45,7 +47,7 @@ body:
         - "Ynison и Яндекс Станции"
         - "Виджеты и Android Auto"
         - "Система аддонов"
-        - "Discord RPC, трей и горячие клавиши"
+        - "Discord RPC, трей, MPRIS и хоткеи"
         - "Другое"
     validations:
       required: true

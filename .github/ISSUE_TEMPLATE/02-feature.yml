@@ -13,8 +13,10 @@ body:
     attributes:
       label: "Для какой платформы"
       options:
-        - "Windows и Android"
+        - "Все платформы (Windows, Linux, Android)"
+        - "Десктоп (Windows и Linux)"
         - "Только Windows"
+        - "Только Linux"
         - "Только Android"
         - "Addon API v1"
     validations:

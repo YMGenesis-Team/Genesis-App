@@ -38,8 +38,8 @@ body:
     attributes:
       label: "Поддерживаемые платформы"
       options:
-        - "both (Windows и Android)"
-        - "windows (Только ПК)"
+        - "both (ПК и Android)"
+        - "windows (Только ПК — Windows / Linux)"
         - "android (Только Android)"
     validations:
       required: true
