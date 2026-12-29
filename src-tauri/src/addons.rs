@@ -379,6 +379,98 @@ pub fn parse_semver_core(raw: &str) -> Option<(u64, u64, u64)> {
     Some((major, minor, patch))
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ParsedAddonVersion {
+    core: (u64, u64, u64, u64),
+    prerelease: Option<Vec<String>>,
+}
+
+fn parse_addon_version(raw: &str) -> Option<ParsedAddonVersion> {
+    let trimmed = raw.trim();
+    let stripped = trimmed
+        .strip_prefix('v')
+        .or_else(|| trimmed.strip_prefix('V'))
+        .unwrap_or(trimmed);
+    let no_build = stripped.split('+').next()?.trim();
+    if no_build.is_empty() {
+        return None;
+    }
+    let (core_str, pre_str) = match no_build.split_once('-') {
+        Some((c, p)) => (c.trim(), Some(p.trim())),
+        None => (no_build, None),
+    };
+    if core_str.is_empty() {
+        return None;
+    }
+    let mut nums = [0u64; 4];
+    let mut count = 0usize;
+    for part in core_str.split('.') {
+        if count >= 4 {
+            return None;
+        }
+        nums[count] = part.parse::<u64>().ok()?;
+        count += 1;
+    }
+    if count < 2 {
+        return None;
+    }
+    let prerelease = match pre_str {
+        Some(p) if !p.is_empty() => Some(
+            p.split('.')
+                .map(|s| s.to_string())
+                .collect::<Vec<_>>(),
+        ),
+        _ => None,
+    };
+    Some(ParsedAddonVersion {
+        core: (nums[0], nums[1], nums[2], nums[3]),
+        prerelease,
+    })
+}
+
+pub fn compare_addon_versions(a: &str, b: &str) -> Option<std::cmp::Ordering> {
+    let pa = parse_addon_version(a)?;
+    let pb = parse_addon_version(b)?;
+    let core_ord = pa.core.cmp(&pb.core);
+    if core_ord != std::cmp::Ordering::Equal {
+        return Some(core_ord);
+    }
+    match (pa.prerelease, pb.prerelease) {
+        (None, None) => Some(std::cmp::Ordering::Equal),
+        (None, Some(_)) => Some(std::cmp::Ordering::Greater),
+        (Some(_), None) => Some(std::cmp::Ordering::Less),
+        (Some(pre_a), Some(pre_b)) => {
+            let len = pre_a.len().min(pre_b.len());
+            for i in 0..len {
+                let ia = &pre_a[i];
+                let ib = &pre_b[i];
+                if ia == ib {
+                    continue;
+                }
+                let na = ia.parse::<u64>().ok();
+                let nb = ib.parse::<u64>().ok();
+                let ord = match (na, nb) {
+                    (Some(x), Some(y)) => x.cmp(&y),
+                    (Some(_), None) => std::cmp::Ordering::Less,
+                    (None, Some(_)) => std::cmp::Ordering::Greater,
+                    (None, None) => ia.as_bytes().cmp(ib.as_bytes()),
+                };
+                if ord != std::cmp::Ordering::Equal {
+                    return Some(ord);
+                }
+            }
+            Some(pre_a.len().cmp(&pre_b.len()))
+        }
+    }
+}
+
+pub fn is_newer_addon_version(current: &str, candidate: &str) -> bool {
+    matches!(
+        compare_addon_versions(candidate, current),
+        Some(std::cmp::Ordering::Greater)
+    )
+}
+
 pub fn is_min_app_version_satisfied(min_app_version: Option<&str>) -> Result<(), String> {
     let Some(raw) = min_app_version else {
         return Ok(());
@@ -422,6 +514,8 @@ pub fn check_addon_compatibility(manifest: &AddonManifest) -> (bool, Option<Stri
 pub struct AddonRegistryState {
     #[serde(default = "default_true")]
     pub global_enabled: bool,
+    #[serde(default = "default_true")]
+    pub auto_update: bool,
     #[serde(default)]
     pub entries: HashMap<String, AddonRegistryEntry>,
     #[serde(default)]
@@ -444,6 +538,7 @@ impl Default for AddonRegistryState {
     fn default() -> Self {
         Self {
             global_enabled: true,
+            auto_update: true,
             entries: HashMap::new(),
             booting_in_progress: false,
             boot_crash_streak: 0,
@@ -469,17 +564,17 @@ fn save_registry(state: &AppState, reg: &AddonRegistryState) -> Result<(), Strin
         .map_err(|e| format!("Failed to save addons registry: {e}"))
 }
 
-fn permissions_need_approval(manifest: &AddonManifest, entry: &AddonRegistryEntry) -> bool {
+fn permissions_list_need_approval(
+    perms: &[String],
+    domains: &[String],
+    entry: &AddonRegistryEntry,
+) -> bool {
     let approved_perms: HashSet<&str> = entry
         .approved_permissions
         .iter()
         .map(|s| s.as_str())
         .collect();
-    if manifest
-        .permissions
-        .iter()
-        .any(|p| !approved_perms.contains(p.as_str()))
-    {
+    if perms.iter().any(|p| !approved_perms.contains(p.as_str())) {
         return true;
     }
 
@@ -488,13 +583,17 @@ fn permissions_need_approval(manifest: &AddonManifest, entry: &AddonRegistryEntr
         .iter()
         .map(|s| s.trim().to_ascii_lowercase())
         .collect();
-    for dom in &manifest.network_domains {
+    for dom in domains {
         let d = dom.trim().to_ascii_lowercase();
         if !approved_domains.contains(&d) {
             return true;
         }
     }
     false
+}
+
+fn permissions_need_approval(manifest: &AddonManifest, entry: &AddonRegistryEntry) -> bool {
+    permissions_list_need_approval(&manifest.permissions, &manifest.network_domains, entry)
 }
 
 fn read_icon_data_url(addon_dir: &Path, icon_rel: Option<&str>) -> Option<String> {
@@ -649,6 +748,7 @@ pub struct InstalledAddonDto {
 #[serde(rename_all = "camelCase")]
 pub struct AddonListResponse {
     pub global_enabled: bool,
+    pub auto_update: bool,
     pub safe_mode: bool,
     pub safe_mode_reason: Option<String>,
     pub dev_mode: bool,
@@ -724,6 +824,16 @@ pub struct AddonUpdateInfo {
     pub sha256: Option<String>,
     pub registry_url: Option<String>,
     pub notes: Option<String>,
+    #[serde(default)]
+    pub requires_permission_approval: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddonAutoInstallResultDto {
+    pub status: String,
+    pub addon: Option<InstalledAddonDto>,
+    pub reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -897,6 +1007,7 @@ pub async fn addon_list(
 
     Ok(AddonListResponse {
         global_enabled: effective_global_enabled,
+        auto_update: reg.auto_update,
         safe_mode,
         safe_mode_reason,
         dev_mode: reg.dev_mode,
@@ -1108,6 +1219,17 @@ pub async fn addon_set_global_enabled(
         reg.boot_crash_streak = 0;
         reg.booting_in_progress = false;
     }
+    save_registry(&state, &reg)
+}
+
+#[tauri::command]
+pub async fn addon_set_auto_update(
+    state: tauri::State<'_, AppState>,
+    enabled: bool,
+) -> Result<(), String> {
+    let _guard = registry_lock().lock().await;
+    let mut reg = load_registry(&state)?;
+    reg.auto_update = enabled;
     save_registry(&state, &reg)
 }
 
@@ -1798,6 +1920,451 @@ pub fn parse_github_repo_url(url: &Url) -> Option<(String, String)> {
     Some((owner, repo))
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitHubRepoRef {
+    pub owner: String,
+    pub repo: String,
+    pub asset_hint: Option<String>,
+}
+
+const GITHUB_RESERVED_SEGMENTS: &[&str] = &[
+    "orgs",
+    "users",
+    "settings",
+    "marketplace",
+    "explore",
+    "topics",
+    "trending",
+    "collections",
+    "events",
+    "sponsors",
+    "notifications",
+    "login",
+    "join",
+    "pricing",
+    "features",
+    "security",
+    "about",
+    "search",
+    "pulls",
+    "issues",
+    "gist",
+    "codespaces",
+];
+
+fn is_valid_github_ident(s: &str) -> bool {
+    !s.is_empty()
+        && s != "."
+        && s != ".."
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
+}
+
+pub fn extract_github_repo_ref(url_str: &str) -> Option<GitHubRepoRef> {
+    let parsed = Url::parse(url_str.trim()).ok()?;
+    if parsed.scheme() != "https" {
+        return None;
+    }
+    let host = parsed.host_str()?.to_ascii_lowercase();
+    if host != "github.com" && host != "www.github.com" {
+        return None;
+    }
+    let segs: Vec<&str> = parsed.path_segments()?.filter(|s| !s.is_empty()).collect();
+    if segs.len() < 2 {
+        return None;
+    }
+    let owner = segs[0];
+    let repo_raw = segs[1];
+    if GITHUB_RESERVED_SEGMENTS
+        .iter()
+        .any(|r| r.eq_ignore_ascii_case(owner))
+    {
+        return None;
+    }
+    let repo = repo_raw.strip_suffix(".git").unwrap_or(repo_raw);
+    if !is_valid_github_ident(owner) || !is_valid_github_ident(repo) {
+        return None;
+    }
+    let asset_hint = match segs.len() {
+        2 => None,
+        _ if segs[2].eq_ignore_ascii_case("tree") => None,
+        3 if segs[2].eq_ignore_ascii_case("releases") => None,
+        4 if segs[2].eq_ignore_ascii_case("releases")
+            && segs[3].eq_ignore_ascii_case("latest") =>
+        {
+            None
+        }
+        5 if segs[2].eq_ignore_ascii_case("releases")
+            && segs[3].eq_ignore_ascii_case("tag") =>
+        {
+            None
+        }
+        6 if segs[2].eq_ignore_ascii_case("releases")
+            && segs[3].eq_ignore_ascii_case("latest")
+            && segs[4].eq_ignore_ascii_case("download") =>
+        {
+            Some(segs[5].to_string())
+        }
+        6 if segs[2].eq_ignore_ascii_case("releases")
+            && segs[3].eq_ignore_ascii_case("download") =>
+        {
+            Some(segs[5].to_string())
+        }
+        _ => return None,
+    };
+    Some(GitHubRepoRef {
+        owner: owner.to_string(),
+        repo: repo.to_string(),
+        asset_hint,
+    })
+}
+
+pub fn extract_tag_from_github_location(url: &str) -> Option<String> {
+    let marker = "/releases/tag/";
+    let idx = url.find(marker)?;
+    let rest = &url[idx + marker.len()..];
+    let end = rest
+        .find(['?', '#', '"', '\'', '<', '>', '/', ' ', '\r', '\n'])
+        .unwrap_or(rest.len());
+    let tag = rest[..end].trim();
+    if tag.is_empty() {
+        None
+    } else {
+        Some(tag.to_string())
+    }
+}
+
+pub fn extract_tags_from_github_atom(xml: &str) -> Vec<String> {
+    let mut tags = Vec::new();
+    let marker = "/releases/tag/";
+    let mut cursor = 0usize;
+    while let Some(rel) = xml[cursor..].find(marker) {
+        let start = cursor + rel + marker.len();
+        let rest = &xml[start..];
+        let end = rest
+            .find(['?', '#', '"', '\'', '<', '>', '/', ' ', '\r', '\n'])
+            .unwrap_or(rest.len());
+        let tag = rest[..end].trim();
+        if !tag.is_empty() && !tags.iter().any(|t| t == tag) {
+            tags.push(tag.to_string());
+        }
+        cursor = start + end;
+    }
+    tags
+}
+
+#[derive(Debug, Clone)]
+struct ResolvedGitHubAddonRelease {
+    version: String,
+    download_url: String,
+    sha256: Option<String>,
+    manifest: Option<AddonManifest>,
+}
+
+fn github_release_cache() -> &'static Mutex<
+    HashMap<String, (std::time::Instant, Option<ResolvedGitHubAddonRelease>)>,
+> {
+    static CACHE: std::sync::OnceLock<
+        Mutex<HashMap<String, (std::time::Instant, Option<ResolvedGitHubAddonRelease>)>>,
+    > = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+const GITHUB_RELEASE_CACHE_TTL: Duration = Duration::from_secs(60);
+
+async fn download_https_bytes_uncached(
+    client: &reqwest::Client,
+    url_str: &str,
+    stream_proxy_port: u16,
+    max_bytes: usize,
+) -> Result<Vec<u8>, String> {
+    let mut parsed = Url::parse(url_str.trim()).map_err(|e| format!("Invalid URL: {e}"))?;
+    if parsed.scheme() != "https" {
+        return Err("Only https:// URLs are supported for downloading addons".to_string());
+    }
+    if let Some(host) = parsed.host_str() {
+        let host_lower = host.to_ascii_lowercase();
+        if is_loopback_host(&host_lower)
+            && parsed.port_or_known_default().unwrap_or(0) == stream_proxy_port
+        {
+            return Err("Access to Genesis internal stream proxy is forbidden".to_string());
+        }
+        if host_lower == "raw.githubusercontent.com" && parsed.query().is_none() {
+            parsed.set_query(Some(&format!("_cb={}", now_unix_u64())));
+        }
+    }
+    let resp = client
+        .get(parsed)
+        .header(reqwest::header::CACHE_CONTROL, "no-cache, no-store")
+        .header(reqwest::header::PRAGMA, "no-cache")
+        .send()
+        .await
+        .map_err(|e| format!("Download failed: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("HTTP error {}", resp.status()));
+    }
+    if let Some(len) = resp.content_length() {
+        if len > max_bytes as u64 {
+            return Err(format!("Remote file exceeds {} MB limit", max_bytes / (1024 * 1024)));
+        }
+    }
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| format!("Failed to read response body: {e}"))?;
+    if bytes.len() > max_bytes {
+        return Err(format!("Remote file exceeds {} MB limit", max_bytes / (1024 * 1024)));
+    }
+    Ok(bytes.to_vec())
+}
+
+fn pick_best_github_tag(tags: Vec<String>) -> Option<String> {
+    let mut valid: Vec<String> = tags
+        .into_iter()
+        .filter(|t| compare_addon_versions("0.0.0", t).is_some())
+        .collect();
+    if valid.is_empty() {
+        return None;
+    }
+    let stable: Vec<String> = valid
+        .iter()
+        .filter(|t| parse_addon_version(t).is_some_and(|p| p.prerelease.is_none()))
+        .cloned()
+        .collect();
+    let pool = if !stable.is_empty() {
+        stable
+    } else {
+        std::mem::take(&mut valid)
+    };
+    pool.into_iter().max_by(|a, b| {
+        compare_addon_versions(a, b).unwrap_or(std::cmp::Ordering::Equal)
+    })
+}
+
+async fn resolve_github_latest_tag(
+    client: &reqwest::Client,
+    no_redir: &reqwest::Client,
+    owner: &str,
+    repo: &str,
+    proxy_port: u16,
+) -> Option<String> {
+    let latest_url = format!("https://github.com/{owner}/{repo}/releases/latest");
+    if let Ok(resp) = no_redir
+        .get(&latest_url)
+        .header(reqwest::header::CACHE_CONTROL, "no-cache")
+        .send()
+        .await
+    {
+        let loc_tag = resp
+            .headers()
+            .get(reqwest::header::LOCATION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(extract_tag_from_github_location);
+        let candidate = loc_tag.or_else(|| extract_tag_from_github_location(resp.url().as_str()));
+        if let Some(tag) = candidate {
+            if compare_addon_versions("0.0.0", &tag).is_some() {
+                return Some(tag);
+            }
+        }
+    }
+
+    let atom_url = format!("https://github.com/{owner}/{repo}/releases.atom");
+    if let Ok(bytes) =
+        download_https_bytes_uncached(client, &atom_url, proxy_port, 512 * 1024).await
+    {
+        if let Ok(xml) = std::str::from_utf8(&bytes) {
+            return pick_best_github_tag(extract_tags_from_github_atom(xml));
+        }
+    }
+    None
+}
+
+async fn probe_sha256_sidecar(
+    client: &reqwest::Client,
+    download_url: &str,
+    proxy_port: u16,
+) -> Option<String> {
+    let sha_url = format!("{download_url}.sha256");
+    let bytes = download_https_bytes_uncached(client, &sha_url, proxy_port, 1024)
+        .await
+        .ok()?;
+    let text = std::str::from_utf8(&bytes).ok()?;
+    let token = text.split_whitespace().next()?.trim().to_ascii_lowercase();
+    if token.len() == 64 && token.chars().all(|c| c.is_ascii_hexdigit()) {
+        Some(token)
+    } else {
+        None
+    }
+}
+
+async fn resolve_github_latest_addon_release(
+    addon_id: &str,
+    repo_ref: &GitHubRepoRef,
+    allow_zip_fallback: bool,
+    proxy_port: u16,
+    force: bool,
+) -> Option<ResolvedGitHubAddonRelease> {
+    let cache_key = format!(
+        "{}/{}/{}",
+        repo_ref.owner.to_ascii_lowercase(),
+        repo_ref.repo.to_ascii_lowercase(),
+        addon_id
+    );
+    if !force {
+        let cache = github_release_cache().lock().await;
+        if let Some((ts, cached)) = cache.get(&cache_key) {
+            if ts.elapsed() < GITHUB_RELEASE_CACHE_TTL {
+                return cached.clone();
+            }
+        }
+    }
+
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(8))
+        .user_agent("YandexMusicGenesis")
+        .build()
+        .ok()?;
+    let no_redir = reqwest::Client::builder()
+        .timeout(Duration::from_secs(8))
+        .redirect(Policy::none())
+        .user_agent("YandexMusicGenesis")
+        .build()
+        .ok()?;
+
+    let owner = &repo_ref.owner;
+    let repo = &repo_ref.repo;
+
+    let Some(tag) = resolve_github_latest_tag(&client, &no_redir, owner, repo, proxy_port).await
+    else {
+        let mut cache = github_release_cache().lock().await;
+        cache.insert(cache_key, (std::time::Instant::now(), None));
+        return None;
+    };
+
+    let manifest_url = format!("https://raw.githubusercontent.com/{owner}/{repo}/{tag}/manifest.json");
+    let mut manifest: Option<AddonManifest> = None;
+    if let Ok(bytes) =
+        download_https_bytes_uncached(&client, &manifest_url, proxy_port, 256 * 1024).await
+    {
+        if let Ok(rm) = serde_json::from_slice::<AddonManifest>(&bytes) {
+            if validate_manifest(&rm, None).is_ok() {
+                if rm.id != addon_id {
+                    let mut cache = github_release_cache().lock().await;
+                    cache.insert(cache_key, (std::time::Instant::now(), None));
+                    return None;
+                }
+                manifest = Some(rm);
+            }
+        }
+    }
+
+    let version = manifest
+        .as_ref()
+        .map(|m| m.version.clone())
+        .unwrap_or_else(|| tag.trim().trim_start_matches(['v', 'V']).to_string());
+
+    let mut candidates: Vec<String> = Vec::new();
+    let push_unique = |list: &mut Vec<String>, s: String| {
+        if !s.is_empty() && !list.contains(&s) {
+            list.push(s);
+        }
+    };
+    if let Some(ref hint) = repo_ref.asset_hint {
+        push_unique(&mut candidates, hint.clone());
+    }
+    push_unique(&mut candidates, format!("{addon_id}.gaddon"));
+    push_unique(&mut candidates, format!("{addon_id}-{version}.gaddon"));
+
+    let mut download_url: Option<String> = None;
+    for name in &candidates {
+        let candidate_url =
+            format!("https://github.com/{owner}/{repo}/releases/download/{tag}/{name}");
+        if let Ok(resp) = no_redir.get(&candidate_url).send().await {
+            if resp.status().is_redirection() || resp.status().is_success() {
+                download_url = Some(candidate_url);
+                break;
+            }
+        }
+    }
+
+    if download_url.is_none()
+        && (repo_ref.asset_hint.is_some() || manifest.is_some() || allow_zip_fallback)
+    {
+        let api_url = format!("https://api.github.com/repos/{owner}/{repo}/releases/tags/{tag}");
+        if let Ok(raw_json) =
+            download_https_bytes_uncached(&client, &api_url, proxy_port, MAX_CATALOG_BYTES).await
+        {
+            if let Ok(val) = serde_json::from_slice::<serde_json::Value>(&raw_json) {
+                if let Some(assets) = val.get("assets").and_then(|v| v.as_array()) {
+                    let allow_zip = manifest.is_some() || allow_zip_fallback;
+                    let exts: &[&str] = if allow_zip {
+                        &[".gaddon", ".zip"]
+                    } else {
+                        &[".gaddon"]
+                    };
+                    'outer: for ext in exts {
+                        for asset in assets {
+                            let name = asset
+                                .get("name")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_ascii_lowercase();
+                            if name.ends_with(ext) {
+                                if let Some(dl) =
+                                    asset.get("browser_download_url").and_then(|v| v.as_str())
+                                {
+                                    if dl.starts_with("https://") {
+                                        download_url = Some(dl.to_string());
+                                        break 'outer;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let resolved = if let Some(dl) = download_url {
+        let sha256 = probe_sha256_sidecar(&client, &dl, proxy_port).await;
+        Some(ResolvedGitHubAddonRelease {
+            version,
+            download_url: dl,
+            sha256,
+            manifest,
+        })
+    } else {
+        None
+    };
+
+    let mut cache = github_release_cache().lock().await;
+    cache.insert(cache_key, (std::time::Instant::now(), resolved.clone()));
+    resolved
+}
+
+fn should_keep_existing_source_url(existing: Option<&str>, incoming: &str) -> bool {
+    let Some(existing_str) = existing else {
+        return false;
+    };
+    let Some(existing_ref) = extract_github_repo_ref(existing_str) else {
+        return false;
+    };
+    let Some(incoming_ref) = extract_github_repo_ref(incoming) else {
+        return false;
+    };
+    if !existing_ref.owner.eq_ignore_ascii_case(&incoming_ref.owner)
+        || !existing_ref.repo.eq_ignore_ascii_case(&incoming_ref.repo)
+    {
+        return false;
+    }
+    let existing_lower = existing_str.to_ascii_lowercase();
+    let incoming_lower = incoming.to_ascii_lowercase();
+    let existing_is_canonical = !existing_lower.contains("/releases/download/");
+    let incoming_is_pinned = incoming_lower.contains("/releases/download/");
+    existing_is_canonical && incoming_is_pinned
+}
+
 async fn download_https_bytes(
     client: &reqwest::Client,
     url_str: &str,
@@ -1838,7 +2405,34 @@ async fn download_https_bytes(
     Ok(bytes.to_vec())
 }
 
+async fn replace_addon_dir_atomic(
+    root: &Path,
+    addon_id: &str,
+    source_dir: &Path,
+    target_dir: &Path,
+) -> Result<(), String> {
+    if !target_dir.exists() {
+        return move_or_copy_dir(source_dir, target_dir)
+            .map_err(|e| format!("Failed to install addon files: {e}"));
+    }
+    let backup_dir = root.join(format!(".backup-{addon_id}-{}", uuid::Uuid::new_v4()));
+    std::fs::rename(target_dir, &backup_dir)
+        .map_err(|e| format!("Failed to back up existing addon folder: {e}"))?;
+    match move_or_copy_dir(source_dir, target_dir) {
+        Ok(()) => {
+            let _ = std::fs::remove_dir_all(&backup_dir);
+            Ok(())
+        }
+        Err(err) => {
+            let _ = std::fs::remove_dir_all(target_dir);
+            let _ = std::fs::rename(&backup_dir, target_dir);
+            Err(format!("Failed to install addon files: {err}"))
+        }
+    }
+}
+
 async fn install_addon_archive_bytes(
+    app: Option<&tauri::AppHandle>,
     state: &AppState,
     bytes: &[u8],
     expected_sha256: Option<&str>,
@@ -1876,18 +2470,25 @@ async fn install_addon_archive_bytes(
         }
     };
 
-    let _guard = registry_lock().lock().await;
+    let (compatible, incompatible_reason) = check_addon_compatibility(&manifest);
     let target_dir = root.join(&manifest.id);
-    if target_dir.exists() {
-        if let Err(err) = std::fs::remove_dir_all(&target_dir) {
-            let _ = std::fs::remove_dir_all(&tmp_dir);
-            return Err(format!("Failed to replace existing addon folder: {err}"));
-        }
+    if target_dir.exists() && !compatible {
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        return Err(
+            incompatible_reason.unwrap_or_else(|| format!("Addon '{}' is incompatible", manifest.id))
+        );
     }
 
-    if let Err(err) = move_or_copy_dir(&source_dir, &target_dir) {
+    stop_all_servers_for_addon(&manifest.id).await;
+    let _ = addon_ws_close_all(manifest.id.clone()).await;
+    if let Some(app_handle) = app {
+        close_all_huds_for_addon_internal(app_handle, &manifest.id);
+    }
+
+    let _guard = registry_lock().lock().await;
+    if let Err(err) = replace_addon_dir_atomic(&root, &manifest.id, &source_dir, &target_dir).await {
         let _ = std::fs::remove_dir_all(&tmp_dir);
-        return Err(format!("Failed to install addon files: {err}"));
+        return Err(err);
     }
     let _ = std::fs::remove_dir_all(&tmp_dir);
 
@@ -1903,13 +2504,14 @@ async fn install_addon_archive_bytes(
     if entry.installed_at == 0 {
         entry.installed_at = now_unix_u64();
     }
-    if source_url.is_some() {
-        entry.source_url = source_url;
+    if let Some(src) = source_url {
+        if !should_keep_existing_source_url(entry.source_url.as_deref(), &src) {
+            entry.source_url = Some(src);
+        }
     }
     if registry_url.is_some() {
         entry.registry_url = registry_url;
     }
-    let (compatible, incompatible_reason) = check_addon_compatibility(&manifest);
     let needs_approval = permissions_need_approval(&manifest, entry);
     if needs_approval || !compatible {
         entry.enabled = false;
@@ -1936,8 +2538,94 @@ async fn install_addon_archive_bytes(
     Ok(dto)
 }
 
+async fn resolve_download_url_for_install(
+    client: &reqwest::Client,
+    raw_url: &str,
+    parsed: &Url,
+    proxy_port: u16,
+) -> Result<String, String> {
+    if let Some((owner, repo)) = parse_github_repo_url(parsed) {
+        let api_url = format!("https://api.github.com/repos/{owner}/{repo}/releases/latest");
+        if let Ok(raw_json) =
+            download_https_bytes_uncached(client, &api_url, proxy_port, MAX_CATALOG_BYTES).await
+        {
+            if let Ok(val) = serde_json::from_slice::<serde_json::Value>(&raw_json) {
+                if let Some(assets) = val.get("assets").and_then(|v| v.as_array()) {
+                    let mut chosen: Option<String> = None;
+                    for ext in [".gaddon", ".zip"] {
+                        for asset in assets {
+                            let name = asset
+                                .get("name")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_ascii_lowercase();
+                            if name.ends_with(ext) {
+                                if let Some(dl) =
+                                    asset.get("browser_download_url").and_then(|v| v.as_str())
+                                {
+                                    chosen = Some(dl.to_string());
+                                    break;
+                                }
+                            }
+                        }
+                        if chosen.is_some() {
+                            break;
+                        }
+                    }
+                    if let Some(url) = chosen {
+                        return Ok(url);
+                    }
+                }
+            }
+        }
+
+        // Fallback without GitHub REST API rate limits
+        let no_redir = reqwest::Client::builder()
+            .timeout(Duration::from_secs(10))
+            .redirect(Policy::none())
+            .user_agent("YandexMusicGenesis")
+            .build()
+            .map_err(|e| format!("Failed to build HTTP client: {e}"))?;
+        if let Some(tag) =
+            resolve_github_latest_tag(client, &no_redir, &owner, &repo, proxy_port).await
+        {
+            let mut candidate_names: Vec<String> = Vec::new();
+            let manifest_url =
+                format!("https://raw.githubusercontent.com/{owner}/{repo}/{tag}/manifest.json");
+            if let Ok(bytes) =
+                download_https_bytes_uncached(client, &manifest_url, proxy_port, 256 * 1024).await
+            {
+                if let Ok(rm) = serde_json::from_slice::<AddonManifest>(&bytes) {
+                    if is_valid_addon_id(&rm.id) {
+                        candidate_names.push(format!("{}.gaddon", rm.id));
+                        candidate_names.push(format!("{}-{}.gaddon", rm.id, rm.version));
+                    }
+                }
+            }
+            let repo_lower = repo.to_ascii_lowercase();
+            let repo_fallback = format!("{repo_lower}.gaddon");
+            if !candidate_names.contains(&repo_fallback) {
+                candidate_names.push(repo_fallback);
+            }
+            for name in candidate_names {
+                let candidate_url =
+                    format!("https://github.com/{owner}/{repo}/releases/download/{tag}/{name}");
+                if let Ok(resp) = no_redir.get(&candidate_url).send().await {
+                    if resp.status().is_redirection() || resp.status().is_success() {
+                        return Ok(candidate_url);
+                    }
+                }
+            }
+        }
+
+        return Err("No .gaddon or .zip asset found in latest GitHub release".to_string());
+    }
+    Ok(raw_url.to_string())
+}
+
 #[tauri::command]
 pub async fn addon_install_zip(
+    app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
     base64_data: String,
 ) -> Result<InstalledAddonDto, String> {
@@ -1947,11 +2635,12 @@ pub async fn addon_install_zip(
     let bytes = BASE64
         .decode(base64_data.trim())
         .map_err(|e| format!("Invalid archive base64 payload: {e}"))?;
-    install_addon_archive_bytes(&state, &bytes, None, None, None).await
+    install_addon_archive_bytes(Some(&app), &state, &bytes, None, None, None).await
 }
 
 #[tauri::command]
 pub async fn addon_install_from_url(
+    app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
     url: String,
     expected_sha256: Option<String>,
@@ -1969,41 +2658,10 @@ pub async fn addon_install_from_url(
         .map_err(|e| format!("Failed to build HTTP client: {e}"))?;
 
     let proxy_port = state.stream_proxy.port;
-    let download_url = if let Some((owner, repo)) = parse_github_repo_url(&parsed) {
-        let api_url = format!("https://api.github.com/repos/{owner}/{repo}/releases/latest");
-        let raw_json = download_https_bytes(&client, &api_url, proxy_port, MAX_CATALOG_BYTES).await?;
-        let val: serde_json::Value = serde_json::from_slice(&raw_json)
-            .map_err(|e| format!("Invalid GitHub API response: {e}"))?;
-        let assets = val
-            .get("assets")
-            .and_then(|v| v.as_array())
-            .ok_or_else(|| "Latest GitHub release has no assets".to_string())?;
-        let mut chosen: Option<String> = None;
-        for ext in [".gaddon", ".zip"] {
-            for asset in assets {
-                let name = asset
-                    .get("name")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_ascii_lowercase();
-                if name.ends_with(ext) {
-                    if let Some(dl) = asset.get("browser_download_url").and_then(|v| v.as_str()) {
-                        chosen = Some(dl.to_string());
-                        break;
-                    }
-                }
-            }
-            if chosen.is_some() {
-                break;
-            }
-        }
-        chosen.ok_or_else(|| "No .gaddon or .zip asset found in latest GitHub release".to_string())?
-    } else {
-        raw_url.clone()
-    };
-
+    let download_url = resolve_download_url_for_install(&client, &raw_url, &parsed, proxy_port).await?;
     let bytes = download_https_bytes(&client, &download_url, proxy_port, MAX_ZIP_BYTES).await?;
     install_addon_archive_bytes(
+        Some(&app),
         &state,
         &bytes,
         expected_sha256.as_deref(),
@@ -2011,6 +2669,198 @@ pub async fn addon_install_from_url(
         registry_url,
     )
     .await
+}
+
+#[tauri::command]
+pub async fn addon_auto_install_update(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    id: String,
+    url: String,
+    expected_sha256: Option<String>,
+    registry_url: Option<String>,
+) -> Result<AddonAutoInstallResultDto, String> {
+    if !is_valid_addon_id(&id) {
+        return Err("Invalid addon id".to_string());
+    }
+    let raw_url = url.trim().to_string();
+    let parsed = Url::parse(&raw_url).map_err(|e| format!("Invalid URL: {e}"))?;
+    if parsed.scheme() != "https" {
+        return Err("Only https:// URLs are allowed".to_string());
+    }
+
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .user_agent("YandexMusicGenesis")
+        .build()
+        .map_err(|e| format!("Failed to build HTTP client: {e}"))?;
+    let proxy_port = state.stream_proxy.port;
+    let download_url = resolve_download_url_for_install(&client, &raw_url, &parsed, proxy_port).await?;
+    let bytes = download_https_bytes(&client, &download_url, proxy_port, MAX_ZIP_BYTES).await?;
+
+    if bytes.len() > MAX_ZIP_BYTES {
+        return Err("Addon archive exceeds 20 MB limit".to_string());
+    }
+    verify_sha256_hex(&bytes, expected_sha256.as_deref())?;
+
+    let root = addons_root(&state)?;
+    let tmp_dir = root.join(format!(".tmp-install-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&tmp_dir)
+        .map_err(|e| format!("Failed to create temp extract dir: {e}"))?;
+
+    if let Err(err) = extract_zip_to_temp(&bytes, &tmp_dir) {
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        return Err(err);
+    }
+
+    let source_dir = match locate_extracted_addon_root(&tmp_dir) {
+        Ok(dir) => dir,
+        Err(err) => {
+            let _ = std::fs::remove_dir_all(&tmp_dir);
+            return Err(err);
+        }
+    };
+
+    let manifest = match read_manifest_from_dir(&source_dir, None) {
+        Ok(m) => m,
+        Err(err) => {
+            let _ = std::fs::remove_dir_all(&tmp_dir);
+            return Err(err);
+        }
+    };
+
+    if manifest.id != id {
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        return Err(format!(
+            "Downloaded addon id '{}' does not match expected '{}'",
+            manifest.id, id
+        ));
+    }
+
+    let (compatible, incompatible_reason) = check_addon_compatibility(&manifest);
+    if !compatible {
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        return Ok(AddonAutoInstallResultDto {
+            status: "incompatible".to_string(),
+            addon: None,
+            reason: incompatible_reason,
+        });
+    }
+
+    let target_dir = root.join(&id);
+    {
+        let _guard = registry_lock().lock().await;
+        let reg = load_registry(&state)?;
+        let Some(existing_entry) = reg.entries.get(&id) else {
+            let _ = std::fs::remove_dir_all(&tmp_dir);
+            return Ok(AddonAutoInstallResultDto {
+                status: "uninstalled".to_string(),
+                addon: None,
+                reason: None,
+            });
+        };
+        if !target_dir.exists() {
+            let _ = std::fs::remove_dir_all(&tmp_dir);
+            return Ok(AddonAutoInstallResultDto {
+                status: "uninstalled".to_string(),
+                addon: None,
+                reason: None,
+            });
+        }
+        if let Ok(cur_manifest) = read_manifest_from_dir(&target_dir, Some(&id)) {
+            if !is_newer_addon_version(&cur_manifest.version, &manifest.version) {
+                let _ = std::fs::remove_dir_all(&tmp_dir);
+                return Ok(AddonAutoInstallResultDto {
+                    status: "already_up_to_date".to_string(),
+                    addon: None,
+                    reason: None,
+                });
+            }
+        }
+        let needs_approval = permissions_need_approval(&manifest, existing_entry);
+        if (existing_entry.enabled || !existing_entry.approved_permissions.is_empty())
+            && needs_approval
+        {
+            let _ = std::fs::remove_dir_all(&tmp_dir);
+            return Ok(AddonAutoInstallResultDto {
+                status: "needs_permission_approval".to_string(),
+                addon: None,
+                reason: Some("New permissions require user approval".to_string()),
+            });
+        }
+    }
+
+    stop_all_servers_for_addon(&id).await;
+    let _ = addon_ws_close_all(id.clone()).await;
+    close_all_huds_for_addon_internal(&app, &id);
+
+    let _guard = registry_lock().lock().await;
+    let mut reg = load_registry(&state)?;
+    let Some(existing_entry) = reg.entries.get_mut(&id) else {
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        return Ok(AddonAutoInstallResultDto {
+            status: "uninstalled".to_string(),
+            addon: None,
+            reason: None,
+        });
+    };
+    if !target_dir.exists() {
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        return Ok(AddonAutoInstallResultDto {
+            status: "uninstalled".to_string(),
+            addon: None,
+            reason: None,
+        });
+    }
+    let needs_approval = permissions_need_approval(&manifest, existing_entry);
+    if (existing_entry.enabled || !existing_entry.approved_permissions.is_empty())
+        && needs_approval
+    {
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        return Ok(AddonAutoInstallResultDto {
+            status: "needs_permission_approval".to_string(),
+            addon: None,
+            reason: Some("New permissions require user approval".to_string()),
+        });
+    }
+
+    if let Err(err) = replace_addon_dir_atomic(&root, &id, &source_dir, &target_dir).await {
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        return Err(err);
+    }
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+
+    if !should_keep_existing_source_url(existing_entry.source_url.as_deref(), &raw_url) {
+        existing_entry.source_url = Some(raw_url);
+    }
+    if registry_url.is_some() {
+        existing_entry.registry_url = registry_url;
+    }
+
+    let dto = InstalledAddonDto {
+        id: manifest.id.clone(),
+        folder_name: manifest.id.clone(),
+        valid: true,
+        compatible,
+        incompatible_reason,
+        error: None,
+        enabled: existing_entry.enabled && compatible && !needs_approval,
+        approved_permissions: existing_entry.approved_permissions.clone(),
+        approved_network_domains: existing_entry.approved_network_domains.clone(),
+        needs_permission_approval: needs_approval,
+        installed_at: existing_entry.installed_at,
+        icon_data_url: read_icon_data_url(&target_dir, manifest.icon.as_deref()),
+        source_url: existing_entry.source_url.clone(),
+        registry_url: existing_entry.registry_url.clone(),
+        official: verify_official_addon_signature(&target_dir),
+        manifest: Some(manifest),
+    };
+    save_registry(&state, &reg)?;
+    Ok(AddonAutoInstallResultDto {
+        status: "updated".to_string(),
+        addon: Some(dto),
+        reason: None,
+    })
 }
 
 #[derive(Debug, Deserialize)]
@@ -2055,7 +2905,10 @@ fn default_platform_both() -> String {
     "both".to_string()
 }
 
-async fn fetch_catalog_internal(state: &AppState) -> Result<AddonCatalogResponse, String> {
+async fn fetch_catalog_internal(
+    state: &AppState,
+    force: bool,
+) -> Result<AddonCatalogResponse, String> {
     let custom_urls = {
         let _guard = registry_lock().lock().await;
         load_registry(state)?.custom_registries
@@ -2084,7 +2937,7 @@ async fn fetch_catalog_internal(state: &AppState) -> Result<AddonCatalogResponse
         } else {
             reg_url.clone()
         };
-        match download_https_bytes(&client, &reg_url, proxy_port, MAX_CATALOG_BYTES).await {
+        match download_https_bytes_uncached(&client, &reg_url, proxy_port, MAX_CATALOG_BYTES).await {
             Ok(bytes) => match serde_json::from_slice::<RawRegistryDocument>(&bytes) {
                 Ok(doc) => {
                     let reg_name = if doc.name.trim().is_empty() {
@@ -2139,10 +2992,7 @@ async fn fetch_catalog_internal(state: &AppState) -> Result<AddonCatalogResponse
                         let replace = match by_id.get(&item.id) {
                             None => true,
                             Some(existing) => {
-                                let new_v = parse_semver_core(&entry.version).unwrap_or((0, 0, 0));
-                                let old_v =
-                                    parse_semver_core(&existing.version).unwrap_or((0, 0, 0));
-                                new_v > old_v
+                                is_newer_addon_version(&existing.version, &entry.version)
                             }
                         };
                         if replace {
@@ -2177,6 +3027,43 @@ async fn fetch_catalog_internal(state: &AppState) -> Result<AddonCatalogResponse
     }
 
     let mut addons: Vec<CatalogAddonEntry> = by_id.into_values().collect();
+    let enrich_futs = addons.iter().map(|entry| {
+        let addon_id = entry.id.clone();
+        let repo_ref = extract_github_repo_ref(&entry.download_url)
+            .or_else(|| entry.homepage.as_deref().and_then(extract_github_repo_ref));
+        async move {
+            let Some(rr) = repo_ref else {
+                return None;
+            };
+            resolve_github_latest_addon_release(&addon_id, &rr, false, proxy_port, force).await
+        }
+    });
+    let enriched = futures_util::future::join_all(enrich_futs).await;
+    for (entry, maybe_gh) in addons.iter_mut().zip(enriched.into_iter()) {
+        let Some(gh) = maybe_gh else {
+            continue;
+        };
+        if is_newer_addon_version(&entry.version, &gh.version) {
+            entry.version = gh.version;
+            entry.download_url = gh.download_url;
+            entry.sha256 = gh.sha256;
+            if let Some(rm) = gh.manifest {
+                entry.platform = rm.platform.clone();
+                entry.min_app_version = rm.min_app_version.clone();
+                entry.permissions = rm.permissions.clone();
+                entry.network_domains = rm.network_domains.clone();
+                if !rm.description.trim().is_empty() {
+                    entry.description = rm.description.clone();
+                }
+                let (compatible, incompatible_reason) = check_addon_compatibility(&rm);
+                entry.compatible = compatible;
+                entry.incompatible_reason = incompatible_reason;
+            }
+            entry.official = entry.registry_url == DEFAULT_OFFICIAL_REGISTRY_URL
+                && entry.download_url.starts_with(OFFICIAL_GITHUB_PREFIX);
+        }
+    }
+
     addons.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
 
     Ok(AddonCatalogResponse {
@@ -2189,8 +3076,9 @@ async fn fetch_catalog_internal(state: &AppState) -> Result<AddonCatalogResponse
 #[tauri::command]
 pub async fn addon_fetch_catalog(
     state: tauri::State<'_, AppState>,
+    force: Option<bool>,
 ) -> Result<AddonCatalogResponse, String> {
-    fetch_catalog_internal(&state).await
+    fetch_catalog_internal(&state, force.unwrap_or(false)).await
 }
 
 #[tauri::command]
@@ -2246,7 +3134,9 @@ struct AddonUpdateManifest {
 #[tauri::command]
 pub async fn addon_check_updates(
     state: tauri::State<'_, AppState>,
+    force: Option<bool>,
 ) -> Result<Vec<AddonUpdateInfo>, String> {
+    let force = force.unwrap_or(false);
     let root = addons_root(&state)?;
     let mut installed: Vec<AddonManifest> = Vec::new();
     if let Ok(entries) = std::fs::read_dir(&root) {
@@ -2270,7 +3160,12 @@ pub async fn addon_check_updates(
         return Ok(Vec::new());
     }
 
-    let catalog = fetch_catalog_internal(&state).await?;
+    let reg_entries = {
+        let _guard = registry_lock().lock().await;
+        load_registry(&state)?.entries
+    };
+
+    let catalog = fetch_catalog_internal(&state, force).await?;
     let cat_map: HashMap<String, CatalogAddonEntry> = catalog
         .addons
         .into_iter()
@@ -2286,39 +3181,104 @@ pub async fn addon_check_updates(
 
     let mut updates = Vec::new();
     for m in installed {
-        let cur_v = parse_semver_core(&m.version).unwrap_or((0, 0, 0));
+        let reg_entry = reg_entries.get(&m.id);
+        let has_approved_or_enabled = reg_entry
+            .is_some_and(|e| e.enabled || !e.approved_permissions.is_empty());
         let mut best: Option<AddonUpdateInfo> = None;
 
         if let Some(cat) = cat_map.get(&m.id) {
-            if cat.compatible {
-                let lat_v = parse_semver_core(&cat.version).unwrap_or((0, 0, 0));
-                if lat_v > cur_v {
-                    best = Some(AddonUpdateInfo {
-                        addon_id: m.id.clone(),
-                        current_version: m.version.clone(),
-                        latest_version: cat.version.clone(),
-                        download_url: cat.download_url.clone(),
-                        sha256: cat.sha256.clone(),
-                        registry_url: Some(cat.registry_url.clone()),
-                        notes: None,
-                    });
+            if cat.compatible && is_newer_addon_version(&m.version, &cat.version) {
+                let requires_perm = match reg_entry {
+                    Some(e) if has_approved_or_enabled => {
+                        permissions_list_need_approval(&cat.permissions, &cat.network_domains, e)
+                    }
+                    _ => false,
+                };
+                best = Some(AddonUpdateInfo {
+                    addon_id: m.id.clone(),
+                    current_version: m.version.clone(),
+                    latest_version: cat.version.clone(),
+                    download_url: cat.download_url.clone(),
+                    sha256: cat.sha256.clone(),
+                    registry_url: Some(cat.registry_url.clone()),
+                    notes: None,
+                    requires_permission_approval: requires_perm,
+                });
+            }
+        }
+
+        let mut gh_candidates: Vec<(GitHubRepoRef, bool, Option<String>)> = Vec::new();
+        let mut seen_repos: HashSet<(String, String)> = HashSet::new();
+        let mut push_gh = |url: Option<&str>, is_source: bool, reg_url: Option<String>| {
+            let Some(u) = url else { return };
+            let Some(rr) = extract_github_repo_ref(u) else {
+                return;
+            };
+            let key = (rr.owner.to_ascii_lowercase(), rr.repo.to_ascii_lowercase());
+            if seen_repos.insert(key) {
+                gh_candidates.push((rr, is_source, reg_url));
+            }
+        };
+        push_gh(
+            reg_entry.and_then(|e| e.source_url.as_deref()),
+            true,
+            reg_entry.and_then(|e| e.registry_url.clone()),
+        );
+        if let Some(cat) = cat_map.get(&m.id) {
+            push_gh(Some(&cat.download_url), false, Some(cat.registry_url.clone()));
+            push_gh(cat.homepage.as_deref(), false, Some(cat.registry_url.clone()));
+        }
+        push_gh(m.homepage.as_deref(), false, None);
+
+        for (rr, is_from_source, gh_reg_url) in gh_candidates {
+            let Some(gh) =
+                resolve_github_latest_addon_release(&m.id, &rr, is_from_source, proxy_port, force)
+                    .await
+            else {
+                continue;
+            };
+            if let Some(ref rm) = gh.manifest {
+                if !check_addon_compatibility(rm).0 {
+                    continue;
                 }
+            }
+            let best_ver = best
+                .as_ref()
+                .map(|b| b.latest_version.as_str())
+                .unwrap_or(m.version.as_str());
+            if is_newer_addon_version(best_ver, &gh.version) {
+                let requires_perm = match (gh.manifest.as_ref(), reg_entry) {
+                    (Some(rm), Some(e)) if has_approved_or_enabled => {
+                        permissions_need_approval(rm, e)
+                    }
+                    _ => false,
+                };
+                best = Some(AddonUpdateInfo {
+                    addon_id: m.id.clone(),
+                    current_version: m.version.clone(),
+                    latest_version: gh.version,
+                    download_url: gh.download_url,
+                    sha256: gh.sha256,
+                    registry_url: gh_reg_url,
+                    notes: None,
+                    requires_permission_approval: requires_perm,
+                });
             }
         }
 
         if let Some(ref upd_url) = m.update_url {
             if upd_url.trim().starts_with("https://") {
                 if let Ok(bytes) =
-                    download_https_bytes(&client, upd_url, proxy_port, MAX_CATALOG_BYTES).await
+                    download_https_bytes_uncached(&client, upd_url, proxy_port, MAX_CATALOG_BYTES)
+                        .await
                 {
                     if let Ok(um) = serde_json::from_slice::<AddonUpdateManifest>(&bytes) {
                         if um.download_url.starts_with("https://") {
-                            let lat_v = parse_semver_core(&um.version).unwrap_or((0, 0, 0));
-                            let best_v = best
+                            let best_ver = best
                                 .as_ref()
-                                .and_then(|b| parse_semver_core(&b.latest_version))
-                                .unwrap_or(cur_v);
-                            if lat_v > best_v {
+                                .map(|b| b.latest_version.as_str())
+                                .unwrap_or(m.version.as_str());
+                            if is_newer_addon_version(best_ver, &um.version) {
                                 best = Some(AddonUpdateInfo {
                                     addon_id: m.id.clone(),
                                     current_version: m.version.clone(),
@@ -2327,6 +3287,7 @@ pub async fn addon_check_updates(
                                     sha256: um.sha256,
                                     registry_url: None,
                                     notes: um.notes,
+                                    requires_permission_approval: false,
                                 });
                             }
                         }
@@ -4246,5 +5207,120 @@ mod tests {
         assert!(!verify_official_addon_signature_with_key(&dir, &pubkey_hex));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn addon_version_comparison_semver() {
+        use std::cmp::Ordering;
+
+        assert_eq!(compare_addon_versions("1.2.0", "1.2.0"), Some(Ordering::Equal));
+        assert_eq!(compare_addon_versions("v1.2", "1.2.0"), Some(Ordering::Equal));
+        assert_eq!(compare_addon_versions("1.2.0+build.1", "1.2.0+build.2"), Some(Ordering::Equal));
+        assert_eq!(compare_addon_versions("1.2.0.1", "1.2.0"), Some(Ordering::Greater));
+        assert_eq!(compare_addon_versions("1.2.0-alpha.1", "1.2.0"), Some(Ordering::Less));
+        assert_eq!(compare_addon_versions("1.2.0", "1.2.0-alpha.1"), Some(Ordering::Greater));
+        assert_eq!(compare_addon_versions("1.2.0-alpha.2", "1.2.0-alpha.10"), Some(Ordering::Less));
+        assert_eq!(compare_addon_versions("1.2.0-1", "1.2.0-alpha"), Some(Ordering::Less));
+        assert_eq!(compare_addon_versions("1.2.0-alpha", "1.2.0-alpha.1"), Some(Ordering::Less));
+        assert_eq!(compare_addon_versions("1.2.0-beta.1", "1.2.0-alpha.9"), Some(Ordering::Greater));
+        assert_eq!(compare_addon_versions("invalid", "1.0.0"), None);
+        assert_eq!(compare_addon_versions("1", "1.0.0"), None);
+
+        assert!(is_newer_addon_version("1.1.0", "1.2.0"));
+        assert!(is_newer_addon_version("1.2.0-alpha.1", "1.2.0"));
+        assert!(!is_newer_addon_version("1.2.0", "1.2.0"));
+        assert!(!is_newer_addon_version("1.2.0", "1.2.0-beta.1"));
+        assert!(!is_newer_addon_version("1.2.0", "1.1.9"));
+        assert!(!is_newer_addon_version("1.2.0", "not-a-version"));
+    }
+
+    #[test]
+    fn github_repo_ref_extraction() {
+        assert_eq!(
+            extract_github_repo_ref("https://github.com/YMGenesis-Team/Genesis-OYD"),
+            Some(GitHubRepoRef {
+                owner: "YMGenesis-Team".to_string(),
+                repo: "Genesis-OYD".to_string(),
+                asset_hint: None,
+            })
+        );
+        assert_eq!(
+            extract_github_repo_ref("https://github.com/YMGenesis-Team/Genesis-OYD/releases/latest/download/oyd.gaddon"),
+            Some(GitHubRepoRef {
+                owner: "YMGenesis-Team".to_string(),
+                repo: "Genesis-OYD".to_string(),
+                asset_hint: Some("oyd.gaddon".to_string()),
+            })
+        );
+        assert_eq!(
+            extract_github_repo_ref("https://github.com/owner/repo/releases/download/v1.0.0/my-addon.gaddon"),
+            Some(GitHubRepoRef {
+                owner: "owner".to_string(),
+                repo: "repo".to_string(),
+                asset_hint: Some("my-addon.gaddon".to_string()),
+            })
+        );
+        assert_eq!(
+            extract_github_repo_ref("https://github.com/owner/repo.git"),
+            Some(GitHubRepoRef {
+                owner: "owner".to_string(),
+                repo: "repo".to_string(),
+                asset_hint: None,
+            })
+        );
+        assert_eq!(
+            extract_github_repo_ref("https://github.com/owner/repo/tree/main/subdir"),
+            Some(GitHubRepoRef {
+                owner: "owner".to_string(),
+                repo: "repo".to_string(),
+                asset_hint: None,
+            })
+        );
+        assert_eq!(
+            extract_github_repo_ref("https://github.com/orgs/YMGenesis-Team"),
+            None
+        );
+        assert_eq!(
+            extract_github_repo_ref("https://github.com/owner/repo/issues/1"),
+            None
+        );
+        assert_eq!(
+            extract_github_repo_ref("http://github.com/owner/repo"),
+            None
+        );
+        assert_eq!(
+            extract_github_repo_ref("https://example.com/owner/repo"),
+            None
+        );
+    }
+
+    #[test]
+    fn github_tag_and_atom_parsing() {
+        assert_eq!(
+            extract_tag_from_github_location("https://github.com/YMGenesis-Team/Genesis-OYD/releases/tag/v1.2.0"),
+            Some("v1.2.0".to_string())
+        );
+        assert_eq!(
+            extract_tag_from_github_location("https://github.com/owner/repo/releases/tag/v1.2.0?ref=abc"),
+            Some("v1.2.0".to_string())
+        );
+        assert_eq!(extract_tag_from_github_location("https://github.com/owner/repo"), None);
+
+        let atom = r#"
+          <feed>
+            <entry><link href="https://github.com/o/r/releases/tag/v1.1.0"/></entry>
+            <entry><link href="https://github.com/o/r/releases/tag/v1.2.0"/></entry>
+            <entry><link href="https://github.com/o/r/releases/tag/v1.1.0"/></entry>
+            <entry><link href="https://github.com/o/r/releases/tag/v2.0.0-alpha.1"/></entry>
+          </feed>
+        "#;
+        assert_eq!(
+            extract_tags_from_github_atom(atom),
+            vec!["v1.1.0", "v1.2.0", "v2.0.0-alpha.1"]
+        );
+        assert_eq!(
+            pick_best_github_tag(extract_tags_from_github_atom(atom)),
+            Some("v1.2.0".to_string())
+        );
     }
 }

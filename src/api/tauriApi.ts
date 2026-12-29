@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   AddonBootStartResponse,
+  AddonAutoInstallResult,
   AddonBundle,
   AddonCatalogResponse,
   AddonCreateTemplateRequest,
@@ -705,6 +706,8 @@ export const tauriApi = {
   addonGetBundle: (id: string) => invoke<AddonBundle>("addon_get_bundle", { id }),
   addonSetGlobalEnabled: (enabled: boolean) =>
     invoke<void>("addon_set_global_enabled", { enabled }),
+  addonSetAutoUpdate: (enabled: boolean) =>
+    invoke<void>("addon_set_auto_update", { enabled }),
   addonMarkBootStart: () =>
     invoke<AddonBootStartResponse>("addon_mark_boot_start"),
   addonMarkBootHealthy: () => invoke<void>("addon_mark_boot_healthy"),
@@ -736,13 +739,26 @@ export const tauriApi = {
       expectedSha256: expectedSha256 ?? null,
       registryUrl: registryUrl ?? null,
     }),
-  addonFetchCatalog: () =>
-    invoke<AddonCatalogResponse>("addon_fetch_catalog"),
+  addonAutoInstallUpdate: (
+    id: string,
+    url: string,
+    expectedSha256?: string | null,
+    registryUrl?: string | null,
+  ) =>
+    invoke<AddonAutoInstallResult>("addon_auto_install_update", {
+      id,
+      url,
+      expectedSha256: expectedSha256 ?? null,
+      registryUrl: registryUrl ?? null,
+    }),
+  addonFetchCatalog: (force = false) =>
+    invoke<AddonCatalogResponse>("addon_fetch_catalog", { force }),
   addonAddRegistry: (url: string) =>
     invoke<string[]>("addon_add_registry", { url }),
   addonRemoveRegistry: (url: string) =>
     invoke<string[]>("addon_remove_registry", { url }),
-  addonCheckUpdates: () => invoke<AddonUpdateInfo[]>("addon_check_updates"),
+  addonCheckUpdates: (force = false) =>
+    invoke<AddonUpdateInfo[]>("addon_check_updates", { force }),
   addonUninstall: (id: string) => invoke<void>("addon_uninstall", { id }),
   addonOpenFolder: () => invoke<void>("addon_open_folder"),
   addonStorageGet: (id: string) =>

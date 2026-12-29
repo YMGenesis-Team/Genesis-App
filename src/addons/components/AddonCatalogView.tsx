@@ -15,6 +15,7 @@ import { useTranslation } from "react-i18next";
 import { isTauriRuntime } from "../../api/tauriApi";
 import { addonRuntime } from "../addonRuntime";
 import { useAddonStore } from "../addonStore";
+import { isNewerAddonVersion } from "../addonVersion";
 import { getHighestRisk } from "../permissions";
 import { OfficialAddonBadge } from "./OfficialAddonBadge";
 import type {
@@ -46,6 +47,7 @@ export function AddonCatalogView({
   const catalogLoading = useAddonStore((s) => s.catalogLoading);
   const installedAddons = useAddonStore((s) => s.addons);
   const updates = useAddonStore((s) => s.updates);
+  const updatingAddonIds = useAddonStore((s) => s.updatingAddonIds);
   const officialRegistryUrl = useAddonStore((s) => s.officialRegistryUrl);
   const customRegistries = useAddonStore((s) => s.customRegistries);
 
@@ -174,7 +176,7 @@ export function AddonCatalogView({
           disabled={catalogLoading || !isTauriRuntime()}
           onClick={() => {
             setError(null);
-            void addonRuntime.fetchCatalog().catch((err) => {
+            void addonRuntime.fetchCatalog(true).catch((err) => {
               setError(err instanceof Error ? err.message : String(err));
             });
           }}
@@ -328,8 +330,14 @@ export function AddonCatalogView({
           {filtered.map((item) => {
             const installed = installedById.get(item.id);
             const upd = updates[item.id];
+            const newerInCatalog = installed?.manifest
+              ? isNewerAddonVersion(installed.manifest.version, item.version)
+              : false;
+            const targetUpdateVersion =
+              upd?.latestVersion ?? (newerInCatalog ? item.version : null);
             const highestRisk = getHighestRisk(item.permissions ?? []);
-            const isBusy = installingId === item.id;
+            const isBusy =
+              installingId === item.id || Boolean(updatingAddonIds[item.id]);
             return (
               <div
                 key={item.id}
@@ -354,6 +362,9 @@ export function AddonCatalogView({
                       </span>
                       <span className="font-mono text-[11px] text-muted">
                         v{item.version}
+                        {installed?.manifest && targetUpdateVersion
+                          ? ` (установлена v${installed.manifest.version})`
+                          : ""}
                       </span>
                       {item.official && <OfficialAddonBadge />}
                     </div>
@@ -388,16 +399,27 @@ export function AddonCatalogView({
                     <span className="inline-flex rounded-xl bg-danger/12 px-3 py-1.5 text-xs font-semibold text-danger ring-1 ring-danger/25">
                       Несовместим
                     </span>
-                  ) : installed && upd ? (
+                  ) : installed && targetUpdateVersion ? (
                     <button
                       type="button"
                       disabled={isBusy}
                       onClick={() => void handleInstall(item)}
                       className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500/20 px-3.5 py-1.5 text-xs font-semibold text-amber-200 ring-1 ring-amber-500/40 hover:bg-amber-500/30 disabled:opacity-50"
                     >
-                      <ArrowCircleUp size={14} weight="bold" />
+                      <ArrowCircleUp
+                        size={14}
+                        weight="bold"
+                        className={isBusy ? "animate-pulse" : ""}
+                      />
                       <span>
-                        {isBusy ? "..." : `Обновить до v${upd.latestVersion}`}
+                        {isBusy
+                          ? t("addons.updating_btn", {
+                              defaultValue: "Обновление...",
+                            })
+                          : t("addons.update_to_version", {
+                              version: targetUpdateVersion,
+                              defaultValue: `Обновить до v${targetUpdateVersion}`,
+                            })}
                       </span>
                     </button>
                   ) : installed ? (

@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowCircleUp,
   ArrowsClockwise,
@@ -58,12 +58,14 @@ export function AddonsSection() {
   const isAndroid = bootstrap?.platform === "android";
 
   const globalEnabled = useAddonStore((s) => s.globalEnabled);
+  const autoUpdate = useAddonStore((s) => s.autoUpdate);
   const safeMode = useAddonStore((s) => s.safeMode);
   const safeModeReason = useAddonStore((s) => s.safeModeReason);
   const devMode = useAddonStore((s) => s.devMode);
   const addonsDir = useAddonStore((s) => s.addonsDir);
   const addons = useAddonStore((s) => s.addons);
   const updates = useAddonStore((s) => s.updates);
+  const updatingAddonIds = useAddonStore((s) => s.updatingAddonIds);
   const checkingUpdates = useAddonStore((s) => s.checkingUpdates);
   const loading = useAddonStore((s) => s.loading);
   const runtimeStatus = useAddonStore((s) => s.runtimeStatus);
@@ -77,7 +79,14 @@ export function AddonsSection() {
   const [showUrlInstall, setShowUrlInstall] = useState(false);
   const [installUrlInput, setInstallUrlInput] = useState("");
   const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [updatingAll, setUpdatingAll] = useState(false);
+  const [updateStatusMessage, setUpdateStatusMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    void addonRuntime.checkUpdates(false, { silent: true }).catch(() => {});
+  }, []);
   const [actionError, setActionError] = useState<string | null>(null);
   const [pendingApproveAddon, setPendingApproveAddon] =
     useState<InstalledAddon | null>(null);
@@ -209,11 +218,73 @@ export function AddonsSection() {
     }
   }
 
+  async function handleCheckUpdates() {
+    setActionError(null);
+    setUpdateStatusMessage(null);
+    try {
+      const summary = await addonRuntime.checkUpdates(true, { silent: false });
+      if (summary.autoUpdatedIds.length > 0 && summary.pendingCount === 0) {
+        setUpdateStatusMessage(
+          t("addons.auto_updated_many_toast", {
+            count: summary.autoUpdatedIds.length,
+            defaultValue: `Автоматически обновлено аддонов: ${summary.autoUpdatedIds.length}`,
+          }),
+        );
+      } else if (summary.foundCount === 0) {
+        setUpdateStatusMessage(
+          t("addons.up_to_date_toast", {
+            defaultValue: "Все установленные аддоны актуальны",
+          }),
+        );
+      } else if (summary.pendingCount > 0) {
+        setUpdateStatusMessage(
+          t("addons.updates_available_toast", {
+            count: summary.pendingCount,
+            defaultValue: `Доступно обновлений аддонов: ${summary.pendingCount}`,
+          }),
+        );
+      }
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handleUpdateAll() {
+    const entries = Object.values(updates);
+    if (entries.length === 0) return;
+    setUpdatingAll(true);
+    setActionError(null);
+    setUpdateStatusMessage(null);
+    try {
+      for (const upd of entries) {
+        setUpdatingId(upd.addonId);
+        try {
+          const installed = await addonRuntime.installFromUrl(
+            upd.downloadUrl,
+            upd.sha256,
+            upd.registryUrl,
+          );
+          if (installed.valid && installed.compatible && !installed.enabled) {
+            setPendingApproveAddon(installed);
+            break;
+          }
+        } catch (err) {
+          setActionError(err instanceof Error ? err.message : String(err));
+          break;
+        }
+      }
+    } finally {
+      setUpdatingId(null);
+      setUpdatingAll(false);
+    }
+  }
+
   async function handleApplyUpdate(addonId: string) {
     const upd = updates[addonId];
     if (!upd) return;
     setUpdatingId(addonId);
     setActionError(null);
+    setUpdateStatusMessage(null);
     try {
       const installed = await addonRuntime.installFromUrl(
         upd.downloadUrl,
@@ -317,8 +388,36 @@ export function AddonsSection() {
         />
 
         <SettingsRow
+          title={t("addons.auto_update", {
+            defaultValue: "Автообновление аддонов",
+          })}
+          description={t("addons.auto_update_desc", {
+            defaultValue:
+              "Автоматически устанавливать совместимые обновления без новых прав",
+          })}
+          control={
+            <SettingsSwitch
+              checked={autoUpdate}
+              label={t("addons.auto_update", {
+                defaultValue: "Автообновление аддонов",
+              })}
+              onChange={(checked) => {
+                setActionError(null);
+                setUpdateStatusMessage(null);
+                void addonRuntime.setAutoUpdate(checked).catch((err) => {
+                  setActionError(
+                    err instanceof Error ? err.message : String(err),
+                  );
+                });
+              }}
+            />
+          }
+        />
+
+        <SettingsRow
           stacked={isMobile}
           title="Установка и управление"
+          description={updateStatusMessage ?? undefined}
           control={
             <div className="flex flex-wrap items-center justify-end gap-2">
               <button
@@ -343,15 +442,8 @@ export function AddonsSection() {
 
               <button
                 type="button"
-                disabled={checkingUpdates || !isTauriRuntime()}
-                onClick={() => {
-                  setActionError(null);
-                  void addonRuntime.checkUpdates(true).catch((err) => {
-                    setActionError(
-                      err instanceof Error ? err.message : String(err),
-                    );
-                  });
-                }}
+                disabled={checkingUpdates || updatingAll || !isTauriRuntime()}
+                onClick={() => void handleCheckUpdates()}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-surface px-3 py-1.5 text-xs font-medium text-fg/85 ring-1 ring-border/60 transition-colors hover:bg-hover disabled:opacity-50"
               >
                 <ArrowCircleUp
@@ -361,6 +453,25 @@ export function AddonsSection() {
                 />
                 <span>Обновления</span>
               </button>
+
+              {updateCount > 1 && (
+                <button
+                  type="button"
+                  disabled={updatingAll || !isTauriRuntime()}
+                  onClick={() => void handleUpdateAll()}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500/20 px-3 py-1.5 text-xs font-semibold text-amber-200 ring-1 ring-amber-500/40 transition-colors hover:bg-amber-500/30 disabled:opacity-50"
+                >
+                  <ArrowCircleUp size={14} weight="bold" />
+                  <span>
+                    {updatingAll
+                      ? "..."
+                      : t("addons.update_all", {
+                          count: updateCount,
+                          defaultValue: `Обновить все (${updateCount})`,
+                        })}
+                  </span>
+                </button>
+              )}
 
               {!isAndroid && !isMobile && (
                 <button
@@ -748,21 +859,43 @@ export function AddonsSection() {
 
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/35 bg-bg/25 px-4 py-2 sm:px-5">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    {updates[addon.id] && (
-                      <button
-                        type="button"
-                        disabled={updatingId === addon.id}
-                        onClick={() => void handleApplyUpdate(addon.id)}
-                        className="inline-flex items-center gap-1 rounded-lg bg-amber-500/20 px-2.5 py-1 text-[11px] font-semibold text-amber-200 ring-1 ring-amber-500/40 hover:bg-amber-500/30 disabled:opacity-50"
-                      >
-                        <ArrowCircleUp size={13} weight="bold" />
-                        <span>
-                          {updatingId === addon.id
-                            ? "..."
-                            : `Update v${updates[addon.id].latestVersion}`}
-                        </span>
-                      </button>
-                    )}
+                    {updates[addon.id] && (() => {
+                      const upd = updates[addon.id];
+                      const isUpdating =
+                        updatingId === addon.id || Boolean(updatingAddonIds[addon.id]);
+                      return (
+                        <button
+                          type="button"
+                          disabled={isUpdating || updatingAll}
+                          title={
+                            upd.requiresPermissionApproval
+                              ? t("addons.update_needs_permissions", {
+                                  defaultValue:
+                                    "Обновление запрашивает новые разрешения — потребуется подтверждение",
+                                })
+                              : undefined
+                          }
+                          onClick={() => void handleApplyUpdate(addon.id)}
+                          className="inline-flex items-center gap-1 rounded-lg bg-amber-500/20 px-2.5 py-1 text-[11px] font-semibold text-amber-200 ring-1 ring-amber-500/40 hover:bg-amber-500/30 disabled:opacity-50"
+                        >
+                          <ArrowCircleUp
+                            size={13}
+                            weight="bold"
+                            className={isUpdating ? "animate-pulse" : ""}
+                          />
+                          <span>
+                            {isUpdating
+                              ? t("addons.updating_btn", {
+                                  defaultValue: "Обновление...",
+                                })
+                              : t("addons.update_to_version", {
+                                  version: upd.latestVersion,
+                                  defaultValue: `Обновить до v${upd.latestVersion}`,
+                                })}
+                          </span>
+                        </button>
+                      );
+                    })()}
 
                     {addon.valid &&
                       addon.compatible &&
@@ -1055,7 +1188,7 @@ export function AddonsSection() {
 
       {settingsAddon && (
         <AddonSettingsModal
-          addon={settingsAddon}
+          addon={addons.find((a) => a.id === settingsAddon.id) ?? settingsAddon}
           onClose={() => setSettingsAddon(null)}
         />
       )}
