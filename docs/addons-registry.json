@@ -44,7 +44,7 @@
     {
       "id": "oyd",
       "name": "OYD (Original Yandex Design)",
-      "version": "1.2.0",
+      "version": "1.3.0",
       "platform": "both",
       "minAppVersion": "1.22.0",
       "author": "YMGenesis Team",
@@ -53,7 +53,7 @@
       "iconUrl": "https://raw.githubusercontent.com/YMGenesis-Team/Genesis-OYD/main/icon.svg",
       "downloadUrl": "https://github.com/YMGenesis-Team/Genesis-OYD/releases/latest/download/oyd.gaddon",
       "homepage": "https://github.com/YMGenesis-Team/Genesis-OYD",
-      "permissions": ["ui.css", "ui.settings"],
+      "permissions": ["ui.slots", "ui.css", "ui.settings"],
       "networkDomains": []
     }
   ]
