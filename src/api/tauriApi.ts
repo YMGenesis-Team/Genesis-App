@@ -729,6 +729,13 @@ export const tauriApi = {
     }),
   addonInstallZip: (base64Data: string) =>
     invoke<InstalledAddon>("addon_install_zip", { base64Data }),
+  addonInstallFromFile: (filePath: string, deleteAfterInstall = true) =>
+    invoke<InstalledAddon>("addon_install_from_file", {
+      filePath,
+      deleteAfterInstall,
+    }),
+  addonTakePendingOpenFiles: () =>
+    invoke<string[]>("addon_take_pending_open_files"),
   addonInstallFromUrl: (
     url: string,
     expectedSha256?: string | null,

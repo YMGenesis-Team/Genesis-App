@@ -3686,6 +3686,8 @@ pub fn run() {
             addons::addon_create_template,
             addons::addon_set_enabled,
             addons::addon_install_zip,
+            addons::addon_install_from_file,
+            addons::addon_take_pending_open_files,
             addons::addon_install_from_url,
             addons::addon_auto_install_update,
             addons::addon_fetch_catalog,

@@ -63,6 +63,7 @@ interface AddonStoreState {
   shellConfig: AddonShellConfig | null;
   toasts: AddonToastItem[];
   activeModal: AddonModalRequest | null;
+  pendingPermissionAddon: InstalledAddon | null;
 
   setListData: (data: {
     globalEnabled: boolean;
@@ -137,6 +138,7 @@ interface AddonStoreState {
   pushToast: (toast: Omit<AddonToastItem, "id" | "createdAt">) => string;
   dismissToast: (id: string) => void;
   setActiveModal: (modal: AddonModalRequest | null) => void;
+  setPendingPermissionAddon: (addon: InstalledAddon | null) => void;
   addServerInfo: (addonId: string, info: AddonServerInfo) => void;
   removeServerInfo: (addonId: string, serverId: string) => void;
 }
@@ -176,6 +178,7 @@ export const useAddonStore = create<AddonStoreState>((set) => ({
   shellConfig: null,
   toasts: [],
   activeModal: null,
+  pendingPermissionAddon: null,
 
   setListData: (data) =>
     set({
@@ -556,4 +559,6 @@ export const useAddonStore = create<AddonStoreState>((set) => ({
     })),
 
   setActiveModal: (activeModal) => set({ activeModal }),
+  setPendingPermissionAddon: (pendingPermissionAddon) =>
+    set({ pendingPermissionAddon }),
 }));

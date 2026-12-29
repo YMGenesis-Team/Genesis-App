@@ -191,6 +191,7 @@ class AddonRuntimeManager {
   private bootHealthyTimer: number | null = null;
   private autoUpdateInterval: number | null = null;
   private updateCheckInFlight: Promise<AddonUpdateCheckSummary> | null = null;
+  private installingFilesInFlight = new Set<string>();
   private pendingLyricsRequests = new Map<string, PendingLyricsRequest>();
   private nextLyricsReqId = 1;
   private pendingDeepLinks = new Map<string, PendingDeepLinkEntry[]>();
@@ -2606,6 +2607,97 @@ class AddonRuntimeManager {
     this.stopAddon(installed.id);
     await this.refresh();
     return installed;
+  }
+
+  private handleOpenedAddonResult(installed: InstalledAddon): void {
+    const addonTitle = i18n.t("addons.title", { defaultValue: "Аддоны" });
+    const name = installed.manifest?.name ?? installed.id;
+    const version = installed.manifest?.version ?? "";
+    if (installed.valid && installed.compatible && !installed.enabled) {
+      useAddonStore.getState().setPendingPermissionAddon(installed);
+      return;
+    }
+    if (installed.valid && installed.compatible && installed.enabled) {
+      const label = version ? `${name} v${version}` : name;
+      this.pushSystemToast(
+        addonTitle,
+        i18n.t("addons.file_updated_toast", {
+          name: label,
+          defaultValue: `Аддон обновлён: ${label}`,
+        }),
+        "success",
+        4500,
+      );
+      return;
+    }
+    const reason =
+      installed.incompatibleReason ??
+      installed.error ??
+      i18n.t("addons.file_install_error_toast", {
+        error: "Несовместимый или повреждённый пакет аддона",
+        defaultValue: "Не удалось установить аддон: несовместимый или повреждённый пакет",
+      });
+    this.pushSystemToast(addonTitle, reason, "warning", 5500);
+  }
+
+  async installFromFile(
+    filePath: string,
+    deleteAfterInstall = true,
+  ): Promise<InstalledAddon | null> {
+    if (!isTauriRuntime()) return null;
+    const normalizedKey = filePath.trim().replace(/^"+|"+$/g, "").toLowerCase();
+    if (!normalizedKey || this.installingFilesInFlight.has(normalizedKey)) {
+      return null;
+    }
+    this.installingFilesInFlight.add(normalizedKey);
+    try {
+      const installed = await tauriApi.addonInstallFromFile(
+        filePath,
+        deleteAfterInstall,
+      );
+      useAddonStore.getState().removeUpdate(installed.id);
+      this.stopAddon(installed.id);
+      await this.refresh();
+      this.handleOpenedAddonResult(installed);
+      return installed;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.pushSystemToast(
+        i18n.t("addons.title", { defaultValue: "Аддоны" }),
+        i18n.t("addons.file_install_error_toast", {
+          error: msg,
+          defaultValue: `Не удалось установить аддон: ${msg}`,
+        }),
+        "error",
+        5500,
+      );
+      return null;
+    } finally {
+      this.installingFilesInFlight.delete(normalizedKey);
+    }
+  }
+
+  async installFromBase64Package(
+    base64Data: string,
+  ): Promise<InstalledAddon | null> {
+    if (!isTauriRuntime() || !base64Data.trim()) return null;
+    try {
+      const installed = await this.installZip(base64Data);
+      this.handleOpenedAddonResult(installed);
+      return installed;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.pushSystemToast(
+        i18n.t("addons.title", { defaultValue: "Аддоны" }),
+        i18n.t("addons.file_install_error_toast", {
+          error: msg,
+          defaultValue: `Не удалось установить аддон: ${msg}`,
+        }),
+        "error",
+        5500,
+      );
+      return null;
+    }
   }
 
   async installFromUrl(

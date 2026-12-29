@@ -2639,6 +2639,61 @@ pub async fn addon_install_zip(
 }
 
 #[tauri::command]
+pub async fn addon_install_from_file(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    file_path: String,
+    delete_after_install: Option<bool>,
+) -> Result<InstalledAddonDto, String> {
+    let raw = file_path.trim().trim_matches('"').trim();
+    if raw.is_empty() {
+        return Err("File path is empty".to_string());
+    }
+    let path = PathBuf::from(raw);
+    if !path.is_file() {
+        return Err(format!("Addon file not found: {raw}"));
+    }
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    if ext != "gaddon" && ext != "zip" {
+        return Err("Only .gaddon and .zip files are supported".to_string());
+    }
+    let meta = std::fs::metadata(&path)
+        .map_err(|e| format!("Failed to inspect addon file: {e}"))?;
+    if meta.len() as usize > MAX_ZIP_BYTES {
+        return Err("Addon archive exceeds 20 MB limit".to_string());
+    }
+    let bytes = std::fs::read(&path)
+        .map_err(|e| format!("Failed to read addon file: {e}"))?;
+
+    let dto = install_addon_archive_bytes(Some(&app), &state, &bytes, None, None, None).await?;
+
+    if delete_after_install.unwrap_or(true) {
+        let should_skip_delete = addons_root(&state)
+            .ok()
+            .and_then(|root| {
+                let addon_dir = root.join(&dto.id).canonicalize().ok()?;
+                let canon_file = path.canonicalize().ok()?;
+                Some(canon_file.starts_with(&addon_dir))
+            })
+            .unwrap_or(false);
+        if !should_skip_delete {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+
+    Ok(dto)
+}
+
+#[tauri::command]
+pub fn addon_take_pending_open_files() -> Vec<String> {
+    crate::single_instance::take_pending_gaddon_files()
+}
+
+#[tauri::command]
 pub async fn addon_install_from_url(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
