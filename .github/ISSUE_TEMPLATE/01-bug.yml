@@ -1,0 +1,107 @@
+name: "Сообщить об ошибке"
+description: "Что-то сломалось, вылетает или работает не так, как ожидалось"
+title: "[Баг] "
+labels: ["баг", "на проверке"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Спасибо, что помогаете делать **Genesis** лучше!
+        Если ошибка связана с официальным аддоном (**Betterify**, **GENIUS**, **OYD**), лучше сразу открыть тикет в его репозитории.
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: "Платформа"
+      description: "На какой системе воспроизводится ошибка?"
+      options:
+        - "Windows 11"
+        - "Windows 10"
+        - "Android"
+        - "Android Auto"
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: "Версия Genesis"
+      description: "Можно посмотреть в «Настройки → О приложении»."
+      placeholder: "Например: 1.22.0 или 1.22.0-alpha.1"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: section
+    attributes:
+      label: "Раздел приложения"
+      options:
+        - "Плеер и воспроизведение звука"
+        - "Эквалайзер и профили вывода"
+        - "Моя волна и медиатека"
+        - "Экран «Сейчас играет» и конструктор"
+        - "Тексты песен и перевод"
+        - "Jam-комнаты"
+        - "Ynison и Яндекс Станции"
+        - "Виджеты и Android Auto"
+        - "Система аддонов"
+        - "Discord RPC, трей и горячие клавиши"
+        - "Другое"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: addons_state
+    attributes:
+      label: "Установлены ли аддоны?"
+      options:
+        - "Нет, чистый клиент"
+        - "Да, официальные (Betterify / GENIUS / OYD)"
+        - "Да, сторонние аддоны"
+        - "Не знаю / не проверял"
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: "Что пошло не так?"
+      description: "Опишите проблему своими словами."
+      placeholder: "Например: при переключении трека с включённым эквалайзером..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: "Шаги воспроизведения"
+      description: "Как нам повторить проблему?"
+      placeholder: |
+        1. Открыть ...
+        2. Нажать на ...
+        3. Увидеть ошибку ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: "Ожидаемое поведение"
+      placeholder: "Что должно было произойти вместо этого?"
+
+  - type: textarea
+    id: media
+    attributes:
+      label: "Скриншоты, видео или логи"
+      description: "Перетащите файлы сюда или вставьте фрагмент лога ошибки."
+      placeholder: "Логи или скриншоты значительно ускоряют исправление."
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: "Перед отправкой"
+      options:
+        - label: "Я проверил(а), что такой ошибки ещё нет среди открытых и закрытых Issues"
+          required: true
+        - label: "Я проверил(а) на актуальной версии приложения (или указал(а) причину, почему не могу обновиться)"
+          required: false

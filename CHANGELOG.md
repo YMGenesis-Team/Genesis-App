@@ -1,3 +1,17 @@
+# v1.23.0-alpha.1
+## 2026-12-29 — Поддержка Linux (.AppImage, .deb, .rpm), MPRIS2, X11-хоткеи, PipeWire/PulseAudio и атрибуты аддонов
+
+### Добавлено
+- **Поддержка Linux (`.AppImage`, `.deb`, `.rpm`)**: конфигурация бандлинга в `tauri.conf.json`, скрипт `tauri:linux`, чистая сборка `build-linux` в CI (`alpha.yml` и `release.yml`), Discord RPC через Unix-сокет (включая Flatpak/Snap), автозапуск XDG `.desktop` (с `--minimized` и `APPIMAGE`), single-instance и `ymgenesis://` через Unix-сокет, выбор и самообновление AppImage / открытие пакетов в `updater.rs`.
+- **Системные интеграции Linux**: MPRIS2 медиаклавиши и виджет (`souvlaki`), глобальные хоткеи для X11 (`global-hotkey` с понятным сообщением на чистом Wayland), выбор устройства вывода аудио через PipeWire/PulseAudio (`pactl` + фоллбэк в `audioEngine.ts`), авто-отключение DMA-BUF рендерера WebKitGTK на NVIDIA + Wayland и фоллбэк Hotkey HUD через `notify-send` на чистом Wayland.
+- **Семантические атрибуты для аддонов**: добавлены `data-genesis-explicit-badge` и `data-genesis-track-downloaded` в списках треков и коллекции для точной замены значка Explicit и иконки скачанного трека аддонами (включая OYD).
+
+### Изменено
+- **Шаблоны GitHub Issues**: настроены кастомные русскоязычные шаблоны и лейблы.
+
+### Исправлено
+- **Авторизация на Linux**: добавлен фоллбэк `TokenStore` (`ym-storage` `0.1.6`) на приватный файл `auth_token` (`0600`) при отсутствии `org.freedesktop.secrets`, а также перехват `#access_token=...` в `on_page_load` окна OAuth для WebKitGTK.
+
 # v1.22.0
 ## 2026-12-28 — Редизайн вкладки «Аддоны», Ed25519-подпись официальных аддонов, нативный Bento-макет и расширения Addon SDK
 

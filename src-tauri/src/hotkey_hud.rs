@@ -583,6 +583,59 @@ pub async fn hotkey_hud_ready(
     Ok(guard.clone())
 }
 
+#[cfg(target_os = "linux")]
+fn is_pure_wayland() -> bool {
+    let has_wayland = std::env::var_os("WAYLAND_DISPLAY")
+        .map(|v| !v.is_empty())
+        .unwrap_or(false);
+    let has_x11 = std::env::var_os("DISPLAY")
+        .map(|v| !v.is_empty())
+        .unwrap_or(false);
+    has_wayland && !has_x11
+}
+
+#[cfg(target_os = "linux")]
+fn show_wayland_notification(payload: &HotkeyHudPayload) -> bool {
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(sub) = payload
+        .subtitle
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        parts.push(sub.to_string());
+    }
+    if let Some(badge) = payload
+        .badge
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        parts.push(badge.to_string());
+    }
+    if let Some(p) = payload.progress {
+        if p.is_finite() {
+            let pct = (p.clamp(0.0, 1.0) * 100.0).round() as i32;
+            parts.push(format!("{pct}%"));
+        }
+    }
+    let body = parts.join(" · ");
+    let mut cmd = std::process::Command::new("notify-send");
+    cmd.args([
+        "-a",
+        "Genesis",
+        "-t",
+        "1500",
+        "-h",
+        "string:x-canonical-private-synchronous:genesis-hotkey-hud",
+        &payload.title,
+    ]);
+    if !body.is_empty() {
+        cmd.arg(&body);
+    }
+    cmd.spawn().is_ok()
+}
+
 #[tauri::command]
 pub async fn show_global_hotkey_hud(
     app: AppHandle,
@@ -603,6 +656,11 @@ pub async fn show_global_hotkey_hud(
                     return Ok(false);
                 }
             }
+        }
+
+        #[cfg(target_os = "linux")]
+        if is_pure_wayland() && show_wayland_notification(&payload) {
+            return Ok(true);
         }
 
         let target_monitor = {

@@ -1,0 +1,53 @@
+name: "Предложить идею"
+description: "Новая функция, улучшение удобства или расширение Addon API"
+title: "[Идея] "
+labels: ["идея", "на проверке"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Расскажите о своей идее — чем понятнее описан сценарий использования, тем выше шанс, что мы добавим её в Genesis.
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: "Для какой платформы"
+      options:
+        - "Windows и Android"
+        - "Только Windows"
+        - "Только Android"
+        - "Addon API v1"
+    validations:
+      required: true
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: "Суть идеи"
+      placeholder: "Кратко опишите, что именно вы предлагаете добавить или изменить."
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: "Какую задачу или неудобство это решает?"
+      placeholder: "Например: сейчас приходится делать 5 кликов, чтобы..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: ui_ux
+    attributes:
+      label: "Как это может выглядеть (UI/UX, референсы)"
+      description: "Необязательно, но скриншоты или примеры из других приложений очень помогают."
+
+  - type: dropdown
+    id: addon_fit
+    attributes:
+      label: "Подойдёт ли это в виде аддона?"
+      description: "Если фича нужна не всем, иногда её лучше вынести в отдельный аддон."
+      options:
+        - "Лучше встроить в сам клиент"
+        - "Можно сделать отдельным аддоном"
+        - "Не знаю"

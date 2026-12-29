@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import i18n from "../i18n";
 export const EQ_FREQUENCIES = [
   32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000,
@@ -222,6 +223,9 @@ class GenesisAudioEngine {
         this.stallRecoveryTimer = null;
       }
       if (!this.useNativeAndroid()) {
+        if (this.outputDeviceId && this.outputDeviceId !== "default" && !this.hasWebSinkIdSupport()) {
+          void this.applySinkId(this.outputDeviceId);
+        }
         this.callbacks?.onPlaying?.();
       }
     });
@@ -333,28 +337,65 @@ class GenesisAudioEngine {
     this.crossfadeSec = Math.max(0, Math.min(12, sec));
   }
 
-  async listAudioOutputs(): Promise<AudioOutputDevice[]> {
-    if (
-      this.useNativeAndroid() ||
-      typeof navigator === "undefined" ||
-      !navigator.mediaDevices?.enumerateDevices
-    ) {
-      return [];
-    }
+  private hasWebSinkIdSupport(): boolean {
+    const audioAny = this.audio as HTMLAudioElement & {
+      setSinkId?: (sinkId: string) => Promise<void>;
+    };
+    const ctxAny = this.ctx as (AudioContext & {
+      setSinkId?: (sinkId: string) => Promise<void>;
+    }) | null;
+    return (
+      (ctxAny !== null && typeof ctxAny.setSinkId === "function") ||
+      typeof audioAny.setSinkId === "function"
+    );
+  }
+
+  private async listLinuxOutputsViaTauri(): Promise<AudioOutputDevice[]> {
     try {
-      const devices = await navigator.mediaDevices.enumerateDevices();
-      const outputs = devices.filter((d) => d.kind === "audiooutput");
-      return outputs.map((d, idx) => ({
-        deviceId: d.deviceId,
-        label:
-          d.label ||
-          (d.deviceId === "default"
-            ? i18n.t("audio.sistemnoe_ustroystvo_po_umolchaniyu")
-            : i18n.t("audio.audiovykhod_arg0", { arg0: idx + 1 })),
-      }));
+      const linuxOutputs = await invoke<
+        Array<{ deviceId: string; label: string; isDefault: boolean }>
+      >("list_linux_audio_outputs");
+      if (!Array.isArray(linuxOutputs) || linuxOutputs.length === 0) {
+        return [];
+      }
+      return [
+        {
+          deviceId: "default",
+          label: i18n.t("audio.sistemnoe_ustroystvo_po_umolchaniyu"),
+        },
+        ...linuxOutputs.map((d) => ({
+          deviceId: d.deviceId,
+          label: d.label || d.deviceId,
+        })),
+      ];
     } catch {
       return [];
     }
+  }
+
+  async listAudioOutputs(): Promise<AudioOutputDevice[]> {
+    if (this.useNativeAndroid()) {
+      return [];
+    }
+    try {
+      if (typeof navigator !== "undefined" && navigator.mediaDevices?.enumerateDevices) {
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        const outputs = devices.filter((d) => d.kind === "audiooutput");
+        if (outputs.length > 0) {
+          return outputs.map((d, idx) => ({
+            deviceId: d.deviceId,
+            label:
+              d.label ||
+              (d.deviceId === "default"
+                ? i18n.t("audio.sistemnoe_ustroystvo_po_umolchaniyu")
+                : i18n.t("audio.audiovykhod_arg0", { arg0: idx + 1 })),
+          }));
+        }
+      }
+    } catch {
+      // fall through to Linux Tauri fallback
+    }
+    return this.listLinuxOutputsViaTauri();
   }
 
   private async applySinkId(deviceId: string): Promise<void> {
@@ -370,6 +411,8 @@ class GenesisAudioEngine {
         await ctxAny.setSinkId(id === "default" ? "" : id);
       } else if (typeof audioAny.setSinkId === "function") {
         await audioAny.setSinkId(id);
+      } else {
+        await invoke("set_linux_audio_output", { deviceId: id });
       }
     } catch {
       // ignore unsupported sinkId errors
@@ -417,6 +460,19 @@ class GenesisAudioEngine {
       const devices = await navigator.mediaDevices?.enumerateDevices?.();
       const outputs = (devices ?? []).filter((d) => d.kind === "audiooutput");
       if (outputs.length === 0) {
+        const fallbackOutputs = await this.listAudioOutputs();
+        if (fallbackOutputs.length > 0) {
+          const targetId = this.outputDeviceId || "default";
+          const match =
+            fallbackOutputs.find((d) => d.deviceId === targetId) ??
+            fallbackOutputs.find((d) => d.deviceId === "default") ??
+            fallbackOutputs[0];
+          return {
+            id: match.deviceId || "default",
+            name: match.label || "Default",
+            kind: "desktop",
+          };
+        }
         return { id: "default", name: "Default", kind: "desktop" };
       }
       const targetId = this.outputDeviceId || "default";

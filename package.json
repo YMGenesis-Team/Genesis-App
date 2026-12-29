@@ -1,7 +1,7 @@
 {
   "name": "yandex-music-genesis",
   "private": true,
-  "version": "1.22.0",
+  "version": "1.23.0-alpha.1",
   "license": "GPL-3.0",
   "type": "module",
   "scripts": {
@@ -14,6 +14,7 @@
     "icons:check": "node scripts/sync-icons.mjs --check",
     "tauri": "tauri",
     "tauri:build:fast": "tauri build -- --profile release-fast",
+    "tauri:linux": "tauri build --bundles appimage,deb,rpm",
     "tauri:android:arm64": "tauri android build --target aarch64"
   },
   "dependencies": {

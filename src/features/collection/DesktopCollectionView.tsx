@@ -169,6 +169,7 @@ function DesktopTrackColumns({
 
                 {isOffline && (
                   <span
+                    data-genesis-track-downloaded=""
                     title={t("collection.skachano_offlayn")}
                     aria-label={t("collection.skachano")}
                     className="flex h-5 w-5 shrink-0 items-center justify-center text-accent"

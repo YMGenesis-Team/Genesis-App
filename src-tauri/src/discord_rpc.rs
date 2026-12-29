@@ -17,10 +17,9 @@ pub struct DiscordRpcUpdate {
     pub duration_sec: f64,
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 mod imp {
     use super::DiscordRpcUpdate;
-    use std::fs::{File, OpenOptions};
     use std::io::{Read, Write};
     use std::sync::mpsc::{self, Sender};
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -29,6 +28,12 @@ mod imp {
     const OP_HANDSHAKE: u32 = 0;
     const OP_FRAME: u32 = 1;
     const OP_CLOSE: u32 = 2;
+
+    #[cfg(target_os = "windows")]
+    type IpcConn = std::fs::File;
+
+    #[cfg(target_os = "linux")]
+    type IpcConn = std::os::unix::net::UnixStream;
 
     enum RpcCmd {
         Update(DiscordRpcUpdate),
@@ -43,7 +48,7 @@ mod imp {
         pub fn start() -> Self {
             let (tx, rx) = mpsc::channel::<RpcCmd>();
             std::thread::spawn(move || {
-                let mut pipe: Option<File> = None;
+                let mut pipe: Option<IpcConn> = None;
                 let mut active_client_id = String::new();
                 let mut nonce_counter: u64 = 1;
 
@@ -114,7 +119,9 @@ mod imp {
         }
     }
 
-    fn connect_and_handshake(client_id: &str) -> Option<File> {
+    #[cfg(target_os = "windows")]
+    fn connect_and_handshake(client_id: &str) -> Option<IpcConn> {
+        use std::fs::OpenOptions;
         for idx in 0..10 {
             let path = format!(r"\\.\pipe\discord-ipc-{idx}");
             if let Ok(mut file) = OpenOptions::new().read(true).write(true).open(&path) {
@@ -133,29 +140,86 @@ mod imp {
         None
     }
 
-    fn write_frame(file: &mut File, opcode: u32, payload: &str) -> std::io::Result<()> {
+    #[cfg(target_os = "linux")]
+    fn connect_and_handshake(client_id: &str) -> Option<IpcConn> {
+        use std::os::unix::net::UnixStream;
+        use std::path::PathBuf;
+        use std::time::Duration;
+
+        let mut dirs: Vec<PathBuf> = Vec::new();
+        if let Some(runtime_dir) = std::env::var_os("XDG_RUNTIME_DIR") {
+            let base = PathBuf::from(runtime_dir);
+            dirs.push(base.clone());
+            // Flatpak Discord IPC path
+            dirs.push(base.join("app/com.discordapp.Discord"));
+            // Snap Discord IPC path
+            dirs.push(base.join("snap.discord"));
+        }
+        for key in ["TMPDIR", "TMP", "TEMP"] {
+            if let Some(val) = std::env::var_os(key) {
+                let p = PathBuf::from(val);
+                if !dirs.contains(&p) {
+                    dirs.push(p);
+                }
+            }
+        }
+        let tmp = PathBuf::from("/tmp");
+        if !dirs.contains(&tmp) {
+            dirs.push(tmp);
+        }
+
+        let handshake = serde_json::json!({
+            "v": 1,
+            "client_id": client_id,
+        })
+        .to_string();
+
+        for dir in dirs {
+            if !dir.is_dir() {
+                continue;
+            }
+            for idx in 0..10 {
+                let sock_path = dir.join(format!("discord-ipc-{idx}"));
+                if !sock_path.exists() {
+                    continue;
+                }
+                if let Ok(mut stream) = UnixStream::connect(&sock_path) {
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                    let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+                    if write_frame(&mut stream, OP_HANDSHAKE, &handshake).is_ok()
+                        && read_frame(&mut stream).is_ok()
+                    {
+                        return Some(stream);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    fn write_frame(conn: &mut impl Write, opcode: u32, payload: &str) -> std::io::Result<()> {
         let bytes = payload.as_bytes();
         let mut header = [0u8; 8];
         header[0..4].copy_from_slice(&opcode.to_le_bytes());
         header[4..8].copy_from_slice(&(bytes.len() as u32).to_le_bytes());
-        file.write_all(&header)?;
-        file.write_all(bytes)?;
-        file.flush()
+        conn.write_all(&header)?;
+        conn.write_all(bytes)?;
+        conn.flush()
     }
 
-    fn read_frame(file: &mut File) -> std::io::Result<String> {
+    fn read_frame(conn: &mut impl Read) -> std::io::Result<String> {
         let mut header = [0u8; 8];
-        file.read_exact(&mut header)?;
+        conn.read_exact(&mut header)?;
         let len = u32::from_le_bytes([header[4], header[5], header[6], header[7]]) as usize;
         let capped = len.min(65536);
         let mut buf = vec![0u8; capped];
         if capped > 0 {
-            file.read_exact(&mut buf)?;
+            conn.read_exact(&mut buf)?;
         }
         Ok(String::from_utf8_lossy(&buf).into_owned())
     }
 
-    fn clear_activity(file: &mut File, nonce: &mut u64) -> std::io::Result<()> {
+    fn clear_activity(conn: &mut (impl Read + Write), nonce: &mut u64) -> std::io::Result<()> {
         *nonce += 1;
         let payload = serde_json::json!({
             "cmd": "SET_ACTIVITY",
@@ -166,13 +230,13 @@ mod imp {
             "nonce": format!("genesis-clear-{}", *nonce)
         })
         .to_string();
-        write_frame(file, OP_FRAME, &payload)?;
-        let _ = read_frame(file)?;
+        write_frame(conn, OP_FRAME, &payload)?;
+        let _ = read_frame(conn)?;
         Ok(())
     }
 
     fn send_activity(
-        file: &mut File,
+        conn: &mut (impl Read + Write),
         upd: &DiscordRpcUpdate,
         nonce: &mut u64,
     ) -> std::io::Result<()> {
@@ -253,8 +317,8 @@ mod imp {
         })
         .to_string();
 
-        write_frame(file, OP_FRAME, &payload)?;
-        let _ = read_frame(file)?;
+        write_frame(conn, OP_FRAME, &payload)?;
+        let _ = read_frame(conn)?;
         Ok(())
     }
 
@@ -268,19 +332,19 @@ mod imp {
 }
 
 pub struct DiscordRpcState {
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
     manager: imp::DiscordRpcManager,
 }
 
 impl Default for DiscordRpcState {
     fn default() -> Self {
-        #[cfg(target_os = "windows")]
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
         {
             Self {
                 manager: imp::DiscordRpcManager::start(),
             }
         }
-        #[cfg(not(target_os = "windows"))]
+        #[cfg(not(any(target_os = "windows", target_os = "linux")))]
         {
             Self {}
         }
@@ -289,7 +353,7 @@ impl Default for DiscordRpcState {
 
 impl DiscordRpcState {
     pub fn shutdown(&self) {
-        #[cfg(target_os = "windows")]
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
         self.manager.shutdown();
     }
 }
@@ -299,11 +363,11 @@ pub async fn update_discord_rpc(
     state: tauri::State<'_, DiscordRpcState>,
     update: DiscordRpcUpdate,
 ) -> Result<(), String> {
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
     {
         state.manager.update(update);
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     {
         let _ = (state, update);
     }

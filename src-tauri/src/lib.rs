@@ -4,6 +4,7 @@ mod discord_rpc;
 mod glagol;
 mod hotkey_hud;
 mod hotkeys;
+mod linux_audio;
 mod priority;
 mod single_instance;
 mod stats_sync;
@@ -671,33 +672,46 @@ async fn auth_open_oauth_window(app: tauri::AppHandle) -> Result<(), String> {
         }
 
         let url = tauri::Url::parse(oauth_authorize_url()).map_err(|e| e.to_string())?;
-        let app_handle = app.clone();
+        let handled = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let try_handle_oauth_url =
+            |raw: &str, app_ref: &tauri::AppHandle, handled_ref: &Arc<std::sync::atomic::AtomicBool>| -> bool {
+                if let Some(token) = extract_token_from_redirect_url(raw) {
+                    if !handled_ref.swap(true, Ordering::SeqCst) {
+                        let handle = app_ref.clone();
+                        tauri::async_runtime::spawn(async move {
+                            let state = handle.state::<AppState>();
+                            match state.apply_and_verify_token(&handle, token).await {
+                                Ok(account) => {
+                                    let _ = handle.emit("auth:success", account);
+                                }
+                                Err(err) => {
+                                    let _ = handle.emit("auth:error", err);
+                                }
+                            }
+                            if let Some(win) = handle.get_webview_window("oauth-login") {
+                                let _ = win.close();
+                            }
+                        });
+                    }
+                    return true;
+                }
+                false
+            };
+
+        let app_nav = app.clone();
+        let handled_nav = Arc::clone(&handled);
+        let app_load = app.clone();
+        let handled_load = Arc::clone(&handled);
 
         tauri::WebviewWindowBuilder::new(&app, "oauth-login", tauri::WebviewUrl::External(url))
             .title("Вход в Яндекс ID — Genesis")
             .inner_size(520.0, 680.0)
             .center()
             .on_navigation(move |nav_url| {
-                let raw = nav_url.as_str();
-                if let Some(token) = extract_token_from_redirect_url(raw) {
-                    let handle = app_handle.clone();
-                    tauri::async_runtime::spawn(async move {
-                        let state = handle.state::<AppState>();
-                        match state.apply_and_verify_token(&handle, token).await {
-                            Ok(account) => {
-                                let _ = handle.emit("auth:success", account);
-                            }
-                            Err(err) => {
-                                let _ = handle.emit("auth:error", err);
-                            }
-                        }
-                        if let Some(win) = handle.get_webview_window("oauth-login") {
-                            let _ = win.close();
-                        }
-                    });
-                    return false;
-                }
-                true
+                !try_handle_oauth_url(nav_url.as_str(), &app_nav, &handled_nav)
+            })
+            .on_page_load(move |_win, payload| {
+                let _ = try_handle_oauth_url(payload.url().as_str(), &app_load, &handled_load);
             })
             .build()
             .map_err(|e| e.to_string())?;
@@ -3184,6 +3198,7 @@ async fn send_wave_feedback(
 pub fn run() {
     single_instance::acquire_or_exit();
     let boot_priority_flags = priority::init_webview2_env_before_builder();
+    priority::init_linux_webkit_env_before_builder();
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .setup(move |app| {
@@ -3650,6 +3665,8 @@ pub fn run() {
             hotkeys::sync_global_hotkeys,
             hotkeys::set_global_hotkeys_suspended,
             win_media::update_windows_media_state,
+            linux_audio::list_linux_audio_outputs,
+            linux_audio::set_linux_audio_output,
             tray::set_tray_behavior,
             tray::get_autostart_status,
             tray::set_autostart_status,
