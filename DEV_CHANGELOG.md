@@ -2,3 +2,4 @@
 - [chore] Настроены кастомные русскоязычные шаблоны GitHub Issues и лейблы.
 - [feat] Расширена поддержка Linux: добавлены MPRIS2 медиаклавиши и системный виджет (`souvlaki`), глобальные хоткеи для X11 (`global-hotkey` с понятной ошибкой на чистом Wayland), а также выбор устройства вывода аудио через PipeWire/PulseAudio (`pactl` + фоллбэк в `audioEngine.ts`).
 - [feat] Добавлены авто-отключение DMA-BUF рендерера WebKitGTK на NVIDIA + Wayland, фоллбэк Hotkey HUD через `notify-send` на чистом Wayland и CI-воркфлоу `linux-check.yml` для проверки компиляции и тестов на Ubuntu 22.04.
+- [feat] Добавлены семантические атрибуты `data-genesis-explicit-badge` и `data-genesis-track-downloaded` в списках треков и коллекции для точной замены значка Explicit и иконки скачанного трека аддонами (включая OYD).
