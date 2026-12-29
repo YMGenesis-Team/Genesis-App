@@ -319,9 +319,310 @@ mod win32_hotkeys {
     }
 }
 
+#[cfg(target_os = "linux")]
+mod linux_hotkeys {
+    use super::{GlobalHotkeyDto, HotkeyErrorDto, HotkeyTriggeredEvent};
+    use global_hotkey::hotkey::{Code, HotKey, Modifiers};
+    use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
+    use std::collections::HashMap;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{mpsc, Arc, Mutex};
+    use tauri::{AppHandle, Emitter};
+
+    enum Cmd {
+        Sync {
+            bindings: Vec<GlobalHotkeyDto>,
+            reply: mpsc::Sender<Vec<HotkeyErrorDto>>,
+        },
+        Fired(u32),
+    }
+
+    pub struct HotkeyManager {
+        tx: mpsc::Sender<Cmd>,
+        suspended: Arc<AtomicBool>,
+        last_bindings: Arc<Mutex<Vec<GlobalHotkeyDto>>>,
+    }
+
+    impl HotkeyManager {
+        pub fn start(app: AppHandle) -> Self {
+            let (tx, rx) = mpsc::channel::<Cmd>();
+            let suspended = Arc::new(AtomicBool::new(false));
+            let last_bindings: Arc<Mutex<Vec<GlobalHotkeyDto>>> = Arc::new(Mutex::new(Vec::new()));
+
+            let tx_events = tx.clone();
+            let _ = std::thread::Builder::new()
+                .name("linux-hotkey-events".to_string())
+                .spawn(move || {
+                    let receiver = GlobalHotKeyEvent::receiver();
+                    while let Ok(ev) = receiver.recv() {
+                        if ev.state == HotKeyState::Pressed {
+                            let _ = tx_events.send(Cmd::Fired(ev.id));
+                        }
+                    }
+                });
+
+            let suspended_clone = Arc::clone(&suspended);
+            let _ = std::thread::Builder::new()
+                .name("linux-hotkeys".to_string())
+                .spawn(move || {
+                    let manager = GlobalHotKeyManager::new().ok();
+                    let mut registered: HashMap<u32, (HotKey, GlobalHotkeyDto)> = HashMap::new();
+
+                    while let Ok(cmd) = rx.recv() {
+                        match cmd {
+                            Cmd::Sync { bindings, reply } => {
+                                if let Some(ref mgr) = manager {
+                                    for (_, (hk, _)) in registered.drain() {
+                                        let _ = mgr.unregister(hk);
+                                    }
+                                } else {
+                                    registered.clear();
+                                }
+
+                                let mut errors = Vec::new();
+                                if !suspended_clone.load(Ordering::SeqCst) {
+                                    for bind in bindings {
+                                        if !bind.enabled || bind.code.trim().is_empty() {
+                                            continue;
+                                        }
+                                        let Some(ref mgr) = manager else {
+                                            errors.push(HotkeyErrorDto {
+                                                id: bind.id.clone(),
+                                                error: "Глобальные клавиши на Linux требуют X11/XWayland (на чистом Wayland используйте системные сочетания)".to_string(),
+                                            });
+                                            continue;
+                                        };
+                                        let Some(code) = code_to_hotkey_code(&bind.code) else {
+                                            errors.push(HotkeyErrorDto {
+                                                id: bind.id.clone(),
+                                                error: format!(
+                                                    "Неподдерживаемая клавиша: {}",
+                                                    bind.code
+                                                ),
+                                            });
+                                            continue;
+                                        };
+                                        let mut mods = Modifiers::empty();
+                                        if bind.ctrl {
+                                            mods |= Modifiers::CONTROL;
+                                        }
+                                        if bind.alt {
+                                            mods |= Modifiers::ALT;
+                                        }
+                                        if bind.shift {
+                                            mods |= Modifiers::SHIFT;
+                                        }
+                                        if bind.meta {
+                                            mods |= Modifiers::SUPER;
+                                        }
+                                        let mods_opt = (!mods.is_empty()).then_some(mods);
+                                        let hk = HotKey::new(mods_opt, code);
+                                        match mgr.register(hk) {
+                                            Ok(()) => {
+                                                registered.insert(hk.id(), (hk, bind));
+                                            }
+                                            Err(err) => {
+                                                errors.push(HotkeyErrorDto {
+                                                    id: bind.id.clone(),
+                                                    error: format!(
+                                                        "Не удалось зарегистрировать клавишу: {err}"
+                                                    ),
+                                                });
+                                            }
+                                        }
+                                    }
+                                }
+
+                                let _ = reply.send(errors);
+                            }
+                            Cmd::Fired(id) => {
+                                if suspended_clone.load(Ordering::SeqCst) {
+                                    continue;
+                                }
+                                if let Some((_, bind)) = registered.get(&id) {
+                                    let _ = app.emit(
+                                        "global-hotkey:triggered",
+                                        HotkeyTriggeredEvent {
+                                            id: bind.id.clone(),
+                                            action: bind.action.clone(),
+                                            value: bind.value,
+                                            display_mode: bind.display_mode.clone(),
+                                        },
+                                    );
+                                }
+                            }
+                        }
+                    }
+                });
+
+            Self {
+                tx,
+                suspended,
+                last_bindings,
+            }
+        }
+
+        pub fn sync(&self, bindings: Vec<GlobalHotkeyDto>) -> Result<Vec<HotkeyErrorDto>, String> {
+            if let Ok(mut last) = self.last_bindings.lock() {
+                *last = bindings.clone();
+            }
+            let (reply_tx, reply_rx) = mpsc::channel();
+            self.tx
+                .send(Cmd::Sync {
+                    bindings,
+                    reply: reply_tx,
+                })
+                .map_err(|_| "Поток глобальных хоткеев недоступен".to_string())?;
+            reply_rx
+                .recv_timeout(std::time::Duration::from_secs(3))
+                .map_err(|_| "Таймаут регистрации глобальных хоткеев".to_string())
+        }
+
+        pub fn set_suspended(&self, suspended: bool) -> Result<(), String> {
+            self.suspended.store(suspended, Ordering::SeqCst);
+            let snapshot = self
+                .last_bindings
+                .lock()
+                .map(|g| g.clone())
+                .unwrap_or_default();
+            let _ = self.sync(snapshot)?;
+            Ok(())
+        }
+    }
+
+    fn code_to_hotkey_code(code: &str) -> Option<Code> {
+        let mapped = match code {
+            "KeyA" => Code::KeyA,
+            "KeyB" => Code::KeyB,
+            "KeyC" => Code::KeyC,
+            "KeyD" => Code::KeyD,
+            "KeyE" => Code::KeyE,
+            "KeyF" => Code::KeyF,
+            "KeyG" => Code::KeyG,
+            "KeyH" => Code::KeyH,
+            "KeyI" => Code::KeyI,
+            "KeyJ" => Code::KeyJ,
+            "KeyK" => Code::KeyK,
+            "KeyL" => Code::KeyL,
+            "KeyM" => Code::KeyM,
+            "KeyN" => Code::KeyN,
+            "KeyO" => Code::KeyO,
+            "KeyP" => Code::KeyP,
+            "KeyQ" => Code::KeyQ,
+            "KeyR" => Code::KeyR,
+            "KeyS" => Code::KeyS,
+            "KeyT" => Code::KeyT,
+            "KeyU" => Code::KeyU,
+            "KeyV" => Code::KeyV,
+            "KeyW" => Code::KeyW,
+            "KeyX" => Code::KeyX,
+            "KeyY" => Code::KeyY,
+            "KeyZ" => Code::KeyZ,
+
+            "Digit0" => Code::Digit0,
+            "Digit1" => Code::Digit1,
+            "Digit2" => Code::Digit2,
+            "Digit3" => Code::Digit3,
+            "Digit4" => Code::Digit4,
+            "Digit5" => Code::Digit5,
+            "Digit6" => Code::Digit6,
+            "Digit7" => Code::Digit7,
+            "Digit8" => Code::Digit8,
+            "Digit9" => Code::Digit9,
+
+            "F1" => Code::F1,
+            "F2" => Code::F2,
+            "F3" => Code::F3,
+            "F4" => Code::F4,
+            "F5" => Code::F5,
+            "F6" => Code::F6,
+            "F7" => Code::F7,
+            "F8" => Code::F8,
+            "F9" => Code::F9,
+            "F10" => Code::F10,
+            "F11" => Code::F11,
+            "F12" => Code::F12,
+            "F13" => Code::F13,
+            "F14" => Code::F14,
+            "F15" => Code::F15,
+            "F16" => Code::F16,
+            "F17" => Code::F17,
+            "F18" => Code::F18,
+            "F19" => Code::F19,
+            "F20" => Code::F20,
+            "F21" => Code::F21,
+            "F22" => Code::F22,
+            "F23" => Code::F23,
+            "F24" => Code::F24,
+
+            "Numpad0" => Code::Numpad0,
+            "Numpad1" => Code::Numpad1,
+            "Numpad2" => Code::Numpad2,
+            "Numpad3" => Code::Numpad3,
+            "Numpad4" => Code::Numpad4,
+            "Numpad5" => Code::Numpad5,
+            "Numpad6" => Code::Numpad6,
+            "Numpad7" => Code::Numpad7,
+            "Numpad8" => Code::Numpad8,
+            "Numpad9" => Code::Numpad9,
+            "NumpadMultiply" => Code::NumpadMultiply,
+            "NumpadAdd" => Code::NumpadAdd,
+            "NumpadSubtract" => Code::NumpadSubtract,
+            "NumpadDecimal" => Code::NumpadDecimal,
+            "NumpadDivide" => Code::NumpadDivide,
+            "NumpadEnter" => Code::NumpadEnter,
+
+            "Backspace" => Code::Backspace,
+            "Tab" => Code::Tab,
+            "Enter" => Code::Enter,
+            "Pause" => Code::Pause,
+            "CapsLock" => Code::CapsLock,
+            "Escape" => Code::Escape,
+            "Space" => Code::Space,
+            "PageUp" => Code::PageUp,
+            "PageDown" => Code::PageDown,
+            "End" => Code::End,
+            "Home" => Code::Home,
+            "ArrowLeft" => Code::ArrowLeft,
+            "ArrowUp" => Code::ArrowUp,
+            "ArrowRight" => Code::ArrowRight,
+            "ArrowDown" => Code::ArrowDown,
+            "PrintScreen" => Code::PrintScreen,
+            "Insert" => Code::Insert,
+            "Delete" => Code::Delete,
+            "NumLock" => Code::NumLock,
+            "ScrollLock" => Code::ScrollLock,
+
+            "Semicolon" => Code::Semicolon,
+            "Equal" => Code::Equal,
+            "Comma" => Code::Comma,
+            "Minus" => Code::Minus,
+            "Period" => Code::Period,
+            "Slash" => Code::Slash,
+            "Backquote" => Code::Backquote,
+            "BracketLeft" => Code::BracketLeft,
+            "Backslash" => Code::Backslash,
+            "BracketRight" => Code::BracketRight,
+            "Quote" => Code::Quote,
+
+            "AudioVolumeMute" => Code::AudioVolumeMute,
+            "AudioVolumeDown" => Code::AudioVolumeDown,
+            "AudioVolumeUp" => Code::AudioVolumeUp,
+            "MediaTrackNext" => Code::MediaTrackNext,
+            "MediaTrackPrevious" => Code::MediaTrackPrevious,
+            "MediaStop" => Code::MediaStop,
+            "MediaPlayPause" => Code::MediaPlayPause,
+            _ => return None,
+        };
+        Some(mapped)
+    }
+}
+
 pub struct HotkeyState {
     #[cfg(target_os = "windows")]
     manager: win32_hotkeys::HotkeyManager,
+    #[cfg(target_os = "linux")]
+    manager: linux_hotkeys::HotkeyManager,
 }
 
 impl HotkeyState {
@@ -332,7 +633,13 @@ impl HotkeyState {
                 manager: win32_hotkeys::HotkeyManager::start(app),
             }
         }
-        #[cfg(not(target_os = "windows"))]
+        #[cfg(target_os = "linux")]
+        {
+            Self {
+                manager: linux_hotkeys::HotkeyManager::start(app),
+            }
+        }
+        #[cfg(not(any(target_os = "windows", target_os = "linux")))]
         {
             let _ = app;
             Self {}
@@ -349,7 +656,11 @@ pub async fn sync_global_hotkeys(
     {
         state.manager.sync(bindings)
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "linux")]
+    {
+        state.manager.sync(bindings)
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     {
         let _ = (state, bindings);
         Ok(Vec::new())
@@ -365,7 +676,11 @@ pub async fn set_global_hotkeys_suspended(
     {
         state.manager.set_suspended(suspended)
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "linux")]
+    {
+        state.manager.set_suspended(suspended)
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     {
         let _ = (state, suspended);
         Ok(())

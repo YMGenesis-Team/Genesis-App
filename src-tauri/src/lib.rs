@@ -4,6 +4,7 @@ mod discord_rpc;
 mod glagol;
 mod hotkey_hud;
 mod hotkeys;
+mod linux_audio;
 mod priority;
 mod single_instance;
 mod stats_sync;
@@ -3650,6 +3651,8 @@ pub fn run() {
             hotkeys::sync_global_hotkeys,
             hotkeys::set_global_hotkeys_suspended,
             win_media::update_windows_media_state,
+            linux_audio::list_linux_audio_outputs,
+            linux_audio::set_linux_audio_output,
             tray::set_tray_behavior,
             tray::get_autostart_status,
             tray::set_autostart_status,
