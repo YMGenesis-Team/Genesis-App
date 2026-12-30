@@ -119,6 +119,33 @@ class MainActivity : TauriActivity() {
       }
     }
 
+    fun dispatchNativeAudioEventWithAck(
+      eventType: String,
+      jsonPayload: String,
+      onResult: (Boolean) -> Unit
+    ) {
+      if (!isWebViewActiveForJs()) {
+        onResult(false)
+        return
+      }
+      val act = instanceRef?.get() ?: run {
+        onResult(false)
+        return
+      }
+      act.runOnUiThread {
+        val wv = act.mainWebView
+        if (wv == null || act.isDestroyed || act.isFinishing) {
+          onResult(false)
+          return@runOnUiThread
+        }
+        wv.evaluateJavascript(
+          "(function(){try{if(typeof window.__genesisNativeAudioEvent==='function'){window.__genesisNativeAudioEvent('$eventType', $jsonPayload);return true;}}catch(e){}return false;})()"
+        ) { res ->
+          onResult(res == "true")
+        }
+      }
+    }
+
     fun dispatchNativeAudioEventWakeIfAlive(eventType: String, jsonPayload: String): Boolean {
       val act = instanceRef?.get() ?: return false
       if (act.isDestroyed || act.isFinishing) return false
@@ -1190,6 +1217,11 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun getPlaybackSnapshot(consumeChanged: Boolean): String {
       return MediaPlaybackService.getPlaybackSnapshotJson(consumeChanged)
+    }
+
+    @JavascriptInterface
+    fun getNativeQueueSnapshot(): String {
+      return MediaPlaybackService.getNativeQueueSnapshotJson()
     }
 
     @JavascriptInterface
