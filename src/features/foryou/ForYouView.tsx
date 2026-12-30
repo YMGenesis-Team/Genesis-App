@@ -527,7 +527,7 @@ export function ForYouView({ scrollContainerRef: _ }: ForYouViewProps) {
             <section className="space-y-3.5">
               <HorizontalShelf
                 isMobile={isMobile}
-                className={`flex snap-x gap-3 pb-1 ${isMobile ? "px-4" : ""}`}
+                className={`flex snap-x gap-3 py-1 ${isMobile ? "px-4" : ""}`}
                 renderHeader={(controls) => (
                   <div className={`space-y-3 ${isMobile ? "px-4" : ""}`}>
                     <SectionHeader
@@ -565,8 +565,8 @@ export function ForYouView({ scrollContainerRef: _ }: ForYouViewProps) {
                     onClick={() => void startStationWave(st.id, st.name)}
                     style={{
                       width: isMobile
-                        ? "calc(124px * var(--scale-cards, 1))"
-                        : "calc(140px * var(--scale-cards, 1))",
+                        ? "calc(220px * var(--scale-cards, 1))"
+                        : "calc(256px * var(--scale-cards, 1))",
                     }}
                     className="shrink-0 snap-start"
                   />
