@@ -167,7 +167,8 @@ const FRAG_LIQUID_CHROME = /* glsl */ `
     float wy = perlin(vec2(nx + 5.2, ny + 1.3) - drift * 0.7 + warpDrift) * d;
     float n = perlin(vec2(nx + wx, ny + wy) + drift * 0.45);
 
-    float dist = abs(n - uBandCenter);
+    float signedDist = n - uBandCenter;
+    float dist = signedDist > 0.0 ? signedDist * (1.0 - uInnerFill) : -signedDist;
     float glow = exp(-pow(dist / max(uGlowWidth, 0.001), 2.0));
     float core = exp(-pow(dist / max(uBandWidth, 0.001), 2.0));
 
@@ -181,15 +182,12 @@ const FRAG_LIQUID_CHROME = /* glsl */ `
       accentCol * glow * (0.55 + accentStrength * 0.95) +
       mix(accentCol, vec3(1.0), uCoreWhite) * core * (0.65 + accentStrength * 0.75);
 
-    float insideMask = smoothstep(uBandCenter - uBandWidth * 0.5, uBandCenter + max(uBandWidth * 1.5, 0.015), n);
-    vec3 insideCol = accentCol * (0.55 + accentStrength * 0.95) + mix(accentCol, vec3(1.0), uCoreWhite) * (0.25 + accentStrength * 0.35);
     vec3 baseTint = mix(uColorA, uColorB, 0.35) * uAmbientTint;
-    vec3 patternCol = mix(bandCol, max(bandCol, insideCol), insideMask * uInnerFill);
 
     float grain = uNoiseAmount > 0.0 ? (filmGrain(gl_FragCoord.xy) - 0.5) * uNoiseAmount : 0.0;
-    vec3 finalCol = clamp(baseTint + patternCol + vec3(grain), 0.0, 1.0);
+    vec3 finalCol = clamp(baseTint + bandCol + vec3(grain), 0.0, 1.0);
 
-    float bandAlpha = max(max(glow * 0.85, core), insideMask * uInnerFill * 0.92) * uOpacity;
+    float bandAlpha = max(glow * 0.85, core) * uOpacity;
     float baseDarkAlpha = 0.78 * uOpacity;
     float noiseAlpha = uNoiseAmount > 0.0 ? 0.14 * uOpacity : 0.0;
     float alpha = clamp(max(baseDarkAlpha, bandAlpha) + noiseAlpha, 0.0, uMaxAlpha);
