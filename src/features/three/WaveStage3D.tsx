@@ -37,6 +37,9 @@ const VERTEX_SHADER = /* glsl */ `
   uniform float uTime;
   uniform float uBass;
   uniform float uMid;
+  uniform float uBaseAmp;
+  uniform float uBassAmp;
+  uniform float uMidAmp;
 
   varying vec3 vNormal;
   varying vec3 vViewPos;
@@ -57,7 +60,7 @@ const VERTEX_SHADER = /* glsl */ `
 
   void main() {
     vec3 dir = normalize(position);
-    float amp = 0.09 + uBass * 0.22 + uMid * 0.08;
+    float amp = uBaseAmp + uBass * uBassAmp + uMid * uMidAmp;
     float d = fbmWave(dir, uTime);
     vec3 displaced = position + normal * (d * amp);
 
@@ -87,6 +90,12 @@ const FRAGMENT_SHADER = /* glsl */ `
   uniform float uTreble;
   uniform vec3 uColorA;
   uniform vec3 uColorB;
+  uniform float uFresnelPower;
+  uniform float uFresnelIntensity;
+  uniform float uFresnelBassBoost;
+  uniform float uSpecPower;
+  uniform float uSpecIntensity;
+  uniform float uSpecTrebleBoost;
 
   varying vec3 vNormal;
   varying vec3 vViewPos;
@@ -99,7 +108,7 @@ const FRAGMENT_SHADER = /* glsl */ `
     float ndotv = clamp(dot(N, V), 0.0, 1.0);
 
     // Rich Fresnel rim glow
-    float fresnel = pow(1.0 - ndotv, 2.6);
+    float fresnel = pow(1.0 - ndotv, uFresnelPower);
     float innerRim = pow(1.0 - ndotv, 1.35);
 
     // Flowing internal plasma ribbons
@@ -110,12 +119,12 @@ const FRAGMENT_SHADER = /* glsl */ `
     // Specular highlight from upper-left key light
     vec3 L = normalize(vec3(-0.6, 0.85, 0.9));
     vec3 H = normalize(L + V);
-    float spec = pow(max(dot(N, H), 0.0), 42.0);
+    float spec = pow(max(dot(N, H), 0.0), uSpecPower);
 
     vec3 color = deepCore;
     color = mix(color, silkGlow * 0.72, innerRim * (0.55 + uBass * 0.35));
-    color += silkGlow * fresnel * (1.15 + uBass * 0.65);
-    color += vec3(1.0) * spec * (0.38 + uTreble * 0.45);
+    color += silkGlow * fresnel * (uFresnelIntensity + uBass * uFresnelBassBoost);
+    color += vec3(1.0) * spec * (uSpecIntensity + uTreble * uSpecTrebleBoost);
 
     // Soft edge alpha falloff for seamless integration
     float alpha = smoothstep(0.0, 0.12, ndotv + 0.08);
@@ -135,14 +144,20 @@ export function WaveStage3D({ active, coverRgb }: WaveStage3DProps) {
   const animationFps = getEffectiveAnimationFps(rawAnimationFps, effectivePowerSaving);
   const renderQuality = getEffectiveRenderQuality(rawRenderQuality, effectivePowerSaving);
   const reducedMotionSetting = useAppStore((s) => s.reducedMotion);
+  const waveOrbConfig = useAppStore((s) => s.developerConfig.waveOrb);
   const reducedMotion = isEffectiveReducedMotion(reducedMotionSetting);
   const pausedRef = useRef(paused);
   const fpsRef = useRef(animationFps);
   const activeRef = useRef(active);
+  const waveOrbConfigRef = useRef(waveOrbConfig);
   const targetColorARef = useRef(parseCoverColor(coverRgb));
   const syncLoopRef = useRef<(() => void) | null>(null);
 
   fpsRef.current = animationFps;
+
+  useEffect(() => {
+    waveOrbConfigRef.current = waveOrbConfig;
+  }, [waveOrbConfig]);
 
   useEffect(() => {
     pausedRef.current = paused;
@@ -189,6 +204,7 @@ export function WaveStage3D({ active, coverRgb }: WaveStage3DProps) {
     const colorA = targetColorARef.current.clone();
     const colorB = new THREE.Color(0.38, 0.62, 1.0);
 
+    const orbCfg = waveOrbConfigRef.current;
     const uniforms = {
       uTime: { value: 0 },
       uBass: { value: 0 },
@@ -196,6 +212,15 @@ export function WaveStage3D({ active, coverRgb }: WaveStage3DProps) {
       uTreble: { value: 0 },
       uColorA: { value: colorA },
       uColorB: { value: colorB },
+      uBaseAmp: { value: orbCfg.baseAmp },
+      uBassAmp: { value: orbCfg.bassAmp },
+      uMidAmp: { value: orbCfg.midAmp },
+      uFresnelPower: { value: orbCfg.fresnelPower },
+      uFresnelIntensity: { value: orbCfg.fresnelIntensity },
+      uFresnelBassBoost: { value: orbCfg.fresnelBassBoost },
+      uSpecPower: { value: orbCfg.specPower },
+      uSpecIntensity: { value: orbCfg.specIntensity },
+      uSpecTrebleBoost: { value: orbCfg.specTrebleBoost },
     };
 
     const orbMat = new THREE.ShaderMaterial({
@@ -248,6 +273,16 @@ export function WaveStage3D({ active, coverRgb }: WaveStage3DProps) {
         syncLoop();
         return;
       }
+      const curOrb = waveOrbConfigRef.current;
+      uniforms.uBaseAmp.value = curOrb.baseAmp;
+      uniforms.uBassAmp.value = curOrb.bassAmp;
+      uniforms.uMidAmp.value = curOrb.midAmp;
+      uniforms.uFresnelPower.value = curOrb.fresnelPower;
+      uniforms.uFresnelIntensity.value = curOrb.fresnelIntensity;
+      uniforms.uFresnelBassBoost.value = curOrb.fresnelBassBoost;
+      uniforms.uSpecPower.value = curOrb.specPower;
+      uniforms.uSpecIntensity.value = curOrb.specIntensity;
+      uniforms.uSpecTrebleBoost.value = curOrb.specTrebleBoost;
       const now = performance.now();
       const minInterval = getTargetFrameIntervalMs(fpsRef.current);
       if (minInterval > 0 && lastDrawMs > 0 && now - lastDrawMs < minInterval * 0.9) {
