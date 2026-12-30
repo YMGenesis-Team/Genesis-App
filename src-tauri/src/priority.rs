@@ -65,42 +65,82 @@ pub fn init_linux_webkit_env_before_builder() {
     }
 }
 
+#[cfg(any(target_os = "windows", test))]
+fn merge_webview2_browser_args(
+    existing: &str,
+    extra_flags: &[&str],
+    disabled_features: &[&str],
+) -> String {
+    let mut other_args: Vec<String> = Vec::new();
+    let mut features: Vec<String> = Vec::new();
+
+    for token in existing.split_whitespace() {
+        if let Some(list) = token.strip_prefix("--disable-features=") {
+            for feat in list.split(',') {
+                let feat = feat.trim();
+                if !feat.is_empty() && !features.iter().any(|f| f == feat) {
+                    features.push(feat.to_string());
+                }
+            }
+        } else {
+            other_args.push(token.to_string());
+        }
+    }
+
+    for &feat in disabled_features {
+        if !feat.is_empty() && !features.iter().any(|f| f == feat) {
+            features.push(feat.to_string());
+        }
+    }
+
+    for &flag in extra_flags {
+        if !flag.is_empty() && !other_args.iter().any(|a| a == flag) {
+            other_args.push(flag.to_string());
+        }
+    }
+
+    if !features.is_empty() {
+        other_args.push(format!("--disable-features={}", features.join(",")));
+    }
+
+    other_args.join(" ")
+}
+
 pub fn init_webview2_env_before_builder() -> bool {
     #[cfg(target_os = "windows")]
     {
-        let Some(appdata) = std::env::var_os("APPDATA") else {
-            return false;
+        let high_priority_bg = std::env::var_os("APPDATA")
+            .map(|appdata| {
+                Path::new(&appdata)
+                    .join(APP_IDENTIFIER)
+                    .join(FLAG_FILE_NAME)
+                    .is_file()
+            })
+            .unwrap_or(false);
+
+        // Disable WebView2's built-in SMTC integration so Windows media controls
+        // only show the native SMTC session managed by `win_media.rs`.
+        let (extra_flags, disabled_features): (&[&str], &[&str]) = if high_priority_bg {
+            (
+                &[
+                    "--disable-background-timer-throttling",
+                    "--disable-backgrounding-occluded-windows",
+                    "--disable-renderer-backgrounding",
+                ],
+                &[
+                    "HardwareMediaKeyHandling",
+                    "CalculateNativeWinOcclusion",
+                    "IntensiveWakeUpThrottling",
+                ],
+            )
+        } else {
+            (&[], &["HardwareMediaKeyHandling"])
         };
-        let flag_path = Path::new(&appdata)
-            .join(APP_IDENTIFIER)
-            .join(FLAG_FILE_NAME);
-        if !flag_path.is_file() {
-            return false;
-        }
 
-        let required_flags = [
-            "--disable-background-timer-throttling",
-            "--disable-backgrounding-occluded-windows",
-            "--disable-renderer-backgrounding",
-            "--disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling",
-        ];
-
-        let mut args = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS")
-            .unwrap_or_default()
-            .trim()
-            .to_string();
-
-        for flag in required_flags {
-            if !args.split_whitespace().any(|tok| tok == flag) {
-                if !args.is_empty() {
-                    args.push(' ');
-                }
-                args.push_str(flag);
-            }
-        }
-
-        std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", args);
-        return true;
+        let existing = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").unwrap_or_default();
+        let merged = merge_webview2_browser_args(&existing, extra_flags, disabled_features);
+        std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", merged);
+        return high_priority_bg;
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -326,4 +366,55 @@ pub fn relaunch_app(app: AppHandle) {
         crate::single_instance::release();
     }
     app.restart();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::merge_webview2_browser_args;
+
+    #[test]
+    fn merge_adds_hardware_media_key_handling_when_empty() {
+        assert_eq!(
+            merge_webview2_browser_args("", &[], &["HardwareMediaKeyHandling"]),
+            "--disable-features=HardwareMediaKeyHandling"
+        );
+    }
+
+    #[test]
+    fn merge_includes_high_priority_flags_and_single_disable_features_switch() {
+        let merged = merge_webview2_browser_args(
+            "",
+            &[
+                "--disable-background-timer-throttling",
+                "--disable-backgrounding-occluded-windows",
+                "--disable-renderer-backgrounding",
+            ],
+            &[
+                "HardwareMediaKeyHandling",
+                "CalculateNativeWinOcclusion",
+                "IntensiveWakeUpThrottling",
+            ],
+        );
+        assert_eq!(
+            merged,
+            "--disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-features=HardwareMediaKeyHandling,CalculateNativeWinOcclusion,IntensiveWakeUpThrottling"
+        );
+    }
+
+    #[test]
+    fn merge_deduplicates_existing_disable_features_and_preserves_other_flags() {
+        let merged = merge_webview2_browser_args(
+            "--mute-audio --disable-features=CustomFeature,HardwareMediaKeyHandling",
+            &["--disable-renderer-backgrounding"],
+            &[
+                "HardwareMediaKeyHandling",
+                "CalculateNativeWinOcclusion",
+                "IntensiveWakeUpThrottling",
+            ],
+        );
+        assert_eq!(
+            merged,
+            "--mute-audio --disable-renderer-backgrounding --disable-features=CustomFeature,HardwareMediaKeyHandling,CalculateNativeWinOcclusion,IntensiveWakeUpThrottling"
+        );
+    }
 }
