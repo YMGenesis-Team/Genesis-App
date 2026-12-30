@@ -36,7 +36,8 @@
       "icons/icon.ico"
     ],
     "resources": {
-      "icons/gaddon.ico": "icons/gaddon.ico"
+      "icons/gaddon.ico": "icons/gaddon.ico",
+      "icons/gaddon.png": "icons/gaddon.png"
     },
     "fileAssociations": [
       {

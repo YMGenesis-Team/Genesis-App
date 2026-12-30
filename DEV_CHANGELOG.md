@@ -1,0 +1,1 @@
+- [chore] Иконка файлов `.gaddon` обновлена на пользовательскую из `public/gaddon.png` (сконвертирована в мультиразмерный `src-tauri/icons/gaddon.ico` 16–256 px для Windows и подключена как MIME-иконка `application-x-genesis-addon` для Linux).
