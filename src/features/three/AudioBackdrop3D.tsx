@@ -178,16 +178,18 @@ const FRAG_LIQUID_CHROME = /* glsl */ `
     float power = clamp(uEnergy * uEnergyWeight + uBass * uBassWeight, 0.0, 1.0);
     float accentStrength = clamp(mix(uAccentMin, uAccentMax, power), 0.0, 1.0);
 
+    float coreWeight = 1.0 - uInnerFill;
+    float coreVis = core * coreWeight;
     vec3 bandCol =
-      accentCol * glow * (0.55 + accentStrength * 0.95) +
-      mix(accentCol, vec3(1.0), uCoreWhite) * core * (0.65 + accentStrength * 0.75);
+      accentCol * glow * (0.55 + uInnerFill * 0.2 + accentStrength * 0.95) +
+      mix(accentCol, vec3(1.0), uCoreWhite) * coreVis * (0.65 + accentStrength * 0.75);
 
     vec3 baseTint = mix(uColorA, uColorB, 0.35) * uAmbientTint;
 
     float grain = uNoiseAmount > 0.0 ? (filmGrain(gl_FragCoord.xy) - 0.5) * uNoiseAmount : 0.0;
     vec3 finalCol = clamp(baseTint + bandCol + vec3(grain), 0.0, 1.0);
 
-    float bandAlpha = max(glow * 0.85, core) * uOpacity;
+    float bandAlpha = max(glow * (0.85 + uInnerFill * 0.1), coreVis) * uOpacity;
     float baseDarkAlpha = 0.78 * uOpacity;
     float noiseAlpha = uNoiseAmount > 0.0 ? 0.14 * uOpacity : 0.0;
     float alpha = clamp(max(baseDarkAlpha, bandAlpha) + noiseAlpha, 0.0, uMaxAlpha);
