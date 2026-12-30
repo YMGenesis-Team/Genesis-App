@@ -497,7 +497,7 @@ export function AppPerformanceSection({
           })}
           description={t("settings.rezhim_razrabotchika_desc", {
             defaultValue:
-              "Открывает вкладку «Для разработчиков» со скрытыми переменными шейдеров и импортом/экспортом конфига",
+              "Открывает вкладку «Для разработчиков» и плавающее окно (F9 / Ctrl+Alt+D) со скрытыми переменными шейдеров и импортом/экспортом конфига",
           })}
           control={
             <SettingsSwitch

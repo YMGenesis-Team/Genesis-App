@@ -7,10 +7,8 @@ import {
   ListPlus,
   Play,
   Playlist,
-  StationIcon,
   User,
 } from "../../icons";
-import { WaveIcon } from "../../components/GenesisIcons";
 import { HorizontalShelf } from "../../components/HorizontalShelf";
 import { MarqueeText } from "../../components/MarqueeText";
 import {
@@ -25,6 +23,7 @@ import { useAppStore, type ForYouSectionId } from "../../store/appStore";
 import { formatNumber } from "../../utils/formatLocale";
 import { useIsMobile } from "../../utils/isMobile";
 import { SectionHeader } from "../common/Section";
+import { DiscoveryStationCard } from "./DiscoveryStationCard";
 import { useTranslation } from "react-i18next";
 import { useAddonStore } from "../../addons/addonStore";
 import { AddonIframeView } from "../../addons/components/AddonIframeView";
@@ -560,42 +559,17 @@ export function ForYouView({ scrollContainerRef: _ }: ForYouViewProps) {
                 )}
               >
                 {filteredStationsAll.slice(0, 14).map((st) => (
-                  <button
+                  <DiscoveryStationCard
                     key={st.id}
+                    station={st}
                     onClick={() => void startStationWave(st.id, st.name)}
                     style={{
                       width: isMobile
-                        ? "calc(184px * var(--scale-cards, 1))"
-                        : "calc(210px * var(--scale-cards, 1))",
-                      background: st.bgColor
-                        ? `linear-gradient(135deg, ${st.bgColor}cc, ${st.bgColor}44)`
-                        : undefined,
+                        ? "calc(156px * var(--scale-cards, 1))"
+                        : "calc(182px * var(--scale-cards, 1))",
                     }}
-                    className="group relative flex h-24 shrink-0 snap-start flex-col justify-between overflow-hidden rounded-2xl bg-surface p-4 text-left shadow-md transition-transform hover:scale-[1.02]"
-                  >
-                    <div className="text-xs font-medium text-fg/75">
-                      {st.subtitle}
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Play size={14} weight="fill" className="shrink-0 text-fg" />
-                      <span className="truncate font-display text-sm font-bold text-fg">
-                        {st.name}
-                      </span>
-                    </div>
-                    <StationIcon
-                      stationId={st.id}
-                      fallbackUrl={st.iconUrl}
-                      size={44}
-                      className="pointer-events-none absolute -bottom-2 -right-2 text-fg/25 opacity-80 transition-transform group-hover:scale-110"
-                      fallback={
-                        <WaveIcon
-                          size={44}
-                          weight="duotone"
-                          className="pointer-events-none absolute -bottom-2 -right-2 text-fg/15 transition-transform group-hover:scale-110"
-                        />
-                      }
-                    />
-                  </button>
+                    className="shrink-0 snap-start"
+                  />
                 ))}
               </HorizontalShelf>
             </section>

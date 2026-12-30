@@ -15,7 +15,7 @@ import {
   SettingsSectionHeader,
 } from "../SettingsPrimitives";
 
-interface SliderFieldDef<K extends keyof DeveloperConfig> {
+export interface SliderFieldDef<K extends keyof DeveloperConfig> {
   key: keyof DeveloperConfig[K] & string;
   label: string;
   description: string;
@@ -24,7 +24,7 @@ interface SliderFieldDef<K extends keyof DeveloperConfig> {
   step: number;
 }
 
-const LIQUID_CHROME_FIELDS: SliderFieldDef<"liquidChrome">[] = [
+export const LIQUID_CHROME_FIELDS: SliderFieldDef<"liquidChrome">[] = [
   {
     key: "scale",
     label: "Масштаб шума (s)",
@@ -187,7 +187,7 @@ const LIQUID_CHROME_FIELDS: SliderFieldDef<"liquidChrome">[] = [
   },
 ];
 
-const COVER_SHADER_FIELDS: SliderFieldDef<"coverShader">[] = [
+export const COVER_SHADER_FIELDS: SliderFieldDef<"coverShader">[] = [
   {
     key: "timeScale",
     label: "Скорость волн",
@@ -262,7 +262,7 @@ const COVER_SHADER_FIELDS: SliderFieldDef<"coverShader">[] = [
   },
 ];
 
-const WAVE_ORB_FIELDS: SliderFieldDef<"waveOrb">[] = [
+export const WAVE_ORB_FIELDS: SliderFieldDef<"waveOrb">[] = [
   {
     key: "baseAmp",
     label: "Базовая деформация",
@@ -337,7 +337,7 @@ const WAVE_ORB_FIELDS: SliderFieldDef<"waveOrb">[] = [
   },
 ];
 
-const AUDIO_REACTIVE_FIELDS: SliderFieldDef<"audioReactive">[] = [
+export const AUDIO_REACTIVE_FIELDS: SliderFieldDef<"audioReactive">[] = [
   {
     key: "energySmoothing",
     label: "Сглаживание энергии",
