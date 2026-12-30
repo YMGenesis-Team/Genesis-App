@@ -526,6 +526,7 @@ export type StartupMode = "paused" | "autoplay" | "none";
 export type YnisonStartupMode = "off" | "follow_remote" | "takeover_local";
 export type BackdropStyle =
   | "shader"
+  | "liquid_chrome"
   | "gradient"
   | "cover_float"
   | "cover_static"

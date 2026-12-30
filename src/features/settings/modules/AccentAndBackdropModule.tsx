@@ -199,6 +199,10 @@ export function AccentAndBackdropModule({
           options={[
             { id: "gradient", label: t("settings.lyogkiy_gradient") },
             { id: "shader", label: t("settings.sheyder_pod_oblozhku") },
+            {
+              id: "liquid_chrome",
+              label: t("settings.zhidkiy_khrom", { defaultValue: "Жидкий хром" }),
+            },
             { id: "cover_float", label: t("settings.plavayushchaya_oblozhka") },
             { id: "cover_static", label: t("settings.statichnaya_oblozhka") },
             { id: "off", label: t("settings.vyklyuchen") },

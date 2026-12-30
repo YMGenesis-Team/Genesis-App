@@ -80,6 +80,91 @@ const FRAG = /* glsl */ `
   }
 `;
 
+const FRAG_LIQUID_CHROME = /* glsl */ `
+  uniform float uTime;
+  uniform float uEnergy;
+  uniform float uBass;
+  uniform float uOpacity;
+  uniform vec2 uResolution;
+  uniform vec3 uColorA;
+  uniform vec3 uColorB;
+
+  varying vec2 vUv;
+
+  vec2 hash22(vec2 p) {
+    p = vec2(
+      dot(p, vec2(127.1, 311.7)),
+      dot(p, vec2(269.5, 183.3))
+    );
+    return normalize(-1.0 + 2.0 * fract(sin(p) * 43758.5453123));
+  }
+
+  float perlin(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+
+    float a = dot(hash22(i + vec2(0.0, 0.0)), f - vec2(0.0, 0.0));
+    float b = dot(hash22(i + vec2(1.0, 0.0)), f - vec2(1.0, 0.0));
+    float c = dot(hash22(i + vec2(0.0, 1.0)), f - vec2(0.0, 1.0));
+    float d = dot(hash22(i + vec2(1.0, 1.0)), f - vec2(1.0, 1.0));
+
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y) * 0.5 + 0.5;
+  }
+
+  vec3 sampleChromeGradient(float t, vec3 accentA, vec3 accentB, float accentStrength) {
+    vec3 cDark = vec3(0.05, 0.055, 0.07);
+    vec3 cMid = vec3(0.24, 0.26, 0.31);
+    vec3 cBright = vec3(0.86, 0.89, 0.95);
+
+    vec3 aDeep = mix(cDark, accentA * 0.45, accentStrength);
+    vec3 aMid = mix(cMid, accentA * 0.95, accentStrength);
+    vec3 aRim = mix(cBright, mix(cBright, accentB * 1.15, 0.65), accentStrength);
+    vec3 aDark2 = mix(vec3(0.09, 0.1, 0.13), accentB * 0.55, accentStrength);
+    vec3 aSpec = mix(vec3(0.78, 0.82, 0.88), mix(vec3(0.95), accentA * 1.1, 0.45), accentStrength);
+
+    vec3 col = mix(cDark, aDeep, smoothstep(0.0, 0.18, t));
+    col = mix(col, aMid, smoothstep(0.18, 0.38, t));
+    col = mix(col, aRim, smoothstep(0.38, 0.54, t));
+    col = mix(col, aDark2, smoothstep(0.54, 0.72, t));
+    col = mix(col, aSpec, smoothstep(0.72, 0.88, t));
+    col = mix(col, aDeep, smoothstep(0.88, 1.0, t));
+    return col;
+  }
+
+  void main() {
+    float aspect = uResolution.x / max(uResolution.y, 1.0);
+    float rx = vUv.x * 1000.0 * aspect;
+    float ry = vUv.y * 1000.0;
+
+    float s = 2.6;
+    float d = 2.1 + uBass * 0.45;
+    float nx = rx * s / 1000.0;
+    float ny = ry * s / 1000.0;
+
+    vec2 drift = vec2(uTime * 0.11, uTime * 0.075);
+    vec2 warpDrift = vec2(sin(uTime * 0.16) * 0.28, cos(uTime * 0.13) * 0.28);
+
+    float wx = perlin(vec2(nx, ny) + drift) * d;
+    float wy = perlin(vec2(nx + 5.2, ny + 1.3) - drift * 0.7 + warpDrift) * d;
+    float n = perlin(vec2(nx + wx, ny + wy) + drift * 0.45);
+
+    float ridge = clamp(n * 1.18 - 0.09, 0.0, 1.0);
+    float power = clamp(uEnergy * 0.75 + uBass * 0.55, 0.0, 1.0);
+    float accentStrength = clamp(0.16 + power * 0.84, 0.0, 1.0);
+
+    vec3 col = sampleChromeGradient(ridge, uColorA, uColorB, accentStrength);
+
+    float sheen = pow(clamp(sin(ridge * 3.14159265 * 2.0), 0.0, 1.0), 3.0);
+    col += mix(vec3(0.16), (uColorA + uColorB) * 0.22, accentStrength) * sheen * (0.45 + power * 0.55);
+
+    float vig = 1.0 - smoothstep(0.22, 0.98, distance(vUv, vec2(0.5, 0.46)));
+    float alpha = (0.34 + sheen * 0.22 + power * 0.16) * vig * uOpacity;
+
+    gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.54));
+  }
+`;
+
 export function AudioBackdrop3D({
   isPlaying,
   coverRgb,
@@ -141,8 +226,10 @@ export function AudioBackdrop3D({
     syncLoopRef.current?.();
   }, [intensity]);
 
+  const isWebGlStyle = style === "shader" || style === "liquid_chrome";
+
   useEffect(() => {
-    if (style !== "shader" || reducedMotion) return;
+    if (!isWebGlStyle || reducedMotion) return;
     const container = containerRef.current;
     const canvas = canvasRef.current;
     if (!container || !canvas) return;
@@ -170,13 +257,14 @@ export function AudioBackdrop3D({
       uEnergy: { value: 0 },
       uBass: { value: 0 },
       uOpacity: { value: 0 },
+      uResolution: { value: new THREE.Vector2(1, 1) },
       uColorA: { value: targetColorARef.current.clone() },
       uColorB: { value: targetColorBRef.current.clone() },
     };
 
     const mat = new THREE.ShaderMaterial({
       vertexShader: VERT,
-      fragmentShader: FRAG,
+      fragmentShader: style === "liquid_chrome" ? FRAG_LIQUID_CHROME : FRAG,
       uniforms,
       transparent: true,
       depthWrite: false,
@@ -190,6 +278,7 @@ export function AudioBackdrop3D({
       const w = Math.max(1, container.clientWidth);
       const h = Math.max(1, container.clientHeight);
       renderer.setSize(w, h, false);
+      uniforms.uResolution.value.set(w, h);
       if (!playingRef.current && !dimOnPauseRef.current) {
         renderer.render(scene, camera);
       }
@@ -249,7 +338,10 @@ export function AudioBackdrop3D({
       uniforms.uColorB.value.lerp(targetColorBRef.current, 0.04);
 
       if (isActivelyPlaying) {
-        uniforms.uTime.value += dt * (1.0 + energy.bass * 1.4);
+        uniforms.uTime.value +=
+          style === "liquid_chrome"
+            ? dt * (0.38 + energy.level * 0.9 + energy.bass * 1.15)
+            : dt * (1.0 + energy.bass * 1.4);
       } else if (dimOnPauseRef.current) {
         if (uniforms.uOpacity.value < 0.002) {
           uniforms.uOpacity.value = 0;
@@ -329,7 +421,7 @@ export function AudioBackdrop3D({
 
   const bright = isPlaying || !backdropDimOnPause;
 
-  if (style === "gradient" || (style === "shader" && reducedMotion)) {
+  if (style === "gradient" || (isWebGlStyle && reducedMotion)) {
     const rgbA = coverRgb || "112, 134, 214";
     const rgbB = secondaryRgb || rgbA;
     const alphaA = bright ? Math.min(0.42, intensity * 0.95) : 0.14;
