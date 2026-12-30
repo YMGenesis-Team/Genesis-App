@@ -926,6 +926,7 @@ interface PersistedSettings {
   backdropNoise: boolean;
   backdropChromeFill: number;
   backdropChromeSize: number;
+  backdropChromeEdgeGlow: number;
   developerMode: boolean;
   developerConfig: DeveloperConfig;
   waveVisualStyle: WaveVisualStyle;
@@ -1342,6 +1343,7 @@ function loadSettings(): PersistedSettings {
     backdropNoise: false,
     backdropChromeFill: 0,
     backdropChromeSize: 0.5,
+    backdropChromeEdgeGlow: 1,
     developerMode: false,
     developerConfig: normalizeDeveloperConfig(DEFAULT_DEVELOPER_CONFIG),
     waveVisualStyle: mobile ? "rings" : "orb",
@@ -1808,6 +1810,7 @@ interface AppStore {
   backdropNoise: boolean;
   backdropChromeFill: number;
   backdropChromeSize: number;
+  backdropChromeEdgeGlow: number;
   developerMode: boolean;
   developerConfig: DeveloperConfig;
   waveVisualStyle: WaveVisualStyle;
@@ -2090,6 +2093,7 @@ interface AppStore {
   setBackdropNoise: (enabled: boolean) => void;
   setBackdropChromeFill: (val: number) => void;
   setBackdropChromeSize: (val: number) => void;
+  setBackdropChromeEdgeGlow: (val: number) => void;
   setDeveloperMode: (enabled: boolean) => void;
   setDeveloperConfig: (config: DeveloperConfig) => void;
   patchDeveloperConfig: <K extends keyof DeveloperConfig>(
@@ -4072,6 +4076,7 @@ export const useAppStore = create<AppStore>((set, get) => {
       backdropNoise: s.backdropNoise,
       backdropChromeFill: s.backdropChromeFill,
       backdropChromeSize: s.backdropChromeSize,
+      backdropChromeEdgeGlow: s.backdropChromeEdgeGlow,
       developerMode: s.developerMode,
       developerConfig: s.developerConfig,
       waveVisualStyle: s.waveVisualStyle,
@@ -4512,6 +4517,11 @@ export const useAppStore = create<AppStore>((set, get) => {
         Number.isFinite(saved.backdropChromeSize)
           ? Math.max(0, Math.min(1, saved.backdropChromeSize))
           : cur.backdropChromeSize,
+      backdropChromeEdgeGlow:
+        typeof saved.backdropChromeEdgeGlow === "number" &&
+        Number.isFinite(saved.backdropChromeEdgeGlow)
+          ? Math.max(0, Math.min(1, saved.backdropChromeEdgeGlow))
+          : cur.backdropChromeEdgeGlow,
       developerMode:
         typeof saved.developerMode === "boolean"
           ? saved.developerMode
@@ -5805,6 +5815,11 @@ export const useAppStore = create<AppStore>((set, get) => {
       Number.isFinite(initialSettings.backdropChromeSize)
         ? Math.max(0, Math.min(1, initialSettings.backdropChromeSize))
         : 0.5,
+    backdropChromeEdgeGlow:
+      typeof initialSettings.backdropChromeEdgeGlow === "number" &&
+      Number.isFinite(initialSettings.backdropChromeEdgeGlow)
+        ? Math.max(0, Math.min(1, initialSettings.backdropChromeEdgeGlow))
+        : 1,
     developerMode: initialSettings.developerMode ?? false,
     developerConfig: normalizeDeveloperConfig(initialSettings.developerConfig),
     waveVisualStyle: initialSettings.waveVisualStyle,
@@ -6630,6 +6645,12 @@ export const useAppStore = create<AppStore>((set, get) => {
     setBackdropChromeSize: (val) => {
       const clamped = Number.isFinite(val) ? Math.max(0, Math.min(1, val)) : 0.5;
       set({ backdropChromeSize: clamped });
+      persistCurrentSettings();
+    },
+
+    setBackdropChromeEdgeGlow: (val) => {
+      const clamped = Number.isFinite(val) ? Math.max(0, Math.min(1, val)) : 1;
+      set({ backdropChromeEdgeGlow: clamped });
       persistCurrentSettings();
     },
 

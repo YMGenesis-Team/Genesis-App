@@ -119,6 +119,7 @@ const FRAG_LIQUID_CHROME = /* glsl */ `
   uniform float uAccentMin;
   uniform float uAccentMax;
   uniform float uInnerFill;
+  uniform float uEdgeGlow;
   uniform float uAmbientTint;
   uniform float uNoiseAmount;
   uniform float uMaxAlpha;
@@ -169,8 +170,9 @@ const FRAG_LIQUID_CHROME = /* glsl */ `
 
     float signedDist = n - uBandCenter;
     float dist = signedDist > 0.0 ? signedDist * (1.0 - uInnerFill) : -signedDist;
+    float edgeDist = abs(signedDist);
     float glow = exp(-pow(dist / max(uGlowWidth, 0.001), 2.0));
-    float core = exp(-pow(dist / max(uBandWidth, 0.001), 2.0));
+    float coreVis = exp(-pow(edgeDist / max(uBandWidth, 0.001), 2.0)) * uEdgeGlow;
 
     float colorT = clamp(0.5 + (wy / max(d, 0.001) - 0.5) * uColorMixScale, 0.0, 1.0);
     vec3 accentCol = mix(uColorA, uColorB, colorT);
@@ -178,8 +180,6 @@ const FRAG_LIQUID_CHROME = /* glsl */ `
     float power = clamp(uEnergy * uEnergyWeight + uBass * uBassWeight, 0.0, 1.0);
     float accentStrength = clamp(mix(uAccentMin, uAccentMax, power), 0.0, 1.0);
 
-    float coreWeight = 1.0 - uInnerFill;
-    float coreVis = core * coreWeight;
     vec3 bandCol =
       accentCol * glow * (0.55 + uInnerFill * 0.2 + accentStrength * 0.95) +
       mix(accentCol, vec3(1.0), uCoreWhite) * coreVis * (0.65 + accentStrength * 0.75);
@@ -218,6 +218,7 @@ export function AudioBackdrop3D({
   const backdropNoise = useAppStore((s) => s.backdropNoise);
   const backdropChromeFill = useAppStore((s) => s.backdropChromeFill);
   const backdropChromeSize = useAppStore((s) => s.backdropChromeSize);
+  const backdropChromeEdgeGlow = useAppStore((s) => s.backdropChromeEdgeGlow);
   const developerConfig = useAppStore((s) => s.developerConfig);
   const reducedMotion = isEffectiveReducedMotion(reducedMotionSetting);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -227,6 +228,7 @@ export function AudioBackdrop3D({
   const noiseEnabledRef = useRef(backdropNoise);
   const chromeFillRef = useRef(backdropChromeFill);
   const chromeSizeRef = useRef(backdropChromeSize);
+  const chromeEdgeGlowRef = useRef(backdropChromeEdgeGlow);
   const devConfigRef = useRef(developerConfig);
   const pausedRef = useRef(paused || appInBackground);
   const fpsRef = useRef(animationFps);
@@ -255,6 +257,12 @@ export function AudioBackdrop3D({
     renderOnceRef.current?.();
     syncLoopRef.current?.();
   }, [backdropChromeSize]);
+
+  useEffect(() => {
+    chromeEdgeGlowRef.current = backdropChromeEdgeGlow;
+    renderOnceRef.current?.();
+    syncLoopRef.current?.();
+  }, [backdropChromeEdgeGlow]);
 
   useEffect(() => {
     devConfigRef.current = developerConfig;
@@ -353,6 +361,7 @@ export function AudioBackdrop3D({
       uAccentMin: { value: lc.accentMin },
       uAccentMax: { value: lc.accentMax },
       uInnerFill: { value: chromeFillRef.current },
+      uEdgeGlow: { value: chromeEdgeGlowRef.current },
       uAmbientTint: { value: lc.ambientTint },
       uNoiseAmount: { value: noiseEnabledRef.current ? lc.noiseStrength : 0 },
     };
@@ -385,6 +394,7 @@ export function AudioBackdrop3D({
       uniforms.uAccentMin.value = curLc.accentMin;
       uniforms.uAccentMax.value = curLc.accentMax;
       uniforms.uInnerFill.value = chromeFillRef.current;
+      uniforms.uEdgeGlow.value = chromeEdgeGlowRef.current;
       uniforms.uAmbientTint.value = curLc.ambientTint;
       uniforms.uNoiseAmount.value = noiseEnabledRef.current
         ? curLc.noiseStrength

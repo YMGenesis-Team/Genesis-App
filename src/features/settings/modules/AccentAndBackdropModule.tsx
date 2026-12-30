@@ -67,6 +67,7 @@ export function AccentAndBackdropModule({
     backdropNoise,
     backdropChromeFill,
     backdropChromeSize,
+    backdropChromeEdgeGlow,
     setAccentMode,
     setAccentColorSource,
     setCustomAccentColor,
@@ -77,6 +78,7 @@ export function AccentAndBackdropModule({
     setBackdropNoise,
     setBackdropChromeFill,
     setBackdropChromeSize,
+    setBackdropChromeEdgeGlow,
   } = useAppStore(
     useShallow((s) => ({
       accentMode: s.accentMode,
@@ -91,6 +93,7 @@ export function AccentAndBackdropModule({
       backdropNoise: s.backdropNoise,
       backdropChromeFill: s.backdropChromeFill,
       backdropChromeSize: s.backdropChromeSize,
+      backdropChromeEdgeGlow: s.backdropChromeEdgeGlow,
       setAccentMode: s.setAccentMode,
       setAccentColorSource: s.setAccentColorSource,
       setCustomAccentColor: s.setCustomAccentColor,
@@ -101,6 +104,7 @@ export function AccentAndBackdropModule({
       setBackdropNoise: s.setBackdropNoise,
       setBackdropChromeFill: s.setBackdropChromeFill,
       setBackdropChromeSize: s.setBackdropChromeSize,
+      setBackdropChromeEdgeGlow: s.setBackdropChromeEdgeGlow,
     })),
   );
 
@@ -272,6 +276,23 @@ export function AccentAndBackdropModule({
                   step={0.05}
                   value={backdropChromeFill}
                   onChange={setBackdropChromeFill}
+                />
+                <SettingsSliderRow
+                  id={domId("setting-backdrop-chrome-edge-glow")}
+                  highlighted={!inModal && highlightedId === "setting-backdrop-chrome-edge-glow"}
+                  title={t("settings.backdrop_chrome_edge_glow", {
+                    defaultValue: "Свечение по краям",
+                  })}
+                  description={t("settings.backdrop_chrome_edge_glow_desc", {
+                    defaultValue:
+                      "Регулирует яркость светящейся контурной линии по краям пятен",
+                  })}
+                  valueLabel={`${Math.round(backdropChromeEdgeGlow * 100)}%`}
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={backdropChromeEdgeGlow}
+                  onChange={setBackdropChromeEdgeGlow}
                 />
               </>
             )}
