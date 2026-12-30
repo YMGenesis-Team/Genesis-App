@@ -253,19 +253,19 @@ function ModernTitleFill({
 }
 
 function NowPlayingTimeline() {
-  const { positionSec, durationSec, isPlaying, timelineWaveMode, nowPlayingOpen, carModeOpen, seekTo } =
+  const { positionSec, durationSec, isPlaying, nowPlayingTimelineStyle, nowPlayingOpen, carModeOpen, seekTo } =
     useAppStore(
       useShallow((s) => ({
         positionSec: s.positionSec,
         durationSec: s.currentTrack.durationSec,
         isPlaying: s.isPlaying,
-        timelineWaveMode: s.timelineWaveMode,
+        nowPlayingTimelineStyle: s.nowPlayingTimelineStyle,
         nowPlayingOpen: s.nowPlayingOpen,
         carModeOpen: s.carModeOpen,
         seekTo: s.seekTo,
       })),
     );
-  const waveEnabled = timelineWaveMode !== "off";
+  const waveEnabled = nowPlayingTimelineStyle !== "line";
 
   return (
     <div className="w-full space-y-1">
@@ -274,6 +274,7 @@ function NowPlayingTimeline() {
         durationSec={durationSec}
         isPlaying={isPlaying}
         waveEnabled={waveEnabled}
+        styleMode={nowPlayingTimelineStyle}
         paused={!nowPlayingOpen || carModeOpen}
         onSeek={(sec) => seekTo(sec, { userInitiated: true })}
       />

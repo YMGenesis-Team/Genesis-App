@@ -487,6 +487,7 @@ export type CollectionSectionId =
   | "dislikes";
 export type RepeatMode = "off" | "all" | "one";
 export type TimelineWaveMode = "everywhere" | "now_playing" | "off";
+export type TimelineStyle = "line" | "wave" | "spectrum";
 export type PlayerBarStyle = "classic" | "fill";
 export type PlayerFillEdgeEffect = "off" | "cloud";
 export type NowPlayingFocusMode = "standard" | "modern" | "custom";
@@ -876,6 +877,8 @@ interface PersistedSettings {
   customAccentSourceLabel: string | null;
   fckCensorEnabled: boolean;
   timelineWaveMode: TimelineWaveMode;
+  playerBarTimelineStyle?: TimelineStyle;
+  nowPlayingTimelineStyle?: TimelineStyle;
   timelineAccentColor: boolean;
   playerBarStyle: PlayerBarStyle;
   playerFillEdgeEffect: PlayerFillEdgeEffect;
@@ -1288,6 +1291,8 @@ function loadSettings(): PersistedSettings {
     customAccentSourceLabel: null,
     fckCensorEnabled: true,
     timelineWaveMode: mobile ? "now_playing" : "everywhere",
+    playerBarTimelineStyle: mobile ? "line" : "wave",
+    nowPlayingTimelineStyle: "wave",
     timelineAccentColor: true,
     playerBarStyle: "classic",
     playerFillEdgeEffect: "off",
@@ -1756,6 +1761,8 @@ interface AppStore {
   fckCensorEnabled: boolean;
   fckCensorIds: Set<string>;
   timelineWaveMode: TimelineWaveMode;
+  playerBarTimelineStyle: TimelineStyle;
+  nowPlayingTimelineStyle: TimelineStyle;
   timelineAccentColor: boolean;
   playerBarStyle: PlayerBarStyle;
   playerFillEdgeEffect: PlayerFillEdgeEffect;
@@ -2036,6 +2043,8 @@ interface AppStore {
   setFckCensorEnabled: (enabled: boolean) => void;
   refreshFckCensorIds: () => Promise<number>;
   setTimelineWaveMode: (mode: TimelineWaveMode) => void;
+  setPlayerBarTimelineStyle: (style: TimelineStyle) => void;
+  setNowPlayingTimelineStyle: (style: TimelineStyle) => void;
   setTimelineAccentColor: (enabled: boolean) => void;
   setPlayerBarStyle: (style: PlayerBarStyle) => void;
   setPlayerFillEdgeEffect: (effect: PlayerFillEdgeEffect) => void;
@@ -4026,6 +4035,8 @@ export const useAppStore = create<AppStore>((set, get) => {
       customAccentSourceLabel: s.customAccentSourceLabel,
       fckCensorEnabled: s.fckCensorEnabled,
       timelineWaveMode: s.timelineWaveMode,
+      playerBarTimelineStyle: s.playerBarTimelineStyle,
+      nowPlayingTimelineStyle: s.nowPlayingTimelineStyle,
       timelineAccentColor: s.timelineAccentColor,
       playerBarStyle: s.playerBarStyle,
       playerFillEdgeEffect: s.playerFillEdgeEffect,
@@ -4278,6 +4289,22 @@ export const useAppStore = create<AppStore>((set, get) => {
           ? saved.fckCensorEnabled
           : cur.fckCensorEnabled,
       timelineWaveMode: saved.timelineWaveMode ?? cur.timelineWaveMode,
+      playerBarTimelineStyle:
+        saved.playerBarTimelineStyle ??
+        (saved.timelineWaveMode === "everywhere"
+          ? "wave"
+          : saved.timelineWaveMode === "now_playing" ||
+              saved.timelineWaveMode === "off"
+            ? "line"
+            : cur.playerBarTimelineStyle),
+      nowPlayingTimelineStyle:
+        saved.nowPlayingTimelineStyle ??
+        (saved.timelineWaveMode === "off"
+          ? "line"
+          : saved.timelineWaveMode === "everywhere" ||
+              saved.timelineWaveMode === "now_playing"
+            ? "wave"
+            : cur.nowPlayingTimelineStyle),
       timelineAccentColor:
         typeof saved.timelineAccentColor === "boolean"
           ? saved.timelineAccentColor
@@ -5732,6 +5759,12 @@ export const useAppStore = create<AppStore>((set, get) => {
     fckCensorEnabled: initialSettings.fckCensorEnabled ?? true,
     fckCensorIds: new Set<string>(),
     timelineWaveMode: initialSettings.timelineWaveMode,
+    playerBarTimelineStyle:
+      initialSettings.playerBarTimelineStyle ??
+      (initialSettings.timelineWaveMode === "everywhere" ? "wave" : "line"),
+    nowPlayingTimelineStyle:
+      initialSettings.nowPlayingTimelineStyle ??
+      (initialSettings.timelineWaveMode === "off" ? "line" : "wave"),
     timelineAccentColor: initialSettings.timelineAccentColor ?? true,
     playerBarStyle: initialSettings.playerBarStyle ?? "classic",
     playerFillEdgeEffect: normalizePlayerFillEdgeEffect(
@@ -6217,6 +6250,16 @@ export const useAppStore = create<AppStore>((set, get) => {
 
     setTimelineWaveMode: (timelineWaveMode) => {
       set({ timelineWaveMode });
+      persistCurrentSettings();
+    },
+
+    setPlayerBarTimelineStyle: (playerBarTimelineStyle) => {
+      set({ playerBarTimelineStyle });
+      persistCurrentSettings();
+    },
+
+    setNowPlayingTimelineStyle: (nowPlayingTimelineStyle) => {
+      set({ nowPlayingTimelineStyle });
       persistCurrentSettings();
     },
 
