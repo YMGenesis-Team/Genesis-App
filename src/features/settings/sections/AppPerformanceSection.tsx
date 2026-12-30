@@ -115,6 +115,8 @@ export function AppPerformanceSection({
     setAutoUpdateEnabled,
     setUpdateChannel,
     openWhatsNew,
+    developerMode,
+    setDeveloperMode,
   } = useAppStore(
     useShallow((s) => ({
       language: s.language,
@@ -142,6 +144,8 @@ export function AppPerformanceSection({
       setAutoUpdateEnabled: s.setAutoUpdateEnabled,
       setUpdateChannel: s.setUpdateChannel,
       openWhatsNew: s.openWhatsNew,
+      developerMode: s.developerMode,
+      setDeveloperMode: s.setDeveloperMode,
     })),
   );
 
@@ -482,6 +486,27 @@ export function AppPerformanceSection({
                 </button>
               )}
             </div>
+          }
+        />
+
+        <SettingsRow
+          id="setting-developer-mode"
+          highlighted={highlightedId === "setting-developer-mode"}
+          title={t("settings.rezhim_razrabotchika", {
+            defaultValue: "Режим разработчика",
+          })}
+          description={t("settings.rezhim_razrabotchika_desc", {
+            defaultValue:
+              "Открывает вкладку «Для разработчиков» и плавающее окно (F9 / Ctrl+Alt+D) со скрытыми переменными шейдеров и импортом/экспортом конфига",
+          })}
+          control={
+            <SettingsSwitch
+              checked={developerMode}
+              label={t("settings.rezhim_razrabotchika", {
+                defaultValue: "Режим разработчика",
+              })}
+              onChange={setDeveloperMode}
+            />
           }
         />
 

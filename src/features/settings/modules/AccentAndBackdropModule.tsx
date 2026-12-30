@@ -63,6 +63,7 @@ export function AccentAndBackdropModule({
     backdropStyle,
     backdropScope,
     backdropDimOnPause,
+    backdropNoise,
     setAccentMode,
     setAccentColorSource,
     setCustomAccentColor,
@@ -70,6 +71,7 @@ export function AccentAndBackdropModule({
     setBackdropStyle,
     setBackdropScope,
     setBackdropDimOnPause,
+    setBackdropNoise,
   } = useAppStore(
     useShallow((s) => ({
       accentMode: s.accentMode,
@@ -81,6 +83,7 @@ export function AccentAndBackdropModule({
       backdropStyle: s.backdropStyle,
       backdropScope: s.backdropScope,
       backdropDimOnPause: s.backdropDimOnPause,
+      backdropNoise: s.backdropNoise,
       setAccentMode: s.setAccentMode,
       setAccentColorSource: s.setAccentColorSource,
       setCustomAccentColor: s.setCustomAccentColor,
@@ -88,6 +91,7 @@ export function AccentAndBackdropModule({
       setBackdropStyle: s.setBackdropStyle,
       setBackdropScope: s.setBackdropScope,
       setBackdropDimOnPause: s.setBackdropDimOnPause,
+      setBackdropNoise: s.setBackdropNoise,
     })),
   );
 
@@ -199,6 +203,10 @@ export function AccentAndBackdropModule({
           options={[
             { id: "gradient", label: t("settings.lyogkiy_gradient") },
             { id: "shader", label: t("settings.sheyder_pod_oblozhku") },
+            {
+              id: "liquid_chrome",
+              label: t("settings.zhidkiy_khrom", { defaultValue: "Жидкий хром" }),
+            },
             { id: "cover_float", label: t("settings.plavayushchaya_oblozhka") },
             { id: "cover_static", label: t("settings.statichnaya_oblozhka") },
             { id: "off", label: t("settings.vyklyuchen") },
@@ -220,6 +228,28 @@ export function AccentAndBackdropModule({
                 { id: "np_only", label: t("settings.tolko_seychas_igraet") },
               ]}
             />
+            {(backdropStyle === "shader" || backdropStyle === "liquid_chrome") && (
+              <SettingsRow
+                id={domId("setting-backdrop-noise")}
+                highlighted={!inModal && highlightedId === "setting-backdrop-noise"}
+                title={t("settings.backdrop_noise", {
+                  defaultValue: "Шум (Noise)",
+                })}
+                description={t("settings.backdrop_noise_desc", {
+                  defaultValue:
+                    "Добавляет плёночную зернистость поверх живого фона",
+                })}
+                control={
+                  <SettingsSwitch
+                    checked={backdropNoise}
+                    label={t("settings.backdrop_noise", {
+                      defaultValue: "Шум (Noise)",
+                    })}
+                    onChange={setBackdropNoise}
+                  />
+                }
+              />
+            )}
             <SettingsRow
               id={domId("setting-backdrop-dim-on-pause")}
               highlighted={!inModal && highlightedId === "setting-backdrop-dim-on-pause"}

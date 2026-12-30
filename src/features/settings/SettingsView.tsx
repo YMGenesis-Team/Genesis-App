@@ -34,6 +34,7 @@ import {
 } from "./sections/AppPerformanceSection";
 import { AppearanceSection } from "./sections/AppearanceSection";
 import { DataSyncSection } from "./sections/DataSyncSection";
+import { DeveloperSection } from "./sections/DeveloperSection";
 import {
   LyricsOverridesSubpage,
   LyricsSection,
@@ -64,6 +65,7 @@ export function SettingsView() {
     eqEnabled,
     accentMode,
     backdropStyle,
+    developerMode,
     npFocusDelaySec,
     lyricsProviders,
     lyricsOffsetSec,
@@ -80,6 +82,7 @@ export function SettingsView() {
       eqEnabled: s.eqEnabled,
       accentMode: s.accentMode,
       backdropStyle: s.backdropStyle,
+      developerMode: s.developerMode,
       npFocusDelaySec: s.npFocusDelaySec,
       lyricsProviders: s.lyricsProviders,
       lyricsOffsetSec: s.lyricsOffsetSec,
@@ -92,7 +95,7 @@ export function SettingsView() {
   );
 
   // Required by AGENTS.md: keep fallback version string synchronized here.
-  const appVersion = bootstrap?.version ?? "1.23.0-alpha.5";
+  const appVersion = bootstrap?.version ?? "1.23.0-alpha.6";
 
   const NAV_ITEMS = useMemo(() => getSettingsNavItems(t), [t]);
   const SETTINGS_SEARCH_INDEX = useMemo(() => getSettingsSearchIndex(t), [t]);
@@ -136,14 +139,22 @@ export function SettingsView() {
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const highlightTimerRef = useRef<number | null>(null);
 
+  useEffect(() => {
+    if (!developerMode) {
+      if (desktopSection === "developer") setDesktopSection("app");
+      if (mobileSection === "developer") setMobileSection(null);
+    }
+  }, [developerMode, desktopSection, mobileSection]);
+
   const visibleNavItems = useMemo(
     () =>
       NAV_ITEMS.filter((item) => {
         if (item.desktopOnly && isMobile) return false;
         if (item.mobileOnly && !hasAndroidWidgets()) return false;
+        if (item.developerOnly && !developerMode) return false;
         return true;
       }),
-    [isMobile, NAV_ITEMS],
+    [isMobile, developerMode, NAV_ITEMS],
   );
 
   // Sync incoming route tab changes
@@ -361,6 +372,7 @@ export function SettingsView() {
           ? t("settings.tray_short", { defaultValue: "Трей" })
           : "",
       app: `v${appVersion}`,
+      developer: "JSON",
     };
   }, [
     t,
@@ -369,6 +381,7 @@ export function SettingsView() {
     eqEnabled,
     accentMode,
     backdropStyle,
+    developerMode,
     npFocusDelaySec,
     lyricsProviders,
     lyricsOffsetSec,
@@ -508,6 +521,10 @@ export function SettingsView() {
             onOpenSubpage={openSubpage}
           />
         );
+      case "developer":
+        return developerMode ? (
+          <DeveloperSection highlightedId={highlightedId} />
+        ) : null;
       default:
         return null;
     }

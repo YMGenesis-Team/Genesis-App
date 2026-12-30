@@ -52,6 +52,11 @@ import {
   type NpCustomLayoutPreset,
 } from "../features/player/npCustomLayout";
 import type { AnimationFpsMode, RenderQuality } from "../utils/animationPerf";
+import {
+  DEFAULT_DEVELOPER_CONFIG,
+  normalizeDeveloperConfig,
+  type DeveloperConfig,
+} from "../utils/developerConfig";
 
 const CACHED_ACCOUNT_KEY = "genesis_cached_account_v1";
 
@@ -262,6 +267,7 @@ export type SettingsTabId =
   | "hotkeys"
   | "system"
   | "app"
+  | "developer"
   | "all"
   | "general"
   | "audio"
@@ -526,6 +532,7 @@ export type StartupMode = "paused" | "autoplay" | "none";
 export type YnisonStartupMode = "off" | "follow_remote" | "takeover_local";
 export type BackdropStyle =
   | "shader"
+  | "liquid_chrome"
   | "gradient"
   | "cover_float"
   | "cover_static"
@@ -916,6 +923,9 @@ interface PersistedSettings {
   backdropStyle: BackdropStyle;
   backdropScope: BackdropScope;
   backdropDimOnPause: boolean;
+  backdropNoise: boolean;
+  developerMode: boolean;
+  developerConfig: DeveloperConfig;
   waveVisualStyle: WaveVisualStyle;
   waveTitleInvert: boolean;
   waveTitleInvertMode: WaveTitleInvertMode;
@@ -1327,6 +1337,9 @@ function loadSettings(): PersistedSettings {
     backdropStyle: mobile ? "gradient" : "shader",
     backdropScope: mobile ? "np_only" : "everywhere",
     backdropDimOnPause: true,
+    backdropNoise: false,
+    developerMode: false,
+    developerConfig: normalizeDeveloperConfig(DEFAULT_DEVELOPER_CONFIG),
     waveVisualStyle: mobile ? "rings" : "orb",
     waveTitleInvert: true,
     waveTitleInvertMode: "difference",
@@ -1788,6 +1801,9 @@ interface AppStore {
   backdropStyle: BackdropStyle;
   backdropScope: BackdropScope;
   backdropDimOnPause: boolean;
+  backdropNoise: boolean;
+  developerMode: boolean;
+  developerConfig: DeveloperConfig;
   waveVisualStyle: WaveVisualStyle;
   waveTitleInvert: boolean;
   waveTitleInvertMode: WaveTitleInvertMode;
@@ -2065,6 +2081,14 @@ interface AppStore {
   setBackdropStyle: (style: BackdropStyle) => void;
   setBackdropScope: (scope: BackdropScope) => void;
   setBackdropDimOnPause: (enabled: boolean) => void;
+  setBackdropNoise: (enabled: boolean) => void;
+  setDeveloperMode: (enabled: boolean) => void;
+  setDeveloperConfig: (config: DeveloperConfig) => void;
+  patchDeveloperConfig: <K extends keyof DeveloperConfig>(
+    section: K,
+    patch: Partial<DeveloperConfig[K]>,
+  ) => void;
+  resetDeveloperConfig: (section?: keyof DeveloperConfig) => void;
   setWaveVisualStyle: (style: WaveVisualStyle) => void;
   setWaveTitleInvert: (enabled: boolean) => void;
   setWaveTitleInvertMode: (mode: WaveTitleInvertMode) => void;
@@ -4037,6 +4061,9 @@ export const useAppStore = create<AppStore>((set, get) => {
       backdropStyle: s.backdropStyle,
       backdropScope: s.backdropScope,
       backdropDimOnPause: s.backdropDimOnPause,
+      backdropNoise: s.backdropNoise,
+      developerMode: s.developerMode,
+      developerConfig: s.developerConfig,
       waveVisualStyle: s.waveVisualStyle,
       waveTitleInvert: s.waveTitleInvert,
       waveTitleInvertMode: s.waveTitleInvertMode,
@@ -4461,6 +4488,17 @@ export const useAppStore = create<AppStore>((set, get) => {
         typeof saved.backdropDimOnPause === "boolean"
           ? saved.backdropDimOnPause
           : cur.backdropDimOnPause,
+      backdropNoise:
+        typeof saved.backdropNoise === "boolean"
+          ? saved.backdropNoise
+          : cur.backdropNoise,
+      developerMode:
+        typeof saved.developerMode === "boolean"
+          ? saved.developerMode
+          : cur.developerMode,
+      developerConfig: saved.developerConfig
+        ? normalizeDeveloperConfig(saved.developerConfig)
+        : cur.developerConfig,
       waveVisualStyle: saved.waveVisualStyle ?? cur.waveVisualStyle,
       waveTitleInvert:
         typeof saved.waveTitleInvert === "boolean"
@@ -5736,6 +5774,9 @@ export const useAppStore = create<AppStore>((set, get) => {
     backdropStyle: initialSettings.backdropStyle,
     backdropScope: initialSettings.backdropScope,
     backdropDimOnPause: initialSettings.backdropDimOnPause ?? true,
+    backdropNoise: initialSettings.backdropNoise ?? false,
+    developerMode: initialSettings.developerMode ?? false,
+    developerConfig: normalizeDeveloperConfig(initialSettings.developerConfig),
     waveVisualStyle: initialSettings.waveVisualStyle,
     waveTitleInvert: initialSettings.waveTitleInvert ?? true,
     waveTitleInvertMode: initialSettings.waveTitleInvertMode ?? "difference",
@@ -6542,6 +6583,51 @@ export const useAppStore = create<AppStore>((set, get) => {
 
     setBackdropDimOnPause: (backdropDimOnPause) => {
       set({ backdropDimOnPause });
+      persistCurrentSettings();
+    },
+
+    setBackdropNoise: (backdropNoise) => {
+      set({ backdropNoise });
+      persistCurrentSettings();
+    },
+
+    setDeveloperMode: (developerMode) => {
+      set({ developerMode });
+      persistCurrentSettings();
+    },
+
+    setDeveloperConfig: (config) => {
+      set({ developerConfig: normalizeDeveloperConfig(config) });
+      persistCurrentSettings();
+    },
+
+    patchDeveloperConfig: (section, patch) => {
+      const cur = get().developerConfig;
+      const next = normalizeDeveloperConfig({
+        ...cur,
+        [section]: {
+          ...cur[section],
+          ...patch,
+        },
+      });
+      set({ developerConfig: next });
+      persistCurrentSettings();
+    },
+
+    resetDeveloperConfig: (section) => {
+      if (!section) {
+        set({
+          developerConfig: normalizeDeveloperConfig(DEFAULT_DEVELOPER_CONFIG),
+        });
+      } else {
+        const cur = get().developerConfig;
+        set({
+          developerConfig: normalizeDeveloperConfig({
+            ...cur,
+            [section]: { ...DEFAULT_DEVELOPER_CONFIG[section] },
+          }),
+        });
+      }
       persistCurrentSettings();
     },
 
