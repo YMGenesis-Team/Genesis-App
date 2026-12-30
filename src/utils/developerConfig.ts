@@ -76,6 +76,23 @@ export interface CoverPaletteConfig {
   secondaryMinDist: number;
 }
 
+export interface LyricsDevConfig {
+  activeColor: string;
+  inactiveColor: string;
+  wordGlowColor: string;
+  activeOpacity: number;
+  pastOpacity: number;
+  upcomingOpacity: number;
+  unsungWordOpacity: number;
+  wordGlowOpacity: number;
+  wordGlowRadius: number;
+  activeScale: number;
+  wordLiftPx: number;
+  wordGradientSoftness: number;
+  inactiveBlurPx: number;
+  lineTransitionMs: number;
+}
+
 export interface DeveloperConfig {
   liquidChrome: LiquidChromeShaderConfig;
   coverShader: CoverShaderConfig;
@@ -83,6 +100,7 @@ export interface DeveloperConfig {
   audioReactive: AudioReactiveConfig;
   progressWave: ProgressWaveConfig;
   coverPalette: CoverPaletteConfig;
+  lyrics: LyricsDevConfig;
 }
 
 export const DEFAULT_DEVELOPER_CONFIG: DeveloperConfig = {
@@ -158,7 +176,25 @@ export const DEFAULT_DEVELOPER_CONFIG: DeveloperConfig = {
     lightnessPenalty: 1.2,
     secondaryMinDist: 75,
   },
+  lyrics: {
+    activeColor: "",
+    inactiveColor: "",
+    wordGlowColor: "",
+    activeOpacity: 0.98,
+    pastOpacity: 0.35,
+    upcomingOpacity: 0.5,
+    unsungWordOpacity: 0.36,
+    wordGlowOpacity: 0.45,
+    wordGlowRadius: 10,
+    activeScale: 1.02,
+    wordLiftPx: 1.5,
+    wordGradientSoftness: 4,
+    inactiveBlurPx: 0,
+    lineTransitionMs: 300,
+  },
 };
+
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
 function mergeSection<T extends object>(
   defaults: T,
@@ -171,7 +207,12 @@ function mergeSection<T extends object>(
   const out = { ...defaults } as Record<string, unknown>;
   for (const key of Object.keys(defaults)) {
     const val = src[key];
-    if (typeof val === "number" && Number.isFinite(val)) {
+    const defVal = (defaults as Record<string, unknown>)[key];
+    if (typeof defVal === "string") {
+      if (typeof val === "string" && (val === "" || HEX_COLOR_RE.test(val))) {
+        out[key] = val;
+      }
+    } else if (typeof val === "number" && Number.isFinite(val)) {
       out[key] = val;
     }
   }
@@ -204,6 +245,10 @@ export function normalizeDeveloperConfig(raw: unknown): DeveloperConfig {
     coverPalette: mergeSection(
       DEFAULT_DEVELOPER_CONFIG.coverPalette,
       src.coverPalette,
+    ),
+    lyrics: mergeSection(
+      DEFAULT_DEVELOPER_CONFIG.lyrics,
+      src.lyrics,
     ),
   };
 }

@@ -455,6 +455,125 @@ export const PROGRESS_WAVE_FIELDS: SliderFieldDef<"progressWave">[] = [
   },
 ];
 
+export interface ColorFieldDef<K extends keyof DeveloperConfig> {
+  key: keyof DeveloperConfig[K] & string;
+  label: string;
+  description: string;
+  fallbackHex: string;
+}
+
+export const LYRICS_COLOR_FIELDS: ColorFieldDef<"lyrics">[] = [
+  {
+    key: "activeColor",
+    label: "Цвет активного текста",
+    description: "Пусто = авто (белый)",
+    fallbackHex: "#ffffff",
+  },
+  {
+    key: "inactiveColor",
+    label: "Цвет неактивного текста",
+    description: "Пусто = авто (белый)",
+    fallbackHex: "#ffffff",
+  },
+  {
+    key: "wordGlowColor",
+    label: "Цвет тени играющего слова",
+    description: "Пусто = цвет акцента",
+    fallbackHex: "#7c5cff",
+  },
+];
+
+export const LYRICS_FIELDS: SliderFieldDef<"lyrics">[] = [
+  {
+    key: "activeOpacity",
+    label: "Непрозрачность активной строки",
+    description: "Яркость текущей строки и спетых слов",
+    min: 0.2,
+    max: 1,
+    step: 0.02,
+  },
+  {
+    key: "pastOpacity",
+    label: "Непрозрачность прошлых строк",
+    description: "Яркость уже проигранных строк",
+    min: 0.05,
+    max: 1,
+    step: 0.02,
+  },
+  {
+    key: "upcomingOpacity",
+    label: "Непрозрачность будущих строк",
+    description: "Яркость строк, которые ещё не начались",
+    min: 0.05,
+    max: 1,
+    step: 0.02,
+  },
+  {
+    key: "unsungWordOpacity",
+    label: "Непрозрачность неспетого слова",
+    description: "Яркость слов в активной строке до их начала",
+    min: 0.05,
+    max: 1,
+    step: 0.02,
+  },
+  {
+    key: "wordGlowOpacity",
+    label: "Яркость тени слова",
+    description: "Сила свечения drop-shadow у пословной подсветки",
+    min: 0,
+    max: 1,
+    step: 0.02,
+  },
+  {
+    key: "wordGlowRadius",
+    label: "Радиус тени слова (px)",
+    description: "Размер свечения вокруг поющегося слова",
+    min: 0,
+    max: 32,
+    step: 1,
+  },
+  {
+    key: "activeScale",
+    label: "Масштаб активной строки",
+    description: "Увеличение текущей строки (1 = без увеличения)",
+    min: 0.95,
+    max: 1.15,
+    step: 0.005,
+  },
+  {
+    key: "wordLiftPx",
+    label: "Подъём поющегося слова (px)",
+    description: "Смещение активного слова вверх во время пения",
+    min: 0,
+    max: 8,
+    step: 0.25,
+  },
+  {
+    key: "wordGradientSoftness",
+    label: "Мягкость градиента слова (%)",
+    description: "Ширина плавного перехода заливки внутри слова",
+    min: 0.5,
+    max: 25,
+    step: 0.5,
+  },
+  {
+    key: "inactiveBlurPx",
+    label: "Размытие неактивных строк (px)",
+    description: "Эффект фокуса как в Apple Music (0 = выключено)",
+    min: 0,
+    max: 8,
+    step: 0.25,
+  },
+  {
+    key: "lineTransitionMs",
+    label: "Длительность перехода (мс)",
+    description: "Скорость анимации смены активной строки",
+    min: 0,
+    max: 1000,
+    step: 20,
+  },
+];
+
 export const COVER_PALETTE_FIELDS: SliderFieldDef<"coverPalette">[] = [
   {
     key: "minLightness",
@@ -795,6 +914,119 @@ export function DeveloperSection({
         "Выбор цвета с обложки",
         COVER_PALETTE_FIELDS,
       )}
+      <SettingsGroup title="Лирики (цвета и поведение)">
+        <div className="flex items-center justify-end px-4 py-2 sm:px-5">
+          <button
+            type="button"
+            onClick={() => resetDeveloperConfig("lyrics")}
+            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-fg/60 transition-colors hover:bg-hover hover:text-fg"
+          >
+            <ArrowClockwise size={12} weight="bold" />
+            <span>{t("settings.sbrosit", { defaultValue: "Сбросить группу" })}</span>
+          </button>
+        </div>
+        {LYRICS_COLOR_FIELDS.map((field) => {
+          const val = developerConfig.lyrics[field.key];
+          return (
+            <SettingsRow
+              key={`lyrics.${field.key}`}
+              id={`setting-dev-lyrics-${field.key}`}
+              highlighted={highlightedId === `setting-dev-lyrics-${field.key}`}
+              title={field.label}
+              description={field.description}
+              control={
+                <div className="flex items-center gap-2">
+                  <input
+                    type="color"
+                    value={val || field.fallbackHex}
+                    aria-label={field.label}
+                    onChange={(e) =>
+                      patchDeveloperConfig("lyrics", {
+                        [field.key]: e.target.value,
+                      })
+                    }
+                    className="h-7 w-9 cursor-pointer rounded-md border-0 bg-transparent p-0"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      patchDeveloperConfig("lyrics", {
+                        [field.key]: "",
+                      })
+                    }
+                    className={`rounded-lg px-2 py-1 text-[11px] font-semibold transition-colors ${
+                      !val
+                        ? "bg-accent/20 text-accent"
+                        : "bg-bg/70 text-fg/70 ring-1 ring-border/45 hover:bg-hover"
+                    }`}
+                  >
+                    Авто
+                  </button>
+                </div>
+              }
+            />
+          );
+        })}
+        {LYRICS_FIELDS.map((field) => {
+          const val = Number(developerConfig.lyrics[field.key]);
+          const defVal = Number(DEFAULT_DEVELOPER_CONFIG.lyrics[field.key]);
+          const isModified = Math.abs(val - defVal) > 1e-6;
+          return (
+            <SettingsRow
+              key={`lyrics.${field.key}`}
+              id={`setting-dev-lyrics-${field.key}`}
+              highlighted={highlightedId === `setting-dev-lyrics-${field.key}`}
+              title={
+                <span className="inline-flex items-center gap-2">
+                  <span>{field.label}</span>
+                  {isModified && (
+                    <span className="h-1.5 w-1.5 rounded-full bg-accent" />
+                  )}
+                </span>
+              }
+              description={field.description}
+              control={
+                <div className="flex w-full min-w-[210px] items-center gap-2.5 sm:w-auto">
+                  <input
+                    type="range"
+                    min={field.min}
+                    max={field.max}
+                    step={field.step}
+                    value={val}
+                    aria-label={field.label}
+                    onChange={(e) => {
+                      const next = Number(e.target.value);
+                      if (Number.isFinite(next)) {
+                        patchDeveloperConfig("lyrics", {
+                          [field.key]: next,
+                        });
+                      }
+                    }}
+                    className="h-1.5 w-32 cursor-pointer accent-accent sm:w-36"
+                  />
+                  <input
+                    type="number"
+                    min={field.min}
+                    max={field.max}
+                    step={field.step}
+                    value={Number(val.toFixed(3))}
+                    aria-label={`${field.label} value`}
+                    onChange={(e) => {
+                      const next = Number(e.target.value);
+                      if (Number.isFinite(next)) {
+                        patchDeveloperConfig("lyrics", {
+                          [field.key]: next,
+                        });
+                      }
+                    }}
+                    className="w-[70px] rounded-lg bg-bg/70 px-2 py-1 text-right font-mono text-xs text-fg ring-1 ring-border/45 focus:outline-none focus:ring-accent"
+                  />
+                </div>
+              }
+            />
+          );
+        })}
+      </SettingsGroup>
     </div>
   );
 }
