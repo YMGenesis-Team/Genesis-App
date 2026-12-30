@@ -45,6 +45,7 @@ import {
   extractCoverPalette,
 } from "../utils/coverPalette";
 import { isMobilePlatform } from "../utils/isMobile";
+import { reportAccountLogin } from "../utils/loginStats";
 import { PlaySessionTracker } from "../utils/playSessionTracker";
 import {
   cloneLayoutConfig,
@@ -11752,6 +11753,10 @@ export const useAppStore = create<AppStore>((set, get) => {
         return;
       }
       set({ account });
+      const uid = account?.account?.uid;
+      if (uid !== undefined && uid !== null) {
+        void reportAccountLogin(uid);
+      }
     },
     setAuthChecking: (authChecking) => set({ authChecking }),
 

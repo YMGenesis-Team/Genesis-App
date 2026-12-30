@@ -1,5 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import i18n from "../i18n";
+import {
+  LinuxAudioPauseController,
+  isLinuxDesktopUserAgent,
+  shouldResetPlaybackRate,
+} from "./linuxAudioPause";
 export const EQ_FREQUENCIES = [
   32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000,
 ] as const;
@@ -165,6 +170,7 @@ class GenesisAudioEngine {
   private filters: BiquadFilterNode[] = [];
   private gainNode: GainNode | null = null;
   private analyser: AnalyserNode | null = null;
+  private pauseController = new LinuxAudioPauseController();
   private freqBins: Uint8Array<ArrayBuffer> = new Uint8Array(new ArrayBuffer(64));
   private eqGains: number[] = Array(EQ_FREQUENCIES.length).fill(0);
   private eqEnabled = true;
@@ -219,6 +225,8 @@ class GenesisAudioEngine {
     });
     this.audio.addEventListener("pause", () => {
       if (this.useNativeAndroid()) return;
+      const dur = Number.isFinite(this.audio.duration) ? this.audio.duration : 0;
+      this.callbacks?.onTimeUpdate(this.audio.currentTime, dur);
       this.callbacks?.onPlayStateChange(false);
       this.updateMediaSessionState("paused");
     });
@@ -248,6 +256,8 @@ class GenesisAudioEngine {
         if (this.outputDeviceId && this.outputDeviceId !== "default" && !this.hasWebSinkIdSupport()) {
           void this.applySinkId(this.outputDeviceId);
         }
+        const dur = Number.isFinite(this.audio.duration) ? this.audio.duration : 0;
+        this.callbacks?.onTimeUpdate(this.audio.currentTime, dur);
         this.callbacks?.onPlaying?.();
       }
     });
@@ -605,7 +615,7 @@ class GenesisAudioEngine {
       window.clearTimeout(this.stallRecoveryTimer);
       this.stallRecoveryTimer = null;
     }
-    if (this.audio.src) {
+    if (this.audio.src && shouldResetPlaybackRate(this.audio.playbackRate)) {
       this.audio.playbackRate = 1.0;
     }
     if (autoplay) {
@@ -632,31 +642,43 @@ class GenesisAudioEngine {
       this.updateMediaSessionMetadata(meta);
     }
 
-    if (this.audio.src) {
+    if (this.audio.src && shouldResetPlaybackRate(this.audio.playbackRate)) {
       this.audio.playbackRate = 1.0;
     }
     if (autoplay) {
+      const targetGain = volumeToGain(this.volume, this.volumeCurve);
+      const { seq, cancelled } = await this.pauseController.preparePlay({
+        ctx: this.ctx,
+        gainNode: this.gainNode,
+        targetGain,
+      });
+      if (cancelled) return;
+      this.pauseController.clearMutedForPause();
       if (this.crossfadeSec > 0 && startSec === 0 && this.gainNode && this.ctx) {
         const now = this.ctx.currentTime;
         this.gainNode.gain.cancelScheduledValues(now);
         this.gainNode.gain.setValueAtTime(0.0001, now);
         await this.audio.play();
-        this.rampGain(
-          volumeToGain(this.volume, this.volumeCurve),
-          Math.min(this.crossfadeSec, 4),
-        );
+        if (!this.pauseController.isCurrentOp(seq)) {
+          this.pause();
+          return;
+        }
+        this.rampGain(targetGain, Math.min(this.crossfadeSec, 4));
       } else {
         if (this.gainNode && this.ctx) {
           this.gainNode.gain.cancelScheduledValues(this.ctx.currentTime);
-          this.gainNode.gain.setValueAtTime(
-            volumeToGain(this.volume, this.volumeCurve),
-            this.ctx.currentTime,
-          );
+          this.gainNode.gain.setValueAtTime(targetGain, this.ctx.currentTime);
         }
         await this.audio.play();
+        if (!this.pauseController.isCurrentOp(seq)) {
+          this.pause();
+          return;
+        }
       }
     } else {
+      this.pauseController.nextOp();
       this.audio.load();
+      this.pauseController.suspendIfIdle(this.ctx, this.isLinuxDesktop());
       this.updateMediaSessionState("paused");
     }
   }
@@ -668,7 +690,16 @@ class GenesisAudioEngine {
     }
     this.ensureGraph();
     if (!this.audio.src) return;
+    const { seq, cancelled } = await this.pauseController.preparePlay({
+      ctx: this.ctx,
+      gainNode: this.gainNode,
+      targetGain: volumeToGain(this.volume, this.volumeCurve),
+    });
+    if (cancelled) return;
     await this.audio.play();
+    if (!this.pauseController.isCurrentOp(seq)) {
+      this.pause();
+    }
   }
 
   pause(): void {
@@ -676,8 +707,12 @@ class GenesisAudioEngine {
       window.AndroidMedia.pause();
       return;
     }
-    this.audio.playbackRate = 1.0;
-    this.audio.pause();
+    this.pauseController.pause({
+      ctx: this.ctx,
+      gainNode: this.gainNode,
+      audio: this.audio,
+      isLinux: this.isLinuxDesktop(),
+    });
   }
 
   supportsPlaybackRate(): boolean {
@@ -713,7 +748,7 @@ class GenesisAudioEngine {
     if (!this.audio.src) return;
     this.audio.currentTime = clamped;
     this.fadeOutTriggered = false;
-    if (this.gainNode && this.ctx) {
+    if (this.gainNode && this.ctx && !this.pauseController.isMutedForPause()) {
       this.gainNode.gain.cancelScheduledValues(this.ctx.currentTime);
       this.gainNode.gain.setValueAtTime(
         volumeToGain(this.volume, this.volumeCurve),
@@ -733,6 +768,9 @@ class GenesisAudioEngine {
     const gain = volumeToGain(this.volume, this.volumeCurve);
     if (this.useNativeAndroid() && window.AndroidMedia?.setVolume) {
       window.AndroidMedia.setVolume(gain);
+      return;
+    }
+    if (this.pauseController.isMutedForPause()) {
       return;
     }
     if (this.gainNode && this.ctx) {
@@ -856,6 +894,10 @@ class GenesisAudioEngine {
     }
     this.analyser.getByteFrequencyData(this.freqBins);
     return Array.from(this.freqBins);
+  }
+
+  private isLinuxDesktop(): boolean {
+    return typeof navigator !== "undefined" && isLinuxDesktopUserAgent(navigator.userAgent);
   }
 
   private isWindowsDesktopTauri(): boolean {
@@ -1107,7 +1149,7 @@ class GenesisAudioEngine {
 
   setRemoteMode(enabled: boolean): void {
     if (enabled && !this.useNativeAndroid() && !this.audio.paused) {
-      this.audio.pause();
+      this.pause();
     }
     if (typeof window === "undefined" || !window.AndroidMedia) return;
     try {
