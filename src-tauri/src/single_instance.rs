@@ -468,6 +468,40 @@ mod imp {
             return;
         };
 
+        let mime_icon_path = data_dir
+            .join("icons")
+            .join("hicolor")
+            .join("256x256")
+            .join("mimetypes")
+            .join("application-x-genesis-addon.png");
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(exe_dir) = exe.parent() {
+                let candidates = [
+                    exe_dir.join("icons").join("gaddon.png"),
+                    exe_dir.join("gaddon.png"),
+                    exe_dir.join("..").join("share").join("icons").join("gaddon.png"),
+                    exe_dir
+                        .join("..")
+                        .join("lib")
+                        .join("Genesis")
+                        .join("icons")
+                        .join("gaddon.png"),
+                ];
+                if let Some(src_icon) = candidates.iter().find(|p| p.is_file()) {
+                    if let Some(parent) = mime_icon_path.parent() {
+                        if std::fs::create_dir_all(parent).is_ok() {
+                            if let Ok(bytes) = std::fs::read(src_icon) {
+                                let existing = std::fs::read(&mime_icon_path).ok();
+                                if existing.as_deref() != Some(bytes.as_slice()) {
+                                    let _ = std::fs::write(&mime_icon_path, &bytes);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         let mime_dir = data_dir.join("mime").join("packages");
         let mime_xml_path = mime_dir.join(MIME_XML_NAME);
         if std::fs::create_dir_all(&mime_dir).is_ok() {
@@ -475,6 +509,7 @@ mod imp {
                        <mime-info xmlns=\"http://www.freedesktop.org/standards/shared-mime-info\">\n\
                          <mime-type type=\"application/x-genesis-addon\">\n\
                            <comment>Genesis Addon Package</comment>\n\
+                           <icon name=\"application-x-genesis-addon\"/>\n\
                            <glob pattern=\"*.gaddon\"/>\n\
                          </mime-type>\n\
                        </mime-info>\n";
