@@ -2,7 +2,6 @@ export interface LiquidChromeShaderConfig {
   scale: number;
   warpDepth: number;
   warpBassBoost: number;
-  bandCenter: number;
   bandWidth: number;
   glowWidth: number;
   coreWhite: number;
@@ -65,7 +64,6 @@ export const DEFAULT_DEVELOPER_CONFIG: DeveloperConfig = {
     scale: 5,
     warpDepth: 1,
     warpBassBoost: 0.2,
-    bandCenter: 0.6,
     bandWidth: 0.02,
     glowWidth: 0.035,
     coreWhite: 0.02,

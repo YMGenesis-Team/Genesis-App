@@ -1016,6 +1016,8 @@
     "backdrop_noise_desc": "Adds subtle film grain over the live backdrop",
     "backdrop_chrome_fill": "Inner fill",
     "backdrop_chrome_fill_desc": "Fills the inside of liquid chrome contours with accent color",
+    "backdrop_chrome_size": "Pattern size",
+    "backdrop_chrome_size_desc": "Adjusts the size of liquid chrome contours and shapes",
     "nav_developer": "Developer",
     "rezhim_razrabotchika": "Developer mode",
     "rezhim_razrabotchika_desc": "Shows the Developer tab and floating overlay (F9 / Ctrl+Alt+D) with hidden shader variables and JSON config import/export",

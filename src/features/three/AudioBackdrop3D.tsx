@@ -217,6 +217,7 @@ export function AudioBackdrop3D({
   const backdropDimOnPause = useAppStore((s) => s.backdropDimOnPause);
   const backdropNoise = useAppStore((s) => s.backdropNoise);
   const backdropChromeFill = useAppStore((s) => s.backdropChromeFill);
+  const backdropChromeSize = useAppStore((s) => s.backdropChromeSize);
   const developerConfig = useAppStore((s) => s.developerConfig);
   const reducedMotion = isEffectiveReducedMotion(reducedMotionSetting);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -225,6 +226,7 @@ export function AudioBackdrop3D({
   const dimOnPauseRef = useRef(backdropDimOnPause);
   const noiseEnabledRef = useRef(backdropNoise);
   const chromeFillRef = useRef(backdropChromeFill);
+  const chromeSizeRef = useRef(backdropChromeSize);
   const devConfigRef = useRef(developerConfig);
   const pausedRef = useRef(paused || appInBackground);
   const fpsRef = useRef(animationFps);
@@ -247,6 +249,12 @@ export function AudioBackdrop3D({
     renderOnceRef.current?.();
     syncLoopRef.current?.();
   }, [backdropChromeFill]);
+
+  useEffect(() => {
+    chromeSizeRef.current = backdropChromeSize;
+    renderOnceRef.current?.();
+    syncLoopRef.current?.();
+  }, [backdropChromeSize]);
 
   useEffect(() => {
     devConfigRef.current = developerConfig;
@@ -333,7 +341,7 @@ export function AudioBackdrop3D({
       uScale: { value: lc.scale },
       uWarpDepth: { value: lc.warpDepth },
       uWarpBassBoost: { value: lc.warpBassBoost },
-      uBandCenter: { value: lc.bandCenter },
+      uBandCenter: { value: 0.7 - chromeSizeRef.current * 0.2 },
       uBandWidth: { value: lc.bandWidth },
       uGlowWidth: { value: lc.glowWidth },
       uCoreWhite: { value: lc.coreWhite },
@@ -365,7 +373,7 @@ export function AudioBackdrop3D({
       uniforms.uScale.value = curLc.scale;
       uniforms.uWarpDepth.value = curLc.warpDepth;
       uniforms.uWarpBassBoost.value = curLc.warpBassBoost;
-      uniforms.uBandCenter.value = curLc.bandCenter;
+      uniforms.uBandCenter.value = 0.7 - chromeSizeRef.current * 0.2;
       uniforms.uBandWidth.value = curLc.bandWidth;
       uniforms.uGlowWidth.value = curLc.glowWidth;
       uniforms.uCoreWhite.value = curLc.coreWhite;

@@ -66,6 +66,7 @@ export function AccentAndBackdropModule({
     backdropDimOnPause,
     backdropNoise,
     backdropChromeFill,
+    backdropChromeSize,
     setAccentMode,
     setAccentColorSource,
     setCustomAccentColor,
@@ -75,6 +76,7 @@ export function AccentAndBackdropModule({
     setBackdropDimOnPause,
     setBackdropNoise,
     setBackdropChromeFill,
+    setBackdropChromeSize,
   } = useAppStore(
     useShallow((s) => ({
       accentMode: s.accentMode,
@@ -88,6 +90,7 @@ export function AccentAndBackdropModule({
       backdropDimOnPause: s.backdropDimOnPause,
       backdropNoise: s.backdropNoise,
       backdropChromeFill: s.backdropChromeFill,
+      backdropChromeSize: s.backdropChromeSize,
       setAccentMode: s.setAccentMode,
       setAccentColorSource: s.setAccentColorSource,
       setCustomAccentColor: s.setCustomAccentColor,
@@ -97,6 +100,7 @@ export function AccentAndBackdropModule({
       setBackdropDimOnPause: s.setBackdropDimOnPause,
       setBackdropNoise: s.setBackdropNoise,
       setBackdropChromeFill: s.setBackdropChromeFill,
+      setBackdropChromeSize: s.setBackdropChromeSize,
     })),
   );
 
@@ -234,23 +238,42 @@ export function AccentAndBackdropModule({
               ]}
             />
             {backdropStyle === "liquid_chrome" && (
-              <SettingsSliderRow
-                id={domId("setting-backdrop-chrome-fill")}
-                highlighted={!inModal && highlightedId === "setting-backdrop-chrome-fill"}
-                title={t("settings.backdrop_chrome_fill", {
-                  defaultValue: "Заполнение внутри",
-                })}
-                description={t("settings.backdrop_chrome_fill_desc", {
-                  defaultValue:
-                    "Заполняет внутреннюю область контуров жидкого хрома акцентным цветом",
-                })}
-                valueLabel={`${Math.round(backdropChromeFill * 100)}%`}
-                min={0}
-                max={1}
-                step={0.05}
-                value={backdropChromeFill}
-                onChange={setBackdropChromeFill}
-              />
+              <>
+                <SettingsSliderRow
+                  id={domId("setting-backdrop-chrome-size")}
+                  highlighted={!inModal && highlightedId === "setting-backdrop-chrome-size"}
+                  title={t("settings.backdrop_chrome_size", {
+                    defaultValue: "Размер пятен",
+                  })}
+                  description={t("settings.backdrop_chrome_size_desc", {
+                    defaultValue:
+                      "Регулирует размер контуров и пятен жидкого хрома",
+                  })}
+                  valueLabel={`${Math.round(backdropChromeSize * 100)}%`}
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={backdropChromeSize}
+                  onChange={setBackdropChromeSize}
+                />
+                <SettingsSliderRow
+                  id={domId("setting-backdrop-chrome-fill")}
+                  highlighted={!inModal && highlightedId === "setting-backdrop-chrome-fill"}
+                  title={t("settings.backdrop_chrome_fill", {
+                    defaultValue: "Заполнение внутри",
+                  })}
+                  description={t("settings.backdrop_chrome_fill_desc", {
+                    defaultValue:
+                      "Заполняет внутреннюю область контуров жидкого хрома акцентным цветом",
+                  })}
+                  valueLabel={`${Math.round(backdropChromeFill * 100)}%`}
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={backdropChromeFill}
+                  onChange={setBackdropChromeFill}
+                />
+              </>
             )}
             {(backdropStyle === "shader" || backdropStyle === "liquid_chrome") && (
               <SettingsRow

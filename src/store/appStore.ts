@@ -925,6 +925,7 @@ interface PersistedSettings {
   backdropDimOnPause: boolean;
   backdropNoise: boolean;
   backdropChromeFill: number;
+  backdropChromeSize: number;
   developerMode: boolean;
   developerConfig: DeveloperConfig;
   waveVisualStyle: WaveVisualStyle;
@@ -1340,6 +1341,7 @@ function loadSettings(): PersistedSettings {
     backdropDimOnPause: true,
     backdropNoise: false,
     backdropChromeFill: 0,
+    backdropChromeSize: 0.5,
     developerMode: false,
     developerConfig: normalizeDeveloperConfig(DEFAULT_DEVELOPER_CONFIG),
     waveVisualStyle: mobile ? "rings" : "orb",
@@ -1805,6 +1807,7 @@ interface AppStore {
   backdropDimOnPause: boolean;
   backdropNoise: boolean;
   backdropChromeFill: number;
+  backdropChromeSize: number;
   developerMode: boolean;
   developerConfig: DeveloperConfig;
   waveVisualStyle: WaveVisualStyle;
@@ -2086,6 +2089,7 @@ interface AppStore {
   setBackdropDimOnPause: (enabled: boolean) => void;
   setBackdropNoise: (enabled: boolean) => void;
   setBackdropChromeFill: (val: number) => void;
+  setBackdropChromeSize: (val: number) => void;
   setDeveloperMode: (enabled: boolean) => void;
   setDeveloperConfig: (config: DeveloperConfig) => void;
   patchDeveloperConfig: <K extends keyof DeveloperConfig>(
@@ -4067,6 +4071,7 @@ export const useAppStore = create<AppStore>((set, get) => {
       backdropDimOnPause: s.backdropDimOnPause,
       backdropNoise: s.backdropNoise,
       backdropChromeFill: s.backdropChromeFill,
+      backdropChromeSize: s.backdropChromeSize,
       developerMode: s.developerMode,
       developerConfig: s.developerConfig,
       waveVisualStyle: s.waveVisualStyle,
@@ -4502,6 +4507,11 @@ export const useAppStore = create<AppStore>((set, get) => {
         Number.isFinite(saved.backdropChromeFill)
           ? Math.max(0, Math.min(1, saved.backdropChromeFill))
           : cur.backdropChromeFill,
+      backdropChromeSize:
+        typeof saved.backdropChromeSize === "number" &&
+        Number.isFinite(saved.backdropChromeSize)
+          ? Math.max(0, Math.min(1, saved.backdropChromeSize))
+          : cur.backdropChromeSize,
       developerMode:
         typeof saved.developerMode === "boolean"
           ? saved.developerMode
@@ -5790,6 +5800,11 @@ export const useAppStore = create<AppStore>((set, get) => {
       Number.isFinite(initialSettings.backdropChromeFill)
         ? Math.max(0, Math.min(1, initialSettings.backdropChromeFill))
         : 0,
+    backdropChromeSize:
+      typeof initialSettings.backdropChromeSize === "number" &&
+      Number.isFinite(initialSettings.backdropChromeSize)
+        ? Math.max(0, Math.min(1, initialSettings.backdropChromeSize))
+        : 0.5,
     developerMode: initialSettings.developerMode ?? false,
     developerConfig: normalizeDeveloperConfig(initialSettings.developerConfig),
     waveVisualStyle: initialSettings.waveVisualStyle,
@@ -6609,6 +6624,12 @@ export const useAppStore = create<AppStore>((set, get) => {
     setBackdropChromeFill: (val) => {
       const clamped = Number.isFinite(val) ? Math.max(0, Math.min(1, val)) : 0;
       set({ backdropChromeFill: clamped });
+      persistCurrentSettings();
+    },
+
+    setBackdropChromeSize: (val) => {
+      const clamped = Number.isFinite(val) ? Math.max(0, Math.min(1, val)) : 0.5;
+      set({ backdropChromeSize: clamped });
       persistCurrentSettings();
     },
 
