@@ -1,11 +1,28 @@
 import type { CSSProperties } from "react";
-import { Play, StationIcon } from "../../icons";
+import {
+  Broadcast,
+  Car,
+  ClockCounterClockwise,
+  Crown,
+  Disc,
+  Faders,
+  Fire,
+  Globe,
+  Headphones,
+  Heart,
+  Heartbeat,
+  Lightning,
+  MoonStars,
+  MusicNotes,
+  Play,
+} from "../../icons";
 import { WaveIcon } from "../../components/GenesisIcons";
 
 export interface DiscoveryStationItem {
   id: string;
   name: string;
   subtitle: string;
+  category?: string;
   bgColor?: string | null;
   iconUrl?: string | null;
 }
@@ -44,6 +61,54 @@ function buildCardBackground(station: DiscoveryStationItem): string {
   return `radial-gradient(circle at 18% 12%, rgba(255,255,255,0.2) 0%, transparent 52%), linear-gradient(145deg, ${from} 0%, ${to} 100%)`;
 }
 
+function renderStationVectorIcon(station: DiscoveryStationItem) {
+  const hay = `${station.category ?? ""} ${station.id} ${station.name} ${station.subtitle}`.toLowerCase();
+
+  if (/(language|язык|русск|иностр|english|french|spanish|korean|japanese|german)/.test(hay)) {
+    return <Globe size={30} weight="duotone" />;
+  }
+  if (/(спорт|бег|тренир|фитнес|workout|running|sport|gym|cardio)/.test(hay)) {
+    return <Heartbeat size={30} weight="duotone" />;
+  }
+  if (/(сон|ноч|колыбел|спокойн|чилл|релакс|sleep|night|chill|relax|calm|ambient|lullaby)/.test(hay)) {
+    return <MoonStars size={30} weight="duotone" />;
+  }
+  if (/(дорог|машин|авто|driving|road|trip|car)/.test(hay)) {
+    return <Car size={30} weight="duotone" />;
+  }
+  if (/(эпох|ретро|epoch|retro|70|80|90|00|2000|2010|old|vintage|nostalg)/.test(hay)) {
+    return <ClockCounterClockwise size={30} weight="duotone" />;
+  }
+  if (/(техно|хаус|электрон|танц|диджей|транс|рейв|techno|house|electro|dance|edm|club|dnb|drum)/.test(hay)) {
+    return <Faders size={30} weight="duotone" />;
+  }
+  if (/(фильм|кино|саундтрек|сериал|ost|soundtrack|cinema|movie)/.test(hay)) {
+    return <Broadcast size={30} weight="duotone" />;
+  }
+  if (/(игр|гейм|фокус|работ|учёб|учеб|game|gaming|focus|study|work)/.test(hay)) {
+    return <Headphones size={30} weight="duotone" />;
+  }
+  if (/(энерг|бодр|рок|панк|метал|хард|драйв|energy|rock|punk|metal|hard|drive|grunge)/.test(hay)) {
+    return <Lightning size={30} weight="duotone" />;
+  }
+  if (/(рэп|хип-хоп|хип хоп|трэп|hip-hop|hiphop|rap|trap|phonk|фонк)/.test(hay)) {
+    return <Fire size={30} weight="duotone" />;
+  }
+  if (/(любов|романт|груст|настроен|mood|love|sad|romantic|soul|r&b|rnb)/.test(hay)) {
+    return <Heart size={30} weight="duotone" />;
+  }
+  if (/(поп|хит|топ|эстрад|pop|top|hit|chart|mainstream)/.test(hay)) {
+    return <Crown size={30} weight="duotone" />;
+  }
+  if (/(джаз|классик|опер|инди|блюз|фолк|jazz|classic|opera|indie|blues|folk|acoustic)/.test(hay)) {
+    return <Disc size={30} weight="duotone" />;
+  }
+  if (/(волна|микс|wave|mix)/.test(hay)) {
+    return <WaveIcon size={30} weight="duotone" />;
+  }
+  return <MusicNotes size={30} weight="duotone" />;
+}
+
 export function DiscoveryStationCard({
   station,
   onClick,
@@ -65,11 +130,11 @@ export function DiscoveryStationCard({
       }}
       className={`group relative flex aspect-square flex-col justify-between overflow-hidden rounded-2xl p-4 text-left shadow-lg ring-1 ring-inset ring-white/15 transition-all duration-200 hover:scale-[1.03] hover:shadow-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white ${className}`}
     >
-      <div className="relative z-10 pr-2">
+      <div className="relative z-10">
         <div className="truncate text-[11px] font-semibold uppercase tracking-wider text-white/75">
           {station.subtitle}
         </div>
-        <div className="mt-1 line-clamp-2 font-display text-lg font-extrabold leading-tight tracking-tight text-white drop-shadow-sm">
+        <div className="mt-1 line-clamp-3 break-words font-display text-base font-extrabold leading-snug tracking-tight text-white drop-shadow-sm sm:text-[17px]">
           {station.name}
         </div>
       </div>
@@ -78,13 +143,8 @@ export function DiscoveryStationCard({
         <Play size={16} weight="fill" className="translate-x-[1px]" />
       </div>
 
-      <div className="pointer-events-none absolute -bottom-3 -right-3 rotate-[18deg] text-white/30 drop-shadow-[0_10px_18px_rgba(0,0,0,0.35)] transition-transform duration-300 group-hover:rotate-[12deg] group-hover:scale-110">
-        <StationIcon
-          stationId={station.id}
-          fallbackUrl={station.iconUrl}
-          size={76}
-          fallback={<WaveIcon size={76} weight="duotone" />}
-        />
+      <div className="pointer-events-none absolute bottom-3 right-3 flex h-14 w-14 items-center justify-center rounded-full bg-white/15 text-white/90 shadow-md ring-1 ring-inset ring-white/25 backdrop-blur-sm transition-transform duration-300 group-hover:scale-110">
+        {renderStationVectorIcon(station)}
       </div>
     </button>
   );
