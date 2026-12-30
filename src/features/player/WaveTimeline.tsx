@@ -159,6 +159,21 @@ export function WaveTimeline({
       specBassStrokeRef.current?.setAttribute("d", "");
     };
 
+    const sampleOrganicWave = (
+      x: number,
+      freq: number,
+      ph: number,
+      organic: number,
+    ) => {
+      const base = Math.sin(x * freq - ph);
+      if (organic <= 0.001) return base;
+      const h1 = Math.sin(x * (freq * 0.57) - ph * 0.63 + 1.37);
+      const h2 = Math.sin(x * (freq * 1.63) - ph * 1.41 + 4.19);
+      const env = 0.68 + 0.32 * Math.sin(x * (freq * 0.29) + ph * 0.23 + 2.41);
+      const varied = (base * 0.58 + h1 * 0.28 + h2 * 0.14) * env * 1.25;
+      return base * (1 - organic) + varied * organic;
+    };
+
     const buildRibbon = (
       padX: number,
       splitX: number,
@@ -167,6 +182,7 @@ export function WaveTimeline({
       ph: number,
       amp: number,
       fadePx: number,
+      organic: number,
     ) => {
       const playedLen = splitX - padX;
       const step = 2;
@@ -174,7 +190,11 @@ export function WaveTimeline({
       for (let dx = 0; dx <= playedLen; dx += step) {
         const x = padX + dx;
         const edgeFade = Math.min(1, dx / fadePx, (playedLen - dx) / fadePx);
-        const y = cy - Math.abs(Math.sin(x * freq - ph)) * amp * Math.max(0, edgeFade);
+        const y =
+          cy -
+          Math.abs(sampleOrganicWave(x, freq, ph, organic)) *
+            amp *
+            Math.max(0, edgeFade);
         strokeD +=
           dx === 0
             ? `M${x.toFixed(2)},${y.toFixed(2)}`
@@ -218,17 +238,21 @@ export function WaveTimeline({
           : 0;
       smoothAmp += (targetAmp - smoothAmp) * pw.ampSmoothing;
 
+      const maxSpecH = Math.max(1, pw.spectrumMaxHeight);
       const targetBass =
         waveOn && playing && curStyle === "spectrum"
-          ? pw.baseAmp * 1.1 + Math.min(7.5, energy.bass * pw.energyGain * 3.1)
+          ? pw.baseAmp * 1.1 +
+            Math.min(maxSpecH * 0.8, energy.bass * pw.energyGain * pw.spectrumBassGain)
           : 0;
       const targetMid =
         waveOn && playing && curStyle === "spectrum"
-          ? pw.baseAmp * 1.45 + Math.min(8.5, energy.mid * pw.energyGain * 3.4)
+          ? pw.baseAmp * 1.45 +
+            Math.min(maxSpecH * 0.9, energy.mid * pw.energyGain * pw.spectrumMidGain)
           : 0;
       const targetTreble =
         waveOn && playing && curStyle === "spectrum"
-          ? pw.baseAmp * 1.75 + Math.min(9.5, energy.treble * pw.energyGain * 3.8)
+          ? pw.baseAmp * 1.75 +
+            Math.min(maxSpecH, energy.treble * pw.energyGain * pw.spectrumTrebleGain)
           : 0;
       smoothBassAmp += (targetBass - smoothBassAmp) * pw.ampSmoothing;
       smoothMidAmp += (targetMid - smoothMidAmp) * pw.ampSmoothing;
@@ -266,23 +290,57 @@ export function WaveTimeline({
         clearSpectrum();
       } else if (curStyle === "spectrum" && waveOn && (smoothBassAmp >= 0.08 || smoothMidAmp >= 0.08 || smoothTrebleAmp >= 0.08)) {
         const fadePx = Math.max(1, pw.edgeFadePx);
-        const treble = buildRibbon(padX, splitX, cy, pw.frequency * 1.45, phase * 1.35 + 2.1, smoothTrebleAmp, fadePx);
-        const mid = buildRibbon(padX, splitX, cy, pw.frequency * 1.15, phase * 1.12 + 1.0, smoothMidAmp, fadePx);
-        const bass = buildRibbon(padX, splitX, cy, pw.frequency, phase, smoothBassAmp, fadePx);
+        const spread = Math.max(0.2, pw.spectrumFreqSpread);
+        const treble = buildRibbon(
+          padX,
+          splitX,
+          cy,
+          pw.frequency * (1 + 0.375 * spread),
+          phase * 1.35 + 2.1,
+          smoothTrebleAmp,
+          fadePx,
+          pw.organicMix,
+        );
+        const mid = buildRibbon(
+          padX,
+          splitX,
+          cy,
+          pw.frequency * (1 + 0.125 * spread),
+          phase * 1.12 + 1.0,
+          smoothMidAmp,
+          fadePx,
+          pw.organicMix,
+        );
+        const bass = buildRibbon(
+          padX,
+          splitX,
+          cy,
+          pw.frequency,
+          phase,
+          smoothBassAmp,
+          fadePx,
+          pw.organicMix,
+        );
 
         specTrebleFillRef.current?.setAttribute("fill", progressColor);
+        specTrebleFillRef.current?.setAttribute("fill-opacity", String(pw.spectrumFillOpacity * 0.48));
         specTrebleFillRef.current?.setAttribute("d", treble.fillD);
         specTrebleStrokeRef.current?.setAttribute("stroke", progressColor);
+        specTrebleStrokeRef.current?.setAttribute("stroke-opacity", String(pw.spectrumStrokeOpacity * 0.3));
         specTrebleStrokeRef.current?.setAttribute("d", treble.strokeD);
 
         specMidFillRef.current?.setAttribute("fill", progressColor);
+        specMidFillRef.current?.setAttribute("fill-opacity", String(pw.spectrumFillOpacity * 0.7));
         specMidFillRef.current?.setAttribute("d", mid.fillD);
         specMidStrokeRef.current?.setAttribute("stroke", progressColor);
+        specMidStrokeRef.current?.setAttribute("stroke-opacity", String(pw.spectrumStrokeOpacity * 0.58));
         specMidStrokeRef.current?.setAttribute("d", mid.strokeD);
 
         specBassFillRef.current?.setAttribute("fill", progressColor);
+        specBassFillRef.current?.setAttribute("fill-opacity", String(pw.spectrumFillOpacity));
         specBassFillRef.current?.setAttribute("d", bass.fillD);
         specBassStrokeRef.current?.setAttribute("stroke", progressColor);
+        specBassStrokeRef.current?.setAttribute("stroke-opacity", String(pw.spectrumStrokeOpacity));
         specBassStrokeRef.current?.setAttribute("d", bass.strokeD);
 
         playedPath.setAttribute(
@@ -306,7 +364,10 @@ export function WaveTimeline({
             const x = padX + dx;
             const edgeFade = Math.min(1, dx / fadePx, (playedLen - dx) / fadePx);
             const y =
-              cy + Math.sin(x * freq - phase) * smoothAmp * Math.max(0, edgeFade);
+              cy +
+              sampleOrganicWave(x, freq, phase, pw.organicMix) *
+                smoothAmp *
+                Math.max(0, edgeFade);
             d +=
               dx === 0
                 ? `M${x.toFixed(2)},${y.toFixed(2)}`

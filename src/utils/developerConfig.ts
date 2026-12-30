@@ -63,6 +63,14 @@ export interface ProgressWaveConfig {
   phaseBassBoost: number;
   frequency: number;
   edgeFadePx: number;
+  organicMix: number;
+  spectrumBassGain: number;
+  spectrumMidGain: number;
+  spectrumTrebleGain: number;
+  spectrumMaxHeight: number;
+  spectrumFillOpacity: number;
+  spectrumStrokeOpacity: number;
+  spectrumFreqSpread: number;
 }
 
 export interface CoverPaletteConfig {
@@ -165,6 +173,14 @@ export const DEFAULT_DEVELOPER_CONFIG: DeveloperConfig = {
     phaseBassBoost: 2.4,
     frequency: 0.14,
     edgeFadePx: 14,
+    organicMix: 0.65,
+    spectrumBassGain: 3.1,
+    spectrumMidGain: 3.4,
+    spectrumTrebleGain: 3.8,
+    spectrumMaxHeight: 9.5,
+    spectrumFillOpacity: 0.28,
+    spectrumStrokeOpacity: 0.95,
+    spectrumFreqSpread: 1.2,
   },
   coverPalette: {
     minLightness: 0.08,
