@@ -10,8 +10,10 @@ import {
 } from "../../utils/developerConfig";
 import {
   AUDIO_REACTIVE_FIELDS,
+  COVER_PALETTE_FIELDS,
   COVER_SHADER_FIELDS,
   LIQUID_CHROME_FIELDS,
+  PROGRESS_WAVE_FIELDS,
   WAVE_ORB_FIELDS,
   type SliderFieldDef,
 } from "./sections/DeveloperSection";
@@ -23,6 +25,8 @@ const TABS: { id: DevOverlayTab; label: string }[] = [
   { id: "coverShader", label: "Шейдер" },
   { id: "waveOrb", label: "Орб" },
   { id: "audioReactive", label: "Аудио" },
+  { id: "progressWave", label: "Волна" },
+  { id: "coverPalette", label: "Обложка" },
   { id: "json", label: "JSON" },
 ];
 
@@ -33,6 +37,8 @@ const SECTION_FIELDS: {
   coverShader: COVER_SHADER_FIELDS,
   waveOrb: WAVE_ORB_FIELDS,
   audioReactive: AUDIO_REACTIVE_FIELDS,
+  progressWave: PROGRESS_WAVE_FIELDS,
+  coverPalette: COVER_PALETTE_FIELDS,
 };
 
 function clampPos(x: number, y: number, width: number) {
@@ -299,13 +305,13 @@ export function DeveloperOverlay() {
 
       {!collapsed && (
         <>
-          <div className="flex items-center gap-1 border-b border-white/10 px-2 py-1.5">
+          <div className="flex flex-wrap items-center gap-1 border-b border-white/10 px-2 py-1.5">
             {TABS.map((tab) => (
               <button
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className={`flex-1 rounded-lg px-2 py-1 text-[11px] font-semibold transition-colors ${
+                className={`rounded-lg px-2 py-1 text-[11px] font-semibold transition-colors ${
                   activeTab === tab.id
                     ? "bg-accent text-accent-fg"
                     : "text-fg/70 hover:bg-white/10 hover:text-fg"

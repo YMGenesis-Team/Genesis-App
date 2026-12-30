@@ -38,6 +38,7 @@ export function WaveTimeline({
   const animationFps = getEffectiveAnimationFps(rawAnimationFps, effectivePowerSaving);
   const renderQuality = getEffectiveRenderQuality(rawRenderQuality, effectivePowerSaving);
   const reducedMotionSetting = useAppStore((s) => s.reducedMotion);
+  const progressWave = useAppStore((s) => s.developerConfig.progressWave);
   const playbackAnchor = useAppStore((s) => s.playbackAnchor);
   const isRemoteControlling = useAppStore((s) =>
     Boolean(
@@ -72,6 +73,7 @@ export function WaveTimeline({
     timelineAccentColor,
     animationFps,
     renderQuality,
+    progressWave,
   });
   stateRef.current = {
     ratio,
@@ -85,6 +87,7 @@ export function WaveTimeline({
     timelineAccentColor,
     animationFps,
     renderQuality,
+    progressWave,
   };
 
   const colorsRef = useRef({
@@ -145,6 +148,7 @@ export function WaveTimeline({
         playbackAnchor: anchor,
         waveEnabled: waveOn,
         timelineAccentColor: useAccent,
+        progressWave: pw,
       } = stateRef.current;
       const r =
         activeDragRatio !== null
@@ -155,12 +159,16 @@ export function WaveTimeline({
       const energy = playing && waveOn ? audioEngine.getAudioEnergy() : { bass: 0, mid: 0, treble: 0, level: 0 };
       const targetAmp =
         waveOn && playing
-          ? 0.85 + Math.min(1.5, (energy.bass * 0.65 + energy.mid * 0.35) * 2.1)
+          ? pw.baseAmp +
+            Math.min(
+              pw.maxEnergyAmp,
+              (energy.bass * pw.bassWeight + energy.mid * pw.midWeight) * pw.energyGain,
+            )
           : 0;
-      smoothAmp += (targetAmp - smoothAmp) * 0.12;
+      smoothAmp += (targetAmp - smoothAmp) * pw.ampSmoothing;
 
       if (waveOn && playing) {
-        phase += dt * (2.8 + energy.bass * 2.4);
+        phase += dt * (pw.phaseBaseSpeed + energy.bass * pw.phaseBassBoost);
       }
 
       const cy = height / 2;
@@ -195,11 +203,12 @@ export function WaveTimeline({
         } else {
           const playedLen = splitX - padX;
           const step = 2;
-          const freq = 0.14;
+          const freq = pw.frequency;
+          const fadePx = Math.max(1, pw.edgeFadePx);
           let d = "";
           for (let dx = 0; dx <= playedLen; dx += step) {
             const x = padX + dx;
-            const edgeFade = Math.min(1, dx / 14, (playedLen - dx) / 14);
+            const edgeFade = Math.min(1, dx / fadePx, (playedLen - dx) / fadePx);
             const y =
               cy + Math.sin(x * freq - phase) * smoothAmp * Math.max(0, edgeFade);
             d +=

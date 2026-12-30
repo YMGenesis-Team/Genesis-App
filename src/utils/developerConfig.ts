@@ -52,11 +52,37 @@ export interface AudioReactiveConfig {
   opacityLerp: number;
 }
 
+export interface ProgressWaveConfig {
+  baseAmp: number;
+  maxEnergyAmp: number;
+  bassWeight: number;
+  midWeight: number;
+  energyGain: number;
+  ampSmoothing: number;
+  phaseBaseSpeed: number;
+  phaseBassBoost: number;
+  frequency: number;
+  edgeFadePx: number;
+}
+
+export interface CoverPaletteConfig {
+  minLightness: number;
+  maxLightness: number;
+  minSaturation: number;
+  quantStep: number;
+  satWeight: number;
+  targetLightness: number;
+  lightnessPenalty: number;
+  secondaryMinDist: number;
+}
+
 export interface DeveloperConfig {
   liquidChrome: LiquidChromeShaderConfig;
   coverShader: CoverShaderConfig;
   waveOrb: WaveOrbShaderConfig;
   audioReactive: AudioReactiveConfig;
+  progressWave: ProgressWaveConfig;
+  coverPalette: CoverPaletteConfig;
 }
 
 export const DEFAULT_DEVELOPER_CONFIG: DeveloperConfig = {
@@ -110,6 +136,28 @@ export const DEFAULT_DEVELOPER_CONFIG: DeveloperConfig = {
     colorLerp: 0.2,
     opacityLerp: 0.04,
   },
+  progressWave: {
+    baseAmp: 0.85,
+    maxEnergyAmp: 1.5,
+    bassWeight: 0.65,
+    midWeight: 0.35,
+    energyGain: 2.1,
+    ampSmoothing: 0.12,
+    phaseBaseSpeed: 2.8,
+    phaseBassBoost: 2.4,
+    frequency: 0.14,
+    edgeFadePx: 14,
+  },
+  coverPalette: {
+    minLightness: 0.08,
+    maxLightness: 0.92,
+    minSaturation: 0,
+    quantStep: 24,
+    satWeight: 1.8,
+    targetLightness: 0.48,
+    lightnessPenalty: 1.2,
+    secondaryMinDist: 75,
+  },
 };
 
 function mergeSection<T extends object>(
@@ -148,6 +196,14 @@ export function normalizeDeveloperConfig(raw: unknown): DeveloperConfig {
     audioReactive: mergeSection(
       DEFAULT_DEVELOPER_CONFIG.audioReactive,
       src.audioReactive,
+    ),
+    progressWave: mergeSection(
+      DEFAULT_DEVELOPER_CONFIG.progressWave,
+      src.progressWave,
+    ),
+    coverPalette: mergeSection(
+      DEFAULT_DEVELOPER_CONFIG.coverPalette,
+      src.coverPalette,
     ),
   };
 }

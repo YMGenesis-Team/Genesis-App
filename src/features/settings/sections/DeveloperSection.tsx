@@ -372,6 +372,156 @@ export const AUDIO_REACTIVE_FIELDS: SliderFieldDef<"audioReactive">[] = [
   },
 ];
 
+export const PROGRESS_WAVE_FIELDS: SliderFieldDef<"progressWave">[] = [
+  {
+    key: "baseAmp",
+    label: "Базовая амплитуда",
+    description: "Минимальная высота волны во время воспроизведения",
+    min: 0,
+    max: 4,
+    step: 0.05,
+  },
+  {
+    key: "maxEnergyAmp",
+    label: "Макс. добавка от энергии",
+    description: "Ограничение дополнительной высоты волны на пиках",
+    min: 0,
+    max: 6,
+    step: 0.05,
+  },
+  {
+    key: "bassWeight",
+    label: "Вес баса",
+    description: "Вклад низких частот в амплитуду волны",
+    min: 0,
+    max: 2,
+    step: 0.05,
+  },
+  {
+    key: "midWeight",
+    label: "Вес средних",
+    description: "Вклад средних частот в амплитуду волны",
+    min: 0,
+    max: 2,
+    step: 0.05,
+  },
+  {
+    key: "energyGain",
+    label: "Усиление реакции",
+    description: "Общий множитель аудио-энергии для амплитуды",
+    min: 0,
+    max: 6,
+    step: 0.1,
+  },
+  {
+    key: "ampSmoothing",
+    label: "Сглаживание амплитуды",
+    description: "Плавность изменения высоты волны",
+    min: 0.01,
+    max: 0.5,
+    step: 0.01,
+  },
+  {
+    key: "phaseBaseSpeed",
+    label: "Базовая скорость",
+    description: "Скорость движения волны при тихом звуке",
+    min: 0,
+    max: 10,
+    step: 0.1,
+  },
+  {
+    key: "phaseBassBoost",
+    label: "Ускорение от баса",
+    description: "Прирост скорости волны на ударах баса",
+    min: 0,
+    max: 10,
+    step: 0.1,
+  },
+  {
+    key: "frequency",
+    label: "Частота (длина волны)",
+    description: "Плотность изгибов волны по горизонтали",
+    min: 0.02,
+    max: 0.5,
+    step: 0.01,
+  },
+  {
+    key: "edgeFadePx",
+    label: "Затухание по краям (px)",
+    description: "Длина плавного схода волны к прямой линии на краях",
+    min: 1,
+    max: 60,
+    step: 1,
+  },
+];
+
+export const COVER_PALETTE_FIELDS: SliderFieldDef<"coverPalette">[] = [
+  {
+    key: "minLightness",
+    label: "Мин. яркость (L)",
+    description: "Отсеивать слишком тёмные пиксели обложки",
+    min: 0,
+    max: 0.5,
+    step: 0.01,
+  },
+  {
+    key: "maxLightness",
+    label: "Макс. яркость (L)",
+    description: "Отсеивать слишком светлые/белые пиксели обложки",
+    min: 0.5,
+    max: 1,
+    step: 0.01,
+  },
+  {
+    key: "minSaturation",
+    label: "Мин. насыщенность (S)",
+    description: "Отсеивать тусклые/серые пиксели (0 — разрешены все)",
+    min: 0,
+    max: 0.8,
+    step: 0.01,
+  },
+  {
+    key: "quantStep",
+    label: "Шаг квантования",
+    description: "Размер корзины группировки похожих цветов (меньше — точнее)",
+    min: 4,
+    max: 64,
+    step: 2,
+  },
+  {
+    key: "satWeight",
+    label: "Вес насыщенности",
+    description: "Приоритет ярких насыщенных цветов при выборе",
+    min: 0,
+    max: 5,
+    step: 0.1,
+  },
+  {
+    key: "targetLightness",
+    label: "Целевая яркость",
+    description: "Предпочитаемый уровень яркости основного цвета",
+    min: 0.15,
+    max: 0.85,
+    step: 0.01,
+  },
+  {
+    key: "lightnessPenalty",
+    label: "Штраф за отклонение L",
+    description: "Сила снижения оценки при удалении от целевой яркости",
+    min: 0,
+    max: 3,
+    step: 0.05,
+  },
+  {
+    key: "secondaryMinDist",
+    label: "Мин. дистанция 2-го цвета",
+    description: "Минимальное отличие вторичного цвета от основного (RGB)",
+    min: 10,
+    max: 220,
+    step: 5,
+  },
+];
+
 export function DeveloperSection({
   highlightedId = null,
 }: {
@@ -634,6 +784,16 @@ export function DeveloperSection({
         "audioReactive",
         "Аудио-реакция и сглаживание",
         AUDIO_REACTIVE_FIELDS,
+      )}
+      {renderSliderGroup(
+        "progressWave",
+        "Волна прогрессбара",
+        PROGRESS_WAVE_FIELDS,
+      )}
+      {renderSliderGroup(
+        "coverPalette",
+        "Выбор цвета с обложки",
+        COVER_PALETTE_FIELDS,
       )}
     </div>
   );
