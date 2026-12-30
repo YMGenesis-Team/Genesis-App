@@ -1,3 +1,12 @@
+# v1.23.0-alpha.10
+## 2026-12-30 — Исправление лагов интерфейса на Linux (AMD/Intel, DMA-BUF) и тумблер совместимости
+
+### Добавлено
+- **Настройка совместимости WebKitGTK для Linux (`DesktopSystemSettings.tsx`)**: в разделе «Система» (только на Linux) добавлен тумблер «Отключить DMA-BUF рендер (совместимость)» с баннером перезапуска; выбор сохраняется в `linux_disable_dmabuf.flag`, переменная окружения `WEBKIT_DISABLE_DMABUF_RENDERER` имеет приоритет.
+
+### Исправлено
+- **Лагающий интерфейс на Linux Wayland с AMD/Intel (issue #3)**: в `src-tauri/src/priority.rs` переменная `WEBKIT_DISABLE_DMABUF_RENDERER=1` больше не выставляется принудительно для всех Wayland-сессий. По умолчанию DMA-BUF рендер остаётся включённым для плавного UI на AMD/Intel и автоматически отключается только при проприетарном драйвере NVIDIA (`/sys/module/nvidia` / `/dev/nvidiactl`) или в виртуальных машинах (`virtio_gpu`, `vmwgfx`, `vboxvideo`, `qxl`, `bochs`, DMI).
+
 # v1.23.0-alpha.9
 ## 2026-12-30 — Исправление паузы на Linux (Wayland/PipeWire) и минимальная статистика входов по UID
 
