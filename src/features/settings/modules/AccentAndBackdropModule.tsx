@@ -8,6 +8,7 @@ import {
   SettingsGroup,
   SettingsPickerRow,
   SettingsRow,
+  SettingsSliderRow,
   SettingsSwitch,
 } from "../SettingsPrimitives";
 
@@ -233,7 +234,7 @@ export function AccentAndBackdropModule({
               ]}
             />
             {backdropStyle === "liquid_chrome" && (
-              <SettingsRow
+              <SettingsSliderRow
                 id={domId("setting-backdrop-chrome-fill")}
                 highlighted={!inModal && highlightedId === "setting-backdrop-chrome-fill"}
                 title={t("settings.backdrop_chrome_fill", {
@@ -243,30 +244,12 @@ export function AccentAndBackdropModule({
                   defaultValue:
                     "Заполняет внутреннюю область контуров жидкого хрома акцентным цветом",
                 })}
-                control={
-                  <div className="flex items-center gap-3">
-                    <input
-                      type="range"
-                      min={0}
-                      max={1}
-                      step={0.05}
-                      value={backdropChromeFill}
-                      aria-label={t("settings.backdrop_chrome_fill", {
-                        defaultValue: "Заполнение внутри",
-                      })}
-                      onChange={(e) => {
-                        const next = Number(e.target.value);
-                        if (Number.isFinite(next)) {
-                          setBackdropChromeFill(next);
-                        }
-                      }}
-                      className="h-1.5 w-28 cursor-pointer accent-accent sm:w-36"
-                    />
-                    <span className="w-10 text-right font-mono text-xs text-fg/80">
-                      {Math.round(backdropChromeFill * 100)}%
-                    </span>
-                  </div>
-                }
+                valueLabel={`${Math.round(backdropChromeFill * 100)}%`}
+                min={0}
+                max={1}
+                step={0.05}
+                value={backdropChromeFill}
+                onChange={setBackdropChromeFill}
               />
             )}
             {(backdropStyle === "shader" || backdropStyle === "liquid_chrome") && (
