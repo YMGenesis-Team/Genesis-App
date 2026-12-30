@@ -118,6 +118,8 @@ const FRAG_LIQUID_CHROME = /* glsl */ `
   uniform float uBassWeight;
   uniform float uAccentMin;
   uniform float uAccentMax;
+  uniform float uInnerFill;
+  uniform float uAmbientTint;
   uniform float uNoiseAmount;
   uniform float uMaxAlpha;
 
@@ -179,10 +181,14 @@ const FRAG_LIQUID_CHROME = /* glsl */ `
       accentCol * glow * (0.55 + accentStrength * 0.95) +
       mix(accentCol, vec3(1.0), uCoreWhite) * core * (0.65 + accentStrength * 0.75);
 
-    float grain = uNoiseAmount > 0.0 ? (filmGrain(gl_FragCoord.xy) - 0.5) * uNoiseAmount : 0.0;
-    vec3 finalCol = clamp(bandCol + vec3(grain), 0.0, 1.0);
+    float insideMask = smoothstep(uBandCenter - uBandWidth, uBandCenter + max(uGlowWidth * 1.5, 0.02), n);
+    vec3 fillCol = accentCol * insideMask * uInnerFill * (0.32 + accentStrength * 0.55);
+    vec3 baseTint = mix(uColorA, uColorB, 0.35) * uAmbientTint;
 
-    float bandAlpha = max(glow * 0.85, core) * uOpacity;
+    float grain = uNoiseAmount > 0.0 ? (filmGrain(gl_FragCoord.xy) - 0.5) * uNoiseAmount : 0.0;
+    vec3 finalCol = clamp(baseTint + bandCol + fillCol + vec3(grain), 0.0, 1.0);
+
+    float bandAlpha = max(max(glow * 0.85, core), insideMask * uInnerFill * 0.55) * uOpacity;
     float baseDarkAlpha = 0.78 * uOpacity;
     float noiseAlpha = uNoiseAmount > 0.0 ? 0.14 * uOpacity : 0.0;
     float alpha = clamp(max(baseDarkAlpha, bandAlpha) + noiseAlpha, 0.0, uMaxAlpha);
@@ -329,6 +335,8 @@ export function AudioBackdrop3D({
       uBassWeight: { value: lc.bassWeight },
       uAccentMin: { value: lc.accentMin },
       uAccentMax: { value: lc.accentMax },
+      uInnerFill: { value: lc.innerFill },
+      uAmbientTint: { value: lc.ambientTint },
       uNoiseAmount: { value: noiseEnabledRef.current ? lc.noiseStrength : 0 },
     };
 
@@ -359,6 +367,8 @@ export function AudioBackdrop3D({
       uniforms.uBassWeight.value = curLc.bassWeight;
       uniforms.uAccentMin.value = curLc.accentMin;
       uniforms.uAccentMax.value = curLc.accentMax;
+      uniforms.uInnerFill.value = curLc.innerFill;
+      uniforms.uAmbientTint.value = curLc.ambientTint;
       uniforms.uNoiseAmount.value = noiseEnabledRef.current
         ? curLc.noiseStrength
         : 0;

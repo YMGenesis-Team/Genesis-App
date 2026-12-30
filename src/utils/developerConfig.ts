@@ -17,6 +17,8 @@ export interface LiquidChromeShaderConfig {
   bassWeight: number;
   accentMin: number;
   accentMax: number;
+  innerFill: number;
+  ambientTint: number;
   noiseStrength: number;
   maxAlpha: number;
 }
@@ -79,6 +81,8 @@ export const DEFAULT_DEVELOPER_CONFIG: DeveloperConfig = {
     bassWeight: 1.2,
     accentMin: 0,
     accentMax: 1,
+    innerFill: 0.28,
+    ambientTint: 0.08,
     noiseStrength: 0.06,
     maxAlpha: 0.7,
   },
