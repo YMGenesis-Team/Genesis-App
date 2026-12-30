@@ -70,6 +70,27 @@ export interface ActiveAudioOutput {
   kind: "bluetooth" | "wired" | "usb" | "speaker" | "desktop";
 }
 
+export interface NativeQueueSnapshotItem {
+  trackId: string;
+  streamUrl: string;
+  title: string;
+  artist: string;
+  album: string;
+  coverUrl: string;
+  durationMs: number;
+  isLiked: boolean;
+  isDisliked: boolean;
+}
+
+export interface NativeQueueSnapshot {
+  hasMedia: boolean;
+  trackId?: string;
+  queueIndex?: number;
+  repeatMode?: string;
+  current?: NativeQueueSnapshotItem;
+  queue?: NativeQueueSnapshotItem[];
+}
+
 declare global {
   interface Window {
     AndroidMedia?: {
@@ -99,6 +120,7 @@ declare global {
         repeatMode: string,
       ) => void;
       getPlaybackSnapshot?: (consumeChanged: boolean) => string;
+      getNativeQueueSnapshot?: () => string;
       setRemoteControlActive?: (active: boolean) => void;
       setRemoteMode?: (enabled: boolean) => void;
       isRemoteMode?: () => boolean;
@@ -1038,6 +1060,48 @@ class GenesisAudioEngine {
       return JSON.parse(raw);
     } catch {
       return null;
+    }
+  }
+
+  getNativeQueueSnapshot(): NativeQueueSnapshot | null {
+    if (!this.useNativeAndroid() || typeof window.AndroidMedia?.getNativeQueueSnapshot !== "function") {
+      return null;
+    }
+    try {
+      const raw = window.AndroidMedia.getNativeQueueSnapshot();
+      if (!raw) return null;
+      return JSON.parse(raw) as NativeQueueSnapshot;
+    } catch {
+      return null;
+    }
+  }
+
+  syncNativePlaybackState(params: {
+    isPlaying: boolean;
+    positionSec: number;
+    durationSec: number;
+    streamUrl?: string | null;
+    meta?: MediaMetadataInput | null;
+    isLiked?: boolean;
+    isDisliked?: boolean;
+  }): void {
+    this.nativePlaying = params.isPlaying;
+    this.nativePositionSec = Math.max(0, params.positionSec);
+    if (Number.isFinite(params.durationSec) && params.durationSec > 0) {
+      this.nativeDurationSec = params.durationSec;
+    }
+    this.nativePositionStampMs = this.nowMs();
+    if (params.meta) {
+      this.lastMeta = params.meta;
+    }
+    if (typeof params.isLiked === "boolean") {
+      this.isLiked = params.isLiked;
+    }
+    if (typeof params.isDisliked === "boolean") {
+      this.isDisliked = params.isDisliked;
+    }
+    if (params.streamUrl) {
+      this.captureStreamProxyParams(params.streamUrl);
     }
   }
 

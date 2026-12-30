@@ -1,3 +1,9 @@
+# v1.23.0-alpha.4
+## 2026-12-30 — Восстановление активного трека и очереди на Android при повторном открытии
+
+### Исправлено
+- **Потеря трека и очереди на Android после закрытия и повторного открытия приложения**: в `MediaPlaybackService` и `MainActivity` добавлен снимок активной нативной очереди (`getNativeQueueSnapshot`), а в `reconcileAndroidNativePlayback` (`appStore.ts` + `androidNativeReconcile.ts` + `audioEngine.ts`) — полное восстановление текущего трека, очереди, прогресса, режима повтора и состояния Волны из живого сервиса воспроизведения; в обработчике `Player.STATE_ENDED` добавлен fallback (`dispatchNativeAudioEventWithAck`) для автоматического переключения следующего трека сервисом, если WebView ещё не готов принять событие `ended`.
+
 # v1.23.0-alpha.3
 ## 2026-12-30 — Исправление зависания входа на Linux (Hyprland / Wayland / AMD)
 

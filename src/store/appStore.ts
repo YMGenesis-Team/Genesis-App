@@ -87,6 +87,9 @@ function saveCachedAccount(account: AccountStatus | null): void {
   }
 }
 import {
+  buildRestoredAndroidPlaybackState,
+} from "../utils/androidNativeReconcile";
+import {
   DEFAULT_POWER_DEVICE_STATE,
   computeEffectivePowerSaving,
   normalizePowerSavingBatteryThreshold,
@@ -12165,6 +12168,28 @@ export const useAppStore = create<AppStore>((set, get) => {
       const isPlaying = Boolean(snap.isPlaying);
       const trackId = snap.trackId ?? "";
 
+      const applyRestoredPalette = (trId: string, coverUrl: string | null) => {
+        if (!coverUrl) return;
+        void extractCoverPalette(coverUrl).then((pal) => {
+          if (!pal) return;
+          const cur = get();
+          if (cur.currentTrack.id !== trId) return;
+          const pStr = `${pal.primary[0]}, ${pal.primary[1]}, ${pal.primary[2]}`;
+          const sStr = `${pal.secondary[0]}, ${pal.secondary[1]}, ${pal.secondary[2]}`;
+          applyAccentCss(
+            cur.accentMode,
+            pStr,
+            !cur.hasPlayedTrack || !cur.isPlaying,
+            sStr,
+            cur.customAccentRgb,
+          );
+          set({
+            activeCoverRgb: pStr,
+            activeSecondaryRgb: sStr,
+          });
+        });
+      };
+
       if (trackId && trackId !== s.currentTrack.id) {
         const idx = s.queue.findIndex((t) => t.id === trackId);
         if (idx >= 0) {
@@ -12174,6 +12199,8 @@ export const useAppStore = create<AppStore>((set, get) => {
               ? snap.durationMs / 1000
               : Math.max(0, (tr.durationMs || 0) / 1000);
           playSessionTracker.syncTrack(tr.id, durSec, isPlaying, Date.now());
+          syncState.playbackActivity = isPlaying ? "active_playing" : "user_paused";
+          syncState.activeAudioOrigin = "local_user";
           set({
             queueIndex: idx,
             currentTrack: {
@@ -12189,28 +12216,115 @@ export const useAppStore = create<AppStore>((set, get) => {
             currentAlbumId: tr.albumId ?? null,
             isPlaying,
             positionSec: posSec,
+            playbackAnchor: createPlaybackAnchor(
+              posSec * 1000,
+              !isPlaying,
+              1,
+              durSec * 1000,
+              monotonicNowMs(),
+            ),
             hasPlayedTrack: true,
           });
-          if (tr.coverUrl) {
-            void extractCoverPalette(tr.coverUrl).then((pal) => {
-              if (!pal) return;
-              const cur = get();
-              if (cur.currentTrack.id !== tr.id) return;
-              const pStr = `${pal.primary[0]}, ${pal.primary[1]}, ${pal.primary[2]}`;
-              const sStr = `${pal.secondary[0]}, ${pal.secondary[1]}, ${pal.secondary[2]}`;
-              applyAccentCss(
-                cur.accentMode,
-                pStr,
-                !cur.hasPlayedTrack || !cur.isPlaying,
-                sStr,
-                cur.customAccentRgb,
-              );
-              set({
-                activeCoverRgb: pStr,
-                activeSecondaryRgb: sStr,
-              });
-            });
+          audioEngine.syncNativePlaybackState({
+            isPlaying,
+            positionSec: posSec,
+            durationSec: durSec,
+            meta: {
+              title: tr.title,
+              artist: tr.artist,
+              album: tr.album,
+              coverUrl: tr.coverUrl ?? null,
+              durationSec: durSec,
+            },
+          });
+          applyRestoredPalette(tr.id, tr.coverUrl ?? null);
+          return;
+        }
+      }
+
+      if (
+        s.queue.length === 0 ||
+        !s.hasPlayedTrack ||
+        (trackId && s.queue.findIndex((t) => t.id === trackId) < 0)
+      ) {
+        const nativeQueueSnap = audioEngine.getNativeQueueSnapshot();
+        const restored = buildRestoredAndroidPlaybackState({
+          playbackSnap: snap,
+          nativeQueueSnap,
+          savedSession: loadSession(),
+        });
+        if (restored) {
+          const tr = restored.currentTrackRaw;
+          playSessionTracker.syncTrack(
+            tr.id,
+            restored.durationSec,
+            restored.isPlaying,
+            Date.now(),
+          );
+          syncState.playbackActivity = restored.isPlaying
+            ? "active_playing"
+            : "user_paused";
+          syncState.activeAudioOrigin = "local_user";
+          if (restored.waveActive) {
+            const playedSlice = restored.queue.slice(0, restored.queueIndex + 1);
+            wavePlayedIds = new Set(playedSlice.map((t) => t.id));
+            wavePlayedKeys = new Set(playedSlice.map((t) => normalizeTrackKey(t)));
+            wavePlayedIds.add(tr.id);
+            wavePlayedKeys.add(normalizeTrackKey(tr));
+            waveSourceTrackIds = new Set();
           }
+          set({
+            queue: restored.queue,
+            queueIndex: restored.queueIndex,
+            currentTrack: {
+              id: tr.id,
+              title: tr.title,
+              artist: tr.artist,
+              album: tr.album,
+              durationSec: restored.durationSec,
+              qualityLabel: s.currentTrack.qualityLabel,
+            },
+            currentTrackRaw: tr,
+            currentCoverUrl: tr.coverUrl ?? null,
+            currentAlbumId: tr.albumId ?? null,
+            isPlaying: restored.isPlaying,
+            positionSec: restored.positionSec,
+            playbackAnchor: createPlaybackAnchor(
+              restored.positionSec * 1000,
+              !restored.isPlaying,
+              1,
+              restored.durationSec * 1000,
+              monotonicNowMs(),
+            ),
+            hasPlayedTrack: true,
+            ...(restored.repeat ? { repeat: restored.repeat } : {}),
+            ...(restored.waveActive
+              ? {
+                  waveActive: true,
+                  ...(restored.waveStationId
+                    ? { waveStationId: restored.waveStationId }
+                    : {}),
+                }
+              : {}),
+          });
+          audioEngine.syncNativePlaybackState({
+            isPlaying: restored.isPlaying,
+            positionSec: restored.positionSec,
+            durationSec: restored.durationSec,
+            streamUrl: restored.streamUrl,
+            meta: {
+              title: tr.title,
+              artist: tr.artist,
+              album: tr.album,
+              coverUrl: tr.coverUrl ?? null,
+              durationSec: restored.durationSec,
+            },
+            ...(restored.isLiked !== null ? { isLiked: restored.isLiked } : {}),
+            ...(restored.isDisliked !== null
+              ? { isDisliked: restored.isDisliked }
+              : {}),
+          });
+          applyRestoredPalette(tr.id, tr.coverUrl ?? null);
           return;
         }
       }
@@ -12228,6 +12342,14 @@ export const useAppStore = create<AppStore>((set, get) => {
         isPlaying !== s.isPlaying ||
         Math.abs(posSec - s.positionSec) > 1.0
       ) {
+        audioEngine.syncNativePlaybackState({
+          isPlaying,
+          positionSec: posSec,
+          durationSec:
+            snap.durationMs && snap.durationMs > 0
+              ? snap.durationMs / 1000
+              : s.currentTrack.durationSec,
+        });
         set({ isPlaying, positionSec: posSec });
       }
     },
