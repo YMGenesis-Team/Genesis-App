@@ -1,0 +1,1 @@
+- [fix] Linux (Wayland/PipeWire): устранена задержка (~1 с), заедание звука при паузе и рассинхрон текста за счёт синхронизации mute/suspend AudioContext, отказа от лишнего сброса playbackRate и ограничения PULSE_LATENCY_MSEC=60

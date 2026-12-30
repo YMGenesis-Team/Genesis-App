@@ -53,14 +53,18 @@ impl PriorityState {
 pub fn init_linux_webkit_env_before_builder() {
     #[cfg(target_os = "linux")]
     {
-        if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_some() {
-            return;
+        if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+            let has_wayland = std::env::var_os("WAYLAND_DISPLAY")
+                .map(|v| !v.is_empty())
+                .unwrap_or(false);
+            if has_wayland {
+                std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+            }
         }
-        let has_wayland = std::env::var_os("WAYLAND_DISPLAY")
-            .map(|v| !v.is_empty())
-            .unwrap_or(false);
-        if has_wayland {
-            std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+        // Bound GStreamer's PulseAudio/PipeWire ring buffer so pause/resume on Linux
+        // doesn't drain ~0.5-1s of stale audio before going silent.
+        if std::env::var_os("PULSE_LATENCY_MSEC").is_none() {
+            std::env::set_var("PULSE_LATENCY_MSEC", "60");
         }
     }
 }
