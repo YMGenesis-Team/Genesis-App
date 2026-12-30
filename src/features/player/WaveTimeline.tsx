@@ -190,11 +190,10 @@ export function WaveTimeline({
       for (let dx = 0; dx <= playedLen; dx += step) {
         const x = padX + dx;
         const edgeFade = Math.min(1, dx / fadePx, (playedLen - dx) / fadePx);
-        const y =
-          cy -
-          Math.abs(sampleOrganicWave(x, freq, ph, organic)) *
-            amp *
-            Math.max(0, edgeFade);
+        const raw = sampleOrganicWave(x, freq, ph, organic);
+        const norm = Math.max(0, Math.min(1, 0.5 + 0.5 * raw));
+        const hill = Math.pow(norm, 1.35);
+        const y = cy - hill * amp * Math.max(0, edgeFade);
         strokeD +=
           dx === 0
             ? `M${x.toFixed(2)},${y.toFixed(2)}`
@@ -238,21 +237,27 @@ export function WaveTimeline({
           : 0;
       smoothAmp += (targetAmp - smoothAmp) * pw.ampSmoothing;
 
-      const maxSpecH = Math.max(1, pw.spectrumMaxHeight);
+      const maxSpecH = Math.max(2, pw.spectrumMaxHeight);
       const targetBass =
         waveOn && playing && curStyle === "spectrum"
-          ? pw.baseAmp * 1.1 +
-            Math.min(maxSpecH * 0.8, energy.bass * pw.energyGain * pw.spectrumBassGain)
+          ? Math.min(
+              maxSpecH * 0.85,
+              pw.baseAmp * 2.2 + energy.bass * pw.energyGain * pw.spectrumBassGain,
+            )
           : 0;
       const targetMid =
         waveOn && playing && curStyle === "spectrum"
-          ? pw.baseAmp * 1.45 +
-            Math.min(maxSpecH * 0.9, energy.mid * pw.energyGain * pw.spectrumMidGain)
+          ? Math.min(
+              maxSpecH * 0.95,
+              pw.baseAmp * 2.8 + energy.mid * pw.energyGain * pw.spectrumMidGain,
+            )
           : 0;
       const targetTreble =
         waveOn && playing && curStyle === "spectrum"
-          ? pw.baseAmp * 1.75 +
-            Math.min(maxSpecH, energy.treble * pw.energyGain * pw.spectrumTrebleGain)
+          ? Math.min(
+              maxSpecH,
+              pw.baseAmp * 3.4 + energy.treble * pw.energyGain * pw.spectrumTrebleGain,
+            )
           : 0;
       smoothBassAmp += (targetBass - smoothBassAmp) * pw.ampSmoothing;
       smoothMidAmp += (targetMid - smoothMidAmp) * pw.ampSmoothing;
@@ -295,7 +300,7 @@ export function WaveTimeline({
           padX,
           splitX,
           cy,
-          pw.frequency * (1 + 0.375 * spread),
+          pw.frequency * (0.32 + 0.22 * spread),
           phase * 1.35 + 2.1,
           smoothTrebleAmp,
           fadePx,
@@ -305,7 +310,7 @@ export function WaveTimeline({
           padX,
           splitX,
           cy,
-          pw.frequency * (1 + 0.125 * spread),
+          pw.frequency * (0.32 + 0.1 * spread),
           phase * 1.12 + 1.0,
           smoothMidAmp,
           fadePx,
@@ -315,7 +320,7 @@ export function WaveTimeline({
           padX,
           splitX,
           cy,
-          pw.frequency,
+          pw.frequency * 0.32,
           phase,
           smoothBassAmp,
           fadePx,
