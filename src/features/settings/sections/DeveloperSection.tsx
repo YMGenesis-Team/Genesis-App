@@ -372,6 +372,339 @@ export const AUDIO_REACTIVE_FIELDS: SliderFieldDef<"audioReactive">[] = [
   },
 ];
 
+export const PROGRESS_WAVE_FIELDS: SliderFieldDef<"progressWave">[] = [
+  {
+    key: "baseAmp",
+    label: "Базовая амплитуда",
+    description: "Минимальная высота волны во время воспроизведения",
+    min: 0,
+    max: 4,
+    step: 0.05,
+  },
+  {
+    key: "maxEnergyAmp",
+    label: "Макс. добавка от энергии",
+    description: "Ограничение дополнительной высоты волны на пиках",
+    min: 0,
+    max: 6,
+    step: 0.05,
+  },
+  {
+    key: "bassWeight",
+    label: "Вес баса",
+    description: "Вклад низких частот в амплитуду волны",
+    min: 0,
+    max: 2,
+    step: 0.05,
+  },
+  {
+    key: "midWeight",
+    label: "Вес средних",
+    description: "Вклад средних частот в амплитуду волны",
+    min: 0,
+    max: 2,
+    step: 0.05,
+  },
+  {
+    key: "energyGain",
+    label: "Усиление реакции",
+    description: "Общий множитель аудио-энергии для амплитуды",
+    min: 0,
+    max: 6,
+    step: 0.1,
+  },
+  {
+    key: "ampSmoothing",
+    label: "Сглаживание амплитуды",
+    description: "Плавность изменения высоты волны",
+    min: 0.01,
+    max: 0.5,
+    step: 0.01,
+  },
+  {
+    key: "phaseBaseSpeed",
+    label: "Базовая скорость",
+    description: "Скорость движения волны при тихом звуке",
+    min: 0,
+    max: 10,
+    step: 0.1,
+  },
+  {
+    key: "phaseBassBoost",
+    label: "Ускорение от баса",
+    description: "Прирост скорости волны на ударах баса",
+    min: 0,
+    max: 10,
+    step: 0.1,
+  },
+  {
+    key: "frequency",
+    label: "Частота (длина волны)",
+    description: "Плотность изгибов волны по горизонтали",
+    min: 0.02,
+    max: 0.5,
+    step: 0.01,
+  },
+  {
+    key: "edgeFadePx",
+    label: "Затухание по краям (px)",
+    description: "Длина плавного схода волны к прямой линии на краях",
+    min: 1,
+    max: 60,
+    step: 1,
+  },
+  {
+    key: "organicMix",
+    label: "Неповторяемость волн",
+    description: "Смешивание гармоник и огибающей (0 — ровная синусоида, 1 — разная высота и длина)",
+    min: 0,
+    max: 1,
+    step: 0.05,
+  },
+  {
+    key: "spectrumBassGain",
+    label: "Спектр: усиление баса",
+    description: "Чувствительность передней ленты к низким частотам",
+    min: 0,
+    max: 15,
+    step: 0.2,
+  },
+  {
+    key: "spectrumMidGain",
+    label: "Спектр: усиление средних",
+    description: "Чувствительность средней ленты к средним частотам",
+    min: 0,
+    max: 15,
+    step: 0.2,
+  },
+  {
+    key: "spectrumTrebleGain",
+    label: "Спектр: усиление высоких",
+    description: "Чувствительность дальней ленты к высоким частотам",
+    min: 0,
+    max: 15,
+    step: 0.2,
+  },
+  {
+    key: "spectrumMaxHeight",
+    label: "Спектр: макс. высота (px)",
+    description: "Ограничение максимального размаха лент спектра",
+    min: 2,
+    max: 32,
+    step: 0.5,
+  },
+  {
+    key: "spectrumFillOpacity",
+    label: "Спектр: заливка слоёв",
+    description: "Непрозрачность мягкой заливки под лентами спектра",
+    min: 0,
+    max: 0.8,
+    step: 0.02,
+  },
+  {
+    key: "spectrumStrokeOpacity",
+    label: "Спектр: яркость контуров",
+    description: "Непрозрачность верхних линий лент спектра",
+    min: 0.1,
+    max: 1,
+    step: 0.05,
+  },
+  {
+    key: "spectrumFreqSpread",
+    label: "Спектр: разброс частот",
+    description: "Насколько различается длина волн между слоями",
+    min: 0.2,
+    max: 3,
+    step: 0.05,
+  },
+];
+
+export interface ColorFieldDef<K extends keyof DeveloperConfig> {
+  key: keyof DeveloperConfig[K] & string;
+  label: string;
+  description: string;
+  fallbackHex: string;
+}
+
+export const LYRICS_COLOR_FIELDS: ColorFieldDef<"lyrics">[] = [
+  {
+    key: "activeColor",
+    label: "Цвет активного текста",
+    description: "Пусто = авто (белый)",
+    fallbackHex: "#ffffff",
+  },
+  {
+    key: "inactiveColor",
+    label: "Цвет неактивного текста",
+    description: "Пусто = авто (белый)",
+    fallbackHex: "#ffffff",
+  },
+  {
+    key: "wordGlowColor",
+    label: "Цвет тени играющего слова",
+    description: "Пусто = цвет акцента",
+    fallbackHex: "#7c5cff",
+  },
+];
+
+export const LYRICS_FIELDS: SliderFieldDef<"lyrics">[] = [
+  {
+    key: "activeOpacity",
+    label: "Непрозрачность активной строки",
+    description: "Яркость текущей строки и спетых слов",
+    min: 0.2,
+    max: 1,
+    step: 0.02,
+  },
+  {
+    key: "pastOpacity",
+    label: "Непрозрачность прошлых строк",
+    description: "Яркость уже проигранных строк",
+    min: 0.05,
+    max: 1,
+    step: 0.02,
+  },
+  {
+    key: "upcomingOpacity",
+    label: "Непрозрачность будущих строк",
+    description: "Яркость строк, которые ещё не начались",
+    min: 0.05,
+    max: 1,
+    step: 0.02,
+  },
+  {
+    key: "unsungWordOpacity",
+    label: "Непрозрачность неспетого слова",
+    description: "Яркость слов в активной строке до их начала",
+    min: 0.05,
+    max: 1,
+    step: 0.02,
+  },
+  {
+    key: "wordGlowOpacity",
+    label: "Яркость тени слова",
+    description: "Сила свечения drop-shadow у пословной подсветки",
+    min: 0,
+    max: 1,
+    step: 0.02,
+  },
+  {
+    key: "wordGlowRadius",
+    label: "Радиус тени слова (px)",
+    description: "Размер свечения вокруг поющегося слова",
+    min: 0,
+    max: 32,
+    step: 1,
+  },
+  {
+    key: "activeScale",
+    label: "Масштаб активной строки",
+    description: "Увеличение текущей строки (1 = без увеличения)",
+    min: 0.95,
+    max: 1.15,
+    step: 0.005,
+  },
+  {
+    key: "wordLiftPx",
+    label: "Подъём поющегося слова (px)",
+    description: "Смещение активного слова вверх во время пения",
+    min: 0,
+    max: 8,
+    step: 0.25,
+  },
+  {
+    key: "wordGradientSoftness",
+    label: "Мягкость градиента слова (%)",
+    description: "Ширина плавного перехода заливки внутри слова",
+    min: 0.5,
+    max: 25,
+    step: 0.5,
+  },
+  {
+    key: "inactiveBlurPx",
+    label: "Размытие неактивных строк (px)",
+    description: "Эффект фокуса как в Apple Music (0 = выключено)",
+    min: 0,
+    max: 8,
+    step: 0.25,
+  },
+  {
+    key: "lineTransitionMs",
+    label: "Длительность перехода (мс)",
+    description: "Скорость анимации смены активной строки",
+    min: 0,
+    max: 1000,
+    step: 20,
+  },
+];
+
+export const COVER_PALETTE_FIELDS: SliderFieldDef<"coverPalette">[] = [
+  {
+    key: "minLightness",
+    label: "Мин. яркость (L)",
+    description: "Отсеивать слишком тёмные пиксели обложки",
+    min: 0,
+    max: 0.5,
+    step: 0.01,
+  },
+  {
+    key: "maxLightness",
+    label: "Макс. яркость (L)",
+    description: "Отсеивать слишком светлые/белые пиксели обложки",
+    min: 0.5,
+    max: 1,
+    step: 0.01,
+  },
+  {
+    key: "minSaturation",
+    label: "Мин. насыщенность (S)",
+    description: "Отсеивать тусклые/серые пиксели (0 — разрешены все)",
+    min: 0,
+    max: 0.8,
+    step: 0.01,
+  },
+  {
+    key: "quantStep",
+    label: "Шаг квантования",
+    description: "Размер корзины группировки похожих цветов (меньше — точнее)",
+    min: 4,
+    max: 64,
+    step: 2,
+  },
+  {
+    key: "satWeight",
+    label: "Вес насыщенности",
+    description: "Приоритет ярких насыщенных цветов при выборе",
+    min: 0,
+    max: 5,
+    step: 0.1,
+  },
+  {
+    key: "targetLightness",
+    label: "Целевая яркость",
+    description: "Предпочитаемый уровень яркости основного цвета",
+    min: 0.15,
+    max: 0.85,
+    step: 0.01,
+  },
+  {
+    key: "lightnessPenalty",
+    label: "Штраф за отклонение L",
+    description: "Сила снижения оценки при удалении от целевой яркости",
+    min: 0,
+    max: 3,
+    step: 0.05,
+  },
+  {
+    key: "secondaryMinDist",
+    label: "Мин. дистанция 2-го цвета",
+    description: "Минимальное отличие вторичного цвета от основного (RGB)",
+    min: 10,
+    max: 220,
+    step: 5,
+  },
+];
+
 export function DeveloperSection({
   highlightedId = null,
 }: {
@@ -635,6 +968,129 @@ export function DeveloperSection({
         "Аудио-реакция и сглаживание",
         AUDIO_REACTIVE_FIELDS,
       )}
+      {renderSliderGroup(
+        "progressWave",
+        "Волна прогрессбара",
+        PROGRESS_WAVE_FIELDS,
+      )}
+      {renderSliderGroup(
+        "coverPalette",
+        "Выбор цвета с обложки",
+        COVER_PALETTE_FIELDS,
+      )}
+      <SettingsGroup title="Лирики (цвета и поведение)">
+        <div className="flex items-center justify-end px-4 py-2 sm:px-5">
+          <button
+            type="button"
+            onClick={() => resetDeveloperConfig("lyrics")}
+            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-fg/60 transition-colors hover:bg-hover hover:text-fg"
+          >
+            <ArrowClockwise size={12} weight="bold" />
+            <span>{t("settings.sbrosit", { defaultValue: "Сбросить группу" })}</span>
+          </button>
+        </div>
+        {LYRICS_COLOR_FIELDS.map((field) => {
+          const val = developerConfig.lyrics[field.key];
+          return (
+            <SettingsRow
+              key={`lyrics.${field.key}`}
+              id={`setting-dev-lyrics-${field.key}`}
+              highlighted={highlightedId === `setting-dev-lyrics-${field.key}`}
+              title={field.label}
+              description={field.description}
+              control={
+                <div className="flex items-center gap-2">
+                  <input
+                    type="color"
+                    value={val || field.fallbackHex}
+                    aria-label={field.label}
+                    onChange={(e) =>
+                      patchDeveloperConfig("lyrics", {
+                        [field.key]: e.target.value,
+                      })
+                    }
+                    className="h-7 w-9 cursor-pointer rounded-md border-0 bg-transparent p-0"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      patchDeveloperConfig("lyrics", {
+                        [field.key]: "",
+                      })
+                    }
+                    className={`rounded-lg px-2 py-1 text-[11px] font-semibold transition-colors ${
+                      !val
+                        ? "bg-accent/20 text-accent"
+                        : "bg-bg/70 text-fg/70 ring-1 ring-border/45 hover:bg-hover"
+                    }`}
+                  >
+                    Авто
+                  </button>
+                </div>
+              }
+            />
+          );
+        })}
+        {LYRICS_FIELDS.map((field) => {
+          const val = Number(developerConfig.lyrics[field.key]);
+          const defVal = Number(DEFAULT_DEVELOPER_CONFIG.lyrics[field.key]);
+          const isModified = Math.abs(val - defVal) > 1e-6;
+          return (
+            <SettingsRow
+              key={`lyrics.${field.key}`}
+              id={`setting-dev-lyrics-${field.key}`}
+              highlighted={highlightedId === `setting-dev-lyrics-${field.key}`}
+              title={
+                <span className="inline-flex items-center gap-2">
+                  <span>{field.label}</span>
+                  {isModified && (
+                    <span className="h-1.5 w-1.5 rounded-full bg-accent" />
+                  )}
+                </span>
+              }
+              description={field.description}
+              control={
+                <div className="flex w-full min-w-[210px] items-center gap-2.5 sm:w-auto">
+                  <input
+                    type="range"
+                    min={field.min}
+                    max={field.max}
+                    step={field.step}
+                    value={val}
+                    aria-label={field.label}
+                    onChange={(e) => {
+                      const next = Number(e.target.value);
+                      if (Number.isFinite(next)) {
+                        patchDeveloperConfig("lyrics", {
+                          [field.key]: next,
+                        });
+                      }
+                    }}
+                    className="h-1.5 w-32 cursor-pointer accent-accent sm:w-36"
+                  />
+                  <input
+                    type="number"
+                    min={field.min}
+                    max={field.max}
+                    step={field.step}
+                    value={Number(val.toFixed(3))}
+                    aria-label={`${field.label} value`}
+                    onChange={(e) => {
+                      const next = Number(e.target.value);
+                      if (Number.isFinite(next)) {
+                        patchDeveloperConfig("lyrics", {
+                          [field.key]: next,
+                        });
+                      }
+                    }}
+                    className="w-[70px] rounded-lg bg-bg/70 px-2 py-1 text-right font-mono text-xs text-fg ring-1 ring-border/45 focus:outline-none focus:ring-accent"
+                  />
+                </div>
+              }
+            />
+          );
+        })}
+      </SettingsGroup>
     </div>
   );
 }

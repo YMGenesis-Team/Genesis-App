@@ -78,7 +78,7 @@ export function PlayerBar() {
     shuffle,
     repeat,
     waveActive,
-    timelineWaveMode,
+    playerBarTimelineStyle,
     playerBarStyle,
     playerBarInset,
     drawer,
@@ -137,7 +137,7 @@ export function PlayerBar() {
         : !isJamConnected && isTargetRadio
           ? t("player.povtor_vykl_v_potoke_tolko")
           : t("player.povtor_vykl");
-  const waveInBar = timelineWaveMode === "everywhere";
+  const waveInBar = playerBarTimelineStyle !== "line";
   const isFillBar = playerBarStyle === "fill";
   const artists = currentTrackRaw?.artists ?? [];
   const seekStripRef = useRef<HTMLDivElement>(null);
@@ -465,6 +465,7 @@ export function PlayerBar() {
               durationSec={currentTrack.durationSec}
               isPlaying={isPlaying}
               waveEnabled={waveInBar}
+              styleMode={playerBarTimelineStyle}
               paused={nowPlayingOpen || carModeOpen}
               onSeek={(sec) => seekTo(sec, { userInitiated: true })}
             />

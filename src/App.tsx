@@ -74,6 +74,8 @@ export function App() {
     closeToTray,
     useNativeTitlebar,
     rememberWindowState,
+    lockWindowInFullscreen,
+    setWindowDragLocked,
     discordRpcEnabled,
     discordClientId,
     discordShowButton,
@@ -113,6 +115,8 @@ export function App() {
       closeToTray: s.closeToTray,
       useNativeTitlebar: s.useNativeTitlebar,
       rememberWindowState: s.rememberWindowState,
+      lockWindowInFullscreen: s.lockWindowInFullscreen,
+      setWindowDragLocked: s.setWindowDragLocked,
       discordRpcEnabled: s.discordRpcEnabled,
       discordClientId: s.discordClientId,
       discordShowButton: s.discordShowButton,
@@ -1011,6 +1015,51 @@ export function App() {
     likedIds,
     dislikedIds,
   ]);
+
+  // Lock window drag & resize when maximized/fullscreen if enabled
+  useEffect(() => {
+    if (!isTauriRuntime() || bootstrap?.platform === "android") return;
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+
+    const syncLock = async () => {
+      try {
+        const { getCurrentWindow } = await import("@tauri-apps/api/window");
+        const win = getCurrentWindow();
+        if (!lockWindowInFullscreen) {
+          if (!disposed) setWindowDragLocked(false);
+          await win.setResizable(true);
+          return;
+        }
+        const [maximized, fullscreen] = await Promise.all([
+          win.isMaximized(),
+          win.isFullscreen(),
+        ]);
+        const locked = maximized || fullscreen;
+        if (!disposed) setWindowDragLocked(locked);
+        await win.setResizable(!locked);
+      } catch {
+        // ignore window API failures in non-desktop environments
+      }
+    };
+
+    void syncLock();
+
+    if (lockWindowInFullscreen) {
+      void import("@tauri-apps/api/window")
+        .then(({ getCurrentWindow }) => getCurrentWindow().onResized(() => void syncLock()))
+        .then((fn) => {
+          if (disposed) fn();
+          else unlisten = fn;
+        })
+        .catch(() => {});
+    }
+
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [bootstrap?.platform, lockWindowInFullscreen, setWindowDragLocked]);
 
   // Sleep Timer countdown checker
   useEffect(() => {

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useAppStore } from "../../store/appStore";
 import {
   resolveLayoutRects,
   type CanvasSize,
@@ -34,6 +35,7 @@ export function NowPlayingCustomRenderer({
   className = "",
 }: NowPlayingCustomRendererProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const windowDragLocked = useAppStore((s) => s.windowDragLocked);
   const [measured, setMeasured] = useState<CanvasSize>(() => ({
     width: typeof window !== "undefined" ? window.innerWidth : 1280,
     height: typeof window !== "undefined" ? window.innerHeight : 720,
@@ -72,7 +74,7 @@ export function NowPlayingCustomRenderer({
       ref={containerRef}
       className={`relative h-full w-full overflow-hidden ${className}`}
     >
-      {!editMode && (
+      {!editMode && !windowDragLocked && (
         <div
           data-tauri-drag-region
           className="absolute inset-x-0 top-0 z-0 h-14"

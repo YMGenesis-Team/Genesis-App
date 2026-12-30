@@ -23,6 +23,7 @@ import {
   type LyricsProviderId,
   type TrackLyricsSyncMode,
 } from "../../store/appStore";
+import type { LyricsDevConfig } from "../../utils/developerConfig";
 import { computePlaybackPositionSec, monotonicNowMs } from "../../utils/deviceSync";
 import { useTranslation } from "react-i18next";
 import i18n from "../../i18n";
@@ -151,6 +152,7 @@ export function LyricsView({
       setLyricsQuoteModalOpen: s.setLyricsQuoteModalOpen,
     })),
   );
+  const lyricsDev = useAppStore((s) => s.developerConfig.lyrics);
 
   const isRemote = Boolean(
     ynisonControlTargetId &&
@@ -1169,7 +1171,7 @@ export function LyricsView({
           WebkitMaskImage:
             "linear-gradient(to bottom, transparent 0%, black 12%, black 88%, transparent 100%)",
         }}
-        className="flex-1 overflow-y-auto overflow-x-hidden px-2 py-16 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className="flex-1 overflow-y-auto overflow-x-hidden px-4 py-16 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         <div className={compact ? "space-y-3.5" : "space-y-6"}>
           {resolvedLines.map((line, i) => {
@@ -1185,8 +1187,28 @@ export function LyricsView({
                 data-active={isCurrent ? "true" : "false"}
                 data-past={isPast ? "true" : "false"}
                 ref={isCurrent ? activeLineRef : undefined}
-                className={`min-w-0 max-w-full transition-[opacity,transform] duration-300 ${
-                  isCurrent ? `${alignOriginCls} scale-[1.02]` : ""
+                style={{
+                  transform: isCurrent ? `scale(${lyricsDev.activeScale})` : undefined,
+                  maxWidth:
+                    isCurrent && lyricsDev.activeScale > 1
+                      ? `${(100 / lyricsDev.activeScale).toFixed(3)}%`
+                      : undefined,
+                  marginInline:
+                    isCurrent && lyricsDev.activeScale > 1 && align === "center"
+                      ? "auto"
+                      : undefined,
+                  marginLeft:
+                    isCurrent && lyricsDev.activeScale > 1 && align === "right"
+                      ? "auto"
+                      : undefined,
+                  filter:
+                    !isCurrent && lyricsDev.inactiveBlurPx > 0
+                      ? `blur(${lyricsDev.inactiveBlurPx}px)`
+                      : undefined,
+                  transitionDuration: `${lyricsDev.lineTransitionMs}ms`,
+                }}
+                className={`min-w-0 max-w-full transition-[opacity,transform,filter] ${
+                  isCurrent ? alignOriginCls : ""
                 }`}
               >
                 {hasWords ? (
@@ -1204,37 +1226,42 @@ export function LyricsView({
                         : "font-display text-2xl font-bold sm:text-3xl"
                     }`}
                   >
-                    {line.words.map((w, wi) => (
+                    {expandHyphenatedWords(line.words).map((seg, wi) => (
                       <KaraokeWord
-                        key={`${w.startSec}-${wi}`}
-                        word={w}
+                        key={`${seg.startSec}-${wi}`}
+                        word={seg}
                         nowSec={effectiveTime}
                         lineActive={isCurrent}
                         linePast={isPast}
-                        onSeek={handleLyricSeek}
+                        lyricsDev={lyricsDev}
+                        onSeek={() => handleLyricSeek(seg.seekSec)}
                       />
                     ))}
                   </div>
                 ) : (
                   <button
                     onClick={() => handleLyricSeek(line.timeSec)}
-                    style={
-                      !compact && safeFontScale !== 1
+                    style={{
+                      color: isCurrent
+                        ? resolveColorWithAlpha(lyricsDev.activeColor, lyricsDev.activeOpacity)
+                        : isPast
+                          ? resolveColorWithAlpha(lyricsDev.inactiveColor, lyricsDev.pastOpacity)
+                          : resolveColorWithAlpha(lyricsDev.inactiveColor, lyricsDev.upcomingOpacity),
+                      transitionDuration: `${lyricsDev.lineTransitionMs}ms`,
+                      ...(!compact && safeFontScale !== 1
                         ? {
                             fontSize: `calc(clamp(1.35rem, 2.25vw, 1.875rem) * ${safeFontScale})`,
                           }
-                        : undefined
-                    }
-                    className={`block w-full break-words [hyphens:auto] transition-[color,opacity,font-size] duration-300 ${alignTextCls} ${
+                        : undefined),
+                    }}
+                    className={`block w-full break-words [hyphens:auto] transition-[color,opacity,font-size] ${alignTextCls} ${
                       compact
                         ? "text-sm leading-snug"
                         : "font-display text-2xl leading-snug sm:text-3xl"
                     } ${
                       isCurrent
-                        ? "font-bold text-fg opacity-100"
-                        : isPast
-                          ? "font-semibold text-fg/35 hover:text-fg/75"
-                          : "font-semibold text-fg/50 hover:text-fg/85"
+                        ? "font-bold opacity-100"
+                        : "font-semibold hover:opacity-85"
                     }`}
                   >
                     {empty ? "•••" : insertSoftHyphens(line.text)}
@@ -1287,18 +1314,69 @@ export function LyricsView({
   );
 }
 
+type ExpandedLyricWord = LyricWord & { seekSec: number };
+
+function expandHyphenatedWords(words: LyricWord[]): ExpandedLyricWord[] {
+  const out: ExpandedLyricWord[] = [];
+  for (const word of words) {
+    if (!/[-–—]/.test(word.text)) {
+      out.push({ ...word, seekSec: word.startSec });
+      continue;
+    }
+    const parts = word.text.match(/[^-–—]*[-–—]|[^-–—]+/g);
+    if (!parts || parts.length <= 1) {
+      out.push({ ...word, seekSec: word.startSec });
+      continue;
+    }
+    const totalLen = Math.max(1, parts.reduce((acc, p) => acc + p.length, 0));
+    const totalDur = Math.max(0.08, word.endSec - word.startSec);
+    let cursor = word.startSec;
+    for (let i = 0; i < parts.length; i += 1) {
+      const part = parts[i];
+      const frac = part.length / totalLen;
+      const segEnd =
+        i === parts.length - 1 ? word.endSec : cursor + totalDur * frac;
+      out.push({
+        text: part,
+        startSec: cursor,
+        endSec: segEnd,
+        seekSec: word.startSec,
+      });
+      cursor = segEnd;
+    }
+  }
+  return out;
+}
+
+function resolveColorWithAlpha(
+  hex: string,
+  alpha: number,
+  fallbackRgb = "255, 255, 255",
+): string {
+  const clean = hex.trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(clean)) {
+    const r = parseInt(clean.slice(1, 3), 16);
+    const g = parseInt(clean.slice(3, 5), 16);
+    const b = parseInt(clean.slice(5, 7), 16);
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  }
+  return `rgba(${fallbackRgb}, ${alpha})`;
+}
+
 /** Apple Music / Better Lyrics style word with smooth left-to-right gradient fill + subtle lift */
 function KaraokeWord({
   word,
   nowSec,
   lineActive,
   linePast,
+  lyricsDev,
   onSeek,
 }: {
   word: LyricWord;
   nowSec: number;
   lineActive: boolean;
   linePast: boolean;
+  lyricsDev: LyricsDevConfig;
   onSeek: (sec: number) => void;
 }) {
   const dur = Math.max(0.08, word.endSec - word.startSec);
@@ -1310,29 +1388,41 @@ function KaraokeWord({
       : Math.min(1, rawProgress);
   const isSinging = lineActive && progress > 0 && progress < 1;
   const pct = Math.round(progress * 100);
+  const sungCol = resolveColorWithAlpha(lyricsDev.activeColor, lyricsDev.activeOpacity);
+  const unsungCol = resolveColorWithAlpha(lyricsDev.inactiveColor, lyricsDev.unsungWordOpacity);
+  const soft = Math.max(0.5, lyricsDev.wordGradientSoftness);
+  const glowCol = lyricsDev.wordGlowColor
+    ? resolveColorWithAlpha(lyricsDev.wordGlowColor, lyricsDev.wordGlowOpacity)
+    : `rgba(var(--accent-rgb), ${lyricsDev.wordGlowOpacity})`;
 
   // Flat color when unsung (0%) or fully sung (100%) — eliminates white bleed on first letter!
   const style: React.CSSProperties =
     progress <= 0
       ? {
-          color: `rgba(255, 255, 255, ${lineActive ? 0.36 : 0.28})`,
+          color: resolveColorWithAlpha(
+            lyricsDev.inactiveColor,
+            lineActive ? lyricsDev.unsungWordOpacity : lyricsDev.upcomingOpacity,
+          ),
         }
       : progress >= 1
         ? {
             color: lineActive
-              ? "rgba(255, 255, 255, 0.98)"
-              : "rgba(255, 255, 255, 0.38)",
+              ? sungCol
+              : resolveColorWithAlpha(lyricsDev.inactiveColor, lyricsDev.pastOpacity),
           }
         : {
-            backgroundImage: `linear-gradient(90deg, rgba(255,255,255,0.98) ${Math.max(
+            backgroundImage: `linear-gradient(90deg, ${sungCol} ${Math.max(
               0,
-              pct - 4,
-            )}%, rgba(255,255,255,0.34) ${Math.min(100, pct + 4)}%)`,
+              pct - soft,
+            )}%, ${unsungCol} ${Math.min(100, pct + soft)}%)`,
             WebkitBackgroundClip: "text",
             backgroundClip: "text",
             color: "transparent",
-            transform: "translateY(-1.5px)",
-            filter: "drop-shadow(0 0 10px rgba(var(--accent-rgb), 0.45))",
+            transform: `translateY(-${lyricsDev.wordLiftPx}px)`,
+            filter:
+              lyricsDev.wordGlowRadius > 0 && lyricsDev.wordGlowOpacity > 0
+                ? `drop-shadow(0 0 ${lyricsDev.wordGlowRadius}px ${glowCol})`
+                : undefined,
           };
 
   return (

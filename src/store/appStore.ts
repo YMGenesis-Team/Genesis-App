@@ -40,7 +40,10 @@ import {
   evaluateDriftCorrection,
   shouldPrefetchNextJamTrack,
 } from "../utils/jamSyncEngine";
-import { extractCoverPalette } from "../utils/coverPalette";
+import {
+  clearCoverPaletteCache,
+  extractCoverPalette,
+} from "../utils/coverPalette";
 import { isMobilePlatform } from "../utils/isMobile";
 import { PlaySessionTracker } from "../utils/playSessionTracker";
 import {
@@ -484,6 +487,7 @@ export type CollectionSectionId =
   | "dislikes";
 export type RepeatMode = "off" | "all" | "one";
 export type TimelineWaveMode = "everywhere" | "now_playing" | "off";
+export type TimelineStyle = "line" | "wave" | "spectrum";
 export type PlayerBarStyle = "classic" | "fill";
 export type PlayerFillEdgeEffect = "off" | "cloud";
 export type NowPlayingFocusMode = "standard" | "modern" | "custom";
@@ -873,6 +877,8 @@ interface PersistedSettings {
   customAccentSourceLabel: string | null;
   fckCensorEnabled: boolean;
   timelineWaveMode: TimelineWaveMode;
+  playerBarTimelineStyle?: TimelineStyle;
+  nowPlayingTimelineStyle?: TimelineStyle;
   timelineAccentColor: boolean;
   playerBarStyle: PlayerBarStyle;
   playerFillEdgeEffect: PlayerFillEdgeEffect;
@@ -953,6 +959,8 @@ interface PersistedSettings {
   titlebarShowPlaybackInfo: boolean;
   titlebarShowVersion: boolean;
   rememberWindowState: boolean;
+  lockWindowInFullscreen: boolean;
+  windowDragLocked?: boolean;
   waveHistoryWindow: number;
   waveNoRepeat: boolean;
   uiScale: UiScaleSettings;
@@ -1285,6 +1293,8 @@ function loadSettings(): PersistedSettings {
     customAccentSourceLabel: null,
     fckCensorEnabled: true,
     timelineWaveMode: mobile ? "now_playing" : "everywhere",
+    playerBarTimelineStyle: mobile ? "line" : "wave",
+    nowPlayingTimelineStyle: "wave",
     timelineAccentColor: true,
     playerBarStyle: "classic",
     playerFillEdgeEffect: "off",
@@ -1370,6 +1380,7 @@ function loadSettings(): PersistedSettings {
     titlebarShowPlaybackInfo: true,
     titlebarShowVersion: true,
     rememberWindowState: true,
+    lockWindowInFullscreen: false,
     waveHistoryWindow: DEFAULT_WAVE_HISTORY_WINDOW,
     waveNoRepeat: false,
     uiScale: DEFAULT_UI_SCALE,
@@ -1516,6 +1527,10 @@ function loadSettings(): PersistedSettings {
         parsed.rememberWindowState !== undefined
           ? Boolean(parsed.rememberWindowState)
           : defaults.rememberWindowState,
+      lockWindowInFullscreen:
+        parsed.lockWindowInFullscreen !== undefined
+          ? Boolean(parsed.lockWindowInFullscreen)
+          : defaults.lockWindowInFullscreen,
       volumeDisplayMode: normalizeVolumeDisplayMode(parsed.volumeDisplayMode),
       volumeCurve: normalizeVolumeCurve(parsed.volumeCurve),
       npFocusDelaySec: normalizeNpFocusDelay(parsed.npFocusDelaySec),
@@ -1753,6 +1768,8 @@ interface AppStore {
   fckCensorEnabled: boolean;
   fckCensorIds: Set<string>;
   timelineWaveMode: TimelineWaveMode;
+  playerBarTimelineStyle: TimelineStyle;
+  nowPlayingTimelineStyle: TimelineStyle;
   timelineAccentColor: boolean;
   playerBarStyle: PlayerBarStyle;
   playerFillEdgeEffect: PlayerFillEdgeEffect;
@@ -1837,6 +1854,8 @@ interface AppStore {
   titlebarShowPlaybackInfo: boolean;
   titlebarShowVersion: boolean;
   rememberWindowState: boolean;
+  lockWindowInFullscreen: boolean;
+  windowDragLocked?: boolean;
   waveHistoryWindow: number;
   waveNoRepeat: boolean;
   uiScale: UiScaleSettings;
@@ -2033,6 +2052,8 @@ interface AppStore {
   setFckCensorEnabled: (enabled: boolean) => void;
   refreshFckCensorIds: () => Promise<number>;
   setTimelineWaveMode: (mode: TimelineWaveMode) => void;
+  setPlayerBarTimelineStyle: (style: TimelineStyle) => void;
+  setNowPlayingTimelineStyle: (style: TimelineStyle) => void;
   setTimelineAccentColor: (enabled: boolean) => void;
   setPlayerBarStyle: (style: PlayerBarStyle) => void;
   setPlayerFillEdgeEffect: (effect: PlayerFillEdgeEffect) => void;
@@ -2175,6 +2196,8 @@ interface AppStore {
   setTitlebarShowPlaybackInfo: (enabled: boolean) => void;
   setTitlebarShowVersion: (enabled: boolean) => void;
   setRememberWindowState: (enabled: boolean) => void;
+  setLockWindowInFullscreen: (enabled: boolean) => void;
+  setWindowDragLocked: (locked: boolean) => void;
   setDiscordRpcEnabled: (enabled: boolean) => void;
   setDiscordClientId: (clientId: string) => void;
   setDiscordShowButton: (show: boolean) => void;
@@ -4023,6 +4046,8 @@ export const useAppStore = create<AppStore>((set, get) => {
       customAccentSourceLabel: s.customAccentSourceLabel,
       fckCensorEnabled: s.fckCensorEnabled,
       timelineWaveMode: s.timelineWaveMode,
+      playerBarTimelineStyle: s.playerBarTimelineStyle,
+      nowPlayingTimelineStyle: s.nowPlayingTimelineStyle,
       timelineAccentColor: s.timelineAccentColor,
       playerBarStyle: s.playerBarStyle,
       playerFillEdgeEffect: s.playerFillEdgeEffect,
@@ -4103,6 +4128,7 @@ export const useAppStore = create<AppStore>((set, get) => {
       titlebarShowPlaybackInfo: s.titlebarShowPlaybackInfo,
       titlebarShowVersion: s.titlebarShowVersion,
       rememberWindowState: s.rememberWindowState,
+      lockWindowInFullscreen: s.lockWindowInFullscreen,
       waveHistoryWindow: s.waveHistoryWindow,
       waveNoRepeat: s.waveNoRepeat,
       uiScale: s.uiScale,
@@ -4185,7 +4211,7 @@ export const useAppStore = create<AppStore>((set, get) => {
     );
 
     if (track.coverUrl) {
-      void extractCoverPalette(track.coverUrl).then((pal) => {
+      void extractCoverPalette(track.coverUrl, get().developerConfig.coverPalette).then((pal) => {
         if (!pal) return;
         const cur = get();
         if (cur.currentTrack.id !== track.id) return;
@@ -4275,6 +4301,22 @@ export const useAppStore = create<AppStore>((set, get) => {
           ? saved.fckCensorEnabled
           : cur.fckCensorEnabled,
       timelineWaveMode: saved.timelineWaveMode ?? cur.timelineWaveMode,
+      playerBarTimelineStyle:
+        saved.playerBarTimelineStyle ??
+        (saved.timelineWaveMode === "everywhere"
+          ? "wave"
+          : saved.timelineWaveMode === "now_playing" ||
+              saved.timelineWaveMode === "off"
+            ? "line"
+            : cur.playerBarTimelineStyle),
+      nowPlayingTimelineStyle:
+        saved.nowPlayingTimelineStyle ??
+        (saved.timelineWaveMode === "off"
+          ? "line"
+          : saved.timelineWaveMode === "everywhere" ||
+              saved.timelineWaveMode === "now_playing"
+            ? "wave"
+            : cur.nowPlayingTimelineStyle),
       timelineAccentColor:
         typeof saved.timelineAccentColor === "boolean"
           ? saved.timelineAccentColor
@@ -4616,6 +4658,10 @@ export const useAppStore = create<AppStore>((set, get) => {
         typeof saved.rememberWindowState === "boolean"
           ? saved.rememberWindowState
           : cur.rememberWindowState,
+      lockWindowInFullscreen:
+        typeof saved.lockWindowInFullscreen === "boolean"
+          ? saved.lockWindowInFullscreen
+          : cur.lockWindowInFullscreen,
       endlessStream:
         typeof saved.endlessStream === "boolean"
           ? saved.endlessStream
@@ -5729,6 +5775,12 @@ export const useAppStore = create<AppStore>((set, get) => {
     fckCensorEnabled: initialSettings.fckCensorEnabled ?? true,
     fckCensorIds: new Set<string>(),
     timelineWaveMode: initialSettings.timelineWaveMode,
+    playerBarTimelineStyle:
+      initialSettings.playerBarTimelineStyle ??
+      (initialSettings.timelineWaveMode === "everywhere" ? "wave" : "line"),
+    nowPlayingTimelineStyle:
+      initialSettings.nowPlayingTimelineStyle ??
+      (initialSettings.timelineWaveMode === "off" ? "line" : "wave"),
     timelineAccentColor: initialSettings.timelineAccentColor ?? true,
     playerBarStyle: initialSettings.playerBarStyle ?? "classic",
     playerFillEdgeEffect: normalizePlayerFillEdgeEffect(
@@ -5851,6 +5903,8 @@ export const useAppStore = create<AppStore>((set, get) => {
     titlebarShowPlaybackInfo: initialSettings.titlebarShowPlaybackInfo ?? true,
     titlebarShowVersion: initialSettings.titlebarShowVersion ?? true,
     rememberWindowState: initialSettings.rememberWindowState ?? true,
+    lockWindowInFullscreen: initialSettings.lockWindowInFullscreen ?? false,
+    windowDragLocked: false,
     waveHistoryWindow: initialSettings.waveHistoryWindow,
     waveNoRepeat: initialSettings.waveNoRepeat,
     uiScale: initialSettings.uiScale,
@@ -6160,7 +6214,10 @@ export const useAppStore = create<AppStore>((set, get) => {
           rgbStr = yandexRgb;
         } else if (track.coverUrl) {
           try {
-            const pal = await extractCoverPalette(track.coverUrl);
+            const pal = await extractCoverPalette(
+              track.coverUrl,
+              get().developerConfig.coverPalette,
+            );
             if (pal) {
               rgbStr = `${pal.primary[0]}, ${pal.primary[1]}, ${pal.primary[2]}`;
             }
@@ -6171,7 +6228,10 @@ export const useAppStore = create<AppStore>((set, get) => {
       } else {
         if (track.coverUrl) {
           try {
-            const pal = await extractCoverPalette(track.coverUrl);
+            const pal = await extractCoverPalette(
+              track.coverUrl,
+              get().developerConfig.coverPalette,
+            );
             if (pal) {
               rgbStr = `${pal.primary[0]}, ${pal.primary[1]}, ${pal.primary[2]}`;
             }
@@ -6208,6 +6268,16 @@ export const useAppStore = create<AppStore>((set, get) => {
 
     setTimelineWaveMode: (timelineWaveMode) => {
       set({ timelineWaveMode });
+      persistCurrentSettings();
+    },
+
+    setPlayerBarTimelineStyle: (playerBarTimelineStyle) => {
+      set({ playerBarTimelineStyle });
+      persistCurrentSettings();
+    },
+
+    setNowPlayingTimelineStyle: (nowPlayingTimelineStyle) => {
+      set({ nowPlayingTimelineStyle });
       persistCurrentSettings();
     },
 
@@ -6660,8 +6730,34 @@ export const useAppStore = create<AppStore>((set, get) => {
     },
 
     setDeveloperConfig: (config) => {
-      set({ developerConfig: normalizeDeveloperConfig(config) });
+      const next = normalizeDeveloperConfig(config);
+      set({ developerConfig: next });
       persistCurrentSettings();
+      clearCoverPaletteCache();
+      const cur = get();
+      const coverUrl = cur.currentTrackRaw?.coverUrl ?? cur.currentCoverUrl;
+      if (
+        coverUrl &&
+        cur.accentMode === "dynamic" &&
+        cur.accentColorSource === "cover"
+      ) {
+        const trackId = cur.currentTrack.id;
+        void extractCoverPalette(coverUrl, next.coverPalette).then((pal) => {
+          if (!pal) return;
+          const latest = get();
+          if (latest.currentTrack.id !== trackId) return;
+          const pStr = `${pal.primary[0]}, ${pal.primary[1]}, ${pal.primary[2]}`;
+          const sStr = `${pal.secondary[0]}, ${pal.secondary[1]}, ${pal.secondary[2]}`;
+          applyAccentCss(
+            latest.accentMode,
+            pStr,
+            !latest.hasPlayedTrack || !latest.isPlaying,
+            sStr,
+            latest.customAccentRgb,
+          );
+          set({ activeCoverRgb: pStr, activeSecondaryRgb: sStr });
+        });
+      }
     },
 
     patchDeveloperConfig: (section, patch) => {
@@ -6675,6 +6771,33 @@ export const useAppStore = create<AppStore>((set, get) => {
       });
       set({ developerConfig: next });
       persistCurrentSettings();
+      if (section === "coverPalette") {
+        clearCoverPaletteCache();
+        const state = get();
+        const coverUrl = state.currentTrackRaw?.coverUrl ?? state.currentCoverUrl;
+        if (
+          coverUrl &&
+          state.accentMode === "dynamic" &&
+          state.accentColorSource === "cover"
+        ) {
+          const trackId = state.currentTrack.id;
+          void extractCoverPalette(coverUrl, next.coverPalette).then((pal) => {
+            if (!pal) return;
+            const latest = get();
+            if (latest.currentTrack.id !== trackId) return;
+            const pStr = `${pal.primary[0]}, ${pal.primary[1]}, ${pal.primary[2]}`;
+            const sStr = `${pal.secondary[0]}, ${pal.secondary[1]}, ${pal.secondary[2]}`;
+            applyAccentCss(
+              latest.accentMode,
+              pStr,
+              !latest.hasPlayedTrack || !latest.isPlaying,
+              sStr,
+              latest.customAccentRgb,
+            );
+            set({ activeCoverRgb: pStr, activeSecondaryRgb: sStr });
+          });
+        }
+      }
     },
 
     resetDeveloperConfig: (section) => {
@@ -6692,6 +6815,36 @@ export const useAppStore = create<AppStore>((set, get) => {
         });
       }
       persistCurrentSettings();
+      if (!section || section === "coverPalette") {
+        clearCoverPaletteCache();
+        const state = get();
+        const coverUrl = state.currentTrackRaw?.coverUrl ?? state.currentCoverUrl;
+        if (
+          coverUrl &&
+          state.accentMode === "dynamic" &&
+          state.accentColorSource === "cover"
+        ) {
+          const trackId = state.currentTrack.id;
+          void extractCoverPalette(
+            coverUrl,
+            state.developerConfig.coverPalette,
+          ).then((pal) => {
+            if (!pal) return;
+            const latest = get();
+            if (latest.currentTrack.id !== trackId) return;
+            const pStr = `${pal.primary[0]}, ${pal.primary[1]}, ${pal.primary[2]}`;
+            const sStr = `${pal.secondary[0]}, ${pal.secondary[1]}, ${pal.secondary[2]}`;
+            applyAccentCss(
+              latest.accentMode,
+              pStr,
+              !latest.hasPlayedTrack || !latest.isPlaying,
+              sStr,
+              latest.customAccentRgb,
+            );
+            set({ activeCoverRgb: pStr, activeSecondaryRgb: sStr });
+          });
+        }
+      }
     },
 
     setWaveVisualStyle: (waveVisualStyle) => {
@@ -7171,6 +7324,15 @@ export const useAppStore = create<AppStore>((set, get) => {
     setRememberWindowState: (rememberWindowState) => {
       set({ rememberWindowState });
       persistCurrentSettings();
+    },
+
+    setLockWindowInFullscreen: (lockWindowInFullscreen) => {
+      set({ lockWindowInFullscreen });
+      persistCurrentSettings();
+    },
+
+    setWindowDragLocked: (windowDragLocked) => {
+      set({ windowDragLocked });
     },
 
     setDiscordRpcEnabled: (discordRpcEnabled) => {
@@ -12319,7 +12481,7 @@ export const useAppStore = create<AppStore>((set, get) => {
 
       const applyRestoredPalette = (trId: string, coverUrl: string | null) => {
         if (!coverUrl) return;
-        void extractCoverPalette(coverUrl).then((pal) => {
+        void extractCoverPalette(coverUrl, get().developerConfig.coverPalette).then((pal) => {
           if (!pal) return;
           const cur = get();
           if (cur.currentTrack.id !== trId) return;

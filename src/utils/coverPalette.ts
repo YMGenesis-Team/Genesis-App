@@ -1,3 +1,8 @@
+import {
+  DEFAULT_DEVELOPER_CONFIG,
+  type CoverPaletteConfig,
+} from "./developerConfig";
+
 /**
  * Extracts a 2-color vibrant palette (primary + secondary RGB) directly from a track cover image.
  * Falls back gracefully to null if CORS blocks canvas readback.
@@ -8,6 +13,10 @@ export interface CoverPalette {
 }
 
 const cache = new Map<string, CoverPalette | null>();
+
+export function clearCoverPaletteCache(): void {
+  cache.clear();
+}
 
 function rgbToHsl(r: number, g: number, b: number): [number, number, number] {
   const rn = r / 255;
@@ -35,8 +44,10 @@ function colorDist(a: [number, number, number], b: [number, number, number]): nu
 
 export async function extractCoverPalette(
   coverUrl: string | null | undefined,
+  options?: CoverPaletteConfig,
 ): Promise<CoverPalette | null> {
   if (!coverUrl) return null;
+  const cfg = options ?? DEFAULT_DEVELOPER_CONFIG.coverPalette;
   if (cache.has(coverUrl)) return cache.get(coverUrl) ?? null;
 
   return new Promise((resolve) => {
@@ -57,7 +68,7 @@ export async function extractCoverPalette(
         ctx.drawImage(img, 0, 0, size, size);
         const data = ctx.getImageData(0, 0, size, size).data;
 
-        // Quantize into 12-level buckets and score by saturation + mid-lightness + frequency
+        const qStep = Math.max(4, cfg.quantStep);
         const buckets = new Map<
           string,
           { r: number; g: number; b: number; count: number; score: number }
@@ -70,15 +81,19 @@ export async function extractCoverPalette(
           const g = data[i + 1];
           const b = data[i + 2];
           const [, s, l] = rgbToHsl(r, g, b);
-          // Skip near-black and near-white pixels
-          if (l < 0.08 || l > 0.92) continue;
+          if (l < cfg.minLightness || l > cfg.maxLightness) continue;
+          if (s < cfg.minSaturation) continue;
 
-          const qr = Math.round(r / 24);
-          const qg = Math.round(g / 24);
-          const qb = Math.round(b / 24);
+          const qr = Math.round(r / qStep);
+          const qg = Math.round(g / qStep);
+          const qb = Math.round(b / qStep);
           const key = `${qr},${qg},${qb}`;
 
-          const vibrancy = (0.3 + s * 1.8) * (1 - Math.abs(l - 0.48) * 1.2);
+          const lightnessFactor = Math.max(
+            0.05,
+            1 - Math.abs(l - cfg.targetLightness) * cfg.lightnessPenalty,
+          );
+          const vibrancy = (0.3 + s * cfg.satWeight) * lightnessFactor;
           const cur = buckets.get(key);
           if (cur) {
             cur.r += r;
@@ -110,7 +125,7 @@ export async function extractCoverPalette(
 
         const primary = ranked[0].rgb;
         const secondary =
-          ranked.find((c) => colorDist(c.rgb, primary) > 75)?.rgb ??
+          ranked.find((c) => colorDist(c.rgb, primary) > cfg.secondaryMinDist)?.rgb ??
           ranked[Math.min(1, ranked.length - 1)].rgb;
 
         const palette: CoverPalette = { primary, secondary };

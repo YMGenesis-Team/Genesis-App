@@ -253,19 +253,19 @@ function ModernTitleFill({
 }
 
 function NowPlayingTimeline() {
-  const { positionSec, durationSec, isPlaying, timelineWaveMode, nowPlayingOpen, carModeOpen, seekTo } =
+  const { positionSec, durationSec, isPlaying, nowPlayingTimelineStyle, nowPlayingOpen, carModeOpen, seekTo } =
     useAppStore(
       useShallow((s) => ({
         positionSec: s.positionSec,
         durationSec: s.currentTrack.durationSec,
         isPlaying: s.isPlaying,
-        timelineWaveMode: s.timelineWaveMode,
+        nowPlayingTimelineStyle: s.nowPlayingTimelineStyle,
         nowPlayingOpen: s.nowPlayingOpen,
         carModeOpen: s.carModeOpen,
         seekTo: s.seekTo,
       })),
     );
-  const waveEnabled = timelineWaveMode !== "off";
+  const waveEnabled = nowPlayingTimelineStyle !== "line";
 
   return (
     <div className="w-full space-y-1">
@@ -274,6 +274,7 @@ function NowPlayingTimeline() {
         durationSec={durationSec}
         isPlaying={isPlaying}
         waveEnabled={waveEnabled}
+        styleMode={nowPlayingTimelineStyle}
         paused={!nowPlayingOpen || carModeOpen}
         onSeek={(sec) => seekTo(sec, { userInitiated: true })}
       />
@@ -418,6 +419,7 @@ export function NowPlayingOverlay() {
       jamSettings: s.jamSettings,
     })),
   );
+  const windowDragLocked = useAppStore((s) => s.windowDragLocked);
 
   const isMobile = useIsMobile();
   const [rendered, setRendered] = useState(nowPlayingOpen);
@@ -2038,7 +2040,7 @@ export function NowPlayingOverlay() {
           </div>
         ) : (
           <header
-            data-tauri-drag-region
+            {...(windowDragLocked ? {} : { "data-tauri-drag-region": "" })}
             className={`relative z-20 flex h-16 shrink-0 items-center justify-between px-8 transition-[opacity,transform] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
               cinemaIdle
                 ? "pointer-events-none -translate-y-2 opacity-0"
@@ -2055,7 +2057,7 @@ export function NowPlayingOverlay() {
             </button>
 
             <div
-              data-tauri-drag-region
+              {...(windowDragLocked ? {} : { "data-tauri-drag-region": "" })}
               className="flex min-w-0 flex-1 items-center justify-center px-4"
             >
               {sourceBadge && (

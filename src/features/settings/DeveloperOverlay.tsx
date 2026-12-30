@@ -10,8 +10,12 @@ import {
 } from "../../utils/developerConfig";
 import {
   AUDIO_REACTIVE_FIELDS,
+  COVER_PALETTE_FIELDS,
   COVER_SHADER_FIELDS,
   LIQUID_CHROME_FIELDS,
+  LYRICS_COLOR_FIELDS,
+  LYRICS_FIELDS,
+  PROGRESS_WAVE_FIELDS,
   WAVE_ORB_FIELDS,
   type SliderFieldDef,
 } from "./sections/DeveloperSection";
@@ -23,16 +27,21 @@ const TABS: { id: DevOverlayTab; label: string }[] = [
   { id: "coverShader", label: "Шейдер" },
   { id: "waveOrb", label: "Орб" },
   { id: "audioReactive", label: "Аудио" },
+  { id: "progressWave", label: "Волна" },
+  { id: "coverPalette", label: "Обложка" },
+  { id: "lyrics", label: "Лирики" },
   { id: "json", label: "JSON" },
 ];
 
 const SECTION_FIELDS: {
-  [K in keyof DeveloperConfig]: SliderFieldDef<K>[];
+  [K in Exclude<keyof DeveloperConfig, "lyrics">]: SliderFieldDef<K>[];
 } = {
   liquidChrome: LIQUID_CHROME_FIELDS,
   coverShader: COVER_SHADER_FIELDS,
   waveOrb: WAVE_ORB_FIELDS,
   audioReactive: AUDIO_REACTIVE_FIELDS,
+  progressWave: PROGRESS_WAVE_FIELDS,
+  coverPalette: COVER_PALETTE_FIELDS,
 };
 
 function clampPos(x: number, y: number, width: number) {
@@ -180,7 +189,7 @@ export function DeveloperOverlay() {
     window.setTimeout(() => setApplied(false), 1600);
   }
 
-  function renderFields<K extends keyof DeveloperConfig>(section: K) {
+  function renderFields<K extends Exclude<keyof DeveloperConfig, "lyrics">>(section: K) {
     const fields = SECTION_FIELDS[section];
     const values = developerConfig[section];
     const defaults = DEFAULT_DEVELOPER_CONFIG[section];
@@ -299,13 +308,13 @@ export function DeveloperOverlay() {
 
       {!collapsed && (
         <>
-          <div className="flex items-center gap-1 border-b border-white/10 px-2 py-1.5">
+          <div className="flex flex-wrap items-center gap-1 border-b border-white/10 px-2 py-1.5">
             {TABS.map((tab) => (
               <button
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className={`flex-1 rounded-lg px-2 py-1 text-[11px] font-semibold transition-colors ${
+                className={`rounded-lg px-2 py-1 text-[11px] font-semibold transition-colors ${
                   activeTab === tab.id
                     ? "bg-accent text-accent-fg"
                     : "text-fg/70 hover:bg-white/10 hover:text-fg"
@@ -373,6 +382,106 @@ export function DeveloperOverlay() {
                     {jsonError}
                   </div>
                 )}
+              </div>
+            ) : activeTab === "lyrics" ? (
+              <div className="space-y-2.5 p-3">
+                <div className="flex items-center justify-end">
+                  <button
+                    type="button"
+                    onClick={() => resetDeveloperConfig("lyrics")}
+                    className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-fg/65 transition-colors hover:bg-hover hover:text-fg"
+                  >
+                    <ArrowClockwise size={12} weight="bold" />
+                    <span>Сбросить</span>
+                  </button>
+                </div>
+                {LYRICS_COLOR_FIELDS.map((field) => {
+                  const val = developerConfig.lyrics[field.key];
+                  return (
+                    <div key={`lyrics.${field.key}`} className="flex items-center justify-between gap-2 text-[11px]">
+                      <span className="truncate font-medium text-fg/90">{field.label}</span>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="color"
+                          value={val || field.fallbackHex}
+                          aria-label={field.label}
+                          onChange={(e) =>
+                            patchDeveloperConfig("lyrics", {
+                              [field.key]: e.target.value,
+                            })
+                          }
+                          className="h-6 w-8 cursor-pointer rounded border-0 bg-transparent p-0"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            patchDeveloperConfig("lyrics", {
+                              [field.key]: "",
+                            })
+                          }
+                          className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                            !val
+                              ? "bg-accent/25 text-accent"
+                              : "bg-bg/80 text-fg/70 ring-1 ring-border/45"
+                          }`}
+                        >
+                          Авто
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+                {LYRICS_FIELDS.map((field) => {
+                  const val = Number(developerConfig.lyrics[field.key]);
+                  const defVal = Number(DEFAULT_DEVELOPER_CONFIG.lyrics[field.key]);
+                  const isModified = Math.abs(val - defVal) > 1e-6;
+                  return (
+                    <div key={`lyrics.${field.key}`} className="space-y-1">
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="inline-flex min-w-0 items-center gap-1.5 truncate font-medium text-fg/90">
+                          <span className="truncate">{field.label}</span>
+                          {isModified && (
+                            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />
+                          )}
+                        </span>
+                        <input
+                          type="number"
+                          min={field.min}
+                          max={field.max}
+                          step={field.step}
+                          value={Number(val.toFixed(3))}
+                          aria-label={field.label}
+                          onChange={(e) => {
+                            const next = Number(e.target.value);
+                            if (Number.isFinite(next)) {
+                              patchDeveloperConfig("lyrics", {
+                                [field.key]: next,
+                              });
+                            }
+                          }}
+                          className="w-[62px] shrink-0 rounded-md bg-bg/80 px-1.5 py-0.5 text-right font-mono text-[11px] text-fg ring-1 ring-border/45 focus:outline-none focus:ring-accent"
+                        />
+                      </div>
+                      <input
+                        type="range"
+                        min={field.min}
+                        max={field.max}
+                        step={field.step}
+                        value={val}
+                        aria-label={`${field.label} slider`}
+                        onChange={(e) => {
+                          const next = Number(e.target.value);
+                          if (Number.isFinite(next)) {
+                            patchDeveloperConfig("lyrics", {
+                              [field.key]: next,
+                            });
+                          }
+                        }}
+                        className="h-1.5 w-full cursor-pointer accent-accent"
+                      />
+                    </div>
+                  );
+                })}
               </div>
             ) : (
               renderFields(activeTab)

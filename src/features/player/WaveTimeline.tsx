@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { audioEngine } from "../../audio/audioEngine";
-import { useAppStore } from "../../store/appStore";
+import { useAppStore, type TimelineStyle } from "../../store/appStore";
 import { computePlaybackPositionSec } from "../../utils/deviceSync";
 import {
   getTargetFrameIntervalMs,
@@ -17,6 +17,7 @@ interface WaveTimelineProps {
   durationSec: number;
   isPlaying: boolean;
   waveEnabled: boolean;
+  styleMode?: TimelineStyle;
   paused?: boolean;
   onSeek: (sec: number) => void;
 }
@@ -26,6 +27,7 @@ export function WaveTimeline({
   durationSec,
   isPlaying,
   waveEnabled,
+  styleMode,
   paused = false,
   onSeek,
 }: WaveTimelineProps) {
@@ -38,6 +40,7 @@ export function WaveTimeline({
   const animationFps = getEffectiveAnimationFps(rawAnimationFps, effectivePowerSaving);
   const renderQuality = getEffectiveRenderQuality(rawRenderQuality, effectivePowerSaving);
   const reducedMotionSetting = useAppStore((s) => s.reducedMotion);
+  const progressWave = useAppStore((s) => s.developerConfig.progressWave);
   const playbackAnchor = useAppStore((s) => s.playbackAnchor);
   const isRemoteControlling = useAppStore((s) =>
     Boolean(
@@ -47,11 +50,19 @@ export function WaveTimeline({
     ),
   );
   const reducedMotion = isEffectiveReducedMotion(reducedMotionSetting);
-  const effectiveWaveEnabled = waveEnabled && !reducedMotion;
+  const resolvedStyle: TimelineStyle =
+    styleMode ?? (waveEnabled ? "wave" : "line");
+  const effectiveWaveEnabled = resolvedStyle !== "line" && !reducedMotion;
   const wrapRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const unplayedPathRef = useRef<SVGPathElement>(null);
   const playedPathRef = useRef<SVGPathElement>(null);
+  const specTrebleFillRef = useRef<SVGPathElement>(null);
+  const specTrebleStrokeRef = useRef<SVGPathElement>(null);
+  const specMidFillRef = useRef<SVGPathElement>(null);
+  const specMidStrokeRef = useRef<SVGPathElement>(null);
+  const specBassFillRef = useRef<SVGPathElement>(null);
+  const specBassStrokeRef = useRef<SVGPathElement>(null);
   const [dragging, setDragging] = useState(false);
   const [dragRatio, setDragRatio] = useState<number | null>(null);
 
@@ -68,10 +79,12 @@ export function WaveTimeline({
     isRemoteControlling,
     playbackAnchor,
     waveEnabled: effectiveWaveEnabled,
+    resolvedStyle,
     appInBackground: effectivePaused,
     timelineAccentColor,
     animationFps,
     renderQuality,
+    progressWave,
   });
   stateRef.current = {
     ratio,
@@ -81,10 +94,12 @@ export function WaveTimeline({
     isRemoteControlling,
     playbackAnchor,
     waveEnabled: effectiveWaveEnabled,
+    resolvedStyle,
     appInBackground: effectivePaused,
     timelineAccentColor,
     animationFps,
     renderQuality,
+    progressWave,
   };
 
   const colorsRef = useRef({
@@ -130,7 +145,64 @@ export function WaveTimeline({
 
     let phase = 0;
     let smoothAmp = 0;
+    let smoothBassAmp = 0;
+    let smoothMidAmp = 0;
+    let smoothTrebleAmp = 0;
     let lastTs = performance.now();
+
+    const clearSpectrum = () => {
+      specTrebleFillRef.current?.setAttribute("d", "");
+      specTrebleStrokeRef.current?.setAttribute("d", "");
+      specMidFillRef.current?.setAttribute("d", "");
+      specMidStrokeRef.current?.setAttribute("d", "");
+      specBassFillRef.current?.setAttribute("d", "");
+      specBassStrokeRef.current?.setAttribute("d", "");
+    };
+
+    const sampleOrganicWave = (
+      x: number,
+      freq: number,
+      ph: number,
+      organic: number,
+    ) => {
+      const base = Math.sin(x * freq - ph);
+      if (organic <= 0.001) return base;
+      const h1 = Math.sin(x * (freq * 0.57) - ph * 0.63 + 1.37);
+      const h2 = Math.sin(x * (freq * 1.63) - ph * 1.41 + 4.19);
+      const env = 0.68 + 0.32 * Math.sin(x * (freq * 0.29) + ph * 0.23 + 2.41);
+      const varied = (base * 0.58 + h1 * 0.28 + h2 * 0.14) * env * 1.25;
+      return base * (1 - organic) + varied * organic;
+    };
+
+    const buildRibbon = (
+      padX: number,
+      splitX: number,
+      cy: number,
+      freq: number,
+      ph: number,
+      amp: number,
+      fadePx: number,
+      organic: number,
+    ) => {
+      const playedLen = splitX - padX;
+      const step = 2;
+      let strokeD = "";
+      for (let dx = 0; dx <= playedLen; dx += step) {
+        const x = padX + dx;
+        const edgeFade = Math.min(1, dx / fadePx, (playedLen - dx) / fadePx);
+        const raw = sampleOrganicWave(x, freq, ph, organic);
+        const norm = Math.max(0, Math.min(1, 0.5 + 0.5 * raw));
+        const hill = Math.pow(norm, 1.35);
+        const y = cy - hill * amp * Math.max(0, edgeFade);
+        strokeD +=
+          dx === 0
+            ? `M${x.toFixed(2)},${y.toFixed(2)}`
+            : `L${x.toFixed(2)},${y.toFixed(2)}`;
+      }
+      strokeD += `L${splitX.toFixed(2)},${cy.toFixed(2)}`;
+      const fillD = `${strokeD}L${splitX.toFixed(2)},${cy.toFixed(2)}L${padX.toFixed(2)},${cy.toFixed(2)}Z`;
+      return { strokeD, fillD };
+    };
 
     const draw = (now: number) => {
       const dt = Math.min(0.05, Math.max(0, (now - lastTs) / 1000));
@@ -144,7 +216,9 @@ export function WaveTimeline({
         isRemoteControlling: remote,
         playbackAnchor: anchor,
         waveEnabled: waveOn,
+        resolvedStyle: curStyle,
         timelineAccentColor: useAccent,
+        progressWave: pw,
       } = stateRef.current;
       const r =
         activeDragRatio !== null
@@ -155,12 +229,42 @@ export function WaveTimeline({
       const energy = playing && waveOn ? audioEngine.getAudioEnergy() : { bass: 0, mid: 0, treble: 0, level: 0 };
       const targetAmp =
         waveOn && playing
-          ? 0.85 + Math.min(1.5, (energy.bass * 0.65 + energy.mid * 0.35) * 2.1)
+          ? pw.baseAmp +
+            Math.min(
+              pw.maxEnergyAmp,
+              (energy.bass * pw.bassWeight + energy.mid * pw.midWeight) * pw.energyGain,
+            )
           : 0;
-      smoothAmp += (targetAmp - smoothAmp) * 0.12;
+      smoothAmp += (targetAmp - smoothAmp) * pw.ampSmoothing;
+
+      const maxSpecH = Math.max(2, pw.spectrumMaxHeight);
+      const targetBass =
+        waveOn && playing && curStyle === "spectrum"
+          ? Math.min(
+              maxSpecH * 0.85,
+              pw.baseAmp * 2.2 + energy.bass * pw.energyGain * pw.spectrumBassGain,
+            )
+          : 0;
+      const targetMid =
+        waveOn && playing && curStyle === "spectrum"
+          ? Math.min(
+              maxSpecH * 0.95,
+              pw.baseAmp * 2.8 + energy.mid * pw.energyGain * pw.spectrumMidGain,
+            )
+          : 0;
+      const targetTreble =
+        waveOn && playing && curStyle === "spectrum"
+          ? Math.min(
+              maxSpecH,
+              pw.baseAmp * 3.4 + energy.treble * pw.energyGain * pw.spectrumTrebleGain,
+            )
+          : 0;
+      smoothBassAmp += (targetBass - smoothBassAmp) * pw.ampSmoothing;
+      smoothMidAmp += (targetMid - smoothMidAmp) * pw.ampSmoothing;
+      smoothTrebleAmp += (targetTreble - smoothTrebleAmp) * pw.ampSmoothing;
 
       if (waveOn && playing) {
-        phase += dt * (2.8 + energy.bass * 2.4);
+        phase += dt * (pw.phaseBaseSpeed + energy.bass * pw.phaseBassBoost);
       }
 
       const cy = height / 2;
@@ -184,10 +288,73 @@ export function WaveTimeline({
         unplayedPath.setAttribute("d", "");
       }
 
-      // 2. Played portion: crisp vector audio-reactive wave (or straight line when off/paused)
+      // 2. Played portion
       playedPath.setAttribute("stroke", progressColor);
-      if (splitX > padX + 0.5) {
-        if (smoothAmp < 0.08) {
+      if (splitX <= padX + 0.5) {
+        playedPath.setAttribute("d", "");
+        clearSpectrum();
+      } else if (curStyle === "spectrum" && waveOn && (smoothBassAmp >= 0.08 || smoothMidAmp >= 0.08 || smoothTrebleAmp >= 0.08)) {
+        const fadePx = Math.max(1, pw.edgeFadePx);
+        const spread = Math.max(0.2, pw.spectrumFreqSpread);
+        const treble = buildRibbon(
+          padX,
+          splitX,
+          cy,
+          pw.frequency * (0.32 + 0.22 * spread),
+          phase * 1.35 + 2.1,
+          smoothTrebleAmp,
+          fadePx,
+          pw.organicMix,
+        );
+        const mid = buildRibbon(
+          padX,
+          splitX,
+          cy,
+          pw.frequency * (0.32 + 0.1 * spread),
+          phase * 1.12 + 1.0,
+          smoothMidAmp,
+          fadePx,
+          pw.organicMix,
+        );
+        const bass = buildRibbon(
+          padX,
+          splitX,
+          cy,
+          pw.frequency * 0.32,
+          phase,
+          smoothBassAmp,
+          fadePx,
+          pw.organicMix,
+        );
+
+        specTrebleFillRef.current?.setAttribute("fill", progressColor);
+        specTrebleFillRef.current?.setAttribute("fill-opacity", String(pw.spectrumFillOpacity * 0.48));
+        specTrebleFillRef.current?.setAttribute("d", treble.fillD);
+        specTrebleStrokeRef.current?.setAttribute("stroke", progressColor);
+        specTrebleStrokeRef.current?.setAttribute("stroke-opacity", String(pw.spectrumStrokeOpacity * 0.3));
+        specTrebleStrokeRef.current?.setAttribute("d", treble.strokeD);
+
+        specMidFillRef.current?.setAttribute("fill", progressColor);
+        specMidFillRef.current?.setAttribute("fill-opacity", String(pw.spectrumFillOpacity * 0.7));
+        specMidFillRef.current?.setAttribute("d", mid.fillD);
+        specMidStrokeRef.current?.setAttribute("stroke", progressColor);
+        specMidStrokeRef.current?.setAttribute("stroke-opacity", String(pw.spectrumStrokeOpacity * 0.58));
+        specMidStrokeRef.current?.setAttribute("d", mid.strokeD);
+
+        specBassFillRef.current?.setAttribute("fill", progressColor);
+        specBassFillRef.current?.setAttribute("fill-opacity", String(pw.spectrumFillOpacity));
+        specBassFillRef.current?.setAttribute("d", bass.fillD);
+        specBassStrokeRef.current?.setAttribute("stroke", progressColor);
+        specBassStrokeRef.current?.setAttribute("stroke-opacity", String(pw.spectrumStrokeOpacity));
+        specBassStrokeRef.current?.setAttribute("d", bass.strokeD);
+
+        playedPath.setAttribute(
+          "d",
+          `M${padX.toFixed(2)},${cy.toFixed(2)}L${splitX.toFixed(2)},${cy.toFixed(2)}`,
+        );
+      } else {
+        clearSpectrum();
+        if (smoothAmp < 0.08 || curStyle === "line") {
           playedPath.setAttribute(
             "d",
             `M${padX.toFixed(2)},${cy.toFixed(2)}L${splitX.toFixed(2)},${cy.toFixed(2)}`,
@@ -195,13 +362,17 @@ export function WaveTimeline({
         } else {
           const playedLen = splitX - padX;
           const step = 2;
-          const freq = 0.14;
+          const freq = pw.frequency;
+          const fadePx = Math.max(1, pw.edgeFadePx);
           let d = "";
           for (let dx = 0; dx <= playedLen; dx += step) {
             const x = padX + dx;
-            const edgeFade = Math.min(1, dx / 14, (playedLen - dx) / 14);
+            const edgeFade = Math.min(1, dx / fadePx, (playedLen - dx) / fadePx);
             const y =
-              cy + Math.sin(x * freq - phase) * smoothAmp * Math.max(0, edgeFade);
+              cy +
+              sampleOrganicWave(x, freq, phase, pw.organicMix) *
+                smoothAmp *
+                Math.max(0, edgeFade);
             d +=
               dx === 0
                 ? `M${x.toFixed(2)},${y.toFixed(2)}`
@@ -210,8 +381,6 @@ export function WaveTimeline({
           d += `L${splitX.toFixed(2)},${cy.toFixed(2)}`;
           playedPath.setAttribute("d", d);
         }
-      } else {
-        playedPath.setAttribute("d", "");
       }
     };
 
@@ -345,6 +514,33 @@ export function WaveTimeline({
           ref={unplayedPathRef}
           fill="none"
           strokeWidth={3}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <path ref={specTrebleFillRef} stroke="none" fillOpacity={0.14} />
+        <path
+          ref={specTrebleStrokeRef}
+          fill="none"
+          strokeWidth={1.5}
+          strokeOpacity={0.28}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <path ref={specMidFillRef} stroke="none" fillOpacity={0.2} />
+        <path
+          ref={specMidStrokeRef}
+          fill="none"
+          strokeWidth={1.75}
+          strokeOpacity={0.55}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <path ref={specBassFillRef} stroke="none" fillOpacity={0.28} />
+        <path
+          ref={specBassStrokeRef}
+          fill="none"
+          strokeWidth={2.2}
+          strokeOpacity={0.95}
           strokeLinecap="round"
           strokeLinejoin="round"
         />
