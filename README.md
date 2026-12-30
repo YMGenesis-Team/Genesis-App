@@ -243,7 +243,7 @@ Genesis-app/
 
 Спасибо людям, которые помогли развитию проекта:
 
-<a href="https://github.com/irltyro"><img src="https://github.com/irltyro.png?size=64" width="28" height="28" align="absmiddle" alt="irltyro" /></a>&nbsp; <a href="https://github.com/irltyro"><b>@irltyro</b></a> — помощь в порте для Linux
+<a href="https://github.com/irltyro"><img src="https://wsrv.nl/?url=github.com/irltyro.png&w=44&h=44&fit=cover&mask=circle&output=png" width="20" height="20" align="absmiddle" alt="irltyro" /></a> <a href="https://github.com/irltyro"><b>@irltyro</b></a> - помощь в порте для Linux
 
 ---
 
