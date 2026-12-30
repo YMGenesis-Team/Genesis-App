@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from "react";
-import { isTauriRuntime, tauriApi } from "../../api/tauriApi";
+import { isTauriRuntime, tauriApi, type LinuxDmabufStatus } from "../../api/tauriApi";
 import { useAppStore } from "../../store/appStore";
 import {
   SettingsGroup,
@@ -46,6 +46,7 @@ export function DesktopSystemSettings({
   const [autostartError, setAutostartError] = useState<string | null>(null);
   const [prioritySupported, setPrioritySupported] = useState(false);
   const [bootFlagsEnabled, setBootFlagsEnabled] = useState(false);
+  const [dmabufStatus, setDmabufStatus] = useState<LinuxDmabufStatus | null>(null);
   const discordInputId = useId();
   const discordDescId = useId();
 
@@ -64,6 +65,10 @@ export function DesktopSystemSettings({
         setPrioritySupported(st.supported);
         setBootFlagsEnabled(st.bootFlagsEnabled);
       })
+      .catch(() => {});
+    void tauriApi
+      .getLinuxDmabufStatus()
+      .then(setDmabufStatus)
       .catch(() => {});
   }, []);
 
@@ -241,6 +246,49 @@ export function DesktopSystemSettings({
               {t("settings.perezapustit")}
             </button>
           </div>
+        )}
+
+        {dmabufStatus?.supported && (
+          <>
+            <SettingsRow
+              id="setting-linux-disable-dmabuf"
+              highlighted={highlightedId === "setting-linux-disable-dmabuf"}
+              title="Отключить DMA-BUF рендер (совместимость)"
+              description={
+                "По умолчанию DMA-BUF включён для плавного UI на AMD/Intel и автоматически отключается только на NVIDIA и в виртуальных машинах. Включите эту опцию при белом экране или вылетах WebKitGTK." +
+                (dmabufStatus.envOverride
+                  ? " (переопределено переменной WEBKIT_DISABLE_DMABUF_RENDERER)"
+                  : "")
+              }
+              control={
+                <SettingsSwitch
+                  checked={dmabufStatus.disabled}
+                  disabled={dmabufStatus.envOverride}
+                  label="Отключить DMA-BUF рендер (совместимость)"
+                  onChange={(next) =>
+                    void tauriApi
+                      .setLinuxDisableDmabuf(next)
+                      .then(setDmabufStatus)
+                      .catch(() => {})
+                  }
+                />
+              }
+            />
+            {dmabufStatus.restartRequired && (
+              <div className="flex flex-col gap-2.5 bg-accent/[0.08] px-5 py-3 text-xs text-fg/85 sm:flex-row sm:items-center sm:justify-between">
+                <span>
+                  Чтобы применить режим рендера WebKitGTK, перезапустите приложение.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void tauriApi.relaunchApp().catch(() => {})}
+                  className="shrink-0 rounded-xl bg-accent px-3.5 py-1.5 text-xs font-semibold text-bg transition-opacity hover:opacity-90"
+                >
+                  {t("settings.perezapustit")}
+                </button>
+              </div>
+            )}
+          </>
         )}
 
         <SettingsRow

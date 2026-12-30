@@ -3198,7 +3198,7 @@ async fn send_wave_feedback(
 pub fn run() {
     single_instance::acquire_or_exit();
     let boot_priority_flags = priority::init_webview2_env_before_builder();
-    priority::init_linux_webkit_env_before_builder();
+    let boot_linux_dmabuf = priority::init_linux_webkit_env_before_builder();
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .setup(move |app| {
@@ -3455,6 +3455,7 @@ pub fn run() {
             app.manage(tray::TrayState::default());
             app.manage(discord_rpc::DiscordRpcState::default());
             app.manage(priority::PriorityState::new(boot_priority_flags));
+            app.manage(priority::LinuxDmabufState::new(boot_linux_dmabuf));
             let _ = tray::init(app.handle());
             win_media::init(app.handle());
             let remember_window_state = saved_settings
@@ -3674,6 +3675,8 @@ pub fn run() {
             discord_rpc::update_discord_rpc,
             priority::get_priority_status,
             priority::set_high_priority_background,
+            priority::get_linux_dmabuf_status,
+            priority::set_linux_disable_dmabuf,
             priority::relaunch_app,
             addons::addon_list,
             addons::addon_get_bundle,

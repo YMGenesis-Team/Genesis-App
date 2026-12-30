@@ -699,6 +699,9 @@ export const tauriApi = {
   getPriorityStatus: () => invoke<PriorityStatus>("get_priority_status"),
   setHighPriorityBackground: (enabled: boolean) =>
     invoke<PriorityStatus>("set_high_priority_background", { enabled }),
+  getLinuxDmabufStatus: () => invoke<LinuxDmabufStatus>("get_linux_dmabuf_status"),
+  setLinuxDisableDmabuf: (disabled: boolean) =>
+    invoke<LinuxDmabufStatus>("set_linux_disable_dmabuf", { disabled }),
   relaunchApp: () => invoke<void>("relaunch_app"),
   updateDiscordRpc: (update: DiscordRpcUpdate) =>
     invoke<void>("update_discord_rpc", { update }),
@@ -952,6 +955,15 @@ export interface PriorityStatus {
   bootFlagsEnabled: boolean;
   restartRequired: boolean;
   supported: boolean;
+}
+
+export interface LinuxDmabufStatus {
+  supported: boolean;
+  disabled: boolean;
+  bootDisabled: boolean;
+  restartRequired: boolean;
+  envOverride: boolean;
+  autoReason: string | null;
 }
 
 export interface DiscordRpcUpdate {
