@@ -1,12 +1,13 @@
-[![Latest Release](https://img.shields.io/github/v/release/YMGenesis-Team/Genesis-App?label=release&style=flat-square&color=f59e0b)](https://github.com/YMGenesis-Team/Genesis-App/releases/latest) [![Pre-release](https://img.shields.io/github/v/release/YMGenesis-Team/Genesis-App?include_prereleases&label=alpha&style=flat-square&color=6366f1)](https://github.com/YMGenesis-Team/Genesis-App/releases)
+![Users](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fgenesis-room-server.rozkoc9.workers.dev%2Fusers&query=%24.users&label=users&style=social&color=8b5cf6)
+[![Latest Release](https://img.shields.io/github/v/release/YMGenesis-Team/Genesis-App?label=release&style=flat&color=f59e0b)](https://github.com/YMGenesis-Team/Genesis-App/releases/latest) [![Pre-release](https://img.shields.io/github/v/release/YMGenesis-Team/Genesis-App?include_prereleases&label=alpha&style=flat&color=6366f1)](https://github.com/YMGenesis-Team/Genesis-App/releases) ![License](https://img.shields.io/badge/license-GPL--3.0-16a34a?style=flat-square)
 <div align="center">
 <img src="public/Genesis Title.svg" alt="Genesis"/>
 
-**Быстрый, современный и настраиваемый клиент Яндекс Музыки для Windows и Android.**
+[![Platforms](https://img.shields.io/badge/Windows-2563eb?style=flat-square)](https://github.com/YMGenesis-Team/Genesis-App/releases/latest/download/yandex-music-genesis-setup.exe)
+[![Platforms](https://img.shields.io/badge/Linux-2563eb?color=white&style=flat-square)](https://github.com/YMGenesis-Team/Genesis-App/releases/latest)
+[![Platforms](https://img.shields.io/badge/Android-2563eb?color=green&style=flat-square)](https://github.com/YMGenesis-Team/Genesis-App/releases/latest/download/yandex-music-genesis-signed.apk)
 
-![Platforms](https://img.shields.io/badge/platform-Windows%20%7C%20Android%20%7C%20Linux-2563eb?style=flat-square)
-![License](https://img.shields.io/badge/license-GPL--3.0-16a34a?style=flat-square)
-![Users](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fgenesis-room-server.rozkoc9.workers.dev%2Fusers&query=%24.users&label=users&style=flat-square&color=8b5cf6)
+**Быстрый, современный и настраиваемый клиент Яндекс Музыки для Windows и Android.**
 
 [Возможности](#ключевые-возможности) /
 [Скриншоты и демо](#демонстрация-интерфейса) /
