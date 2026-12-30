@@ -118,6 +118,9 @@ const FRAG_LIQUID_CHROME = /* glsl */ `
   uniform float uBassWeight;
   uniform float uAccentMin;
   uniform float uAccentMax;
+  uniform float uInnerFill;
+  uniform float uEdgeGlow;
+  uniform float uAmbientTint;
   uniform float uNoiseAmount;
   uniform float uMaxAlpha;
 
@@ -165,9 +168,11 @@ const FRAG_LIQUID_CHROME = /* glsl */ `
     float wy = perlin(vec2(nx + 5.2, ny + 1.3) - drift * 0.7 + warpDrift) * d;
     float n = perlin(vec2(nx + wx, ny + wy) + drift * 0.45);
 
-    float dist = abs(n - uBandCenter);
+    float signedDist = n - uBandCenter;
+    float dist = signedDist > 0.0 ? signedDist * (1.0 - uInnerFill) : -signedDist;
+    float edgeDist = abs(signedDist);
     float glow = exp(-pow(dist / max(uGlowWidth, 0.001), 2.0));
-    float core = exp(-pow(dist / max(uBandWidth, 0.001), 2.0));
+    float coreVis = exp(-pow(edgeDist / max(uBandWidth, 0.001), 2.0)) * uEdgeGlow;
 
     float colorT = clamp(0.5 + (wy / max(d, 0.001) - 0.5) * uColorMixScale, 0.0, 1.0);
     vec3 accentCol = mix(uColorA, uColorB, colorT);
@@ -176,13 +181,15 @@ const FRAG_LIQUID_CHROME = /* glsl */ `
     float accentStrength = clamp(mix(uAccentMin, uAccentMax, power), 0.0, 1.0);
 
     vec3 bandCol =
-      accentCol * glow * (0.55 + accentStrength * 0.95) +
-      mix(accentCol, vec3(1.0), uCoreWhite) * core * (0.65 + accentStrength * 0.75);
+      accentCol * glow * (0.55 + uInnerFill * 0.2 + accentStrength * 0.95) +
+      mix(accentCol, vec3(1.0), uCoreWhite) * coreVis * (0.65 + accentStrength * 0.75);
+
+    vec3 baseTint = mix(uColorA, uColorB, 0.35) * uAmbientTint;
 
     float grain = uNoiseAmount > 0.0 ? (filmGrain(gl_FragCoord.xy) - 0.5) * uNoiseAmount : 0.0;
-    vec3 finalCol = clamp(bandCol + vec3(grain), 0.0, 1.0);
+    vec3 finalCol = clamp(baseTint + bandCol + vec3(grain), 0.0, 1.0);
 
-    float bandAlpha = max(glow * 0.85, core) * uOpacity;
+    float bandAlpha = max(glow * (0.85 + uInnerFill * 0.1), coreVis) * uOpacity;
     float baseDarkAlpha = 0.78 * uOpacity;
     float noiseAlpha = uNoiseAmount > 0.0 ? 0.14 * uOpacity : 0.0;
     float alpha = clamp(max(baseDarkAlpha, bandAlpha) + noiseAlpha, 0.0, uMaxAlpha);
@@ -209,6 +216,9 @@ export function AudioBackdrop3D({
   const reducedMotionSetting = useAppStore((s) => s.reducedMotion);
   const backdropDimOnPause = useAppStore((s) => s.backdropDimOnPause);
   const backdropNoise = useAppStore((s) => s.backdropNoise);
+  const backdropChromeFill = useAppStore((s) => s.backdropChromeFill);
+  const backdropChromeSize = useAppStore((s) => s.backdropChromeSize);
+  const backdropChromeEdgeGlow = useAppStore((s) => s.backdropChromeEdgeGlow);
   const developerConfig = useAppStore((s) => s.developerConfig);
   const reducedMotion = isEffectiveReducedMotion(reducedMotionSetting);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -216,6 +226,9 @@ export function AudioBackdrop3D({
   const playingRef = useRef(isPlaying);
   const dimOnPauseRef = useRef(backdropDimOnPause);
   const noiseEnabledRef = useRef(backdropNoise);
+  const chromeFillRef = useRef(backdropChromeFill);
+  const chromeSizeRef = useRef(backdropChromeSize);
+  const chromeEdgeGlowRef = useRef(backdropChromeEdgeGlow);
   const devConfigRef = useRef(developerConfig);
   const pausedRef = useRef(paused || appInBackground);
   const fpsRef = useRef(animationFps);
@@ -232,6 +245,24 @@ export function AudioBackdrop3D({
     renderOnceRef.current?.();
     syncLoopRef.current?.();
   }, [backdropNoise]);
+
+  useEffect(() => {
+    chromeFillRef.current = backdropChromeFill;
+    renderOnceRef.current?.();
+    syncLoopRef.current?.();
+  }, [backdropChromeFill]);
+
+  useEffect(() => {
+    chromeSizeRef.current = backdropChromeSize;
+    renderOnceRef.current?.();
+    syncLoopRef.current?.();
+  }, [backdropChromeSize]);
+
+  useEffect(() => {
+    chromeEdgeGlowRef.current = backdropChromeEdgeGlow;
+    renderOnceRef.current?.();
+    syncLoopRef.current?.();
+  }, [backdropChromeEdgeGlow]);
 
   useEffect(() => {
     devConfigRef.current = developerConfig;
@@ -318,7 +349,7 @@ export function AudioBackdrop3D({
       uScale: { value: lc.scale },
       uWarpDepth: { value: lc.warpDepth },
       uWarpBassBoost: { value: lc.warpBassBoost },
-      uBandCenter: { value: lc.bandCenter },
+      uBandCenter: { value: 0.7 - chromeSizeRef.current * 0.2 },
       uBandWidth: { value: lc.bandWidth },
       uGlowWidth: { value: lc.glowWidth },
       uCoreWhite: { value: lc.coreWhite },
@@ -329,6 +360,9 @@ export function AudioBackdrop3D({
       uBassWeight: { value: lc.bassWeight },
       uAccentMin: { value: lc.accentMin },
       uAccentMax: { value: lc.accentMax },
+      uInnerFill: { value: chromeFillRef.current },
+      uEdgeGlow: { value: chromeEdgeGlowRef.current },
+      uAmbientTint: { value: lc.ambientTint },
       uNoiseAmount: { value: noiseEnabledRef.current ? lc.noiseStrength : 0 },
     };
 
@@ -348,7 +382,7 @@ export function AudioBackdrop3D({
       uniforms.uScale.value = curLc.scale;
       uniforms.uWarpDepth.value = curLc.warpDepth;
       uniforms.uWarpBassBoost.value = curLc.warpBassBoost;
-      uniforms.uBandCenter.value = curLc.bandCenter;
+      uniforms.uBandCenter.value = 0.7 - chromeSizeRef.current * 0.2;
       uniforms.uBandWidth.value = curLc.bandWidth;
       uniforms.uGlowWidth.value = curLc.glowWidth;
       uniforms.uCoreWhite.value = curLc.coreWhite;
@@ -359,6 +393,9 @@ export function AudioBackdrop3D({
       uniforms.uBassWeight.value = curLc.bassWeight;
       uniforms.uAccentMin.value = curLc.accentMin;
       uniforms.uAccentMax.value = curLc.accentMax;
+      uniforms.uInnerFill.value = chromeFillRef.current;
+      uniforms.uEdgeGlow.value = chromeEdgeGlowRef.current;
+      uniforms.uAmbientTint.value = curLc.ambientTint;
       uniforms.uNoiseAmount.value = noiseEnabledRef.current
         ? curLc.noiseStrength
         : 0;

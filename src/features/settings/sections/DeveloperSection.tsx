@@ -130,14 +130,6 @@ export const LIQUID_CHROME_FIELDS: SliderFieldDef<"liquidChrome">[] = [
     step: 0.02,
   },
   {
-    key: "bandCenter",
-    label: "Уровень полос (изолиния)",
-    description: "Значение шума для контурных линий (чем выше/край — тем больше чёрного)",
-    min: 0.35,
-    max: 0.85,
-    step: 0.01,
-  },
-  {
     key: "bandWidth",
     label: "Толщина яркой нити",
     description: "Ширина ядра светящейся контурной полосы",
@@ -168,6 +160,14 @@ export const LIQUID_CHROME_FIELDS: SliderFieldDef<"liquidChrome">[] = [
     min: 0,
     max: 2,
     step: 0.05,
+  },
+  {
+    key: "ambientTint",
+    label: "Акцентный оттенок фона",
+    description: "Лёгкое подмешивание акцентного цвета в тёмный фон",
+    min: 0,
+    max: 0.4,
+    step: 0.01,
   },
   {
     key: "noiseStrength",

@@ -8,6 +8,7 @@ import {
   SettingsGroup,
   SettingsPickerRow,
   SettingsRow,
+  SettingsSliderRow,
   SettingsSwitch,
 } from "../SettingsPrimitives";
 
@@ -64,6 +65,9 @@ export function AccentAndBackdropModule({
     backdropScope,
     backdropDimOnPause,
     backdropNoise,
+    backdropChromeFill,
+    backdropChromeSize,
+    backdropChromeEdgeGlow,
     setAccentMode,
     setAccentColorSource,
     setCustomAccentColor,
@@ -72,6 +76,9 @@ export function AccentAndBackdropModule({
     setBackdropScope,
     setBackdropDimOnPause,
     setBackdropNoise,
+    setBackdropChromeFill,
+    setBackdropChromeSize,
+    setBackdropChromeEdgeGlow,
   } = useAppStore(
     useShallow((s) => ({
       accentMode: s.accentMode,
@@ -84,6 +91,9 @@ export function AccentAndBackdropModule({
       backdropScope: s.backdropScope,
       backdropDimOnPause: s.backdropDimOnPause,
       backdropNoise: s.backdropNoise,
+      backdropChromeFill: s.backdropChromeFill,
+      backdropChromeSize: s.backdropChromeSize,
+      backdropChromeEdgeGlow: s.backdropChromeEdgeGlow,
       setAccentMode: s.setAccentMode,
       setAccentColorSource: s.setAccentColorSource,
       setCustomAccentColor: s.setCustomAccentColor,
@@ -92,6 +102,9 @@ export function AccentAndBackdropModule({
       setBackdropScope: s.setBackdropScope,
       setBackdropDimOnPause: s.setBackdropDimOnPause,
       setBackdropNoise: s.setBackdropNoise,
+      setBackdropChromeFill: s.setBackdropChromeFill,
+      setBackdropChromeSize: s.setBackdropChromeSize,
+      setBackdropChromeEdgeGlow: s.setBackdropChromeEdgeGlow,
     })),
   );
 
@@ -228,6 +241,61 @@ export function AccentAndBackdropModule({
                 { id: "np_only", label: t("settings.tolko_seychas_igraet") },
               ]}
             />
+            {backdropStyle === "liquid_chrome" && (
+              <>
+                <SettingsSliderRow
+                  id={domId("setting-backdrop-chrome-size")}
+                  highlighted={!inModal && highlightedId === "setting-backdrop-chrome-size"}
+                  title={t("settings.backdrop_chrome_size", {
+                    defaultValue: "Размер пятен",
+                  })}
+                  description={t("settings.backdrop_chrome_size_desc", {
+                    defaultValue:
+                      "Регулирует размер контуров и пятен жидкого хрома",
+                  })}
+                  valueLabel={`${Math.round(backdropChromeSize * 100)}%`}
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={backdropChromeSize}
+                  onChange={setBackdropChromeSize}
+                />
+                <SettingsSliderRow
+                  id={domId("setting-backdrop-chrome-fill")}
+                  highlighted={!inModal && highlightedId === "setting-backdrop-chrome-fill"}
+                  title={t("settings.backdrop_chrome_fill", {
+                    defaultValue: "Заполнение внутри",
+                  })}
+                  description={t("settings.backdrop_chrome_fill_desc", {
+                    defaultValue:
+                      "Заполняет внутреннюю область контуров жидкого хрома акцентным цветом",
+                  })}
+                  valueLabel={`${Math.round(backdropChromeFill * 100)}%`}
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={backdropChromeFill}
+                  onChange={setBackdropChromeFill}
+                />
+                <SettingsSliderRow
+                  id={domId("setting-backdrop-chrome-edge-glow")}
+                  highlighted={!inModal && highlightedId === "setting-backdrop-chrome-edge-glow"}
+                  title={t("settings.backdrop_chrome_edge_glow", {
+                    defaultValue: "Свечение по краям",
+                  })}
+                  description={t("settings.backdrop_chrome_edge_glow_desc", {
+                    defaultValue:
+                      "Регулирует яркость светящейся контурной линии по краям пятен",
+                  })}
+                  valueLabel={`${Math.round(backdropChromeEdgeGlow * 100)}%`}
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={backdropChromeEdgeGlow}
+                  onChange={setBackdropChromeEdgeGlow}
+                />
+              </>
+            )}
             {(backdropStyle === "shader" || backdropStyle === "liquid_chrome") && (
               <SettingsRow
                 id={domId("setting-backdrop-noise")}
