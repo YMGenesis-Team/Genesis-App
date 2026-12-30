@@ -1171,7 +1171,7 @@ export function LyricsView({
           WebkitMaskImage:
             "linear-gradient(to bottom, transparent 0%, black 12%, black 88%, transparent 100%)",
         }}
-        className="flex-1 overflow-y-auto overflow-x-hidden px-2 py-16 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className="flex-1 overflow-y-auto overflow-x-hidden px-4 py-16 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         <div className={compact ? "space-y-3.5" : "space-y-6"}>
           {resolvedLines.map((line, i) => {
@@ -1189,6 +1189,18 @@ export function LyricsView({
                 ref={isCurrent ? activeLineRef : undefined}
                 style={{
                   transform: isCurrent ? `scale(${lyricsDev.activeScale})` : undefined,
+                  maxWidth:
+                    isCurrent && lyricsDev.activeScale > 1
+                      ? `${(100 / lyricsDev.activeScale).toFixed(3)}%`
+                      : undefined,
+                  marginInline:
+                    isCurrent && lyricsDev.activeScale > 1 && align === "center"
+                      ? "auto"
+                      : undefined,
+                  marginLeft:
+                    isCurrent && lyricsDev.activeScale > 1 && align === "right"
+                      ? "auto"
+                      : undefined,
                   filter:
                     !isCurrent && lyricsDev.inactiveBlurPx > 0
                       ? `blur(${lyricsDev.inactiveBlurPx}px)`
@@ -1214,15 +1226,15 @@ export function LyricsView({
                         : "font-display text-2xl font-bold sm:text-3xl"
                     }`}
                   >
-                    {line.words.map((w, wi) => (
+                    {expandHyphenatedWords(line.words).map((seg, wi) => (
                       <KaraokeWord
-                        key={`${w.startSec}-${wi}`}
-                        word={w}
+                        key={`${seg.startSec}-${wi}`}
+                        word={seg}
                         nowSec={effectiveTime}
                         lineActive={isCurrent}
                         linePast={isPast}
                         lyricsDev={lyricsDev}
-                        onSeek={handleLyricSeek}
+                        onSeek={() => handleLyricSeek(seg.seekSec)}
                       />
                     ))}
                   </div>
@@ -1300,6 +1312,40 @@ export function LyricsView({
       )}
     </div>
   );
+}
+
+type ExpandedLyricWord = LyricWord & { seekSec: number };
+
+function expandHyphenatedWords(words: LyricWord[]): ExpandedLyricWord[] {
+  const out: ExpandedLyricWord[] = [];
+  for (const word of words) {
+    if (!/[-–—]/.test(word.text)) {
+      out.push({ ...word, seekSec: word.startSec });
+      continue;
+    }
+    const parts = word.text.match(/[^-–—]*[-–—]|[^-–—]+/g);
+    if (!parts || parts.length <= 1) {
+      out.push({ ...word, seekSec: word.startSec });
+      continue;
+    }
+    const totalLen = Math.max(1, parts.reduce((acc, p) => acc + p.length, 0));
+    const totalDur = Math.max(0.08, word.endSec - word.startSec);
+    let cursor = word.startSec;
+    for (let i = 0; i < parts.length; i += 1) {
+      const part = parts[i];
+      const frac = part.length / totalLen;
+      const segEnd =
+        i === parts.length - 1 ? word.endSec : cursor + totalDur * frac;
+      out.push({
+        text: part,
+        startSec: cursor,
+        endSec: segEnd,
+        seekSec: word.startSec,
+      });
+      cursor = segEnd;
+    }
+  }
+  return out;
 }
 
 function resolveColorWithAlpha(
