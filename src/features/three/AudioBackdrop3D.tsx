@@ -63,9 +63,14 @@ const FRAG = /* glsl */ `
   uniform float uEnergyGlowBoost;
   uniform float uVignetteInner;
   uniform float uVignetteOuter;
+  uniform float uNoiseAmount;
   uniform float uMaxAlpha;
 
   varying vec2 vUv;
+
+  float filmGrain(vec2 p) {
+    return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
+  }
 
   void main() {
     vec2 uv = vUv;
@@ -78,13 +83,16 @@ const FRAG = /* glsl */ `
     float flow = smoothstep(-0.6, 1.1, (w1 * 0.45 + w2 * 0.35 + w3 * 0.2));
     float waveBand = exp(-pow((uv.y - 0.52 + w1 * (0.14 + uBass * uBassWaveAmp)) * 3.2, 2.0));
 
-    vec3 col = mix(uColorA, uColorB, flow);
+    vec3 col = mix(uColorA, uColorB, flow) * 0.95;
     float glow = (flow * 0.32 + waveBand * (0.45 + uEnergy * uEnergyGlowBoost));
 
-    float vig = 1.0 - smoothstep(uVignetteInner, uVignetteOuter, distance(uv, vec2(0.54, 0.42)));
-    float alpha = glow * vig * uOpacity;
+    float grain = uNoiseAmount > 0.0 ? (filmGrain(gl_FragCoord.xy) - 0.5) * uNoiseAmount : 0.0;
+    col = clamp(col + vec3(grain), 0.0, 1.0);
 
-    gl_FragColor = vec4(col * 0.95, clamp(alpha, 0.0, uMaxAlpha));
+    float vig = 1.0 - smoothstep(uVignetteInner, uVignetteOuter, distance(uv, vec2(0.54, 0.42)));
+    float alpha = glow * vig * uOpacity + (uNoiseAmount > 0.0 ? 0.08 * uOpacity : 0.0);
+
+    gl_FragColor = vec4(col, clamp(alpha, 0.0, uMaxAlpha));
   }
 `;
 
@@ -99,14 +107,18 @@ const FRAG_LIQUID_CHROME = /* glsl */ `
   uniform float uScale;
   uniform float uWarpDepth;
   uniform float uWarpBassBoost;
+  uniform float uBandCenter;
+  uniform float uBandWidth;
+  uniform float uGlowWidth;
+  uniform float uCoreWhite;
+  uniform float uColorMixScale;
   uniform vec2 uDriftSpeed;
   uniform float uWarpDriftAmp;
   uniform float uEnergyWeight;
   uniform float uBassWeight;
   uniform float uAccentMin;
   uniform float uAccentMax;
-  uniform float uContrast;
-  uniform float uSheenStrength;
+  uniform float uNoiseAmount;
   uniform float uMaxAlpha;
 
   varying vec2 vUv;
@@ -132,24 +144,8 @@ const FRAG_LIQUID_CHROME = /* glsl */ `
     return mix(mix(a, b, u.x), mix(c, d, u.x), u.y) * 0.5 + 0.5;
   }
 
-  vec3 sampleChromeGradient(float t, vec3 accentA, vec3 accentB, float accentStrength) {
-    vec3 cDark = vec3(0.05, 0.055, 0.07);
-    vec3 cMid = vec3(0.24, 0.26, 0.31);
-    vec3 cBright = vec3(0.86, 0.89, 0.95);
-
-    vec3 aDeep = mix(cDark, accentA * 0.45, accentStrength);
-    vec3 aMid = mix(cMid, accentA * 0.95, accentStrength);
-    vec3 aRim = mix(cBright, mix(cBright, accentB * 1.15, 0.65), accentStrength);
-    vec3 aDark2 = mix(vec3(0.09, 0.1, 0.13), accentB * 0.55, accentStrength);
-    vec3 aSpec = mix(vec3(0.78, 0.82, 0.88), mix(vec3(0.95), accentA * 1.1, 0.45), accentStrength);
-
-    vec3 col = mix(cDark, aDeep, smoothstep(0.0, 0.18, t));
-    col = mix(col, aMid, smoothstep(0.18, 0.38, t));
-    col = mix(col, aRim, smoothstep(0.38, 0.54, t));
-    col = mix(col, aDark2, smoothstep(0.54, 0.72, t));
-    col = mix(col, aSpec, smoothstep(0.72, 0.88, t));
-    col = mix(col, aDeep, smoothstep(0.88, 1.0, t));
-    return col;
+  float filmGrain(vec2 p) {
+    return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
   }
 
   void main() {
@@ -169,19 +165,29 @@ const FRAG_LIQUID_CHROME = /* glsl */ `
     float wy = perlin(vec2(nx + 5.2, ny + 1.3) - drift * 0.7 + warpDrift) * d;
     float n = perlin(vec2(nx + wx, ny + wy) + drift * 0.45);
 
-    float ridge = clamp((n - 0.5) * uContrast + 0.5, 0.0, 1.0);
+    float dist = abs(n - uBandCenter);
+    float glow = exp(-pow(dist / max(uGlowWidth, 0.001), 2.0));
+    float core = exp(-pow(dist / max(uBandWidth, 0.001), 2.0));
+
+    float colorT = clamp(0.5 + (wy / max(d, 0.001) - 0.5) * uColorMixScale, 0.0, 1.0);
+    vec3 accentCol = mix(uColorA, uColorB, colorT);
+
     float power = clamp(uEnergy * uEnergyWeight + uBass * uBassWeight, 0.0, 1.0);
     float accentStrength = clamp(mix(uAccentMin, uAccentMax, power), 0.0, 1.0);
 
-    vec3 col = sampleChromeGradient(ridge, uColorA, uColorB, accentStrength);
+    vec3 bandCol =
+      accentCol * glow * (0.55 + accentStrength * 0.95) +
+      mix(accentCol, vec3(1.0), uCoreWhite) * core * (0.65 + accentStrength * 0.75);
 
-    float sheen = pow(clamp(sin(ridge * 3.14159265 * 2.0), 0.0, 1.0), 3.0);
-    col += mix(vec3(0.16), (uColorA + uColorB) * 0.22, accentStrength) * sheen * (uSheenStrength + power * 0.55);
+    float grain = uNoiseAmount > 0.0 ? (filmGrain(gl_FragCoord.xy) - 0.5) * uNoiseAmount : 0.0;
+    vec3 finalCol = clamp(bandCol + vec3(grain), 0.0, 1.0);
 
-    float vig = 1.0 - smoothstep(0.22, 0.98, distance(vUv, vec2(0.5, 0.46)));
-    float alpha = (0.34 + sheen * 0.22 + power * 0.16) * vig * uOpacity;
+    float bandAlpha = max(glow * 0.85, core) * uOpacity;
+    float baseDarkAlpha = 0.78 * uOpacity;
+    float noiseAlpha = uNoiseAmount > 0.0 ? 0.14 * uOpacity : 0.0;
+    float alpha = clamp(max(baseDarkAlpha, bandAlpha) + noiseAlpha, 0.0, uMaxAlpha);
 
-    gl_FragColor = vec4(col, clamp(alpha, 0.0, uMaxAlpha));
+    gl_FragColor = vec4(finalCol, alpha);
   }
 `;
 
@@ -202,12 +208,14 @@ export function AudioBackdrop3D({
   const renderQuality = getEffectiveRenderQuality(rawRenderQuality, effectivePowerSaving);
   const reducedMotionSetting = useAppStore((s) => s.reducedMotion);
   const backdropDimOnPause = useAppStore((s) => s.backdropDimOnPause);
+  const backdropNoise = useAppStore((s) => s.backdropNoise);
   const developerConfig = useAppStore((s) => s.developerConfig);
   const reducedMotion = isEffectiveReducedMotion(reducedMotionSetting);
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const playingRef = useRef(isPlaying);
   const dimOnPauseRef = useRef(backdropDimOnPause);
+  const noiseEnabledRef = useRef(backdropNoise);
   const devConfigRef = useRef(developerConfig);
   const pausedRef = useRef(paused || appInBackground);
   const fpsRef = useRef(animationFps);
@@ -218,6 +226,12 @@ export function AudioBackdrop3D({
   const renderOnceRef = useRef<(() => void) | null>(null);
 
   fpsRef.current = animationFps;
+
+  useEffect(() => {
+    noiseEnabledRef.current = backdropNoise;
+    renderOnceRef.current?.();
+    syncLoopRef.current?.();
+  }, [backdropNoise]);
 
   useEffect(() => {
     devConfigRef.current = developerConfig;
@@ -304,14 +318,18 @@ export function AudioBackdrop3D({
       uScale: { value: lc.scale },
       uWarpDepth: { value: lc.warpDepth },
       uWarpBassBoost: { value: lc.warpBassBoost },
+      uBandCenter: { value: lc.bandCenter },
+      uBandWidth: { value: lc.bandWidth },
+      uGlowWidth: { value: lc.glowWidth },
+      uCoreWhite: { value: lc.coreWhite },
+      uColorMixScale: { value: lc.colorMixScale },
       uDriftSpeed: { value: new THREE.Vector2(lc.driftSpeedX, lc.driftSpeedY) },
       uWarpDriftAmp: { value: lc.warpDriftAmp },
       uEnergyWeight: { value: lc.energyWeight },
       uBassWeight: { value: lc.bassWeight },
       uAccentMin: { value: lc.accentMin },
       uAccentMax: { value: lc.accentMax },
-      uContrast: { value: lc.contrast },
-      uSheenStrength: { value: lc.sheenStrength },
+      uNoiseAmount: { value: noiseEnabledRef.current ? lc.noiseStrength : 0 },
     };
 
     const syncShaderUniforms = () => {
@@ -330,14 +348,20 @@ export function AudioBackdrop3D({
       uniforms.uScale.value = curLc.scale;
       uniforms.uWarpDepth.value = curLc.warpDepth;
       uniforms.uWarpBassBoost.value = curLc.warpBassBoost;
+      uniforms.uBandCenter.value = curLc.bandCenter;
+      uniforms.uBandWidth.value = curLc.bandWidth;
+      uniforms.uGlowWidth.value = curLc.glowWidth;
+      uniforms.uCoreWhite.value = curLc.coreWhite;
+      uniforms.uColorMixScale.value = curLc.colorMixScale;
       uniforms.uDriftSpeed.value.set(curLc.driftSpeedX, curLc.driftSpeedY);
       uniforms.uWarpDriftAmp.value = curLc.warpDriftAmp;
       uniforms.uEnergyWeight.value = curLc.energyWeight;
       uniforms.uBassWeight.value = curLc.bassWeight;
       uniforms.uAccentMin.value = curLc.accentMin;
       uniforms.uAccentMax.value = curLc.accentMax;
-      uniforms.uContrast.value = curLc.contrast;
-      uniforms.uSheenStrength.value = curLc.sheenStrength;
+      uniforms.uNoiseAmount.value = noiseEnabledRef.current
+        ? curLc.noiseStrength
+        : 0;
     };
 
     const mat = new THREE.ShaderMaterial({
@@ -511,6 +535,17 @@ export function AudioBackdrop3D({
   if (style === "off") return null;
 
   const bright = isPlaying || !backdropDimOnPause;
+  const cssNoiseOverlay = backdropNoise ? (
+    <div
+      aria-hidden="true"
+      className="pointer-events-none absolute inset-0"
+      style={{
+        opacity: Math.min(0.28, developerConfig.liquidChrome.noiseStrength * 2.2),
+        backgroundImage:
+          "url(\"data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E\")",
+      }}
+    />
+  ) : null;
 
   if (style === "gradient" || (isWebGlStyle && reducedMotion)) {
     const rgbA = coverRgb || "112, 134, 214";
@@ -524,7 +559,9 @@ export function AudioBackdrop3D({
         style={{
           background: `radial-gradient(120% 85% at 25% 18%, rgba(${rgbA}, ${alphaA}) 0%, transparent 62%), radial-gradient(110% 80% at 80% 72%, rgba(${rgbB}, ${alphaB}) 0%, transparent 66%)`,
         }}
-      />
+      >
+        {cssNoiseOverlay}
+      </div>
     );
   }
 
@@ -553,6 +590,7 @@ export function AudioBackdrop3D({
               "radial-gradient(circle at 50% 42%, transparent 10%, rgba(10,11,15,0.72) 100%)",
           }}
         />
+        {cssNoiseOverlay}
       </div>
     );
   }

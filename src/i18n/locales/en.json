@@ -1012,6 +1012,8 @@
     "seychas_igraet_vykhod_iz_fokusa": "Now Playing: Exit focus on gesture",
     "sheyder_pod_oblozhku": "Cover-matched shader",
     "zhidkiy_khrom": "Liquid chrome",
+    "backdrop_noise": "Noise",
+    "backdrop_noise_desc": "Adds subtle film grain over the live backdrop",
     "nav_developer": "Developer",
     "rezhim_razrabotchika": "Developer mode",
     "rezhim_razrabotchika_desc": "Shows the Developer tab with hidden shader variables and JSON config import/export",

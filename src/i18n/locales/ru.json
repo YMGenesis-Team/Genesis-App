@@ -1014,6 +1014,8 @@
     "seychas_igraet_vykhod_iz_fokusa": "Сейчас играет: выход из фокуса жестом",
     "sheyder_pod_oblozhku": "Шейдер под обложку",
     "zhidkiy_khrom": "Жидкий хром",
+    "backdrop_noise": "Шум (Noise)",
+    "backdrop_noise_desc": "Добавляет плёночную зернистость поверх живого фона",
     "nav_developer": "Для разработчиков",
     "rezhim_razrabotchika": "Режим разработчика",
     "rezhim_razrabotchika_desc": "Открывает вкладку «Для разработчиков» со скрытыми переменными шейдеров и импортом/экспортом конфига",

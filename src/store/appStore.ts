@@ -923,6 +923,7 @@ interface PersistedSettings {
   backdropStyle: BackdropStyle;
   backdropScope: BackdropScope;
   backdropDimOnPause: boolean;
+  backdropNoise: boolean;
   developerMode: boolean;
   developerConfig: DeveloperConfig;
   waveVisualStyle: WaveVisualStyle;
@@ -1336,6 +1337,7 @@ function loadSettings(): PersistedSettings {
     backdropStyle: mobile ? "gradient" : "shader",
     backdropScope: mobile ? "np_only" : "everywhere",
     backdropDimOnPause: true,
+    backdropNoise: false,
     developerMode: false,
     developerConfig: normalizeDeveloperConfig(DEFAULT_DEVELOPER_CONFIG),
     waveVisualStyle: mobile ? "rings" : "orb",
@@ -1799,6 +1801,7 @@ interface AppStore {
   backdropStyle: BackdropStyle;
   backdropScope: BackdropScope;
   backdropDimOnPause: boolean;
+  backdropNoise: boolean;
   developerMode: boolean;
   developerConfig: DeveloperConfig;
   waveVisualStyle: WaveVisualStyle;
@@ -2078,6 +2081,7 @@ interface AppStore {
   setBackdropStyle: (style: BackdropStyle) => void;
   setBackdropScope: (scope: BackdropScope) => void;
   setBackdropDimOnPause: (enabled: boolean) => void;
+  setBackdropNoise: (enabled: boolean) => void;
   setDeveloperMode: (enabled: boolean) => void;
   setDeveloperConfig: (config: DeveloperConfig) => void;
   patchDeveloperConfig: <K extends keyof DeveloperConfig>(
@@ -4057,6 +4061,7 @@ export const useAppStore = create<AppStore>((set, get) => {
       backdropStyle: s.backdropStyle,
       backdropScope: s.backdropScope,
       backdropDimOnPause: s.backdropDimOnPause,
+      backdropNoise: s.backdropNoise,
       developerMode: s.developerMode,
       developerConfig: s.developerConfig,
       waveVisualStyle: s.waveVisualStyle,
@@ -4483,6 +4488,10 @@ export const useAppStore = create<AppStore>((set, get) => {
         typeof saved.backdropDimOnPause === "boolean"
           ? saved.backdropDimOnPause
           : cur.backdropDimOnPause,
+      backdropNoise:
+        typeof saved.backdropNoise === "boolean"
+          ? saved.backdropNoise
+          : cur.backdropNoise,
       developerMode:
         typeof saved.developerMode === "boolean"
           ? saved.developerMode
@@ -5765,6 +5774,7 @@ export const useAppStore = create<AppStore>((set, get) => {
     backdropStyle: initialSettings.backdropStyle,
     backdropScope: initialSettings.backdropScope,
     backdropDimOnPause: initialSettings.backdropDimOnPause ?? true,
+    backdropNoise: initialSettings.backdropNoise ?? false,
     developerMode: initialSettings.developerMode ?? false,
     developerConfig: normalizeDeveloperConfig(initialSettings.developerConfig),
     waveVisualStyle: initialSettings.waveVisualStyle,
@@ -6573,6 +6583,11 @@ export const useAppStore = create<AppStore>((set, get) => {
 
     setBackdropDimOnPause: (backdropDimOnPause) => {
       set({ backdropDimOnPause });
+      persistCurrentSettings();
+    },
+
+    setBackdropNoise: (backdropNoise) => {
+      set({ backdropNoise });
       persistCurrentSettings();
     },
 

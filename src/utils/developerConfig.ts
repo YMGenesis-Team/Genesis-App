@@ -2,6 +2,11 @@ export interface LiquidChromeShaderConfig {
   scale: number;
   warpDepth: number;
   warpBassBoost: number;
+  bandCenter: number;
+  bandWidth: number;
+  glowWidth: number;
+  coreWhite: number;
+  colorMixScale: number;
   driftSpeedX: number;
   driftSpeedY: number;
   warpDriftAmp: number;
@@ -12,8 +17,7 @@ export interface LiquidChromeShaderConfig {
   bassWeight: number;
   accentMin: number;
   accentMax: number;
-  contrast: number;
-  sheenStrength: number;
+  noiseStrength: number;
   maxAlpha: number;
 }
 
@@ -57,22 +61,26 @@ export interface DeveloperConfig {
 
 export const DEFAULT_DEVELOPER_CONFIG: DeveloperConfig = {
   liquidChrome: {
-    scale: 2.6,
-    warpDepth: 2.1,
-    warpBassBoost: 0.45,
-    driftSpeedX: 0.11,
-    driftSpeedY: 0.075,
-    warpDriftAmp: 0.28,
-    timeBaseSpeed: 0.38,
-    timeEnergyBoost: 0.9,
-    timeBassBoost: 1.15,
+    scale: 3.2,
+    warpDepth: 1.8,
+    warpBassBoost: 0.4,
+    bandCenter: 0.6,
+    bandWidth: 0.018,
+    glowWidth: 0.075,
+    coreWhite: 0.72,
+    colorMixScale: 0.5,
+    driftSpeedX: 0.09,
+    driftSpeedY: 0.06,
+    warpDriftAmp: 0.25,
+    timeBaseSpeed: 0.32,
+    timeEnergyBoost: 0.85,
+    timeBassBoost: 1.1,
     energyWeight: 0.75,
     bassWeight: 0.55,
-    accentMin: 0.16,
+    accentMin: 0.28,
     accentMax: 1.0,
-    contrast: 1.18,
-    sheenStrength: 0.45,
-    maxAlpha: 0.54,
+    noiseStrength: 0.075,
+    maxAlpha: 0.92,
   },
   coverShader: {
     timeScale: 0.28,
