@@ -959,6 +959,8 @@ interface PersistedSettings {
   titlebarShowPlaybackInfo: boolean;
   titlebarShowVersion: boolean;
   rememberWindowState: boolean;
+  lockWindowInFullscreen: boolean;
+  windowDragLocked?: boolean;
   waveHistoryWindow: number;
   waveNoRepeat: boolean;
   uiScale: UiScaleSettings;
@@ -1378,6 +1380,7 @@ function loadSettings(): PersistedSettings {
     titlebarShowPlaybackInfo: true,
     titlebarShowVersion: true,
     rememberWindowState: true,
+    lockWindowInFullscreen: false,
     waveHistoryWindow: DEFAULT_WAVE_HISTORY_WINDOW,
     waveNoRepeat: false,
     uiScale: DEFAULT_UI_SCALE,
@@ -1524,6 +1527,10 @@ function loadSettings(): PersistedSettings {
         parsed.rememberWindowState !== undefined
           ? Boolean(parsed.rememberWindowState)
           : defaults.rememberWindowState,
+      lockWindowInFullscreen:
+        parsed.lockWindowInFullscreen !== undefined
+          ? Boolean(parsed.lockWindowInFullscreen)
+          : defaults.lockWindowInFullscreen,
       volumeDisplayMode: normalizeVolumeDisplayMode(parsed.volumeDisplayMode),
       volumeCurve: normalizeVolumeCurve(parsed.volumeCurve),
       npFocusDelaySec: normalizeNpFocusDelay(parsed.npFocusDelaySec),
@@ -1847,6 +1854,8 @@ interface AppStore {
   titlebarShowPlaybackInfo: boolean;
   titlebarShowVersion: boolean;
   rememberWindowState: boolean;
+  lockWindowInFullscreen: boolean;
+  windowDragLocked?: boolean;
   waveHistoryWindow: number;
   waveNoRepeat: boolean;
   uiScale: UiScaleSettings;
@@ -2187,6 +2196,8 @@ interface AppStore {
   setTitlebarShowPlaybackInfo: (enabled: boolean) => void;
   setTitlebarShowVersion: (enabled: boolean) => void;
   setRememberWindowState: (enabled: boolean) => void;
+  setLockWindowInFullscreen: (enabled: boolean) => void;
+  setWindowDragLocked: (locked: boolean) => void;
   setDiscordRpcEnabled: (enabled: boolean) => void;
   setDiscordClientId: (clientId: string) => void;
   setDiscordShowButton: (show: boolean) => void;
@@ -4117,6 +4128,7 @@ export const useAppStore = create<AppStore>((set, get) => {
       titlebarShowPlaybackInfo: s.titlebarShowPlaybackInfo,
       titlebarShowVersion: s.titlebarShowVersion,
       rememberWindowState: s.rememberWindowState,
+      lockWindowInFullscreen: s.lockWindowInFullscreen,
       waveHistoryWindow: s.waveHistoryWindow,
       waveNoRepeat: s.waveNoRepeat,
       uiScale: s.uiScale,
@@ -4646,6 +4658,10 @@ export const useAppStore = create<AppStore>((set, get) => {
         typeof saved.rememberWindowState === "boolean"
           ? saved.rememberWindowState
           : cur.rememberWindowState,
+      lockWindowInFullscreen:
+        typeof saved.lockWindowInFullscreen === "boolean"
+          ? saved.lockWindowInFullscreen
+          : cur.lockWindowInFullscreen,
       endlessStream:
         typeof saved.endlessStream === "boolean"
           ? saved.endlessStream
@@ -5887,6 +5903,8 @@ export const useAppStore = create<AppStore>((set, get) => {
     titlebarShowPlaybackInfo: initialSettings.titlebarShowPlaybackInfo ?? true,
     titlebarShowVersion: initialSettings.titlebarShowVersion ?? true,
     rememberWindowState: initialSettings.rememberWindowState ?? true,
+    lockWindowInFullscreen: initialSettings.lockWindowInFullscreen ?? false,
+    windowDragLocked: false,
     waveHistoryWindow: initialSettings.waveHistoryWindow,
     waveNoRepeat: initialSettings.waveNoRepeat,
     uiScale: initialSettings.uiScale,
@@ -7306,6 +7324,15 @@ export const useAppStore = create<AppStore>((set, get) => {
     setRememberWindowState: (rememberWindowState) => {
       set({ rememberWindowState });
       persistCurrentSettings();
+    },
+
+    setLockWindowInFullscreen: (lockWindowInFullscreen) => {
+      set({ lockWindowInFullscreen });
+      persistCurrentSettings();
+    },
+
+    setWindowDragLocked: (windowDragLocked) => {
+      set({ windowDragLocked });
     },
 
     setDiscordRpcEnabled: (discordRpcEnabled) => {

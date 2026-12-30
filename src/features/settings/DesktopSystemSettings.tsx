@@ -23,6 +23,7 @@ export function DesktopSystemSettings({
     titlebarShowPlaybackInfo,
     titlebarShowVersion,
     rememberWindowState,
+    lockWindowInFullscreen,
     winTaskbarCoverPreview,
     discordRpcEnabled,
     discordClientId,
@@ -33,6 +34,7 @@ export function DesktopSystemSettings({
     setTitlebarShowPlaybackInfo,
     setTitlebarShowVersion,
     setRememberWindowState,
+    setLockWindowInFullscreen,
     setWinTaskbarCoverPreview,
     setDiscordRpcEnabled,
     setDiscordClientId,
@@ -140,6 +142,27 @@ export function DesktopSystemSettings({
                 defaultValue: "Версия приложения в тайтлбаре",
               })}
               onChange={setTitlebarShowVersion}
+            />
+          }
+        />
+
+        <SettingsRow
+          id="setting-lock-window-fullscreen"
+          highlighted={highlightedId === "setting-lock-window-fullscreen"}
+          title={t("settings.lock_window_fullscreen", {
+            defaultValue: "Блокировать окно в полном экране",
+          })}
+          description={t("settings.lock_window_fullscreen_desc", {
+            defaultValue:
+              "Запрещает перетаскивание и изменение размера окна, пока оно развёрнуто или в полноэкранном режиме",
+          })}
+          control={
+            <SettingsSwitch
+              checked={lockWindowInFullscreen}
+              label={t("settings.lock_window_fullscreen", {
+                defaultValue: "Блокировать окно в полном экране",
+              })}
+              onChange={setLockWindowInFullscreen}
             />
           }
         />

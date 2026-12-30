@@ -1025,6 +1025,8 @@
     "timeline_style_line": "Line",
     "timeline_style_wave": "Wave",
     "timeline_style_spectrum": "Spectrum",
+    "lock_window_fullscreen": "Lock window in fullscreen",
+    "lock_window_fullscreen_desc": "Prevents dragging or resizing the window while it is maximized or fullscreen",
     "nav_developer": "Developer",
     "rezhim_razrabotchika": "Developer mode",
     "rezhim_razrabotchika_desc": "Shows the Developer tab and floating overlay (F9 / Ctrl+Alt+D) with hidden shader variables and JSON config import/export",

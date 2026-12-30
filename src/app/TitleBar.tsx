@@ -25,6 +25,7 @@ export function TitleBar() {
     historyIndex,
     searchQuery,
     useNativeTitlebar,
+    windowDragLocked,
     titlebarShowPlaybackInfo,
     titlebarShowVersion,
     bootstrap,
@@ -40,6 +41,7 @@ export function TitleBar() {
       historyIndex: s.historyIndex,
       searchQuery: s.searchQuery,
       useNativeTitlebar: s.useNativeTitlebar,
+      windowDragLocked: s.windowDragLocked,
       titlebarShowPlaybackInfo: s.titlebarShowPlaybackInfo,
       titlebarShowVersion: s.titlebarShowVersion,
       bootstrap: s.bootstrap,
@@ -92,7 +94,9 @@ export function TitleBar() {
 
   return (
     <header
-      {...(useNativeTitlebar ? {} : { "data-tauri-drag-region": "" })}
+      {...(!useNativeTitlebar && !windowDragLocked
+        ? { "data-tauri-drag-region": "" }
+        : {})}
       className="relative z-20 flex h-12 shrink-0 items-center justify-between bg-bg/30 px-3 backdrop-blur-md transition-colors duration-500"
     >
       <div className="flex min-w-0 items-center gap-1">

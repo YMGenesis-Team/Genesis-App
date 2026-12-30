@@ -419,6 +419,7 @@ export function NowPlayingOverlay() {
       jamSettings: s.jamSettings,
     })),
   );
+  const windowDragLocked = useAppStore((s) => s.windowDragLocked);
 
   const isMobile = useIsMobile();
   const [rendered, setRendered] = useState(nowPlayingOpen);
@@ -2039,7 +2040,7 @@ export function NowPlayingOverlay() {
           </div>
         ) : (
           <header
-            data-tauri-drag-region
+            {...(windowDragLocked ? {} : { "data-tauri-drag-region": "" })}
             className={`relative z-20 flex h-16 shrink-0 items-center justify-between px-8 transition-[opacity,transform] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
               cinemaIdle
                 ? "pointer-events-none -translate-y-2 opacity-0"
@@ -2056,7 +2057,7 @@ export function NowPlayingOverlay() {
             </button>
 
             <div
-              data-tauri-drag-region
+              {...(windowDragLocked ? {} : { "data-tauri-drag-region": "" })}
               className="flex min-w-0 flex-1 items-center justify-center px-4"
             >
               {sourceBadge && (

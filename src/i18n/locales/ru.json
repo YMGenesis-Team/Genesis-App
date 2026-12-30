@@ -1027,6 +1027,8 @@
     "timeline_style_line": "Полоска",
     "timeline_style_wave": "Волна",
     "timeline_style_spectrum": "Спектр",
+    "lock_window_fullscreen": "Блокировать окно в полном экране",
+    "lock_window_fullscreen_desc": "Запрещает перетаскивание и изменение размера окна, пока оно развёрнуто или в полноэкранном режиме",
     "nav_developer": "Для разработчиков",
     "rezhim_razrabotchika": "Режим разработчика",
     "rezhim_razrabotchika_desc": "Открывает вкладку «Для разработчиков» и плавающее окно (F9 / Ctrl+Alt+D) со скрытыми переменными шейдеров и импортом/экспортом конфига",
