@@ -1,3 +1,9 @@
+# v1.23.0-alpha.3
+## 2026-12-30 — Исправление зависания входа на Linux (Hyprland / Wayland / AMD)
+
+### Исправлено
+- **Зависание входа и Device Flow на Linux**: в `TokenStore` (`ym-storage` `0.1.7`) добавлен таймаут 2 сек на вызовы `keyring` по D-Bus с автоматическим переходом на приватный файл `auth_token` (`0600`); переменная `WEBKIT_DISABLE_DMABUF_RENDERER=1` теперь выставляется на всех Wayland-сессиях (не только NVIDIA) для исправления бесконечной загрузки окна Яндекс ID в WebKitGTK 4.1 на Hyprland + AMD Radeon; в опросе Device Flow (`AuthModal.tsx`) добавлен флаг `inFlight` против наслаивания запросов.
+
 # v1.23.0-alpha.2
 ## 2026-12-29 — Автообновление аддонов, проверка GitHub Releases и ассоциация файлов .gaddon
 
