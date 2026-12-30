@@ -64,6 +64,7 @@ export function AccentAndBackdropModule({
     backdropScope,
     backdropDimOnPause,
     backdropNoise,
+    backdropChromeFill,
     setAccentMode,
     setAccentColorSource,
     setCustomAccentColor,
@@ -72,6 +73,7 @@ export function AccentAndBackdropModule({
     setBackdropScope,
     setBackdropDimOnPause,
     setBackdropNoise,
+    setBackdropChromeFill,
   } = useAppStore(
     useShallow((s) => ({
       accentMode: s.accentMode,
@@ -84,6 +86,7 @@ export function AccentAndBackdropModule({
       backdropScope: s.backdropScope,
       backdropDimOnPause: s.backdropDimOnPause,
       backdropNoise: s.backdropNoise,
+      backdropChromeFill: s.backdropChromeFill,
       setAccentMode: s.setAccentMode,
       setAccentColorSource: s.setAccentColorSource,
       setCustomAccentColor: s.setCustomAccentColor,
@@ -92,6 +95,7 @@ export function AccentAndBackdropModule({
       setBackdropScope: s.setBackdropScope,
       setBackdropDimOnPause: s.setBackdropDimOnPause,
       setBackdropNoise: s.setBackdropNoise,
+      setBackdropChromeFill: s.setBackdropChromeFill,
     })),
   );
 
@@ -228,6 +232,43 @@ export function AccentAndBackdropModule({
                 { id: "np_only", label: t("settings.tolko_seychas_igraet") },
               ]}
             />
+            {backdropStyle === "liquid_chrome" && (
+              <SettingsRow
+                id={domId("setting-backdrop-chrome-fill")}
+                highlighted={!inModal && highlightedId === "setting-backdrop-chrome-fill"}
+                title={t("settings.backdrop_chrome_fill", {
+                  defaultValue: "Заполнение внутри",
+                })}
+                description={t("settings.backdrop_chrome_fill_desc", {
+                  defaultValue:
+                    "Заполняет внутреннюю область контуров жидкого хрома акцентным цветом",
+                })}
+                control={
+                  <div className="flex items-center gap-3">
+                    <input
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.05}
+                      value={backdropChromeFill}
+                      aria-label={t("settings.backdrop_chrome_fill", {
+                        defaultValue: "Заполнение внутри",
+                      })}
+                      onChange={(e) => {
+                        const next = Number(e.target.value);
+                        if (Number.isFinite(next)) {
+                          setBackdropChromeFill(next);
+                        }
+                      }}
+                      className="h-1.5 w-28 cursor-pointer accent-accent sm:w-36"
+                    />
+                    <span className="w-10 text-right font-mono text-xs text-fg/80">
+                      {Math.round(backdropChromeFill * 100)}%
+                    </span>
+                  </div>
+                }
+              />
+            )}
             {(backdropStyle === "shader" || backdropStyle === "liquid_chrome") && (
               <SettingsRow
                 id={domId("setting-backdrop-noise")}

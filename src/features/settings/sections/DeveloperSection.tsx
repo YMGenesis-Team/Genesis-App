@@ -170,14 +170,6 @@ export const LIQUID_CHROME_FIELDS: SliderFieldDef<"liquidChrome">[] = [
     step: 0.05,
   },
   {
-    key: "innerFill",
-    label: "Заполнение внутри",
-    description: "Мягкая заливка пространства внутри контурных пятен",
-    min: 0,
-    max: 1,
-    step: 0.02,
-  },
-  {
     key: "ambientTint",
     label: "Акцентный оттенок фона",
     description: "Лёгкое подмешивание акцентного цвета в тёмный фон",
