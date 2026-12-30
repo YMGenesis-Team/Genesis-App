@@ -1043,6 +1043,44 @@ fn clear_token_in_dir(dir: &Path) -> Result<(), StorageError> {
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
+enum KeyringOutcome<T> {
+    Ok(T),
+    NoEntry,
+    Err(String),
+}
+
+#[cfg(target_os = "linux")]
+fn run_keyring_with_timeout<T, F>(op: F) -> KeyringOutcome<T>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, keyring::Error> + Send + 'static,
+{
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
+
+    static KEYRING_TIMED_OUT: AtomicBool = AtomicBool::new(false);
+
+    if KEYRING_TIMED_OUT.load(Ordering::Acquire) {
+        return KeyringOutcome::Err("keyring previously timed out".to_string());
+    }
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(op());
+    });
+
+    match rx.recv_timeout(Duration::from_secs(2)) {
+        Ok(Ok(val)) => KeyringOutcome::Ok(val),
+        Ok(Err(keyring::Error::NoEntry)) => KeyringOutcome::NoEntry,
+        Ok(Err(err)) => KeyringOutcome::Err(err.to_string()),
+        Err(_) => {
+            KEYRING_TIMED_OUT.store(true, Ordering::Release);
+            KeyringOutcome::Err("keyring timed out after 2s".to_string())
+        }
+    }
+}
+
 /// Secure OAuth token store backed by OS Credential Manager / Keychain on Desktop
 /// with automatic fallback to a private app-data file (`0600` on Unix) when the OS
 /// keyring service is unavailable (e.g. Linux without `org.freedesktop.secrets`).
@@ -1053,7 +1091,92 @@ impl TokenStore {
         let _ = TOKEN_STORAGE_DIR.set(app_data_dir.to_path_buf());
     }
 
-    #[cfg(not(target_os = "android"))]
+    #[cfg(target_os = "linux")]
+    pub fn save_token(token: &str) -> Result<(), StorageError> {
+        let token_owned = token.to_string();
+        match run_keyring_with_timeout(move || {
+            keyring::Entry::new(KEYRING_SERVICE, KEYRING_ACCOUNT)
+                .and_then(|entry| entry.set_password(&token_owned))
+        }) {
+            KeyringOutcome::Ok(()) => {
+                if let Some(dir) = TOKEN_STORAGE_DIR.get() {
+                    let _ = clear_token_in_dir(dir);
+                }
+                Ok(())
+            }
+            KeyringOutcome::NoEntry | KeyringOutcome::Err(_) => {
+                if let Some(dir) = TOKEN_STORAGE_DIR.get() {
+                    tracing::warn!(
+                        "Linux keyring unavailable or timed out; falling back to private token file"
+                    );
+                    save_token_in_dir(dir, token)
+                } else {
+                    Err(StorageError::Keyring(
+                        "Linux keyring unavailable and fallback directory is not initialized"
+                            .to_string(),
+                    ))
+                }
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn load_token() -> Result<Option<String>, StorageError> {
+        match run_keyring_with_timeout(|| {
+            keyring::Entry::new(KEYRING_SERVICE, KEYRING_ACCOUNT)
+                .and_then(|entry| entry.get_password())
+        }) {
+            KeyringOutcome::Ok(pw) if !pw.is_empty() => Ok(Some(pw)),
+            KeyringOutcome::Ok(_) | KeyringOutcome::NoEntry => {
+                if let Some(dir) = TOKEN_STORAGE_DIR.get() {
+                    load_token_from_dir(dir)
+                } else {
+                    Ok(None)
+                }
+            }
+            KeyringOutcome::Err(err) => {
+                if let Some(dir) = TOKEN_STORAGE_DIR.get() {
+                    tracing::warn!(
+                        "Linux keyring unavailable or timed out ({err}); falling back to private token file"
+                    );
+                    load_token_from_dir(dir)
+                } else {
+                    Err(StorageError::Keyring(err))
+                }
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn clear_token() -> Result<(), StorageError> {
+        let mut keyring_err: Option<String> = None;
+        match run_keyring_with_timeout(|| {
+            keyring::Entry::new(KEYRING_SERVICE, KEYRING_ACCOUNT)
+                .and_then(|entry| entry.delete_credential())
+        }) {
+            KeyringOutcome::Ok(()) | KeyringOutcome::NoEntry => {}
+            KeyringOutcome::Err(err) => {
+                if TOKEN_STORAGE_DIR.get().is_some() {
+                    tracing::warn!(
+                        "Linux keyring unavailable while clearing token ({err}); clearing fallback file"
+                    );
+                } else {
+                    keyring_err = Some(err);
+                }
+            }
+        }
+
+        if let Some(dir) = TOKEN_STORAGE_DIR.get() {
+            clear_token_in_dir(dir)?;
+        }
+
+        if let Some(err) = keyring_err {
+            return Err(StorageError::Keyring(err));
+        }
+        Ok(())
+    }
+
+    #[cfg(all(not(target_os = "android"), not(target_os = "linux")))]
     pub fn save_token(token: &str) -> Result<(), StorageError> {
         let keyring_res = keyring::Entry::new(KEYRING_SERVICE, KEYRING_ACCOUNT)
             .and_then(|entry| entry.set_password(token));
@@ -1078,7 +1201,7 @@ impl TokenStore {
         }
     }
 
-    #[cfg(not(target_os = "android"))]
+    #[cfg(all(not(target_os = "android"), not(target_os = "linux")))]
     pub fn load_token() -> Result<Option<String>, StorageError> {
         let keyring_res = keyring::Entry::new(KEYRING_SERVICE, KEYRING_ACCOUNT)
             .and_then(|entry| entry.get_password());
@@ -1105,7 +1228,7 @@ impl TokenStore {
         }
     }
 
-    #[cfg(not(target_os = "android"))]
+    #[cfg(all(not(target_os = "android"), not(target_os = "linux")))]
     pub fn clear_token() -> Result<(), StorageError> {
         let keyring_res = keyring::Entry::new(KEYRING_SERVICE, KEYRING_ACCOUNT)
             .and_then(|entry| entry.delete_credential());
