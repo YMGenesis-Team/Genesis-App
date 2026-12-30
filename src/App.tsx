@@ -17,6 +17,7 @@ import { MobileShell } from "./app/MobileShell";
 import { audioEngine } from "./audio/audioEngine";
 import { HotkeyHud } from "./features/player/HotkeyHud";
 import { ModularSettingsModal } from "./features/settings/ModularSettingsModal";
+import { DeveloperOverlay } from "./features/settings/DeveloperOverlay";
 import { AddonModalHost } from "./addons/components/AddonModalHost";
 import { AddonToastHost } from "./addons/components/AddonToastHost";
 import { addonRuntime } from "./addons/addonRuntime";
@@ -43,11 +44,13 @@ declare global {
   interface Window {
     AndroidLinks?: {
       consumePendingUrl?: () => string | null;
+      consumePendingGaddonBase64?: () => string | null;
     };
     AndroidUpdater?: {
       installApk?: (apkPath: string) => boolean;
     };
     __genesisOpenExternalUrl?: (url: string) => void;
+    __genesisOpenGaddonBase64?: (base64Data: string) => void;
     __genesisRemoteVolumeStep?: (delta: number) => void;
     __genesisForegroundReconcile?: () => void;
     __genesisPowerStateChanged?: (json: string) => void;
@@ -71,6 +74,8 @@ export function App() {
     closeToTray,
     useNativeTitlebar,
     rememberWindowState,
+    lockWindowInFullscreen,
+    setWindowDragLocked,
     discordRpcEnabled,
     discordClientId,
     discordShowButton,
@@ -110,6 +115,8 @@ export function App() {
       closeToTray: s.closeToTray,
       useNativeTitlebar: s.useNativeTitlebar,
       rememberWindowState: s.rememberWindowState,
+      lockWindowInFullscreen: s.lockWindowInFullscreen,
+      setWindowDragLocked: s.setWindowDragLocked,
       discordRpcEnabled: s.discordRpcEnabled,
       discordClientId: s.discordClientId,
       discordShowButton: s.discordShowButton,
@@ -161,7 +168,21 @@ export function App() {
 
   useEffect(() => {
     if (!bootstrap || !isTauriRuntime()) return;
-    void addonRuntime.init();
+    void addonRuntime.init().then(async () => {
+      try {
+        const pendingFiles = await tauriApi.addonTakePendingOpenFiles();
+        for (const filePath of pendingFiles) {
+          await addonRuntime.installFromFile(filePath, true);
+        }
+      } catch {
+        // ignore pending open files error on startup
+      }
+      const pendingGaddonB64 =
+        window.AndroidLinks?.consumePendingGaddonBase64?.();
+      if (pendingGaddonB64) {
+        await addonRuntime.installFromBase64Package(pendingGaddonB64);
+      }
+    });
   }, [bootstrap]);
 
   useEffect(() => {
@@ -318,6 +339,11 @@ export function App() {
       void openYandexMusicUrl(trimmed);
     };
     window.__genesisOpenExternalUrl = handleExternalUrl;
+    window.__genesisOpenGaddonBase64 = (base64Data: string) => {
+      if (typeof base64Data === "string" && base64Data.trim()) {
+        void addonRuntime.installFromBase64Package(base64Data);
+      }
+    };
     window.__genesisWidgetCommand = (rawJson: string) => {
       void handleWidgetCommand(rawJson);
     };
@@ -626,6 +652,15 @@ export function App() {
       },
     );
 
+    const unlistenOpenGaddonPromise = listen<string>(
+      "genesis-open-gaddon",
+      (event) => {
+        if (typeof event.payload === "string" && event.payload.trim()) {
+          void addonRuntime.installFromFile(event.payload, true);
+        }
+      },
+    );
+
     return () => {
       disposed = true;
       clearAuthRecovery();
@@ -636,6 +671,7 @@ export function App() {
       window.removeEventListener("genesis:foreground-reconcile", runForegroundReconcile);
       delete window.__genesisForegroundReconcile;
       delete window.__genesisOpenExternalUrl;
+      delete window.__genesisOpenGaddonBase64;
       delete window.__genesisWidgetCommand;
       delete window.__genesisSettingsBackupRestored;
       unlistenPromise.then((unlisten) => unlisten());
@@ -648,6 +684,7 @@ export function App() {
       unlistenTrayPromise.then((unlisten) => unlisten());
       unlistenWindowVisPromise.then((unlisten) => unlisten());
       unlistenDeepLinkPromise.then((unlisten) => unlisten());
+      unlistenOpenGaddonPromise.then((unlisten) => unlisten());
     };
   }, [
     setBootstrap,
@@ -979,6 +1016,51 @@ export function App() {
     dislikedIds,
   ]);
 
+  // Lock window drag & resize when maximized/fullscreen if enabled
+  useEffect(() => {
+    if (!isTauriRuntime() || bootstrap?.platform === "android") return;
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+
+    const syncLock = async () => {
+      try {
+        const { getCurrentWindow } = await import("@tauri-apps/api/window");
+        const win = getCurrentWindow();
+        if (!lockWindowInFullscreen) {
+          if (!disposed) setWindowDragLocked(false);
+          await win.setResizable(true);
+          return;
+        }
+        const [maximized, fullscreen] = await Promise.all([
+          win.isMaximized(),
+          win.isFullscreen(),
+        ]);
+        const locked = maximized || fullscreen;
+        if (!disposed) setWindowDragLocked(locked);
+        await win.setResizable(!locked);
+      } catch {
+        // ignore window API failures in non-desktop environments
+      }
+    };
+
+    void syncLock();
+
+    if (lockWindowInFullscreen) {
+      void import("@tauri-apps/api/window")
+        .then(({ getCurrentWindow }) => getCurrentWindow().onResized(() => void syncLock()))
+        .then((fn) => {
+          if (disposed) fn();
+          else unlisten = fn;
+        })
+        .catch(() => {});
+    }
+
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [bootstrap?.platform, lockWindowInFullscreen, setWindowDragLocked]);
+
   // Sleep Timer countdown checker
   useEffect(() => {
     if (sleepTimerMode !== "countdown" || !sleepTimerEndsAt) return;
@@ -1002,6 +1084,7 @@ export function App() {
       {isMobile ? <MobileShell /> : <DesktopShell />}
       <HotkeyHud />
       <ModularSettingsModal />
+      <DeveloperOverlay />
       <AddonToastHost />
       <AddonModalHost />
     </>

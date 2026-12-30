@@ -156,6 +156,62 @@ class MediaPlaybackService : MediaBrowserService() {
       return obj.toString()
     }
 
+    fun getNativeQueueSnapshotJson(): String {
+      val svc = activeRef?.get()
+      if (svc == null || svc.isDestroyed) {
+        return JSONObject().put("hasMedia", false).toString()
+      }
+      val queueSnap = svc.nativeQueue
+      val playing = svc.curPlaying
+      val mediaCount = svc.curMediaItemCount
+      val trackId = svc.nativeTrackId
+      val queueIdx = svc.nativeQueueIndex
+      val repeatMode = svc.nativeRepeatMode
+      val curUrl = svc.currentMediaUrl
+      val hasMedia = playing || mediaCount > 0 || trackId.isNotEmpty() || queueSnap.isNotEmpty()
+
+      val queueArr = JSONArray()
+      for (item in queueSnap) {
+        queueArr.put(
+          JSONObject()
+            .put("trackId", item.trackId)
+            .put("streamUrl", item.streamUrl)
+            .put("title", item.title)
+            .put("artist", item.artist)
+            .put("album", item.album)
+            .put("coverUrl", item.coverUrl)
+            .put("durationMs", item.durationMs)
+            .put("isLiked", item.isLiked)
+            .put("isDisliked", item.isDisliked)
+        )
+      }
+
+      val obj = JSONObject()
+        .put("hasMedia", hasMedia)
+        .put("trackId", trackId)
+        .put("queueIndex", queueIdx)
+        .put("repeatMode", repeatMode)
+        .put("queue", queueArr)
+
+      if (trackId.isNotEmpty() || curUrl.isNotEmpty()) {
+        obj.put(
+          "current",
+          JSONObject()
+            .put("trackId", trackId)
+            .put("streamUrl", curUrl)
+            .put("title", svc.curTitle)
+            .put("artist", svc.curArtist)
+            .put("album", svc.curAlbum)
+            .put("coverUrl", svc.curCoverUrl)
+            .put("durationMs", svc.curDurationMs)
+            .put("isLiked", svc.curLiked)
+            .put("isDisliked", svc.curDisliked)
+        )
+      }
+
+      return obj.toString()
+    }
+
     fun startOrDispatch(context: Context, intent: Intent) {
       val svc = activeRef?.get()
       if (svc != null && !svc.isDestroyed) {
@@ -424,9 +480,11 @@ class MediaPlaybackService : MediaBrowserService() {
     val isDisliked: Boolean,
   )
 
+  @Volatile
   private var nativeQueue: List<NativeQueueItem> = emptyList()
   @Volatile
   private var nativeQueueIndex: Int = -1
+  @Volatile
   private var nativeRepeatMode: String = "off"
   @Volatile
   private var nativeTrackId: String = ""
@@ -445,9 +503,13 @@ class MediaPlaybackService : MediaBrowserService() {
   private var nativeElapsedTrackId: String = ""
   private var lastWidgetSignature: String = ""
 
+  @Volatile
   private var curTitle: String = "Genesis"
+  @Volatile
   private var curArtist: String = ""
+  @Volatile
   private var curAlbum: String = ""
+  @Volatile
   private var curCoverUrl: String = ""
   private var curBitmap: Bitmap? = null
   @Volatile
@@ -461,8 +523,11 @@ class MediaPlaybackService : MediaBrowserService() {
   @Volatile
   private var curDurationMs: Long = 0L
   private var curPlaybackSpeed: Float = 1.0f
+  @Volatile
   private var curLiked: Boolean = false
+  @Volatile
   private var curDisliked: Boolean = false
+  @Volatile
   private var currentMediaUrl: String = ""
 
   private val bgErrorRetryRunnable = Runnable {
@@ -651,7 +716,22 @@ class MediaPlaybackService : MediaBrowserService() {
           if (MainActivity.isWebViewActiveForJs()) {
             isTransitioningTrack = false
             updateSessionAndNotification()
-            MainActivity.dispatchNativeAudioEvent("ended", "{}")
+            MainActivity.dispatchNativeAudioEventWithAck("ended", "{}") { delivered ->
+              if (
+                !delivered &&
+                !isDestroyed &&
+                !remoteMode &&
+                !remoteModeFlag &&
+                exoPlayer.playbackState == Player.STATE_ENDED
+              ) {
+                if (!advanceNativeQueue(forward = true, fromEnded = true)) {
+                  consumeAndQueueNativeCompletedPlay()
+                  resetNativeElapsed("", false)
+                  isTransitioningTrack = false
+                  updateSessionAndNotification()
+                }
+              }
+            }
           } else if (!advanceNativeQueue(forward = true, fromEnded = true)) {
             consumeAndQueueNativeCompletedPlay()
             resetNativeElapsed("", false)

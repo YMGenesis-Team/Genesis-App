@@ -30,6 +30,7 @@ let nextLogId = 1;
 
 interface AddonStoreState {
   globalEnabled: boolean;
+  autoUpdate: boolean;
   safeMode: boolean;
   safeModeReason: AddonSafeModeReason | null;
   devMode: boolean;
@@ -41,6 +42,7 @@ interface AddonStoreState {
   catalog: AddonCatalogResponse | null;
   catalogLoading: boolean;
   updates: Record<string, AddonUpdateInfo>;
+  updatingAddonIds: Record<string, boolean>;
   checkingUpdates: boolean;
   runtimeStatus: Record<string, AddonRuntimeStatus>;
   runtimeErrors: Record<string, string | undefined>;
@@ -61,9 +63,11 @@ interface AddonStoreState {
   shellConfig: AddonShellConfig | null;
   toasts: AddonToastItem[];
   activeModal: AddonModalRequest | null;
+  pendingPermissionAddon: InstalledAddon | null;
 
   setListData: (data: {
     globalEnabled: boolean;
+    autoUpdate?: boolean;
     safeMode?: boolean;
     safeModeReason?: AddonSafeModeReason | null;
     devMode?: boolean;
@@ -78,6 +82,8 @@ interface AddonStoreState {
   setCatalogLoading: (loading: boolean) => void;
   setUpdates: (updates: AddonUpdateInfo[]) => void;
   removeUpdate: (addonId: string) => void;
+  markUpdateRequiresApproval: (addonId: string) => void;
+  setAddonUpdating: (addonId: string, updating: boolean) => void;
   setCheckingUpdates: (checking: boolean) => void;
   setAddonStatus: (
     addonId: string,
@@ -132,12 +138,14 @@ interface AddonStoreState {
   pushToast: (toast: Omit<AddonToastItem, "id" | "createdAt">) => string;
   dismissToast: (id: string) => void;
   setActiveModal: (modal: AddonModalRequest | null) => void;
+  setPendingPermissionAddon: (addon: InstalledAddon | null) => void;
   addServerInfo: (addonId: string, info: AddonServerInfo) => void;
   removeServerInfo: (addonId: string, serverId: string) => void;
 }
 
 export const useAddonStore = create<AddonStoreState>((set) => ({
   globalEnabled: true,
+  autoUpdate: true,
   safeMode: false,
   safeModeReason: null,
   devMode: false,
@@ -149,6 +157,7 @@ export const useAddonStore = create<AddonStoreState>((set) => ({
   catalog: null,
   catalogLoading: false,
   updates: {},
+  updatingAddonIds: {},
   checkingUpdates: false,
   runtimeStatus: {},
   runtimeErrors: {},
@@ -169,10 +178,12 @@ export const useAddonStore = create<AddonStoreState>((set) => ({
   shellConfig: null,
   toasts: [],
   activeModal: null,
+  pendingPermissionAddon: null,
 
   setListData: (data) =>
     set({
       globalEnabled: data.globalEnabled,
+      autoUpdate: data.autoUpdate ?? true,
       safeMode: Boolean(data.safeMode),
       safeModeReason: data.safeModeReason ?? null,
       devMode: Boolean(data.devMode),
@@ -199,6 +210,24 @@ export const useAddonStore = create<AddonStoreState>((set) => ({
       const next = { ...s.updates };
       delete next[addonId];
       return { updates: next };
+    }),
+  markUpdateRequiresApproval: (addonId) =>
+    set((s) => {
+      const existing = s.updates[addonId];
+      if (!existing || existing.requiresPermissionApproval) return s;
+      return {
+        updates: {
+          ...s.updates,
+          [addonId]: { ...existing, requiresPermissionApproval: true },
+        },
+      };
+    }),
+  setAddonUpdating: (addonId, updating) =>
+    set((s) => {
+      const next = { ...s.updatingAddonIds };
+      if (updating) next[addonId] = true;
+      else delete next[addonId];
+      return { updatingAddonIds: next };
     }),
   setCheckingUpdates: (checkingUpdates) => set({ checkingUpdates }),
 
@@ -530,4 +559,6 @@ export const useAddonStore = create<AddonStoreState>((set) => ({
     })),
 
   setActiveModal: (activeModal) => set({ activeModal }),
+  setPendingPermissionAddon: (pendingPermissionAddon) =>
+    set({ pendingPermissionAddon }),
 }));

@@ -28,6 +28,7 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.provider.Settings
 import android.util.Base64
 import android.view.HapticFeedbackConstants
@@ -118,6 +119,33 @@ class MainActivity : TauriActivity() {
       }
     }
 
+    fun dispatchNativeAudioEventWithAck(
+      eventType: String,
+      jsonPayload: String,
+      onResult: (Boolean) -> Unit
+    ) {
+      if (!isWebViewActiveForJs()) {
+        onResult(false)
+        return
+      }
+      val act = instanceRef?.get() ?: run {
+        onResult(false)
+        return
+      }
+      act.runOnUiThread {
+        val wv = act.mainWebView
+        if (wv == null || act.isDestroyed || act.isFinishing) {
+          onResult(false)
+          return@runOnUiThread
+        }
+        wv.evaluateJavascript(
+          "(function(){try{if(typeof window.__genesisNativeAudioEvent==='function'){window.__genesisNativeAudioEvent('$eventType', $jsonPayload);return true;}}catch(e){}return false;})()"
+        ) { res ->
+          onResult(res == "true")
+        }
+      }
+    }
+
     fun dispatchNativeAudioEventWakeIfAlive(eventType: String, jsonPayload: String): Boolean {
       val act = instanceRef?.get() ?: return false
       if (act.isDestroyed || act.isFinishing) return false
@@ -154,6 +182,9 @@ class MainActivity : TauriActivity() {
 
   @Volatile
   private var pendingDeepLinkUrl: String? = null
+
+  @Volatile
+  private var pendingGaddonBase64: String? = null
 
   @Volatile
   private var pendingWidgetCommand: String? = null
@@ -365,7 +396,93 @@ class MainActivity : TauriActivity() {
     return super.dispatchKeyEvent(event)
   }
 
+  private fun queryUriDisplayName(uri: Uri): String? {
+    return try {
+      if (uri.scheme.equals("content", ignoreCase = true)) {
+        contentResolver.query(
+          uri,
+          arrayOf(OpenableColumns.DISPLAY_NAME),
+          null,
+          null,
+          null
+        )?.use { cursor ->
+          if (cursor.moveToFirst()) {
+            val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (idx >= 0) return cursor.getString(idx)
+          }
+        }
+      }
+      uri.lastPathSegment
+    } catch (_: Exception) {
+      uri.lastPathSegment
+    }
+  }
+
+  private fun captureGaddonIntent(intent: Intent?): Boolean {
+    if (intent?.action != Intent.ACTION_VIEW) return false
+    val uri = intent.data ?: return false
+    val scheme = uri.scheme?.lowercase() ?: return false
+    if (scheme != "content" && scheme != "file") return false
+    val displayName = queryUriDisplayName(uri)?.trim().orEmpty()
+    val pathStr = uri.path?.trim().orEmpty()
+    if (
+      !displayName.lowercase().endsWith(".gaddon") &&
+      !pathStr.lowercase().endsWith(".gaddon")
+    ) {
+      return false
+    }
+    return try {
+      val maxBytes = 20 * 1024 * 1024
+      val bytes = contentResolver.openInputStream(uri)?.use { stream ->
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        var total = 0
+        while (true) {
+          val n = stream.read(buf)
+          if (n <= 0) break
+          total += n
+          if (total > maxBytes) return false
+          out.write(buf, 0, n)
+        }
+        out.toByteArray()
+      } ?: return false
+      if (bytes.isEmpty()) return false
+
+      // Delete source .gaddon file after reading so it does not clutter storage
+      try {
+        if (scheme == "file") {
+          uri.path?.let { File(it).delete() }
+        } else {
+          contentResolver.delete(uri, null, null)
+        }
+      } catch (_: Exception) {
+      }
+
+      val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+      pendingGaddonBase64 = b64
+      val wv = mainWebView
+      if (wv != null) {
+        val quoted = org.json.JSONObject.quote(b64)
+        runOnUiThread {
+          wv.evaluateJavascript(
+            "(function(){try{if(typeof window.__genesisOpenGaddonBase64==='function'){window.__genesisOpenGaddonBase64($quoted);return true;}}catch(e){}return false;})()"
+          ) { result ->
+            if (result == "true" && pendingGaddonBase64 == b64) {
+              pendingGaddonBase64 = null
+            }
+          }
+        }
+      }
+      true
+    } catch (_: Exception) {
+      false
+    }
+  }
+
   private fun captureDeepLink(intent: Intent?) {
+    if (captureGaddonIntent(intent)) {
+      return
+    }
     val raw = intent?.dataString?.trim()
     if (
       !raw.isNullOrEmpty() && (
@@ -885,6 +1002,13 @@ class MainActivity : TauriActivity() {
       pendingDeepLinkUrl = null
       return url
     }
+
+    @JavascriptInterface
+    fun consumePendingGaddonBase64(): String? {
+      val data = pendingGaddonBase64
+      pendingGaddonBase64 = null
+      return data
+    }
   }
 
   inner class AndroidAuthBridge {
@@ -1093,6 +1217,11 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun getPlaybackSnapshot(consumeChanged: Boolean): String {
       return MediaPlaybackService.getPlaybackSnapshotJson(consumeChanged)
+    }
+
+    @JavascriptInterface
+    fun getNativeQueueSnapshot(): String {
+      return MediaPlaybackService.getNativeQueueSnapshotJson()
     }
 
     @JavascriptInterface

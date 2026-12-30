@@ -1,11 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { Play, StationIcon } from "../../icons";
 import { isTauriRuntime, tauriApi, type AlbumSummary } from "../../api/tauriApi";
-import { WaveIcon } from "../../components/GenesisIcons";
 import { useAppStore, type ForYouSectionId } from "../../store/appStore";
 import { ALBUM_GRID, AlbumCard, PlaylistCard } from "../common/Cards";
 import { PageHeader } from "../common/Section";
+import { DiscoveryStationCard } from "./DiscoveryStationCard";
 import { TrackList } from "../tracks/TrackList";
 import { useTranslation } from "react-i18next";
 
@@ -123,41 +122,13 @@ export function ForYouSectionView({ section }: { section: ForYouSectionId }) {
             ))}
           </div>
 
-          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {stations.map((st) => (
-              <button
+              <DiscoveryStationCard
                 key={st.id}
+                station={st}
                 onClick={() => void startStationWave(st.id, st.name)}
-                style={{
-                  background: st.bgColor
-                    ? `linear-gradient(135deg, ${st.bgColor}cc, ${st.bgColor}44)`
-                    : undefined,
-                }}
-                className="group relative flex h-24 flex-col justify-between overflow-hidden rounded-2xl bg-surface p-4 text-left shadow-md transition-transform hover:scale-[1.02]"
-              >
-                <div className="text-xs font-medium text-fg/75">
-                  {st.subtitle}
-                </div>
-                <div className="flex items-center gap-2">
-                  <Play size={14} weight="fill" className="shrink-0 text-fg" />
-                  <span className="truncate font-display text-sm font-bold text-fg">
-                    {st.name}
-                  </span>
-                </div>
-                <StationIcon
-                  stationId={st.id}
-                  fallbackUrl={st.iconUrl}
-                  size={44}
-                  className="pointer-events-none absolute -bottom-2 -right-2 text-fg/25 opacity-80 transition-transform group-hover:scale-110"
-                  fallback={
-                    <WaveIcon
-                      size={44}
-                      weight="duotone"
-                      className="pointer-events-none absolute -bottom-2 -right-2 text-fg/15 transition-transform group-hover:scale-110"
-                    />
-                  }
-                />
-              </button>
+              />
             ))}
           </div>
         </div>

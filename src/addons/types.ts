@@ -129,6 +129,7 @@ export interface AddonBootStartResponse {
 
 export interface AddonListResponse {
   globalEnabled: boolean;
+  autoUpdate?: boolean;
   safeMode?: boolean;
   safeModeReason?: AddonSafeModeReason | null;
   devMode?: boolean;
@@ -182,6 +183,19 @@ export interface AddonUpdateInfo {
   sha256?: string | null;
   registryUrl?: string | null;
   notes?: string | null;
+  requiresPermissionApproval?: boolean;
+}
+
+export interface AddonAutoInstallResult {
+  status:
+    | "updated"
+    | "already_up_to_date"
+    | "needs_permission_approval"
+    | "incompatible"
+    | "uninstalled"
+    | string;
+  addon?: InstalledAddon | null;
+  reason?: string | null;
 }
 
 export interface AddonPackResult {

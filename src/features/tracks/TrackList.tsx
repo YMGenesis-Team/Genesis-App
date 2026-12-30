@@ -358,6 +358,7 @@ export function TrackList({
                       </MarqueeText>
                       {track.explicit && (
                         <span
+                          data-genesis-explicit-badge=""
                           title={t("tracks.nenormativnaya_leksika_explicit")}
                           className="inline-flex h-[15px] min-w-[15px] shrink-0 items-center justify-center rounded-[3px] bg-fg/15 px-1 text-[9px] font-extrabold leading-none text-muted"
                         >
@@ -379,11 +380,16 @@ export function TrackList({
                           className="shrink-0 animate-spin text-accent"
                         />
                       ) : isOffline ? (
-                        <ArrowDown
-                          size={14}
-                          weight="bold"
-                          className="shrink-0 text-accent"
-                        />
+                        <span
+                          data-genesis-track-downloaded=""
+                          className="inline-flex shrink-0 items-center"
+                        >
+                          <ArrowDown
+                            size={14}
+                            weight="bold"
+                            className="shrink-0 text-accent"
+                          />
+                        </span>
                       ) : null}
                     </div>
                     <MarqueeText
@@ -684,6 +690,7 @@ function MobileSwipeTrackRow({
             </MarqueeText>
             {track.explicit && (
               <span
+                data-genesis-explicit-badge=""
                 title={t("tracks.nenormativnaya_leksika_explicit")}
                 className="inline-flex h-[15px] min-w-[15px] shrink-0 items-center justify-center rounded-[3px] bg-fg/15 px-1 text-[9px] font-extrabold leading-none text-muted"
               >
@@ -707,11 +714,16 @@ function MobileSwipeTrackRow({
                 className="shrink-0 animate-spin text-accent"
               />
             ) : isOffline ? (
-              <ArrowDown
-                size={13}
-                weight="bold"
-                className="shrink-0 text-accent"
-              />
+              <span
+                data-genesis-track-downloaded=""
+                className="inline-flex shrink-0 items-center"
+              >
+                <ArrowDown
+                  size={13}
+                  weight="bold"
+                  className="shrink-0 text-accent"
+                />
+              </span>
             ) : null}
             {liked && (
               <Heart

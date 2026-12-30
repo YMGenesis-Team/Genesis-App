@@ -138,33 +138,53 @@ export function TimelineModule({
   const domId = (id: string) => (noId ? undefined : id);
 
   const {
-    timelineWaveMode,
+    playerBarTimelineStyle,
+    nowPlayingTimelineStyle,
     timelineAccentColor,
-    setTimelineWaveMode,
+    setPlayerBarTimelineStyle,
+    setNowPlayingTimelineStyle,
     setTimelineAccentColor,
   } = useAppStore(
     useShallow((s) => ({
-      timelineWaveMode: s.timelineWaveMode,
+      playerBarTimelineStyle: s.playerBarTimelineStyle,
+      nowPlayingTimelineStyle: s.nowPlayingTimelineStyle,
       timelineAccentColor: s.timelineAccentColor,
-      setTimelineWaveMode: s.setTimelineWaveMode,
+      setPlayerBarTimelineStyle: s.setPlayerBarTimelineStyle,
+      setNowPlayingTimelineStyle: s.setNowPlayingTimelineStyle,
       setTimelineAccentColor: s.setTimelineAccentColor,
     })),
   );
+
+  const timelineOptions = [
+    { id: "line" as const, label: t("settings.timeline_style_line", { defaultValue: "Полоска" }) },
+    { id: "wave" as const, label: t("settings.timeline_style_wave", { defaultValue: "Волна" }) },
+    { id: "spectrum" as const, label: t("settings.timeline_style_spectrum", { defaultValue: "Спектр" }) },
+  ];
 
   return (
     <SettingsGroup title={t("settings.taymlayn", { defaultValue: "Таймлайн" })}>
       <SettingsPickerRow
         id={domId("setting-timeline-wave")}
         highlighted={!noId && highlightedId === "setting-timeline-wave"}
-        title={t("settings.volna_na_taymlayne")}
+        title={t("settings.timeline_style_bar", {
+          defaultValue: "Прогрессбар в нижнем плеере",
+        })}
         columns={3}
-        value={timelineWaveMode}
-        onChange={setTimelineWaveMode}
-        options={[
-          { id: "everywhere", label: t("settings.vezde") },
-          { id: "now_playing", label: t("settings.tolko_v_seychas_igraet") },
-          { id: "off", label: t("settings.vyklyuchena") },
-        ]}
+        value={playerBarTimelineStyle}
+        onChange={setPlayerBarTimelineStyle}
+        options={timelineOptions}
+      />
+
+      <SettingsPickerRow
+        id={domId("setting-timeline-wave-np")}
+        highlighted={!noId && highlightedId === "setting-timeline-wave-np"}
+        title={t("settings.timeline_style_np", {
+          defaultValue: "Прогрессбар в «Сейчас играет»",
+        })}
+        columns={3}
+        value={nowPlayingTimelineStyle}
+        onChange={setNowPlayingTimelineStyle}
+        options={timelineOptions}
       />
 
       <SettingsRow

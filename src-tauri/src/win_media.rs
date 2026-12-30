@@ -1003,10 +1003,184 @@ mod imp {
     }
 }
 
+#[cfg(target_os = "linux")]
+mod linux_imp {
+    use super::{WindowsMediaActionEvent, WindowsMediaUpdate};
+    use souvlaki::{
+        MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, MediaPosition,
+        PlatformConfig, SeekDirection,
+    };
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::mpsc::{self, Sender};
+    use std::sync::{Arc, Mutex, OnceLock};
+    use std::time::Duration;
+    use tauri::{AppHandle, Emitter};
+
+    enum MediaCmd {
+        Update(WindowsMediaUpdate),
+        Shutdown,
+    }
+
+    static TX: OnceLock<Mutex<Option<Sender<MediaCmd>>>> = OnceLock::new();
+
+    fn emit_action(app: &AppHandle, action: &str, seek_sec: Option<f64>) {
+        let _ = app.emit(
+            "windows-media:action",
+            WindowsMediaActionEvent {
+                action: action.to_string(),
+                seek_sec,
+            },
+        );
+    }
+
+    pub fn init(app: &AppHandle) {
+        let lock = TX.get_or_init(|| Mutex::new(None));
+        if let Ok(g) = lock.lock() {
+            if g.is_some() {
+                return;
+            }
+        }
+
+        let (tx, rx) = mpsc::channel::<MediaCmd>();
+        let app_handle = app.clone();
+        let last_pos_ms = Arc::new(AtomicU64::new(0));
+        let last_dur_ms = Arc::new(AtomicU64::new(0));
+
+        let pos_cb = Arc::clone(&last_pos_ms);
+        let dur_cb = Arc::clone(&last_dur_ms);
+
+        let spawned = std::thread::Builder::new()
+            .name("linux-mpris".to_string())
+            .spawn(move || {
+                let config = PlatformConfig {
+                    dbus_name: "app_genesis_yandexmusic",
+                    display_name: "Genesis",
+                    hwnd: None,
+                };
+                let mut controls = match MediaControls::new(config) {
+                    Ok(c) => c,
+                    Err(err) => {
+                        tracing::warn!("Failed to initialize Linux MPRIS2 controls: {err:?}");
+                        return;
+                    }
+                };
+
+                let app_ev = app_handle.clone();
+                if let Err(err) = controls.attach(move |event: MediaControlEvent| match event {
+                    MediaControlEvent::Play => emit_action(&app_ev, "play", None),
+                    MediaControlEvent::Pause => emit_action(&app_ev, "pause", None),
+                    MediaControlEvent::Toggle => emit_action(&app_ev, "play_pause", None),
+                    MediaControlEvent::Stop => emit_action(&app_ev, "stop", None),
+                    MediaControlEvent::Next => emit_action(&app_ev, "next", None),
+                    MediaControlEvent::Previous => emit_action(&app_ev, "prev", None),
+                    MediaControlEvent::SetPosition(MediaPosition(pos)) => {
+                        emit_action(&app_ev, "seek", Some(pos.as_secs_f64()));
+                    }
+                    MediaControlEvent::SeekBy(dir, delta) => {
+                        let cur = pos_cb.load(Ordering::Acquire) as i64;
+                        let dur = dur_cb.load(Ordering::Acquire) as i64;
+                        let d = delta.as_millis() as i64;
+                        let next = match dir {
+                            SeekDirection::Forward => cur.saturating_add(d),
+                            SeekDirection::Backward => cur.saturating_sub(d),
+                        };
+                        let clamped = if dur > 0 {
+                            next.clamp(0, dur)
+                        } else {
+                            next.max(0)
+                        };
+                        emit_action(&app_ev, "seek", Some(clamped as f64 / 1000.0));
+                    }
+                    MediaControlEvent::Raise => {
+                        crate::tray::reveal_main_window(&app_ev);
+                    }
+                    _ => {}
+                }) {
+                    tracing::warn!("Failed to attach Linux MPRIS2 event handler: {err:?}");
+                    return;
+                }
+
+                while let Ok(cmd) = rx.recv() {
+                    match cmd {
+                        MediaCmd::Shutdown => {
+                            let _ = controls.set_playback(MediaPlayback::Stopped);
+                            let _ = controls.detach();
+                            break;
+                        }
+                        MediaCmd::Update(upd) => {
+                            let pos_ms = (upd.position_sec.max(0.0) * 1000.0).round() as u64;
+                            let dur_ms = (upd.duration_sec.max(0.0) * 1000.0).round() as u64;
+                            last_pos_ms.store(pos_ms, Ordering::Release);
+                            last_dur_ms.store(dur_ms, Ordering::Release);
+
+                            if upd.track_id.is_empty() || upd.track_id == "idle" {
+                                let _ = controls.set_playback(MediaPlayback::Stopped);
+                                continue;
+                            }
+
+                            let duration = (upd.duration_sec > 0.0)
+                                .then(|| Duration::from_secs_f64(upd.duration_sec));
+                            let cover_url = upd
+                                .cover_url
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty());
+
+                            let _ = controls.set_metadata(MediaMetadata {
+                                title: Some(&upd.title),
+                                artist: Some(&upd.artist),
+                                album: Some(&upd.album),
+                                cover_url,
+                                duration,
+                            });
+
+                            let progress =
+                                Some(MediaPosition(Duration::from_secs_f64(upd.position_sec.max(0.0))));
+                            let playback = if upd.is_playing {
+                                MediaPlayback::Playing { progress }
+                            } else {
+                                MediaPlayback::Paused { progress }
+                            };
+                            let _ = controls.set_playback(playback);
+                        }
+                    }
+                }
+            });
+
+        if spawned.is_ok() {
+            if let Ok(mut g) = lock.lock() {
+                *g = Some(tx);
+            }
+        }
+    }
+
+    pub fn update(upd: WindowsMediaUpdate) {
+        if let Some(tx) = TX
+            .get()
+            .and_then(|lock| lock.lock().ok())
+            .and_then(|g| g.clone())
+        {
+            let _ = tx.send(MediaCmd::Update(upd));
+        }
+    }
+
+    pub fn shutdown() {
+        if let Some(tx) = TX
+            .get()
+            .and_then(|lock| lock.lock().ok())
+            .and_then(|mut g| g.take())
+        {
+            let _ = tx.send(MediaCmd::Shutdown);
+        }
+    }
+}
+
 pub fn init(app: &AppHandle) {
     #[cfg(target_os = "windows")]
     imp::init(app);
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "linux")]
+    linux_imp::init(app);
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     let _ = app;
 }
 
@@ -1020,6 +1194,8 @@ pub fn update_labels(labels: ThumbLabels) {
 pub fn shutdown() {
     #[cfg(target_os = "windows")]
     imp::shutdown();
+    #[cfg(target_os = "linux")]
+    linux_imp::shutdown();
 }
 
 #[tauri::command]
@@ -1032,7 +1208,12 @@ pub async fn update_windows_media_state(
         let http = state.client.read().await.http().clone();
         imp::update(http, update);
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "linux")]
+    {
+        let _ = state;
+        linux_imp::update(update);
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     {
         let _ = (state, update);
     }

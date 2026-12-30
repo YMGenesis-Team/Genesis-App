@@ -24,7 +24,8 @@ export type SettingsSectionId =
   | "widgets"
   | "hotkeys"
   | "system"
-  | "app";
+  | "app"
+  | "developer";
 
 export type SettingsSubpageId =
   | "smart-pause"
@@ -57,6 +58,8 @@ export function normalizeLegacyTab(tab?: SettingsTabId): SettingsSectionId {
       return "app";
     case "addons":
       return "addons";
+    case "developer":
+      return "developer";
     case "all":
     default:
       return "playback";
@@ -69,6 +72,7 @@ export interface SettingsNavItem {
   group: "main" | "desktop" | "app";
   desktopOnly?: boolean;
   mobileOnly?: boolean;
+  developerOnly?: boolean;
   disabled?: boolean;
   Icon: ComponentType<{
     size?: number;
@@ -140,6 +144,13 @@ export function getSettingsNavItems(t: TFunction): SettingsNavItem[] {
       id: "app",
       label: t("settings.prilozhenie"),
       group: "app",
+      Icon: GearSix,
+    },
+    {
+      id: "developer",
+      label: t("settings.nav_developer", { defaultValue: "Для разработчиков" }),
+      group: "app",
+      developerOnly: true,
       Icon: GearSix,
     },
   ];

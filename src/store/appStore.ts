@@ -40,8 +40,12 @@ import {
   evaluateDriftCorrection,
   shouldPrefetchNextJamTrack,
 } from "../utils/jamSyncEngine";
-import { extractCoverPalette } from "../utils/coverPalette";
+import {
+  clearCoverPaletteCache,
+  extractCoverPalette,
+} from "../utils/coverPalette";
 import { isMobilePlatform } from "../utils/isMobile";
+import { reportAccountLogin } from "../utils/loginStats";
 import { PlaySessionTracker } from "../utils/playSessionTracker";
 import {
   cloneLayoutConfig,
@@ -52,6 +56,11 @@ import {
   type NpCustomLayoutPreset,
 } from "../features/player/npCustomLayout";
 import type { AnimationFpsMode, RenderQuality } from "../utils/animationPerf";
+import {
+  DEFAULT_DEVELOPER_CONFIG,
+  normalizeDeveloperConfig,
+  type DeveloperConfig,
+} from "../utils/developerConfig";
 
 const CACHED_ACCOUNT_KEY = "genesis_cached_account_v1";
 
@@ -86,6 +95,9 @@ function saveCachedAccount(account: AccountStatus | null): void {
     // ignore quota / storage errors
   }
 }
+import {
+  buildRestoredAndroidPlaybackState,
+} from "../utils/androidNativeReconcile";
 import {
   DEFAULT_POWER_DEVICE_STATE,
   computeEffectivePowerSaving,
@@ -259,6 +271,7 @@ export type SettingsTabId =
   | "hotkeys"
   | "system"
   | "app"
+  | "developer"
   | "all"
   | "general"
   | "audio"
@@ -475,6 +488,7 @@ export type CollectionSectionId =
   | "dislikes";
 export type RepeatMode = "off" | "all" | "one";
 export type TimelineWaveMode = "everywhere" | "now_playing" | "off";
+export type TimelineStyle = "line" | "wave" | "spectrum";
 export type PlayerBarStyle = "classic" | "fill";
 export type PlayerFillEdgeEffect = "off" | "cloud";
 export type NowPlayingFocusMode = "standard" | "modern" | "custom";
@@ -523,6 +537,7 @@ export type StartupMode = "paused" | "autoplay" | "none";
 export type YnisonStartupMode = "off" | "follow_remote" | "takeover_local";
 export type BackdropStyle =
   | "shader"
+  | "liquid_chrome"
   | "gradient"
   | "cover_float"
   | "cover_static"
@@ -863,6 +878,8 @@ interface PersistedSettings {
   customAccentSourceLabel: string | null;
   fckCensorEnabled: boolean;
   timelineWaveMode: TimelineWaveMode;
+  playerBarTimelineStyle?: TimelineStyle;
+  nowPlayingTimelineStyle?: TimelineStyle;
   timelineAccentColor: boolean;
   playerBarStyle: PlayerBarStyle;
   playerFillEdgeEffect: PlayerFillEdgeEffect;
@@ -913,6 +930,12 @@ interface PersistedSettings {
   backdropStyle: BackdropStyle;
   backdropScope: BackdropScope;
   backdropDimOnPause: boolean;
+  backdropNoise: boolean;
+  backdropChromeFill: number;
+  backdropChromeSize: number;
+  backdropChromeEdgeGlow: number;
+  developerMode: boolean;
+  developerConfig: DeveloperConfig;
   waveVisualStyle: WaveVisualStyle;
   waveTitleInvert: boolean;
   waveTitleInvertMode: WaveTitleInvertMode;
@@ -937,6 +960,8 @@ interface PersistedSettings {
   titlebarShowPlaybackInfo: boolean;
   titlebarShowVersion: boolean;
   rememberWindowState: boolean;
+  lockWindowInFullscreen: boolean;
+  windowDragLocked?: boolean;
   waveHistoryWindow: number;
   waveNoRepeat: boolean;
   uiScale: UiScaleSettings;
@@ -1269,6 +1294,8 @@ function loadSettings(): PersistedSettings {
     customAccentSourceLabel: null,
     fckCensorEnabled: true,
     timelineWaveMode: mobile ? "now_playing" : "everywhere",
+    playerBarTimelineStyle: mobile ? "line" : "wave",
+    nowPlayingTimelineStyle: "wave",
     timelineAccentColor: true,
     playerBarStyle: "classic",
     playerFillEdgeEffect: "off",
@@ -1324,6 +1351,12 @@ function loadSettings(): PersistedSettings {
     backdropStyle: mobile ? "gradient" : "shader",
     backdropScope: mobile ? "np_only" : "everywhere",
     backdropDimOnPause: true,
+    backdropNoise: false,
+    backdropChromeFill: 0,
+    backdropChromeSize: 0.5,
+    backdropChromeEdgeGlow: 1,
+    developerMode: false,
+    developerConfig: normalizeDeveloperConfig(DEFAULT_DEVELOPER_CONFIG),
     waveVisualStyle: mobile ? "rings" : "orb",
     waveTitleInvert: true,
     waveTitleInvertMode: "difference",
@@ -1348,6 +1381,7 @@ function loadSettings(): PersistedSettings {
     titlebarShowPlaybackInfo: true,
     titlebarShowVersion: true,
     rememberWindowState: true,
+    lockWindowInFullscreen: false,
     waveHistoryWindow: DEFAULT_WAVE_HISTORY_WINDOW,
     waveNoRepeat: false,
     uiScale: DEFAULT_UI_SCALE,
@@ -1494,6 +1528,10 @@ function loadSettings(): PersistedSettings {
         parsed.rememberWindowState !== undefined
           ? Boolean(parsed.rememberWindowState)
           : defaults.rememberWindowState,
+      lockWindowInFullscreen:
+        parsed.lockWindowInFullscreen !== undefined
+          ? Boolean(parsed.lockWindowInFullscreen)
+          : defaults.lockWindowInFullscreen,
       volumeDisplayMode: normalizeVolumeDisplayMode(parsed.volumeDisplayMode),
       volumeCurve: normalizeVolumeCurve(parsed.volumeCurve),
       npFocusDelaySec: normalizeNpFocusDelay(parsed.npFocusDelaySec),
@@ -1731,6 +1769,8 @@ interface AppStore {
   fckCensorEnabled: boolean;
   fckCensorIds: Set<string>;
   timelineWaveMode: TimelineWaveMode;
+  playerBarTimelineStyle: TimelineStyle;
+  nowPlayingTimelineStyle: TimelineStyle;
   timelineAccentColor: boolean;
   playerBarStyle: PlayerBarStyle;
   playerFillEdgeEffect: PlayerFillEdgeEffect;
@@ -1785,6 +1825,12 @@ interface AppStore {
   backdropStyle: BackdropStyle;
   backdropScope: BackdropScope;
   backdropDimOnPause: boolean;
+  backdropNoise: boolean;
+  backdropChromeFill: number;
+  backdropChromeSize: number;
+  backdropChromeEdgeGlow: number;
+  developerMode: boolean;
+  developerConfig: DeveloperConfig;
   waveVisualStyle: WaveVisualStyle;
   waveTitleInvert: boolean;
   waveTitleInvertMode: WaveTitleInvertMode;
@@ -1809,6 +1855,8 @@ interface AppStore {
   titlebarShowPlaybackInfo: boolean;
   titlebarShowVersion: boolean;
   rememberWindowState: boolean;
+  lockWindowInFullscreen: boolean;
+  windowDragLocked?: boolean;
   waveHistoryWindow: number;
   waveNoRepeat: boolean;
   uiScale: UiScaleSettings;
@@ -2005,6 +2053,8 @@ interface AppStore {
   setFckCensorEnabled: (enabled: boolean) => void;
   refreshFckCensorIds: () => Promise<number>;
   setTimelineWaveMode: (mode: TimelineWaveMode) => void;
+  setPlayerBarTimelineStyle: (style: TimelineStyle) => void;
+  setNowPlayingTimelineStyle: (style: TimelineStyle) => void;
   setTimelineAccentColor: (enabled: boolean) => void;
   setPlayerBarStyle: (style: PlayerBarStyle) => void;
   setPlayerFillEdgeEffect: (effect: PlayerFillEdgeEffect) => void;
@@ -2062,6 +2112,17 @@ interface AppStore {
   setBackdropStyle: (style: BackdropStyle) => void;
   setBackdropScope: (scope: BackdropScope) => void;
   setBackdropDimOnPause: (enabled: boolean) => void;
+  setBackdropNoise: (enabled: boolean) => void;
+  setBackdropChromeFill: (val: number) => void;
+  setBackdropChromeSize: (val: number) => void;
+  setBackdropChromeEdgeGlow: (val: number) => void;
+  setDeveloperMode: (enabled: boolean) => void;
+  setDeveloperConfig: (config: DeveloperConfig) => void;
+  patchDeveloperConfig: <K extends keyof DeveloperConfig>(
+    section: K,
+    patch: Partial<DeveloperConfig[K]>,
+  ) => void;
+  resetDeveloperConfig: (section?: keyof DeveloperConfig) => void;
   setWaveVisualStyle: (style: WaveVisualStyle) => void;
   setWaveTitleInvert: (enabled: boolean) => void;
   setWaveTitleInvertMode: (mode: WaveTitleInvertMode) => void;
@@ -2136,6 +2197,8 @@ interface AppStore {
   setTitlebarShowPlaybackInfo: (enabled: boolean) => void;
   setTitlebarShowVersion: (enabled: boolean) => void;
   setRememberWindowState: (enabled: boolean) => void;
+  setLockWindowInFullscreen: (enabled: boolean) => void;
+  setWindowDragLocked: (locked: boolean) => void;
   setDiscordRpcEnabled: (enabled: boolean) => void;
   setDiscordClientId: (clientId: string) => void;
   setDiscordShowButton: (show: boolean) => void;
@@ -3984,6 +4047,8 @@ export const useAppStore = create<AppStore>((set, get) => {
       customAccentSourceLabel: s.customAccentSourceLabel,
       fckCensorEnabled: s.fckCensorEnabled,
       timelineWaveMode: s.timelineWaveMode,
+      playerBarTimelineStyle: s.playerBarTimelineStyle,
+      nowPlayingTimelineStyle: s.nowPlayingTimelineStyle,
       timelineAccentColor: s.timelineAccentColor,
       playerBarStyle: s.playerBarStyle,
       playerFillEdgeEffect: s.playerFillEdgeEffect,
@@ -4034,6 +4099,12 @@ export const useAppStore = create<AppStore>((set, get) => {
       backdropStyle: s.backdropStyle,
       backdropScope: s.backdropScope,
       backdropDimOnPause: s.backdropDimOnPause,
+      backdropNoise: s.backdropNoise,
+      backdropChromeFill: s.backdropChromeFill,
+      backdropChromeSize: s.backdropChromeSize,
+      backdropChromeEdgeGlow: s.backdropChromeEdgeGlow,
+      developerMode: s.developerMode,
+      developerConfig: s.developerConfig,
       waveVisualStyle: s.waveVisualStyle,
       waveTitleInvert: s.waveTitleInvert,
       waveTitleInvertMode: s.waveTitleInvertMode,
@@ -4058,6 +4129,7 @@ export const useAppStore = create<AppStore>((set, get) => {
       titlebarShowPlaybackInfo: s.titlebarShowPlaybackInfo,
       titlebarShowVersion: s.titlebarShowVersion,
       rememberWindowState: s.rememberWindowState,
+      lockWindowInFullscreen: s.lockWindowInFullscreen,
       waveHistoryWindow: s.waveHistoryWindow,
       waveNoRepeat: s.waveNoRepeat,
       uiScale: s.uiScale,
@@ -4140,7 +4212,7 @@ export const useAppStore = create<AppStore>((set, get) => {
     );
 
     if (track.coverUrl) {
-      void extractCoverPalette(track.coverUrl).then((pal) => {
+      void extractCoverPalette(track.coverUrl, get().developerConfig.coverPalette).then((pal) => {
         if (!pal) return;
         const cur = get();
         if (cur.currentTrack.id !== track.id) return;
@@ -4230,6 +4302,22 @@ export const useAppStore = create<AppStore>((set, get) => {
           ? saved.fckCensorEnabled
           : cur.fckCensorEnabled,
       timelineWaveMode: saved.timelineWaveMode ?? cur.timelineWaveMode,
+      playerBarTimelineStyle:
+        saved.playerBarTimelineStyle ??
+        (saved.timelineWaveMode === "everywhere"
+          ? "wave"
+          : saved.timelineWaveMode === "now_playing" ||
+              saved.timelineWaveMode === "off"
+            ? "line"
+            : cur.playerBarTimelineStyle),
+      nowPlayingTimelineStyle:
+        saved.nowPlayingTimelineStyle ??
+        (saved.timelineWaveMode === "off"
+          ? "line"
+          : saved.timelineWaveMode === "everywhere" ||
+              saved.timelineWaveMode === "now_playing"
+            ? "wave"
+            : cur.nowPlayingTimelineStyle),
       timelineAccentColor:
         typeof saved.timelineAccentColor === "boolean"
           ? saved.timelineAccentColor
@@ -4458,6 +4546,32 @@ export const useAppStore = create<AppStore>((set, get) => {
         typeof saved.backdropDimOnPause === "boolean"
           ? saved.backdropDimOnPause
           : cur.backdropDimOnPause,
+      backdropNoise:
+        typeof saved.backdropNoise === "boolean"
+          ? saved.backdropNoise
+          : cur.backdropNoise,
+      backdropChromeFill:
+        typeof saved.backdropChromeFill === "number" &&
+        Number.isFinite(saved.backdropChromeFill)
+          ? Math.max(0, Math.min(1, saved.backdropChromeFill))
+          : cur.backdropChromeFill,
+      backdropChromeSize:
+        typeof saved.backdropChromeSize === "number" &&
+        Number.isFinite(saved.backdropChromeSize)
+          ? Math.max(0, Math.min(1, saved.backdropChromeSize))
+          : cur.backdropChromeSize,
+      backdropChromeEdgeGlow:
+        typeof saved.backdropChromeEdgeGlow === "number" &&
+        Number.isFinite(saved.backdropChromeEdgeGlow)
+          ? Math.max(0, Math.min(1, saved.backdropChromeEdgeGlow))
+          : cur.backdropChromeEdgeGlow,
+      developerMode:
+        typeof saved.developerMode === "boolean"
+          ? saved.developerMode
+          : cur.developerMode,
+      developerConfig: saved.developerConfig
+        ? normalizeDeveloperConfig(saved.developerConfig)
+        : cur.developerConfig,
       waveVisualStyle: saved.waveVisualStyle ?? cur.waveVisualStyle,
       waveTitleInvert:
         typeof saved.waveTitleInvert === "boolean"
@@ -4545,6 +4659,10 @@ export const useAppStore = create<AppStore>((set, get) => {
         typeof saved.rememberWindowState === "boolean"
           ? saved.rememberWindowState
           : cur.rememberWindowState,
+      lockWindowInFullscreen:
+        typeof saved.lockWindowInFullscreen === "boolean"
+          ? saved.lockWindowInFullscreen
+          : cur.lockWindowInFullscreen,
       endlessStream:
         typeof saved.endlessStream === "boolean"
           ? saved.endlessStream
@@ -5658,6 +5776,12 @@ export const useAppStore = create<AppStore>((set, get) => {
     fckCensorEnabled: initialSettings.fckCensorEnabled ?? true,
     fckCensorIds: new Set<string>(),
     timelineWaveMode: initialSettings.timelineWaveMode,
+    playerBarTimelineStyle:
+      initialSettings.playerBarTimelineStyle ??
+      (initialSettings.timelineWaveMode === "everywhere" ? "wave" : "line"),
+    nowPlayingTimelineStyle:
+      initialSettings.nowPlayingTimelineStyle ??
+      (initialSettings.timelineWaveMode === "off" ? "line" : "wave"),
     timelineAccentColor: initialSettings.timelineAccentColor ?? true,
     playerBarStyle: initialSettings.playerBarStyle ?? "classic",
     playerFillEdgeEffect: normalizePlayerFillEdgeEffect(
@@ -5733,6 +5857,24 @@ export const useAppStore = create<AppStore>((set, get) => {
     backdropStyle: initialSettings.backdropStyle,
     backdropScope: initialSettings.backdropScope,
     backdropDimOnPause: initialSettings.backdropDimOnPause ?? true,
+    backdropNoise: initialSettings.backdropNoise ?? false,
+    backdropChromeFill:
+      typeof initialSettings.backdropChromeFill === "number" &&
+      Number.isFinite(initialSettings.backdropChromeFill)
+        ? Math.max(0, Math.min(1, initialSettings.backdropChromeFill))
+        : 0,
+    backdropChromeSize:
+      typeof initialSettings.backdropChromeSize === "number" &&
+      Number.isFinite(initialSettings.backdropChromeSize)
+        ? Math.max(0, Math.min(1, initialSettings.backdropChromeSize))
+        : 0.5,
+    backdropChromeEdgeGlow:
+      typeof initialSettings.backdropChromeEdgeGlow === "number" &&
+      Number.isFinite(initialSettings.backdropChromeEdgeGlow)
+        ? Math.max(0, Math.min(1, initialSettings.backdropChromeEdgeGlow))
+        : 1,
+    developerMode: initialSettings.developerMode ?? false,
+    developerConfig: normalizeDeveloperConfig(initialSettings.developerConfig),
     waveVisualStyle: initialSettings.waveVisualStyle,
     waveTitleInvert: initialSettings.waveTitleInvert ?? true,
     waveTitleInvertMode: initialSettings.waveTitleInvertMode ?? "difference",
@@ -5762,6 +5904,8 @@ export const useAppStore = create<AppStore>((set, get) => {
     titlebarShowPlaybackInfo: initialSettings.titlebarShowPlaybackInfo ?? true,
     titlebarShowVersion: initialSettings.titlebarShowVersion ?? true,
     rememberWindowState: initialSettings.rememberWindowState ?? true,
+    lockWindowInFullscreen: initialSettings.lockWindowInFullscreen ?? false,
+    windowDragLocked: false,
     waveHistoryWindow: initialSettings.waveHistoryWindow,
     waveNoRepeat: initialSettings.waveNoRepeat,
     uiScale: initialSettings.uiScale,
@@ -6071,7 +6215,10 @@ export const useAppStore = create<AppStore>((set, get) => {
           rgbStr = yandexRgb;
         } else if (track.coverUrl) {
           try {
-            const pal = await extractCoverPalette(track.coverUrl);
+            const pal = await extractCoverPalette(
+              track.coverUrl,
+              get().developerConfig.coverPalette,
+            );
             if (pal) {
               rgbStr = `${pal.primary[0]}, ${pal.primary[1]}, ${pal.primary[2]}`;
             }
@@ -6082,7 +6229,10 @@ export const useAppStore = create<AppStore>((set, get) => {
       } else {
         if (track.coverUrl) {
           try {
-            const pal = await extractCoverPalette(track.coverUrl);
+            const pal = await extractCoverPalette(
+              track.coverUrl,
+              get().developerConfig.coverPalette,
+            );
             if (pal) {
               rgbStr = `${pal.primary[0]}, ${pal.primary[1]}, ${pal.primary[2]}`;
             }
@@ -6119,6 +6269,16 @@ export const useAppStore = create<AppStore>((set, get) => {
 
     setTimelineWaveMode: (timelineWaveMode) => {
       set({ timelineWaveMode });
+      persistCurrentSettings();
+    },
+
+    setPlayerBarTimelineStyle: (playerBarTimelineStyle) => {
+      set({ playerBarTimelineStyle });
+      persistCurrentSettings();
+    },
+
+    setNowPlayingTimelineStyle: (nowPlayingTimelineStyle) => {
+      set({ nowPlayingTimelineStyle });
       persistCurrentSettings();
     },
 
@@ -6540,6 +6700,152 @@ export const useAppStore = create<AppStore>((set, get) => {
     setBackdropDimOnPause: (backdropDimOnPause) => {
       set({ backdropDimOnPause });
       persistCurrentSettings();
+    },
+
+    setBackdropNoise: (backdropNoise) => {
+      set({ backdropNoise });
+      persistCurrentSettings();
+    },
+
+    setBackdropChromeFill: (val) => {
+      const clamped = Number.isFinite(val) ? Math.max(0, Math.min(1, val)) : 0;
+      set({ backdropChromeFill: clamped });
+      persistCurrentSettings();
+    },
+
+    setBackdropChromeSize: (val) => {
+      const clamped = Number.isFinite(val) ? Math.max(0, Math.min(1, val)) : 0.5;
+      set({ backdropChromeSize: clamped });
+      persistCurrentSettings();
+    },
+
+    setBackdropChromeEdgeGlow: (val) => {
+      const clamped = Number.isFinite(val) ? Math.max(0, Math.min(1, val)) : 1;
+      set({ backdropChromeEdgeGlow: clamped });
+      persistCurrentSettings();
+    },
+
+    setDeveloperMode: (developerMode) => {
+      set({ developerMode });
+      persistCurrentSettings();
+    },
+
+    setDeveloperConfig: (config) => {
+      const next = normalizeDeveloperConfig(config);
+      set({ developerConfig: next });
+      persistCurrentSettings();
+      clearCoverPaletteCache();
+      const cur = get();
+      const coverUrl = cur.currentTrackRaw?.coverUrl ?? cur.currentCoverUrl;
+      if (
+        coverUrl &&
+        cur.accentMode === "dynamic" &&
+        cur.accentColorSource === "cover"
+      ) {
+        const trackId = cur.currentTrack.id;
+        void extractCoverPalette(coverUrl, next.coverPalette).then((pal) => {
+          if (!pal) return;
+          const latest = get();
+          if (latest.currentTrack.id !== trackId) return;
+          const pStr = `${pal.primary[0]}, ${pal.primary[1]}, ${pal.primary[2]}`;
+          const sStr = `${pal.secondary[0]}, ${pal.secondary[1]}, ${pal.secondary[2]}`;
+          applyAccentCss(
+            latest.accentMode,
+            pStr,
+            !latest.hasPlayedTrack || !latest.isPlaying,
+            sStr,
+            latest.customAccentRgb,
+          );
+          set({ activeCoverRgb: pStr, activeSecondaryRgb: sStr });
+        });
+      }
+    },
+
+    patchDeveloperConfig: (section, patch) => {
+      const cur = get().developerConfig;
+      const next = normalizeDeveloperConfig({
+        ...cur,
+        [section]: {
+          ...cur[section],
+          ...patch,
+        },
+      });
+      set({ developerConfig: next });
+      persistCurrentSettings();
+      if (section === "coverPalette") {
+        clearCoverPaletteCache();
+        const state = get();
+        const coverUrl = state.currentTrackRaw?.coverUrl ?? state.currentCoverUrl;
+        if (
+          coverUrl &&
+          state.accentMode === "dynamic" &&
+          state.accentColorSource === "cover"
+        ) {
+          const trackId = state.currentTrack.id;
+          void extractCoverPalette(coverUrl, next.coverPalette).then((pal) => {
+            if (!pal) return;
+            const latest = get();
+            if (latest.currentTrack.id !== trackId) return;
+            const pStr = `${pal.primary[0]}, ${pal.primary[1]}, ${pal.primary[2]}`;
+            const sStr = `${pal.secondary[0]}, ${pal.secondary[1]}, ${pal.secondary[2]}`;
+            applyAccentCss(
+              latest.accentMode,
+              pStr,
+              !latest.hasPlayedTrack || !latest.isPlaying,
+              sStr,
+              latest.customAccentRgb,
+            );
+            set({ activeCoverRgb: pStr, activeSecondaryRgb: sStr });
+          });
+        }
+      }
+    },
+
+    resetDeveloperConfig: (section) => {
+      if (!section) {
+        set({
+          developerConfig: normalizeDeveloperConfig(DEFAULT_DEVELOPER_CONFIG),
+        });
+      } else {
+        const cur = get().developerConfig;
+        set({
+          developerConfig: normalizeDeveloperConfig({
+            ...cur,
+            [section]: { ...DEFAULT_DEVELOPER_CONFIG[section] },
+          }),
+        });
+      }
+      persistCurrentSettings();
+      if (!section || section === "coverPalette") {
+        clearCoverPaletteCache();
+        const state = get();
+        const coverUrl = state.currentTrackRaw?.coverUrl ?? state.currentCoverUrl;
+        if (
+          coverUrl &&
+          state.accentMode === "dynamic" &&
+          state.accentColorSource === "cover"
+        ) {
+          const trackId = state.currentTrack.id;
+          void extractCoverPalette(
+            coverUrl,
+            state.developerConfig.coverPalette,
+          ).then((pal) => {
+            if (!pal) return;
+            const latest = get();
+            if (latest.currentTrack.id !== trackId) return;
+            const pStr = `${pal.primary[0]}, ${pal.primary[1]}, ${pal.primary[2]}`;
+            const sStr = `${pal.secondary[0]}, ${pal.secondary[1]}, ${pal.secondary[2]}`;
+            applyAccentCss(
+              latest.accentMode,
+              pStr,
+              !latest.hasPlayedTrack || !latest.isPlaying,
+              sStr,
+              latest.customAccentRgb,
+            );
+            set({ activeCoverRgb: pStr, activeSecondaryRgb: sStr });
+          });
+        }
+      }
     },
 
     setWaveVisualStyle: (waveVisualStyle) => {
@@ -7019,6 +7325,15 @@ export const useAppStore = create<AppStore>((set, get) => {
     setRememberWindowState: (rememberWindowState) => {
       set({ rememberWindowState });
       persistCurrentSettings();
+    },
+
+    setLockWindowInFullscreen: (lockWindowInFullscreen) => {
+      set({ lockWindowInFullscreen });
+      persistCurrentSettings();
+    },
+
+    setWindowDragLocked: (windowDragLocked) => {
+      set({ windowDragLocked });
     },
 
     setDiscordRpcEnabled: (discordRpcEnabled) => {
@@ -11438,6 +11753,10 @@ export const useAppStore = create<AppStore>((set, get) => {
         return;
       }
       set({ account });
+      const uid = account?.account?.uid;
+      if (uid !== undefined && uid !== null) {
+        void reportAccountLogin(uid);
+      }
     },
     setAuthChecking: (authChecking) => set({ authChecking }),
 
@@ -12165,6 +12484,28 @@ export const useAppStore = create<AppStore>((set, get) => {
       const isPlaying = Boolean(snap.isPlaying);
       const trackId = snap.trackId ?? "";
 
+      const applyRestoredPalette = (trId: string, coverUrl: string | null) => {
+        if (!coverUrl) return;
+        void extractCoverPalette(coverUrl, get().developerConfig.coverPalette).then((pal) => {
+          if (!pal) return;
+          const cur = get();
+          if (cur.currentTrack.id !== trId) return;
+          const pStr = `${pal.primary[0]}, ${pal.primary[1]}, ${pal.primary[2]}`;
+          const sStr = `${pal.secondary[0]}, ${pal.secondary[1]}, ${pal.secondary[2]}`;
+          applyAccentCss(
+            cur.accentMode,
+            pStr,
+            !cur.hasPlayedTrack || !cur.isPlaying,
+            sStr,
+            cur.customAccentRgb,
+          );
+          set({
+            activeCoverRgb: pStr,
+            activeSecondaryRgb: sStr,
+          });
+        });
+      };
+
       if (trackId && trackId !== s.currentTrack.id) {
         const idx = s.queue.findIndex((t) => t.id === trackId);
         if (idx >= 0) {
@@ -12174,6 +12515,8 @@ export const useAppStore = create<AppStore>((set, get) => {
               ? snap.durationMs / 1000
               : Math.max(0, (tr.durationMs || 0) / 1000);
           playSessionTracker.syncTrack(tr.id, durSec, isPlaying, Date.now());
+          syncState.playbackActivity = isPlaying ? "active_playing" : "user_paused";
+          syncState.activeAudioOrigin = "local_user";
           set({
             queueIndex: idx,
             currentTrack: {
@@ -12189,28 +12532,115 @@ export const useAppStore = create<AppStore>((set, get) => {
             currentAlbumId: tr.albumId ?? null,
             isPlaying,
             positionSec: posSec,
+            playbackAnchor: createPlaybackAnchor(
+              posSec * 1000,
+              !isPlaying,
+              1,
+              durSec * 1000,
+              monotonicNowMs(),
+            ),
             hasPlayedTrack: true,
           });
-          if (tr.coverUrl) {
-            void extractCoverPalette(tr.coverUrl).then((pal) => {
-              if (!pal) return;
-              const cur = get();
-              if (cur.currentTrack.id !== tr.id) return;
-              const pStr = `${pal.primary[0]}, ${pal.primary[1]}, ${pal.primary[2]}`;
-              const sStr = `${pal.secondary[0]}, ${pal.secondary[1]}, ${pal.secondary[2]}`;
-              applyAccentCss(
-                cur.accentMode,
-                pStr,
-                !cur.hasPlayedTrack || !cur.isPlaying,
-                sStr,
-                cur.customAccentRgb,
-              );
-              set({
-                activeCoverRgb: pStr,
-                activeSecondaryRgb: sStr,
-              });
-            });
+          audioEngine.syncNativePlaybackState({
+            isPlaying,
+            positionSec: posSec,
+            durationSec: durSec,
+            meta: {
+              title: tr.title,
+              artist: tr.artist,
+              album: tr.album,
+              coverUrl: tr.coverUrl ?? null,
+              durationSec: durSec,
+            },
+          });
+          applyRestoredPalette(tr.id, tr.coverUrl ?? null);
+          return;
+        }
+      }
+
+      if (
+        s.queue.length === 0 ||
+        !s.hasPlayedTrack ||
+        (trackId && s.queue.findIndex((t) => t.id === trackId) < 0)
+      ) {
+        const nativeQueueSnap = audioEngine.getNativeQueueSnapshot();
+        const restored = buildRestoredAndroidPlaybackState({
+          playbackSnap: snap,
+          nativeQueueSnap,
+          savedSession: loadSession(),
+        });
+        if (restored) {
+          const tr = restored.currentTrackRaw;
+          playSessionTracker.syncTrack(
+            tr.id,
+            restored.durationSec,
+            restored.isPlaying,
+            Date.now(),
+          );
+          syncState.playbackActivity = restored.isPlaying
+            ? "active_playing"
+            : "user_paused";
+          syncState.activeAudioOrigin = "local_user";
+          if (restored.waveActive) {
+            const playedSlice = restored.queue.slice(0, restored.queueIndex + 1);
+            wavePlayedIds = new Set(playedSlice.map((t) => t.id));
+            wavePlayedKeys = new Set(playedSlice.map((t) => normalizeTrackKey(t)));
+            wavePlayedIds.add(tr.id);
+            wavePlayedKeys.add(normalizeTrackKey(tr));
+            waveSourceTrackIds = new Set();
           }
+          set({
+            queue: restored.queue,
+            queueIndex: restored.queueIndex,
+            currentTrack: {
+              id: tr.id,
+              title: tr.title,
+              artist: tr.artist,
+              album: tr.album,
+              durationSec: restored.durationSec,
+              qualityLabel: s.currentTrack.qualityLabel,
+            },
+            currentTrackRaw: tr,
+            currentCoverUrl: tr.coverUrl ?? null,
+            currentAlbumId: tr.albumId ?? null,
+            isPlaying: restored.isPlaying,
+            positionSec: restored.positionSec,
+            playbackAnchor: createPlaybackAnchor(
+              restored.positionSec * 1000,
+              !restored.isPlaying,
+              1,
+              restored.durationSec * 1000,
+              monotonicNowMs(),
+            ),
+            hasPlayedTrack: true,
+            ...(restored.repeat ? { repeat: restored.repeat } : {}),
+            ...(restored.waveActive
+              ? {
+                  waveActive: true,
+                  ...(restored.waveStationId
+                    ? { waveStationId: restored.waveStationId }
+                    : {}),
+                }
+              : {}),
+          });
+          audioEngine.syncNativePlaybackState({
+            isPlaying: restored.isPlaying,
+            positionSec: restored.positionSec,
+            durationSec: restored.durationSec,
+            streamUrl: restored.streamUrl,
+            meta: {
+              title: tr.title,
+              artist: tr.artist,
+              album: tr.album,
+              coverUrl: tr.coverUrl ?? null,
+              durationSec: restored.durationSec,
+            },
+            ...(restored.isLiked !== null ? { isLiked: restored.isLiked } : {}),
+            ...(restored.isDisliked !== null
+              ? { isDisliked: restored.isDisliked }
+              : {}),
+          });
+          applyRestoredPalette(tr.id, tr.coverUrl ?? null);
           return;
         }
       }
@@ -12228,6 +12658,14 @@ export const useAppStore = create<AppStore>((set, get) => {
         isPlaying !== s.isPlaying ||
         Math.abs(posSec - s.positionSec) > 1.0
       ) {
+        audioEngine.syncNativePlaybackState({
+          isPlaying,
+          positionSec: posSec,
+          durationSec:
+            snap.durationMs && snap.durationMs > 0
+              ? snap.durationMs / 1000
+              : s.currentTrack.durationSec,
+        });
         set({ isPlaying, positionSec: posSec });
       }
     },

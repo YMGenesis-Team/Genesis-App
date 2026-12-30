@@ -7,8 +7,10 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
 const FLAG_FILE_NAME: &str = "high_priority_bg.flag";
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 const APP_IDENTIFIER: &str = "app.genesis.yandexmusic";
+#[cfg(any(target_os = "linux", test))]
+const LINUX_DMABUF_FLAG_FILE_NAME: &str = "linux_disable_dmabuf.flag";
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -50,42 +52,270 @@ impl PriorityState {
     }
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct LinuxDmabufBootInfo {
+    pub boot_disabled: bool,
+    pub env_override: bool,
+    pub auto_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinuxDmabufStatusDto {
+    pub supported: bool,
+    pub disabled: bool,
+    pub boot_disabled: bool,
+    pub restart_required: bool,
+    pub env_override: bool,
+    pub auto_reason: Option<String>,
+}
+
+pub struct LinuxDmabufState {
+    pub disabled: Arc<AtomicBool>,
+    pub boot_disabled: bool,
+    pub env_override: bool,
+    pub auto_reason: Option<String>,
+}
+
+impl LinuxDmabufState {
+    pub fn new(info: LinuxDmabufBootInfo) -> Self {
+        Self {
+            disabled: Arc::new(AtomicBool::new(info.boot_disabled)),
+            boot_disabled: info.boot_disabled,
+            env_override: info.env_override,
+            auto_reason: info.auto_reason,
+        }
+    }
+
+    pub fn status(&self) -> LinuxDmabufStatusDto {
+        let supported = cfg!(target_os = "linux");
+        let disabled = self.disabled.load(Ordering::Acquire);
+        LinuxDmabufStatusDto {
+            supported,
+            disabled,
+            boot_disabled: self.boot_disabled,
+            restart_required: supported && !self.env_override && (disabled != self.boot_disabled),
+            env_override: self.env_override,
+            auto_reason: self.auto_reason.clone(),
+        }
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn resolve_linux_dmabuf_disable(
+    env_val: Option<&str>,
+    flag_val: Option<&str>,
+    has_wayland: bool,
+    is_nvidia: bool,
+    is_vm: bool,
+) -> (bool, bool, Option<&'static str>) {
+    if let Some(v) = env_val.map(str::trim).filter(|s| !s.is_empty()) {
+        let disabled = !(v == "0" || v.eq_ignore_ascii_case("false"));
+        return (disabled, true, None);
+    }
+    match flag_val.map(str::trim) {
+        Some("1") => return (true, false, None),
+        Some("0") => return (false, false, None),
+        _ => {}
+    }
+    if !has_wayland {
+        return (false, false, None);
+    }
+    if is_nvidia {
+        return (true, false, Some("nvidia"));
+    }
+    if is_vm {
+        return (true, false, Some("vm"));
+    }
+    (false, false, None)
+}
+
+#[cfg(target_os = "linux")]
+fn detect_linux_proprietary_nvidia() -> bool {
+    Path::new("/sys/module/nvidia").exists() || Path::new("/dev/nvidiactl").exists()
+}
+
+#[cfg(target_os = "linux")]
+fn detect_linux_vm() -> bool {
+    const VM_MODULES: &[&str] = &["virtio_gpu", "vmwgfx", "vboxvideo", "qxl", "bochs"];
+    if VM_MODULES
+        .iter()
+        .any(|m| Path::new("/sys/module").join(m).exists())
+    {
+        return true;
+    }
+    const DMI_PATHS: &[&str] = &[
+        "/sys/class/dmi/id/product_name",
+        "/sys/class/dmi/id/sys_vendor",
+        "/sys/class/dmi/id/board_vendor",
+    ];
+    const VM_TOKENS: &[&str] = &[
+        "qemu",
+        "kvm",
+        "vmware",
+        "virtualbox",
+        "vbox",
+        "parallels",
+        "xen",
+        "hyper-v",
+        "bochs",
+        "bhyve",
+        "utm",
+    ];
+    for path in DMI_PATHS {
+        if let Ok(content) = std::fs::read_to_string(path) {
+            let lower = content.to_ascii_lowercase();
+            if VM_TOKENS.iter().any(|tok| lower.contains(tok)) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[cfg(target_os = "linux")]
+fn read_linux_dmabuf_flag() -> Option<String> {
+    let base = std::env::var_os("XDG_DATA_HOME")
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .filter(|v| !v.is_empty())
+                .map(|h| std::path::PathBuf::from(h).join(".local").join("share"))
+        })?;
+    std::fs::read_to_string(
+        base.join(APP_IDENTIFIER)
+            .join(LINUX_DMABUF_FLAG_FILE_NAME),
+    )
+    .ok()
+}
+
+pub fn sync_linux_dmabuf_flag_file(app_data_dir: &Path, disabled: bool) {
+    #[cfg(target_os = "linux")]
+    {
+        let path = app_data_dir.join(LINUX_DMABUF_FLAG_FILE_NAME);
+        let _ = std::fs::create_dir_all(app_data_dir);
+        let _ = std::fs::write(&path, if disabled { b"1" } else { b"0" });
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (app_data_dir, disabled);
+    }
+}
+
+pub fn init_linux_webkit_env_before_builder() -> LinuxDmabufBootInfo {
+    #[cfg(target_os = "linux")]
+    {
+        let env_val = std::env::var("WEBKIT_DISABLE_DMABUF_RENDERER").ok();
+        let flag_val = read_linux_dmabuf_flag();
+        let has_wayland = std::env::var_os("WAYLAND_DISPLAY")
+            .map(|v| !v.is_empty())
+            .unwrap_or(false);
+        let is_nvidia = detect_linux_proprietary_nvidia();
+        let is_vm = detect_linux_vm();
+        let (should_disable, env_override, auto_reason) = resolve_linux_dmabuf_disable(
+            env_val.as_deref(),
+            flag_val.as_deref(),
+            has_wayland,
+            is_nvidia,
+            is_vm,
+        );
+        if !env_override && should_disable {
+            std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+        }
+        // Bound GStreamer's PulseAudio/PipeWire ring buffer so pause/resume on Linux
+        // doesn't drain ~0.5-1s of stale audio before going silent.
+        if std::env::var_os("PULSE_LATENCY_MSEC").is_none() {
+            std::env::set_var("PULSE_LATENCY_MSEC", "60");
+        }
+        return LinuxDmabufBootInfo {
+            boot_disabled: should_disable,
+            env_override,
+            auto_reason: auto_reason.map(str::to_string),
+        };
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        LinuxDmabufBootInfo::default()
+    }
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn merge_webview2_browser_args(
+    existing: &str,
+    extra_flags: &[&str],
+    disabled_features: &[&str],
+) -> String {
+    let mut other_args: Vec<String> = Vec::new();
+    let mut features: Vec<String> = Vec::new();
+
+    for token in existing.split_whitespace() {
+        if let Some(list) = token.strip_prefix("--disable-features=") {
+            for feat in list.split(',') {
+                let feat = feat.trim();
+                if !feat.is_empty() && !features.iter().any(|f| f == feat) {
+                    features.push(feat.to_string());
+                }
+            }
+        } else {
+            other_args.push(token.to_string());
+        }
+    }
+
+    for &feat in disabled_features {
+        if !feat.is_empty() && !features.iter().any(|f| f == feat) {
+            features.push(feat.to_string());
+        }
+    }
+
+    for &flag in extra_flags {
+        if !flag.is_empty() && !other_args.iter().any(|a| a == flag) {
+            other_args.push(flag.to_string());
+        }
+    }
+
+    if !features.is_empty() {
+        other_args.push(format!("--disable-features={}", features.join(",")));
+    }
+
+    other_args.join(" ")
+}
+
 pub fn init_webview2_env_before_builder() -> bool {
     #[cfg(target_os = "windows")]
     {
-        let Some(appdata) = std::env::var_os("APPDATA") else {
-            return false;
+        let high_priority_bg = std::env::var_os("APPDATA")
+            .map(|appdata| {
+                Path::new(&appdata)
+                    .join(APP_IDENTIFIER)
+                    .join(FLAG_FILE_NAME)
+                    .is_file()
+            })
+            .unwrap_or(false);
+
+        // Disable WebView2's built-in SMTC integration so Windows media controls
+        // only show the native SMTC session managed by `win_media.rs`.
+        let (extra_flags, disabled_features): (&[&str], &[&str]) = if high_priority_bg {
+            (
+                &[
+                    "--disable-background-timer-throttling",
+                    "--disable-backgrounding-occluded-windows",
+                    "--disable-renderer-backgrounding",
+                ],
+                &[
+                    "HardwareMediaKeyHandling",
+                    "CalculateNativeWinOcclusion",
+                    "IntensiveWakeUpThrottling",
+                ],
+            )
+        } else {
+            (&[], &["HardwareMediaKeyHandling"])
         };
-        let flag_path = Path::new(&appdata)
-            .join(APP_IDENTIFIER)
-            .join(FLAG_FILE_NAME);
-        if !flag_path.is_file() {
-            return false;
-        }
 
-        let required_flags = [
-            "--disable-background-timer-throttling",
-            "--disable-backgrounding-occluded-windows",
-            "--disable-renderer-backgrounding",
-            "--disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling",
-        ];
-
-        let mut args = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS")
-            .unwrap_or_default()
-            .trim()
-            .to_string();
-
-        for flag in required_flags {
-            if !args.split_whitespace().any(|tok| tok == flag) {
-                if !args.is_empty() {
-                    args.push(' ');
-                }
-                args.push_str(flag);
-            }
-        }
-
-        std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", args);
-        return true;
+        let existing = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").unwrap_or_default();
+        let merged = merge_webview2_browser_args(&existing, extra_flags, disabled_features);
+        std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", merged);
+        return high_priority_bg;
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -270,6 +500,22 @@ pub fn get_priority_status(state: tauri::State<'_, PriorityState>) -> PrioritySt
 }
 
 #[tauri::command]
+pub fn get_linux_dmabuf_status(state: tauri::State<'_, LinuxDmabufState>) -> LinuxDmabufStatusDto {
+    state.status()
+}
+
+#[tauri::command]
+pub fn set_linux_disable_dmabuf(
+    state: tauri::State<'_, LinuxDmabufState>,
+    app_state: tauri::State<'_, crate::AppState>,
+    disabled: bool,
+) -> LinuxDmabufStatusDto {
+    state.disabled.store(disabled, Ordering::Release);
+    sync_linux_dmabuf_flag_file(&app_state.storage.app_data_dir, disabled);
+    state.status()
+}
+
+#[tauri::command]
 pub fn set_high_priority_background(
     app: AppHandle,
     state: tauri::State<'_, PriorityState>,
@@ -311,4 +557,107 @@ pub fn relaunch_app(app: AppHandle) {
         crate::single_instance::release();
     }
     app.restart();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{merge_webview2_browser_args, resolve_linux_dmabuf_disable};
+
+    #[test]
+    fn merge_adds_hardware_media_key_handling_when_empty() {
+        assert_eq!(
+            merge_webview2_browser_args("", &[], &["HardwareMediaKeyHandling"]),
+            "--disable-features=HardwareMediaKeyHandling"
+        );
+    }
+
+    #[test]
+    fn merge_includes_high_priority_flags_and_single_disable_features_switch() {
+        let merged = merge_webview2_browser_args(
+            "",
+            &[
+                "--disable-background-timer-throttling",
+                "--disable-backgrounding-occluded-windows",
+                "--disable-renderer-backgrounding",
+            ],
+            &[
+                "HardwareMediaKeyHandling",
+                "CalculateNativeWinOcclusion",
+                "IntensiveWakeUpThrottling",
+            ],
+        );
+        assert_eq!(
+            merged,
+            "--disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-features=HardwareMediaKeyHandling,CalculateNativeWinOcclusion,IntensiveWakeUpThrottling"
+        );
+    }
+
+    #[test]
+    fn merge_deduplicates_existing_disable_features_and_preserves_other_flags() {
+        let merged = merge_webview2_browser_args(
+            "--mute-audio --disable-features=CustomFeature,HardwareMediaKeyHandling",
+            &["--disable-renderer-backgrounding"],
+            &[
+                "HardwareMediaKeyHandling",
+                "CalculateNativeWinOcclusion",
+                "IntensiveWakeUpThrottling",
+            ],
+        );
+        assert_eq!(
+            merged,
+            "--mute-audio --disable-renderer-backgrounding --disable-features=CustomFeature,HardwareMediaKeyHandling,CalculateNativeWinOcclusion,IntensiveWakeUpThrottling"
+        );
+    }
+
+    #[test]
+    fn linux_dmabuf_enabled_by_default_on_amd_intel_wayland() {
+        assert_eq!(
+            resolve_linux_dmabuf_disable(None, None, true, false, false),
+            (false, false, None)
+        );
+    }
+
+    #[test]
+    fn linux_dmabuf_auto_disabled_on_nvidia_and_vm_wayland() {
+        assert_eq!(
+            resolve_linux_dmabuf_disable(None, None, true, true, false),
+            (true, false, Some("nvidia"))
+        );
+        assert_eq!(
+            resolve_linux_dmabuf_disable(None, None, true, false, true),
+            (true, false, Some("vm"))
+        );
+    }
+
+    #[test]
+    fn linux_dmabuf_not_auto_disabled_on_x11() {
+        assert_eq!(
+            resolve_linux_dmabuf_disable(None, None, false, true, true),
+            (false, false, None)
+        );
+    }
+
+    #[test]
+    fn linux_dmabuf_user_flag_overrides_auto_detection() {
+        assert_eq!(
+            resolve_linux_dmabuf_disable(None, Some("0"), true, true, true),
+            (false, false, None)
+        );
+        assert_eq!(
+            resolve_linux_dmabuf_disable(None, Some("1"), true, false, false),
+            (true, false, None)
+        );
+    }
+
+    #[test]
+    fn linux_dmabuf_env_var_overrides_flag_and_auto() {
+        assert_eq!(
+            resolve_linux_dmabuf_disable(Some("0"), Some("1"), true, true, true),
+            (false, true, None)
+        );
+        assert_eq!(
+            resolve_linux_dmabuf_disable(Some("1"), Some("0"), true, false, false),
+            (true, true, None)
+        );
+    }
 }

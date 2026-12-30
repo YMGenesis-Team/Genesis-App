@@ -64,12 +64,15 @@ export function AuthModal() {
   useEffect(() => {
     if (!deviceData || !authModalOpen || tab !== "device") return;
     let cancelled = false;
+    let inFlight = false;
     const intervalMs = Math.max(3, deviceData.interval) * 1000;
 
     const timer = window.setInterval(async () => {
-      if (cancelled) return;
+      if (cancelled || inFlight) return;
+      inFlight = true;
       try {
         const res = await tauriApi.authPollDeviceFlow(deviceData.device_code);
+        if (cancelled) return;
         if (res.status === "authorized") {
           setAccount(res.account);
           setDeviceData(null);
@@ -83,7 +86,11 @@ export function AuthModal() {
           setDeviceData(null);
         }
       } catch (err) {
-        setError(String(err));
+        if (!cancelled) {
+          setError(String(err));
+        }
+      } finally {
+        inFlight = false;
       }
     }, intervalMs);
 
