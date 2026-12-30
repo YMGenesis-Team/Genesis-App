@@ -228,26 +228,28 @@ export function AccentAndBackdropModule({
                 { id: "np_only", label: t("settings.tolko_seychas_igraet") },
               ]}
             />
-            <SettingsRow
-              id={domId("setting-backdrop-noise")}
-              highlighted={!inModal && highlightedId === "setting-backdrop-noise"}
-              title={t("settings.backdrop_noise", {
-                defaultValue: "Шум (Noise)",
-              })}
-              description={t("settings.backdrop_noise_desc", {
-                defaultValue:
-                  "Добавляет плёночную зернистость поверх живого фона",
-              })}
-              control={
-                <SettingsSwitch
-                  checked={backdropNoise}
-                  label={t("settings.backdrop_noise", {
-                    defaultValue: "Шум (Noise)",
-                  })}
-                  onChange={setBackdropNoise}
-                />
-              }
-            />
+            {(backdropStyle === "shader" || backdropStyle === "liquid_chrome") && (
+              <SettingsRow
+                id={domId("setting-backdrop-noise")}
+                highlighted={!inModal && highlightedId === "setting-backdrop-noise"}
+                title={t("settings.backdrop_noise", {
+                  defaultValue: "Шум (Noise)",
+                })}
+                description={t("settings.backdrop_noise_desc", {
+                  defaultValue:
+                    "Добавляет плёночную зернистость поверх живого фона",
+                })}
+                control={
+                  <SettingsSwitch
+                    checked={backdropNoise}
+                    label={t("settings.backdrop_noise", {
+                      defaultValue: "Шум (Noise)",
+                    })}
+                    onChange={setBackdropNoise}
+                  />
+                }
+              />
+            )}
             <SettingsRow
               id={domId("setting-backdrop-dim-on-pause")}
               highlighted={!inModal && highlightedId === "setting-backdrop-dim-on-pause"}

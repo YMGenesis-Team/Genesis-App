@@ -535,17 +535,6 @@ export function AudioBackdrop3D({
   if (style === "off") return null;
 
   const bright = isPlaying || !backdropDimOnPause;
-  const cssNoiseOverlay = backdropNoise ? (
-    <div
-      aria-hidden="true"
-      className="pointer-events-none absolute inset-0"
-      style={{
-        opacity: Math.min(0.28, developerConfig.liquidChrome.noiseStrength * 2.2),
-        backgroundImage:
-          "url(\"data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E\")",
-      }}
-    />
-  ) : null;
 
   if (style === "gradient" || (isWebGlStyle && reducedMotion)) {
     const rgbA = coverRgb || "112, 134, 214";
@@ -559,9 +548,7 @@ export function AudioBackdrop3D({
         style={{
           background: `radial-gradient(120% 85% at 25% 18%, rgba(${rgbA}, ${alphaA}) 0%, transparent 62%), radial-gradient(110% 80% at 80% 72%, rgba(${rgbB}, ${alphaB}) 0%, transparent 66%)`,
         }}
-      >
-        {cssNoiseOverlay}
-      </div>
+      />
     );
   }
 
@@ -590,7 +577,6 @@ export function AudioBackdrop3D({
               "radial-gradient(circle at 50% 42%, transparent 10%, rgba(10,11,15,0.72) 100%)",
           }}
         />
-        {cssNoiseOverlay}
       </div>
     );
   }
