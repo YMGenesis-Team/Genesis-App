@@ -565,8 +565,8 @@ export function ForYouView({ scrollContainerRef: _ }: ForYouViewProps) {
                     onClick={() => void startStationWave(st.id, st.name)}
                     style={{
                       width: isMobile
-                        ? "calc(156px * var(--scale-cards, 1))"
-                        : "calc(182px * var(--scale-cards, 1))",
+                        ? "calc(124px * var(--scale-cards, 1))"
+                        : "calc(140px * var(--scale-cards, 1))",
                     }}
                     className="shrink-0 snap-start"
                   />

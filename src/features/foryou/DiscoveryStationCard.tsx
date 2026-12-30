@@ -65,48 +65,48 @@ function renderStationVectorIcon(station: DiscoveryStationItem) {
   const hay = `${station.category ?? ""} ${station.id} ${station.name} ${station.subtitle}`.toLowerCase();
 
   if (/(language|язык|русск|иностр|english|french|spanish|korean|japanese|german)/.test(hay)) {
-    return <Globe size={30} weight="duotone" />;
+    return <Globe size={22} weight="duotone" />;
   }
   if (/(спорт|бег|тренир|фитнес|workout|running|sport|gym|cardio)/.test(hay)) {
-    return <Heartbeat size={30} weight="duotone" />;
+    return <Heartbeat size={22} weight="duotone" />;
   }
   if (/(сон|ноч|колыбел|спокойн|чилл|релакс|sleep|night|chill|relax|calm|ambient|lullaby)/.test(hay)) {
-    return <MoonStars size={30} weight="duotone" />;
+    return <MoonStars size={22} weight="duotone" />;
   }
   if (/(дорог|машин|авто|driving|road|trip|car)/.test(hay)) {
-    return <Car size={30} weight="duotone" />;
+    return <Car size={22} weight="duotone" />;
   }
   if (/(эпох|ретро|epoch|retro|70|80|90|00|2000|2010|old|vintage|nostalg)/.test(hay)) {
-    return <ClockCounterClockwise size={30} weight="duotone" />;
+    return <ClockCounterClockwise size={22} weight="duotone" />;
   }
   if (/(техно|хаус|электрон|танц|диджей|транс|рейв|techno|house|electro|dance|edm|club|dnb|drum)/.test(hay)) {
-    return <Faders size={30} weight="duotone" />;
+    return <Faders size={22} weight="duotone" />;
   }
   if (/(фильм|кино|саундтрек|сериал|ost|soundtrack|cinema|movie)/.test(hay)) {
-    return <Broadcast size={30} weight="duotone" />;
+    return <Broadcast size={22} weight="duotone" />;
   }
   if (/(игр|гейм|фокус|работ|учёб|учеб|game|gaming|focus|study|work)/.test(hay)) {
-    return <Headphones size={30} weight="duotone" />;
+    return <Headphones size={22} weight="duotone" />;
   }
   if (/(энерг|бодр|рок|панк|метал|хард|драйв|energy|rock|punk|metal|hard|drive|grunge)/.test(hay)) {
-    return <Lightning size={30} weight="duotone" />;
+    return <Lightning size={22} weight="duotone" />;
   }
   if (/(рэп|хип-хоп|хип хоп|трэп|hip-hop|hiphop|rap|trap|phonk|фонк)/.test(hay)) {
-    return <Fire size={30} weight="duotone" />;
+    return <Fire size={22} weight="duotone" />;
   }
   if (/(любов|романт|груст|настроен|mood|love|sad|romantic|soul|r&b|rnb)/.test(hay)) {
-    return <Heart size={30} weight="duotone" />;
+    return <Heart size={22} weight="duotone" />;
   }
   if (/(поп|хит|топ|эстрад|pop|top|hit|chart|mainstream)/.test(hay)) {
-    return <Crown size={30} weight="duotone" />;
+    return <Crown size={22} weight="duotone" />;
   }
   if (/(джаз|классик|опер|инди|блюз|фолк|jazz|classic|opera|indie|blues|folk|acoustic)/.test(hay)) {
-    return <Disc size={30} weight="duotone" />;
+    return <Disc size={22} weight="duotone" />;
   }
   if (/(волна|микс|wave|mix)/.test(hay)) {
-    return <WaveIcon size={30} weight="duotone" />;
+    return <WaveIcon size={22} weight="duotone" />;
   }
-  return <MusicNotes size={30} weight="duotone" />;
+  return <MusicNotes size={22} weight="duotone" />;
 }
 
 export function DiscoveryStationCard({
@@ -128,22 +128,22 @@ export function DiscoveryStationCard({
         background: buildCardBackground(station),
         ...style,
       }}
-      className={`group relative flex aspect-square flex-col justify-between overflow-hidden rounded-2xl p-4 text-left shadow-lg ring-1 ring-inset ring-white/15 transition-all duration-200 hover:scale-[1.03] hover:shadow-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white ${className}`}
+      className={`group relative flex aspect-square flex-col justify-between overflow-hidden rounded-xl p-3 text-left shadow-lg ring-1 ring-inset ring-white/15 transition-all duration-200 hover:scale-[1.03] hover:shadow-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white ${className}`}
     >
       <div className="relative z-10">
-        <div className="truncate text-[11px] font-semibold uppercase tracking-wider text-white/75">
+        <div className="truncate text-[10px] font-semibold uppercase tracking-wider text-white/75">
           {station.subtitle}
         </div>
-        <div className="mt-1 line-clamp-3 break-words font-display text-base font-extrabold leading-snug tracking-tight text-white drop-shadow-sm sm:text-[17px]">
+        <div className="mt-1 line-clamp-2 break-words font-display text-sm font-extrabold leading-snug tracking-tight text-white drop-shadow-sm sm:text-[15px]">
           {station.name}
         </div>
       </div>
 
-      <div className="relative z-10 flex h-10 w-10 translate-y-2 items-center justify-center rounded-full bg-white text-black opacity-0 shadow-lg transition-all duration-200 group-hover:translate-y-0 group-hover:opacity-100">
-        <Play size={16} weight="fill" className="translate-x-[1px]" />
+      <div className="relative z-10 flex h-8 w-8 translate-y-2 items-center justify-center rounded-full bg-white text-black opacity-0 shadow-lg transition-all duration-200 group-hover:translate-y-0 group-hover:opacity-100">
+        <Play size={13} weight="fill" className="translate-x-[1px]" />
       </div>
 
-      <div className="pointer-events-none absolute bottom-3 right-3 flex h-14 w-14 items-center justify-center rounded-full bg-white/15 text-white/90 shadow-md ring-1 ring-inset ring-white/25 backdrop-blur-sm transition-transform duration-300 group-hover:scale-110">
+      <div className="pointer-events-none absolute bottom-2.5 right-2.5 flex h-11 w-11 items-center justify-center rounded-full bg-white/15 text-white/90 shadow-md ring-1 ring-inset ring-white/25 backdrop-blur-sm transition-transform duration-300 group-hover:scale-110">
         {renderStationVectorIcon(station)}
       </div>
     </button>
