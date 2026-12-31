@@ -1,1 +1,0 @@
-- [chore] В статистику входов аккаунта (`/api/stats/login`) добавлена отправка `displayName` и `login` вместе с UID

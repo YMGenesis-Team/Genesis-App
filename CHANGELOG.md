@@ -1,11 +1,12 @@
-# v1.23.1-alpha.1
-## 2026-12-31 — Лёгкий Linux AppImage без встроенного WebKitGTK и обновление README
+# v1.23.1
+## 2026-12-31 — Лёгкий Linux AppImage (системный WebKitGTK) и улучшения статистики
 
 ### Исправлено
-- **Linux AppImage (системный WebKitGTK)**: сборка `.AppImage` переведена на `scripts/build-linux-appimage.sh` + `appimagetool` без упаковки устаревшего `libwebkit2gtk-4.1` и GStreamer (`bundleMediaFramework: false`), приложение использует системную библиотеку `webkit2gtk-4.1` ([#3](https://github.com/YMGenesis-Team/Genesis-App/issues/3)).
+- **Linux AppImage (системный WebKitGTK)**: AppImage больше не упаковывает устаревший WebKitGTK и GStreamer внутрь файла — вместо этого используется системная библиотека `webkit2gtk-4.1`, что в несколько раз уменьшило размер пакета и повысило стабильность на современных дистрибутивах ([#3](https://github.com/YMGenesis-Team/Genesis-App/issues/3)).
 
 ### Изменено
-- **Документация (`README.md`)**: обновлён README — добавлена информация о Linux-сборках, требовании WebKitGTK 2.52+, Jam-комнатах и короткий FAQ по Linux ([#3](https://github.com/YMGenesis-Team/Genesis-App/issues/3)).
+- **Документация и репозиторий**: обновлён `README.md` (информация о Linux, требование WebKitGTK 2.52+, FAQ, кнопки скачивания для всех платформ) и добавлены комьюнити-файлы (`CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, шаблон PR) ([#3](https://github.com/YMGenesis-Team/Genesis-App/issues/3)).
+- **Статистика входов**: при входе в аккаунт вместе с UID передаются отображаемое имя и логин.
 
 # v1.23.0
 ## 2026-12-30 — Поддержка Linux, живой фон «Жидкий хром», режим таймлайна «Спектр», автообновление аддонов и файлы .gaddon
