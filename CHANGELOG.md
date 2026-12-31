@@ -1,3 +1,12 @@
+# v1.23.1-alpha.1
+## 2026-12-31 — Лёгкий Linux AppImage без встроенного WebKitGTK и обновление README
+
+### Исправлено
+- **Linux AppImage (системный WebKitGTK)**: сборка `.AppImage` переведена на `scripts/build-linux-appimage.sh` + `appimagetool` без упаковки устаревшего `libwebkit2gtk-4.1` и GStreamer (`bundleMediaFramework: false`), приложение использует системную библиотеку `webkit2gtk-4.1` ([#3](https://github.com/YMGenesis-Team/Genesis-App/issues/3)).
+
+### Изменено
+- **Документация (`README.md`)**: обновлён README — добавлена информация о Linux-сборках, требовании WebKitGTK 2.52+, Jam-комнатах и короткий FAQ по Linux ([#3](https://github.com/YMGenesis-Team/Genesis-App/issues/3)).
+
 # v1.23.0
 ## 2026-12-30 — Поддержка Linux, живой фон «Жидкий хром», режим таймлайна «Спектр», автообновление аддонов и файлы .gaddon
 
