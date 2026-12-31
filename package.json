@@ -14,7 +14,7 @@
     "icons:check": "node scripts/sync-icons.mjs --check",
     "tauri": "tauri",
     "tauri:build:fast": "tauri build -- --profile release-fast",
-    "tauri:linux": "tauri build --bundles appimage,deb,rpm",
+    "tauri:linux": "tauri build --bundles deb,rpm && bash scripts/build-linux-appimage.sh",
     "tauri:android:arm64": "tauri android build --target aarch64"
   },
   "dependencies": {

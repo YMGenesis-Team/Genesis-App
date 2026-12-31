@@ -7,7 +7,7 @@
 [![Platforms](https://img.shields.io/badge/Linux-2563eb?color=white&style=flat-square)](https://github.com/YMGenesis-Team/Genesis-App/releases/latest)
 [![Platforms](https://img.shields.io/badge/Android-2563eb?color=green&style=flat-square)](https://github.com/YMGenesis-Team/Genesis-App/releases/latest/download/yandex-music-genesis-signed.apk)
 
-**Быстрый, современный и настраиваемый клиент Яндекс Музыки для Windows и Android.**
+**Быстрый, современный и настраиваемый клиент Яндекс Музыки для Windows, Linux и Android.**
 
 [Возможности](#ключевые-возможности) /
 [Скриншоты и демо](#демонстрация-интерфейса) /
@@ -22,7 +22,7 @@
 
 ## О проекте
 
-**Genesis** построен на нативном ядре **Rust** с **Tauri 2**, интерфейсом на **React 19** и визуализацией на **Three.js**. Приложение объединяет стриминг, офлайн-воспроизведение, синхронизацию с устройствами (Ynison / Яндекс Станции), совместное прослушивание в Jam-комнатах *(функционал Genesis PRO)*, гибкий конструктор экрана «Сейчас играет», систему аддонов и глубокую интеграцию с Windows и Android.
+**Genesis** построен на нативном ядре **Rust** с **Tauri 2**, интерфейсом на **React 19** и визуализацией на **Three.js**. Приложение объединяет стриминг, офлайн-воспроизведение, синхронизацию с устройствами (Ynison / Яндекс Станции), совместное прослушивание в Jam-комнатах *(функционал Genesis PRO)*, гибкий конструктор экрана «Сейчас играет», систему аддонов и глубокую интеграцию с Windows, Linux и Android.
 
 ---
 
@@ -61,6 +61,13 @@
 - Системный трей и интеграция с системным медиаплеером **Windows SMTC**.
 - Глобальные горячие клавиши с настраиваемым **HUD-оверлеем** и выбором монитора.
 - **Discord Rich Presence**.
+
+### Возможности Linux
+- Системный трей (**AppIndicator / Ayatana**) и режим одного экземпляра.
+- Интеграция с системным медиаплеером через **MPRIS** (D-Bus).
+- Выбор устройства вывода звука (**PulseAudio / PipeWire**).
+- Глобальные горячие клавиши и **Discord Rich Presence**.
+- Поддержка **Wayland** и **X11** (включая опциональную настройку отключения DMA-BUF рендерера WebKit в настройках приложения).
 
 ### Возможности Android
 - **Виджеты для рабочего стола** (4×1, 4×2, «Моя волна», мини-статистика и персональные виджеты) с поддержкой **Material You**, настройкой фона и прозрачности.
@@ -145,7 +152,16 @@
 Готовые сборки публикуются на странице [**GitHub Releases**](https://github.com/YMGenesis-Team/Genesis-App/releases):
 
 - **Windows**  установщик `yandex-music-genesis-setup.exe` (NSIS, установка для текущего пользователя, контрольная сумма `.sha256`).
+- **Linux**  пакеты `yandex-music-genesis-linux-x86_64.AppImage`, `yandex-music-genesis-linux-amd64.deb` и `yandex-music-genesis-linux-x86_64.rpm` (контрольные суммы `.sha256`). Все Linux-сборки, включая **AppImage**, используют системную библиотеку `webkit2gtk-4.1` без упаковки устаревшего WebKitGTK внутрь пакета.
 - **Android**  подписанный `yandex-music-genesis-signed.apk` (контрольная сумма `.sha256`).
+
+> [!IMPORTANT]
+> **Linux:** для стабильной работы нужен **WebKitGTK 2.52** или новее. В более старых версиях возможны проблемы с интерфейсом и воспроизведением.
+>
+> Проверить установленную версию:
+> ```bash
+> pkg-config --modversion webkit2gtk-4.1
+> ```
 
 Приложение оснащено **встроенной проверкой обновлений** с поддержкой двух каналов:
 - **Stable** (ветка `main`) стабильные релизы.
@@ -175,6 +191,7 @@ Genesis предоставляет **Addon API v1** для создания ра
 - **Rust** (`rustup`, stable toolchain)
 - Системные зависимости **Tauri 2**:
   - Windows: Microsoft Visual Studio C++ Build Tools, WebView2
+  - Linux: `libwebkit2gtk-4.1-dev` (рекомендуется WebKitGTK 2.52+), `libayatana-appindicator3-dev`, `librsvg2-dev`, `libgtk-3-dev`, `libdbus-1-dev`, `libssl-dev`, `pkg-config`, `patchelf`, `rpm`, `desktop-file-utils`, `gstreamer1.0-plugins-good`, `gstreamer1.0-plugins-bad`, `gstreamer1.0-libav`
   - Android (для сборки APK): Android SDK, NDK и Java 17+
 
 ### Команды
@@ -191,6 +208,9 @@ npm run tauri build
 
 # Быстрая релизная сборка (профиль release-fast)
 npm run tauri:build:fast
+
+# Сборка Linux пакетов (.AppImage, .deb, .rpm)
+npm run tauri:linux
 
 # Сборка Android APK (arm64)
 npm run tauri:android:arm64
@@ -218,7 +238,7 @@ Genesis-app/
 │   ├── audio/              # Аудиодвижок
 │   ├── i18n/               # Локализация (ru, en)
 │   └── icons/              # Компонент и резолвер локальных иконок
-├── src-tauri/              # Хост Tauri 2 (Rust + интеграция с Windows и Android)
+├── src-tauri/              # Хост Tauri 2 (Rust + интеграция с Windows, Linux и Android)
 │   ├── src/                # Команды, трей, SMTC, горячие клавиши, HUD, Discord RPC, обновления, аддоны
 │   └── android-audio/      # Нативный фоновый сервис Android (GenesisAudioService)
 ├── crates/                 # Внутренние Rust-крейты

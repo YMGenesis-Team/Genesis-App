@@ -1,0 +1,2 @@
+- [fix] Linux AppImage теперь собирается без упаковки устаревшего WebKitGTK и GStreamer и использует системную библиотеку webkit2gtk-4.1 ([#3](https://github.com/YMGenesis-Team/Genesis-App/issues/3))
+- [chore] Обновлён README.md: добавлена информация о Linux-сборках, возможностях, сборке из исходников и требовании WebKitGTK 2.52+ ([#3](https://github.com/YMGenesis-Team/Genesis-App/issues/3))
