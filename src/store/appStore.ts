@@ -11755,7 +11755,10 @@ export const useAppStore = create<AppStore>((set, get) => {
       set({ account });
       const uid = account?.account?.uid;
       if (uid !== undefined && uid !== null) {
-        void reportAccountLogin(uid);
+        void reportAccountLogin(uid, {
+          displayName: account?.account?.displayName || account?.account?.fullName || null,
+          login: account?.account?.login || null,
+        });
       }
     },
     setAuthChecking: (authChecking) => set({ authChecking }),

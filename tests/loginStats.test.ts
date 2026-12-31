@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import { createLoginStatsReporter } from "../src/utils/loginStats.ts";
 
 describe("loginStats reporter", () => {
-  it("sends POST /api/stats/login with strictly only { uid }", async () => {
+  it("sends POST /api/stats/login with { uid } when metadata is omitted", async () => {
     const calls: Array<{ url: string; init?: RequestInit }> = [];
     const report = createLoginStatsReporter({
       baseUrl: "https://example.workers.dev/",
@@ -22,6 +22,25 @@ describe("loginStats reporter", () => {
       "Content-Type": "application/json",
     });
     assert.equal(calls[0].init?.body, '{"uid":"123456789"}');
+  });
+
+  it("includes trimmed displayName and login and omits empty metadata fields", async () => {
+    const bodies: string[] = [];
+    const report = createLoginStatsReporter({
+      baseUrl: "https://example.workers.dev",
+      fetchImpl: (async (_url: string | URL | Request, init?: RequestInit) => {
+        bodies.push(String(init?.body ?? ""));
+        return new Response("{}", { status: 200 });
+      }) as typeof fetch,
+    });
+
+    await report("101", { displayName: "  Алексей  ", login: "  alexey  " });
+    await report("102", { displayName: "   ", login: null });
+
+    assert.deepEqual(bodies, [
+      '{"uid":"101","displayName":"Алексей","login":"alexey"}',
+      '{"uid":"102"}',
+    ]);
   });
 
   it("deduplicates repeated reports for the same UID within a session", async () => {
