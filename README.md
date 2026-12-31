@@ -3,10 +3,6 @@
 <div align="center">
 <img src="public/Genesis Title.svg" alt="Genesis"/>
 
-[![Platforms](https://img.shields.io/badge/Windows-2563eb?style=flat-square)](https://github.com/YMGenesis-Team/Genesis-App/releases/latest/download/yandex-music-genesis-setup.exe)
-[![Platforms](https://img.shields.io/badge/Linux-2563eb?color=white&style=flat-square)](https://github.com/YMGenesis-Team/Genesis-App/releases/latest)
-[![Platforms](https://img.shields.io/badge/Android-2563eb?color=green&style=flat-square)](https://github.com/YMGenesis-Team/Genesis-App/releases/latest/download/yandex-music-genesis-signed.apk)
-
 **Клиент Яндекс Музыки для Windows, Linux и Android.**
 
 [Сайт](https://genesis.ikuza.space) /
@@ -17,6 +13,19 @@
 [FAQ](#faq) /
 [Аддоны](#разработка-аддонов) /
 [Сборка](#сборка-из-исходников)
+</div>
+
+<div align="center">
+
+[![Windows (.exe)](https://img.shields.io/badge/Windows%20(.exe)-2563eb?style=flat-square)](https://github.com/YMGenesis-Team/Genesis-App/releases/latest/download/yandex-music-genesis-setup.exe)
+[![Linux (AppImage)](https://img.shields.io/badge/Linux%20(AppImage)-334155?style=flat-square)](https://github.com/YMGenesis-Team/Genesis-App/releases/latest/download/yandex-music-genesis-linux-x86_64.AppImage)
+[![Linux (.deb)](https://img.shields.io/badge/Linux%20(.deb)-334155?style=flat-square)](https://github.com/YMGenesis-Team/Genesis-App/releases/latest/download/yandex-music-genesis-linux-amd64.deb)
+[![Linux (.rpm)](https://img.shields.io/badge/Linux%20(.rpm)-334155?style=flat-square)](https://github.com/YMGenesis-Team/Genesis-App/releases/latest/download/yandex-music-genesis-linux-x86_64.rpm)
+[![Android (.apk)](https://img.shields.io/badge/Android%20(.apk)-16a34a?style=flat-square)](https://github.com/YMGenesis-Team/Genesis-App/releases/latest/download/yandex-music-genesis-signed.apk)
+
+[![Открыть релиз](https://img.shields.io/badge/Открыть%20релиз-f59e0b?style=flat-square)](https://github.com/YMGenesis-Team/Genesis-App/releases/latest)
+[![Открыть пре-релиз](https://img.shields.io/badge/Открыть%20пре--релиз-6366f1?style=flat-square)](https://github.com/YMGenesis-Team/Genesis-App/releases)
+
 </div>
 
 ## Демонстрация интерфейса
