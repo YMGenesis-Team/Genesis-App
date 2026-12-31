@@ -25,6 +25,7 @@
 
 [![Открыть релиз](https://img.shields.io/badge/Открыть%20релиз-f59e0b?style=flat-square)](https://github.com/YMGenesis-Team/Genesis-App/releases/latest)
 [![Открыть пре-релиз](https://img.shields.io/badge/Открыть%20пре--релиз-6366f1?style=flat-square)](https://github.com/YMGenesis-Team/Genesis-App/releases)
+[![Поддержать](https://img.shields.io/badge/Поддержать-ec4899?style=flat-square)](https://app.lava.top/ymgenesis?tabId=donate)
 
 </div>
 
